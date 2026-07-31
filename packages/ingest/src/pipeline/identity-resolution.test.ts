@@ -5,6 +5,7 @@ import type { ExtractionOutput } from "./contracts";
 import {
   currentCandidateSourceContext,
   entityResolutionOutputSchema,
+  entityResolutionOutputSchemaForHandles,
   getIdentityResolutionPipelineFingerprint,
   resolutionDecisionSetIsValid,
   selectCurrentResolutionCandidates,
@@ -360,6 +361,55 @@ describe("identity resolver component contract", () => {
           designationKind: "alias",
         },
       ]),
+    ).toBe(false);
+  });
+
+  it("makes an out-of-set candidate handle unrepresentable in the generation schema", () => {
+    // The Chapter 5 hard stop: the model returned candidate:42 for a referent
+    // whose only handles were current:0 and candidate:1. With the per-referent
+    // enum, that handle cannot be generated at all.
+    const schema = entityResolutionOutputSchemaForHandles([
+      "current:0",
+      "candidate:1",
+    ]);
+    expect(
+      schema.safeParse({
+        decision: "existing",
+        candidateHandle: "candidate:42",
+        designationKind: "alias",
+      }).success,
+    ).toBe(false);
+    expect(
+      schema.safeParse({
+        decision: "existing",
+        candidateHandle: "current:0",
+        designationKind: "name",
+      }).success,
+    ).toBe(true);
+    expect(
+      schema.safeParse({
+        decision: "new",
+        candidateHandle: null,
+        designationKind: null,
+      }).success,
+    ).toBe(true);
+  });
+
+  it("permits only null handles when a referent has no candidates", () => {
+    const schema = entityResolutionOutputSchemaForHandles([]);
+    expect(
+      schema.safeParse({
+        decision: "unresolved",
+        candidateHandle: null,
+        designationKind: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      schema.safeParse({
+        decision: "existing",
+        candidateHandle: "candidate:0",
+        designationKind: "name",
+      }).success,
     ).toBe(false);
   });
 

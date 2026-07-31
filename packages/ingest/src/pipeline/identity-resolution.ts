@@ -59,6 +59,33 @@ export const entityResolutionDecisionSchema =
 export const entityResolutionOutputSchema =
   entityResolutionWireDecisionSchema;
 
+/**
+ * The per-referent generation schema. `candidateHandle` is constrained to the
+ * exact handles shown for this one referent, so constrained decoding cannot
+ * emit an out-of-set handle — the Chapter 5 `candidate:42` hallucination that
+ * hard-stopped the book becomes unrepresentable rather than a post-generation
+ * rejection. When a referent has no candidates at all, only `new`/`unresolved`
+ * are representable and the handle must be null. Trusted
+ * `resolutionDecisionSetIsValid` still enforces the existing→non-null and
+ * new/unresolved→null contract as defence in depth. Following the same
+ * runtime-enum convention as `withExactClaimReferences` (extract) and the
+ * chapter reviewer's `referentHandleSchema` (identity-review).
+ */
+export function entityResolutionOutputSchemaForHandles(
+  candidateHandles: readonly string[],
+) {
+  const unique = [...new Set(candidateHandles)];
+  const handleSchema =
+    unique.length > 0
+      ? z.enum(unique as [string, ...string[]]).nullable()
+      : z.null();
+  return z.object({
+    decision: z.enum(["existing", "new", "unresolved"]),
+    candidateHandle: handleSchema,
+    designationKind: resolvedDesignationKindSchema.nullable(),
+  }) as unknown as typeof entityResolutionWireDecisionSchema;
+}
+
 export type EntityResolutionDecision = z.infer<
   typeof entityResolutionDecisionSchema
 >;
@@ -579,8 +606,13 @@ async function resolveWithModel(input: {
   chapter: number;
   referent: PreparedReferent;
 }) {
-  const outputSchema = entityResolutionOutputSchema;
   const expectedReferents = protocolReferents([input.referent]);
+  // Constrain the generated handle to this referent's exact candidate set so an
+  // out-of-set handle cannot be produced; the membership check below remains as
+  // defence in depth.
+  const outputSchema = entityResolutionOutputSchemaForHandles(
+    expectedReferents[0]?.candidateHandles ?? [],
+  );
   const bindDecision = (
     decision: z.infer<typeof entityResolutionWireDecisionSchema>,
   ): EntityResolutionDecision => ({
