@@ -15,6 +15,7 @@ import {
 } from "./historian";
 import {
   chatModelIdentity,
+  isRetryableModelFailure,
   retryTransientModelOperation,
   structuredAgentChat,
   structuredAgentContextWindow,
@@ -927,12 +928,44 @@ export async function resolveInventoryEntities(input: {
   // One referent is one semantic component. Its request, tool boundary, and
   // response contract are singular rather than a one-item batch.
   for (const referent of prepared) {
-    const result = await resolveWithModel({
-      config: input.config,
-      historian: input.historian,
-      chapter: input.chapter,
-      referent,
-    });
+    let result: Awaited<ReturnType<typeof resolveWithModel>>;
+    try {
+      result = await resolveWithModel({
+        config: input.config,
+        historian: input.historian,
+        chapter: input.chapter,
+        referent,
+      });
+    } catch (error) {
+      // The per-referent resolver is a non-authoritative proposal stage. When a
+      // single referent exhausts its retries on a transient/protocol model
+      // failure, degrade only that referent to an unresolved draft rather than
+      // hard-stopping the whole chapter — and every chapter after it. The
+      // authoritative chapter identity reviewer still adjudicates this draft
+      // with full context and can regroup it as new/existing; this is not a
+      // fabricated semantic `defer`. A genuine trusted-invariant failure is not
+      // retryable and still fails fast. The degrade is not cached, so a re-run
+      // retries the model for that referent.
+      if (!isRetryableModelFailure(error)) throw error;
+      process.stdout.write(
+        `${JSON.stringify({
+          stage: "entity_resolution_degraded_to_unresolved",
+          chapter: input.chapter,
+          referentId: referent.entity.candidateId,
+          failureCode:
+            error instanceof Error ? error.message : "UNKNOWN",
+        })}\n`,
+      );
+      result = {
+        output: {
+          referentId: referent.entity.candidateId,
+          decision: "unresolved",
+          candidateHandle: null,
+          designationKind: null,
+        } satisfies EntityResolutionDecision,
+        cacheHit: false,
+      };
+    }
     modelResults.push(result);
     modelStateByReferent.set(referent.entity.candidateId, {
       cacheHit: result.cacheHit,

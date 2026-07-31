@@ -100,6 +100,16 @@ referent ID after generation. The model proposes:
 This is deliberately provisional. Local candidate routing improves focus but
 has no final identity authority.
 
+`candidateHandle` is generated against a per-referent enum of that referent's
+exact candidate handles, so an out-of-set handle cannot be produced. Because
+this stage is a non-authoritative proposal, a single referent that still
+exhausts its retries on a transient/protocol model failure is degraded to an
+unresolved draft (`entity_resolution_degraded_to_unresolved`) rather than
+stopping the chapter; the complete identity review below still adjudicates that
+draft. This resolver-only degrade is not a fabricated semantic `defer` and does
+not apply to the authoritative identity review or component review, which remain
+fail-closed. The degrade is not cached, so a re-run retries the referent.
+
 ### 4. Complete pre-claim assignment review
 
 One chapter-level tool-bound semantic reviewer receives every original source
@@ -358,7 +368,11 @@ state without claiming deterministic seed variation. Trusted source, evidence,
 provenance, visibility, migration, and database-invariant failures bypass this
 retry group and stop immediately. Failed private agent traces include complete
 tool arguments/results plus controller feedback and progress keys. A protocol
-failure is never converted to semantic `defer`.
+failure is never converted to a semantic `defer` in an authoritative stage
+(identity review, component review): there it stops the chapter. The one
+exception is the non-authoritative per-referent resolver, whose exhausted
+retryable failure degrades that single referent to an unresolved draft the
+authoritative review still adjudicates, so one referent cannot wedge the corpus.
 Identical-call suppression applies only to read-only fixed-boundary lookups.
 Identity actions that review, revise, or accept controller state always
 execute; readiness and the turn ceiling bound that workflow.

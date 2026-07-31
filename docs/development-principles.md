@@ -57,7 +57,14 @@ of generated decisions—cardinality, supplied handles, required tool coverage,
 and generated protocol—inside that whole-operation boundary.
 A whole retry must reset invocation-local tool state. Cache only after those
 checks pass. Do not add a second protocol-repair call after the retry group or
-silently convert exhausted invalid output into a semantic decision.
+silently convert exhausted invalid output into a semantic decision in an
+authoritative stage. The one deliberate exception is the non-authoritative
+per-referent resolver: when a single referent still exhausts its retries on a
+retryable failure, degrade only that referent to an unresolved draft (logged,
+uncached) rather than stopping the chapter, because the complete identity review
+re-adjudicates that draft and one referent must not be able to wedge the corpus.
+Handles are generated against a per-referent enum, so this path is for residual
+transient failures, not routine wrong answers.
 The initial output ceiling must fit the bounded contract, including any
 reasoning tokens charged against a remote model's completion budget. A local
 Ollama model can finish before the ceiling while a retry repays the prompt and

@@ -108,7 +108,13 @@ arguments first receive one in-context repair opportunity. Each whole retry
 resets invocation-local coverage and uses a distinct deterministic seed.
 
 Evidence, provenance, source, spoiler, migration, visibility, and database
-invariant failures do not retry. Exhaustion stops the chapter.
+invariant failures do not retry. Exhaustion stops the chapter in an
+authoritative stage. The non-authoritative per-referent resolver is the single
+exception: an exhausted retryable failure for one referent degrades that referent
+to an unresolved draft (logged, uncached) that the complete identity review still
+adjudicates, so one referent cannot wedge the corpus. Its `candidateHandle` is
+generated against a per-referent enum, so an out-of-set handle is unrepresentable
+rather than a retried rejection.
 
 ## D-008: One typed edge ledger feeds graph behavior
 
