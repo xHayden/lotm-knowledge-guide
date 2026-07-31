@@ -1456,7 +1456,21 @@ export async function structuredAgentChat<Output>(
       model: chatModelIdentity(config).model,
       messages: history,
       tools: toolsEnabled ? tools : undefined,
-      format: responseSchema,
+      // Constrain the structured `format` only when the model is producing its
+      // final answer as content. Tool-driven agents (those with a
+      // finalReadiness gate — identity review, component review) do their real
+      // work through tools and use a trivial completion schema; applying that
+      // schema as `response_format` on tool-enabled turns forces a strict
+      // structured-decoding model to emit the completion immediately instead of
+      // calling any tool, which stalls the agent for every such model
+      // (OLLAMA_AGENT_REQUIRED_WORK_STALLED). Leave working turns unconstrained
+      // so the model can call tools; the forced-final turn runs with tools
+      // disabled and is constrained normally. Content-final agents (the
+      // resolver, which has no finalReadiness) are unaffected.
+      format:
+        toolsEnabled && options.finalReadiness
+          ? undefined
+          : responseSchema,
       think: false,
       numPredict: 12_288,
       numContext:
