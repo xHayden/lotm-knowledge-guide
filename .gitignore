@@ -18,3 +18,6 @@ supabase/.temp/
 
 # Source books are supplied locally and are never redistributed with the code.
 source/*.epub
+
+# One-time external wiki taxonomy scrape (research prior; regenerate with scripts/scrape-wiki-structure.mjs)
+research/lotm-wiki-structure.json
