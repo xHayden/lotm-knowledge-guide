@@ -26,7 +26,13 @@ const identityReviewCacheDirectory = new URL(
   "../../../../.data/identity-review-cache/",
   import.meta.url,
 );
-const manifestPageSize = 8;
+// Referents inspected per inspect_chapter_referents page. The reviewer must
+// inspect every referent before it can accept, and each turn re-sends the whole
+// accumulated transcript, so more turns means more replayed tokens. A larger
+// page cuts a ~105-referent chapter from ~14 inspection turns to ~5 with no
+// change to what is inspected; manifest entries are compact enough to fit the
+// context window comfortably.
+const manifestPageSize = 24;
 
 const finalAssignmentDecisionSchema = z
   .object({
