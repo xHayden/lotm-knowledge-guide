@@ -22,6 +22,36 @@ export interface VisibleReaderNameRow extends ReaderTopic {
   normalizedName: string;
 }
 
+/**
+ * Every published, chapter-visible designation name for the given entities,
+ * one row per name (NOT collapsed to a single canonical heading the way
+ * loadVisiblePreferredNameRows is). Used to link prose that refers to a related
+ * entity by any of its attested names — e.g. "Wendy Smyrin" when that entity's
+ * reader heading is "Mrs. Smyrin" — instead of only the one selected heading.
+ */
+export async function loadEntityDesignationNames(
+  db: Database,
+  scope: ReaderScope,
+  entityIds: readonly string[],
+): Promise<Array<{ entityId: string; name: string }>> {
+  if (entityIds.length === 0) return [];
+  return db
+    .select({
+      entityId: entityNames.entityId,
+      name: entityNames.displayName,
+    })
+    .from(entityNames)
+    .where(
+      and(
+        eq(entityNames.bookId, scope.bookId),
+        eq(entityNames.publicationState, "published"),
+        lte(entityNames.visibleFromChapter, scope.chapter),
+        activeClaimSql("entity_name", entityNames.id),
+        inArray(entityNames.entityId, [...entityIds]),
+      ),
+    );
+}
+
 export async function loadVisiblePreferredNameRows(
   db: Database,
   scope: ReaderScope,

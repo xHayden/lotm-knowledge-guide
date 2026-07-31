@@ -4,6 +4,7 @@ import {
   getMentionedReaderTopics,
   getReaderImages,
   isIdentityPredicate,
+  loadEntityDesignationNames,
   normalizeReaderTopicKey,
 } from "@lotm/db";
 import BaseLayout from "@/layouts/BaseLayout.astro";
@@ -77,7 +78,7 @@ const articleRelationships = entity
 const articleConnections = buildReaderConnections(articleRelationships, {
   structuredConnections: entity?.structuredConnections ?? [],
 });
-const linkedTopics = entity
+const canonicalLinkedTopics = entity
   ? [
       ...new Map(
         [
@@ -101,6 +102,37 @@ const linkedTopics = entity
       ).values(),
     ]
   : [];
+// Prose refers to a related entity by any of its attested names, but the linker
+// only had the one selected heading per entity, so an alias like "Wendy Smyrin"
+// (heading "Mrs. Smyrin") linked to nothing. Expand with every published
+// designation of each linked entity; each added name points at that entity's
+// same page. Only names of already-linked entities are added, so precision
+// stays high — no cross-entity string is introduced.
+const canonicalByEntity = new Map(
+  canonicalLinkedTopics.map((topic) => [topic.entityId, topic]),
+);
+const linkedDesignationRows = entity
+  ? await loadEntityDesignationNames(db, scope, [
+      ...canonicalByEntity.keys(),
+    ])
+  : [];
+const linkedTopics = [
+  ...canonicalLinkedTopics,
+  ...linkedDesignationRows.flatMap((row) => {
+    const base = canonicalByEntity.get(row.entityId);
+    if (!base) return [];
+    const key = normalizeReaderTopicKey(row.name);
+    // Skip the canonical name (already present) and any of this article's own
+    // designations (never link a page to itself).
+    if (
+      key === normalizeReaderTopicKey(base.name) ||
+      selfNames.has(key)
+    ) {
+      return [];
+    }
+    return [{ ...base, name: row.name }];
+  }),
+];
 const otherNames = entity
   ? [
       ...new Map(
