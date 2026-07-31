@@ -1,0 +1,2 @@
+ALTER TABLE "knowledge"."extraction_work_items" DROP CONSTRAINT "extraction_work_items_protocol_known";--> statement-breakpoint
+ALTER TABLE "knowledge"."extraction_work_items" ADD CONSTRAINT "extraction_work_items_protocol_known" CHECK ("knowledge"."extraction_work_items"."protocol" in ('entity_inventory', 'entity_recall', 'entity_merge', 'observations', 'relationships_details', 'claim_recall', 'relationship_recall', 'semantic_validation', 'targeted_gleaning'));

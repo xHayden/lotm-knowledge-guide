@@ -1,0 +1,1127 @@
+import { sql } from "drizzle-orm";
+import {
+  type AnyPgColumn,
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  real,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import {
+  entityKind,
+  epistemicStatus,
+  importance,
+  ingestionStage,
+  publicationState,
+  runState,
+  structuredDetailKind,
+} from "./enums";
+import { knowledgeSchema } from "./namespaces";
+import { books, documents, sourceBlocks } from "./source";
+import {
+  claimActionValues,
+  claimKindValues,
+  coverageProtocolValues,
+  coverageWorkStateValues,
+  entityResolutionDecisionValues,
+  entityResolutionReasonValues,
+  resolutionDesignationKindValues,
+  mentionDetectorValues,
+  mentionDispositionValues,
+  modelRoleValues,
+  promptRoleValues,
+  type ClaimAction,
+  type ClaimKind,
+  type CoverageProtocol,
+  type CoverageWorkState,
+  type EntityResolutionDecision,
+  type EntityResolutionReason,
+  type ResolutionDesignationKind,
+  type MentionDetector,
+  type MentionDisposition,
+  type ModelRole,
+  type PromptRole,
+} from "../domain";
+
+const sqlStringList = (values: readonly string[]) =>
+  sql.raw(values.map((value) => `'${value.replaceAll("'", "''")}'`).join(", "));
+
+const createdAt = () =>
+  timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
+
+const confidence = () => real("confidence").default(1).notNull();
+
+const provenanceColumns = () => ({
+  sourceDocumentId: uuid("source_document_id")
+    .notNull()
+    .references(() => documents.id),
+  originChapter: integer("origin_chapter").notNull(),
+  visibleFromChapter: integer("visible_from_chapter").notNull(),
+});
+
+const provenanceChecks = (table: {
+  originChapter: AnyPgColumn;
+  visibleFromChapter: AnyPgColumn;
+}) => [
+  check(
+    "visible_from_not_before_origin",
+    sql`${table.visibleFromChapter} >= ${table.originChapter}`,
+  ),
+  check("origin_chapter_positive", sql`${table.originChapter} > 0`),
+  check(
+    "visible_from_chapter_positive",
+    sql`${table.visibleFromChapter} > 0`,
+  ),
+];
+
+export const modelVersions = knowledgeSchema.table(
+  "model_versions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    role: text("role").$type<ModelRole>().notNull(),
+    provider: text("provider").default("ollama").notNull(),
+    modelTag: text("model_tag").notNull(),
+    modelDigest: text("model_digest"),
+    dimensions: integer("dimensions"),
+    configurationHash: text("configuration_hash").default("legacy").notNull(),
+    configuration: jsonb("configuration")
+      .$type<Record<string, unknown>>()
+      .default({})
+      .notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("model_versions_identity_idx").on(
+      table.role,
+      table.provider,
+      table.modelTag,
+      sql`coalesce(${table.modelDigest}, '')`,
+      table.configurationHash,
+    ),
+    check(
+      "model_versions_role_known",
+      sql`${table.role} in (${sqlStringList(modelRoleValues)})`,
+    ),
+    check(
+      "model_versions_dimensions_positive",
+      sql`${table.dimensions} is null or ${table.dimensions} > 0`,
+    ),
+  ],
+);
+
+export const promptVersions = knowledgeSchema.table(
+  "prompt_versions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    role: text("role").$type<PromptRole>().notNull(),
+    version: text("version").notNull(),
+    contentHash: text("content_hash").notNull(),
+    template: text("template").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("prompt_versions_role_version_idx").on(
+      table.role,
+      table.version,
+    ),
+    check(
+      "prompt_versions_role_known",
+      sql`${table.role} in (${sqlStringList(promptRoleValues)})`,
+    ),
+  ],
+);
+
+export const ingestionRuns = knowledgeSchema.table(
+  "ingestion_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    documentId: uuid("document_id").references(() => documents.id, {
+      onDelete: "set null",
+    }),
+    chapter: integer("chapter"),
+    stage: ingestionStage("stage").notNull(),
+    state: runState("state").default("pending").notNull(),
+    modelVersionId: uuid("model_version_id").references(() => modelVersions.id),
+    promptVersionId: uuid("prompt_version_id").references(
+      () => promptVersions.id,
+    ),
+    inputHash: text("input_hash"),
+    outputHash: text("output_hash"),
+    diagnosticCode: text("diagnostic_code"),
+    candidateCount: integer("candidate_count").default(0).notNull(),
+    acceptedCount: integer("accepted_count").default(0).notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("ingestion_runs_chapter_stage_idx").on(
+      table.bookId,
+      table.chapter,
+      table.stage,
+    ),
+    check(
+      "ingestion_runs_chapter_positive",
+      sql`${table.chapter} is null or ${table.chapter} > 0`,
+    ),
+    check(
+      "ingestion_runs_candidate_count_nonnegative",
+      sql`${table.candidateCount} >= 0`,
+    ),
+    check(
+      "ingestion_runs_accepted_count_valid",
+      sql`${table.acceptedCount} >= 0 and ${table.acceptedCount} <= ${table.candidateCount}`,
+    ),
+  ],
+);
+
+export const extractionWorkItems = knowledgeSchema.table(
+  "extraction_work_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ingestionRunId: uuid("ingestion_run_id")
+      .notNull()
+      .references(() => ingestionRuns.id, { onDelete: "cascade" }),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    sourceDocumentId: uuid("source_document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    chapter: integer("chapter").notNull(),
+    windowIndex: integer("window_index").notNull(),
+    protocol: text("protocol").$type<CoverageProtocol>().notNull(),
+    targetBlockIds: text("target_block_ids")
+      .array()
+      .default(sql`'{}'::text[]`)
+      .notNull(),
+    contextBlockIds: text("context_block_ids")
+      .array()
+      .default(sql`'{}'::text[]`)
+      .notNull(),
+    inputHash: text("input_hash").notNull(),
+    outputHash: text("output_hash"),
+    state: text("state")
+      .$type<CoverageWorkState>()
+      .default("running")
+      .notNull(),
+    cacheHit: boolean("cache_hit").default(false).notNull(),
+    candidateCount: integer("candidate_count").default(0).notNull(),
+    acceptedCount: integer("accepted_count").default(0).notNull(),
+    diagnosticCode: text("diagnostic_code"),
+    auditPayload: jsonb("audit_payload").$type<Record<string, unknown>>(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("extraction_work_items_identity_idx").on(
+      table.ingestionRunId,
+      table.windowIndex,
+      table.protocol,
+    ),
+    index("extraction_work_items_chapter_idx").on(
+      table.bookId,
+      table.chapter,
+      table.windowIndex,
+    ),
+    check(
+      "extraction_work_items_chapter_positive",
+      sql`${table.chapter} > 0`,
+    ),
+    check(
+      "extraction_work_items_window_nonnegative",
+      sql`${table.windowIndex} >= 0`,
+    ),
+    check(
+      "extraction_work_items_protocol_known",
+      sql`${table.protocol} in (${sqlStringList(coverageProtocolValues)})`,
+    ),
+    check(
+      "extraction_work_items_state_known",
+      sql`${table.state} in (${sqlStringList(coverageWorkStateValues)})`,
+    ),
+    check(
+      "extraction_work_items_counts_valid",
+      sql`${table.candidateCount} >= 0 and ${table.acceptedCount} >= 0 and ${table.acceptedCount} <= ${table.candidateCount}`,
+    ),
+    check(
+      "extraction_work_items_input_hash_nonempty",
+      sql`length(trim(${table.inputHash})) > 0`,
+    ),
+  ],
+);
+
+export const mentionCoverageItems = knowledgeSchema.table(
+  "mention_coverage_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ingestionRunId: uuid("ingestion_run_id")
+      .notNull()
+      .references(() => ingestionRuns.id, { onDelete: "cascade" }),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    sourceDocumentId: uuid("source_document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    sourceBlockId: uuid("source_block_id")
+      .notNull()
+      .references(() => sourceBlocks.id, { onDelete: "cascade" }),
+    chapter: integer("chapter").notNull(),
+    startCodePoint: integer("start_code_point").notNull(),
+    endCodePoint: integer("end_code_point").notNull(),
+    exactText: text("exact_text").notNull(),
+    exactTextHash: text("exact_text_hash").notNull(),
+    normalizedText: text("normalized_text").notNull(),
+    detector: text("detector").$type<MentionDetector>().notNull(),
+    disposition: text("disposition")
+      .$type<MentionDisposition>()
+      .notNull(),
+    reasonCode: text("reason_code").notNull(),
+    candidateIds: text("candidate_ids")
+      .array()
+      .default(sql`'{}'::text[]`)
+      .notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("mention_coverage_items_identity_idx").on(
+      table.ingestionRunId,
+      table.sourceBlockId,
+      table.startCodePoint,
+      table.endCodePoint,
+      table.detector,
+    ),
+    index("mention_coverage_items_chapter_disposition_idx").on(
+      table.bookId,
+      table.chapter,
+      table.disposition,
+    ),
+    check(
+      "mention_coverage_items_chapter_positive",
+      sql`${table.chapter} > 0`,
+    ),
+    check(
+      "mention_coverage_items_offsets_valid",
+      sql`${table.startCodePoint} >= 0 and ${table.endCodePoint} > ${table.startCodePoint}`,
+    ),
+    check(
+      "mention_coverage_items_detector_known",
+      sql`${table.detector} in (${sqlStringList(mentionDetectorValues)})`,
+    ),
+    check(
+      "mention_coverage_items_disposition_known",
+      sql`${table.disposition} in (${sqlStringList(mentionDispositionValues)})`,
+    ),
+    check(
+      "mention_coverage_items_text_nonempty",
+      sql`length(trim(${table.exactText})) > 0 and length(trim(${table.normalizedText})) > 0`,
+    ),
+    check(
+      "mention_coverage_items_reason_nonempty",
+      sql`length(trim(${table.reasonCode})) > 0`,
+    ),
+  ],
+);
+
+export const historianToolInvocations = knowledgeSchema.table(
+  "historian_tool_invocations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ingestionRunId: uuid("ingestion_run_id")
+      .notNull()
+      .references(() => ingestionRuns.id, { onDelete: "cascade" }),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    boundaryChapter: integer("boundary_chapter").notNull(),
+    toolName: text("tool_name").notNull(),
+    origin: text("origin").default("orchestrator").notNull(),
+    // Private ingestion audit data. Reader code never receives this table,
+    // but operators must be able to inspect what the model actually asked and
+    // what chapter-safe corpus data the tool returned.
+    arguments: jsonb("arguments")
+      .$type<unknown>()
+      .default({})
+      .notNull(),
+    result: jsonb("result").$type<unknown>().default({}).notNull(),
+    argumentsHash: text("arguments_hash").notNull(),
+    resultHash: text("result_hash").notNull(),
+    resultCount: integer("result_count").default(0).notNull(),
+    cacheHit: boolean("cache_hit").default(false).notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("historian_tool_invocations_run_idx").on(
+      table.ingestionRunId,
+      table.createdAt,
+    ),
+    check(
+      "historian_tool_boundary_nonnegative",
+      sql`${table.boundaryChapter} >= 0`,
+    ),
+    check(
+      "historian_tool_result_count_nonnegative",
+      sql`${table.resultCount} >= 0`,
+    ),
+    check(
+      "historian_tool_origin_known",
+      sql`${table.origin} in ('model', 'orchestrator')`,
+    ),
+  ],
+);
+
+export const entityResolutionDecisions = knowledgeSchema.table(
+  "entity_resolution_decisions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ingestionRunId: uuid("ingestion_run_id")
+      .notNull()
+      .references(() => ingestionRuns.id, { onDelete: "cascade" }),
+    candidateToolInvocationId: uuid("candidate_tool_invocation_id")
+      .notNull()
+      .references(() => historianToolInvocations.id, {
+        onDelete: "cascade",
+      }),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    sourceDocumentId: uuid("source_document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    boundaryChapter: integer("boundary_chapter").notNull(),
+    currentChapter: integer("current_chapter").notNull(),
+    blockId: text("block_id").notNull(),
+    referentCandidateId: text("referent_candidate_id").notNull(),
+    proposedName: text("proposed_name").notNull(),
+    proposedKind: text("proposed_kind").notNull(),
+    evidenceQuote: text("evidence_quote").notNull(),
+    evidenceTextHash: text("evidence_text_hash").notNull(),
+    candidateSet: jsonb("candidate_set")
+      .$type<unknown[]>()
+      .default([])
+      .notNull(),
+    candidateSetHash: text("candidate_set_hash").notNull(),
+    candidateCount: integer("candidate_count").default(0).notNull(),
+    decision: text("decision")
+      .$type<EntityResolutionDecision>()
+      .notNull(),
+    designationKind: text("designation_kind")
+      .$type<ResolutionDesignationKind>(),
+    reasonCode: text("reason_code")
+      .$type<EntityResolutionReason>()
+      .notNull(),
+    selectedCandidateHandle: text("selected_candidate_handle"),
+    selectedRef: text("selected_ref"),
+    selectedEntityId: uuid("selected_entity_id").references(
+      () => entities.id,
+      { onDelete: "set null" },
+    ),
+    resolverCacheHit: boolean("resolver_cache_hit")
+      .default(false)
+      .notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("entity_resolution_decisions_referent_idx").on(
+      table.ingestionRunId,
+      table.referentCandidateId,
+    ),
+    index("entity_resolution_decisions_chapter_idx").on(
+      table.bookId,
+      table.currentChapter,
+      table.createdAt,
+    ),
+    index("entity_resolution_decisions_tool_idx").on(
+      table.candidateToolInvocationId,
+    ),
+    check(
+      "entity_resolution_decisions_boundary_valid",
+      sql`${table.boundaryChapter} >= 0 and ${table.currentChapter} = ${table.boundaryChapter} + 1`,
+    ),
+    check(
+      "entity_resolution_decisions_decision_known",
+      sql`${table.decision} in (${sqlStringList(entityResolutionDecisionValues)})`,
+    ),
+    check(
+      "entity_resolution_decisions_reason_known",
+      sql`${table.reasonCode} in (${sqlStringList(entityResolutionReasonValues)})`,
+    ),
+    check(
+      "entity_resolution_decisions_designation_valid",
+      sql`(${table.decision} = 'existing' and ${table.designationKind} in (${sqlStringList(resolutionDesignationKindValues)}))
+        or (${table.decision} <> 'existing' and ${table.designationKind} is null)`,
+    ),
+    check(
+      "entity_resolution_decisions_selection_valid",
+      sql`(${table.decision} = 'existing' and ${table.selectedCandidateHandle} is not null and ${table.selectedRef} is not null)
+        or (${table.decision} <> 'existing' and ${table.selectedCandidateHandle} is null)`,
+    ),
+    check(
+      "entity_resolution_decisions_candidate_count_valid",
+      sql`${table.candidateCount} >= 0 and jsonb_typeof(${table.candidateSet}) = 'array' and jsonb_array_length(${table.candidateSet}) = ${table.candidateCount}`,
+    ),
+    check(
+      "entity_resolution_decisions_text_nonempty",
+      sql`length(trim(${table.blockId})) > 0
+        and length(trim(${table.referentCandidateId})) > 0
+        and length(trim(${table.proposedName})) > 0
+        and length(trim(${table.proposedKind})) > 0
+        and length(${table.evidenceQuote}) > 0`,
+    ),
+  ],
+);
+
+export const historianResolutionReceipts = knowledgeSchema.table(
+  "historian_resolution_receipts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ingestionRunId: uuid("ingestion_run_id")
+      .notNull()
+      .references(() => ingestionRuns.id, { onDelete: "cascade" }),
+    toolInvocationId: uuid("tool_invocation_id")
+      .notNull()
+      .references(() => historianToolInvocations.id, { onDelete: "cascade" }),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    sourceDocumentId: uuid("source_document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    boundaryChapter: integer("boundary_chapter").notNull(),
+    currentChapter: integer("current_chapter").notNull(),
+    blockId: text("block_id").notNull(),
+    mentionStartCodePoint: integer("mention_start_code_point").notNull(),
+    mentionEndCodePoint: integer("mention_end_code_point").notNull(),
+    mentionTextHash: text("mention_text_hash").notNull(),
+    argumentsHash: text("arguments_hash").notNull(),
+    resultHash: text("result_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("historian_resolution_receipts_identity_idx").on(
+      table.ingestionRunId,
+      table.blockId,
+      table.mentionStartCodePoint,
+      table.mentionEndCodePoint,
+      table.entityId,
+    ),
+    index("historian_resolution_receipts_run_idx").on(
+      table.ingestionRunId,
+      table.createdAt,
+    ),
+    check(
+      "historian_resolution_receipts_boundary_valid",
+      sql`${table.boundaryChapter} >= 0 and ${table.currentChapter} = ${table.boundaryChapter} + 1`,
+    ),
+    check(
+      "historian_resolution_receipts_offsets_valid",
+      sql`${table.mentionStartCodePoint} >= 0 and ${table.mentionEndCodePoint} > ${table.mentionStartCodePoint}`,
+    ),
+    check(
+      "historian_resolution_receipts_block_nonempty",
+      sql`length(trim(${table.blockId})) > 0`,
+    ),
+  ],
+);
+
+export const evidenceSpans = knowledgeSchema.table(
+  "evidence_spans",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    sourceDocumentId: uuid("source_document_id")
+      .notNull()
+      .references(() => documents.id),
+    sourceBlockId: uuid("source_block_id")
+      .notNull()
+      .references(() => sourceBlocks.id),
+    originChapter: integer("origin_chapter").notNull(),
+    startCodePoint: integer("start_code_point").notNull(),
+    endCodePoint: integer("end_code_point").notNull(),
+    exactTextHash: text("exact_text_hash").notNull(),
+    sourceContentHash: text("source_content_hash").notNull(),
+    extractionRunId: uuid("extraction_run_id")
+      .notNull()
+      .references(() => ingestionRuns.id),
+    publicationState: publicationState("publication_state")
+      .default("candidate")
+      .notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("evidence_spans_identity_idx").on(
+      table.sourceBlockId,
+      table.startCodePoint,
+      table.endCodePoint,
+      table.exactTextHash,
+      table.extractionRunId,
+    ),
+    index("evidence_spans_document_chapter_idx").on(
+      table.sourceDocumentId,
+      table.originChapter,
+    ),
+    check(
+      "evidence_spans_offsets_valid",
+      sql`${table.startCodePoint} >= 0 and ${table.endCodePoint} > ${table.startCodePoint}`,
+    ),
+    check("evidence_spans_origin_positive", sql`${table.originChapter} > 0`),
+  ],
+);
+
+export const entities = knowledgeSchema.table(
+  "entities",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    stableKey: uuid("stable_key").defaultRandom().notNull(),
+    internalKindHint: entityKind("internal_kind_hint").default("unknown").notNull(),
+    sourceDocumentId: uuid("source_document_id")
+      .notNull()
+      .references(() => documents.id),
+    originChapter: integer("origin_chapter").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("entities_book_stable_key_idx").on(
+      table.bookId,
+      table.stableKey,
+    ),
+    check("entities_origin_positive", sql`${table.originChapter} > 0`),
+  ],
+);
+
+export const entityNames = knowledgeSchema.table(
+  "entity_names",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    evidenceSpanId: uuid("evidence_span_id")
+      .notNull()
+      .references(() => evidenceSpans.id),
+    ...provenanceColumns(),
+    displayName: text("display_name").notNull(),
+    normalizedName: text("normalized_name").notNull(),
+    slug: text("slug").notNull(),
+    nameKind: text("name_kind")
+      .$type<ResolutionDesignationKind>()
+      .default("name")
+      .notNull(),
+    confidence: confidence(),
+    publicationState: publicationState("publication_state")
+      .default("candidate")
+      .notNull(),
+    extractionRunId: uuid("extraction_run_id").references(
+      () => ingestionRuns.id,
+    ),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("entity_names_book_slug_idx").on(table.bookId, table.slug),
+    index("entity_names_entity_chapter_idx").on(
+      table.entityId,
+      table.visibleFromChapter,
+    ),
+    check("entity_names_display_nonempty", sql`length(trim(${table.displayName})) > 0`),
+    check(
+      "entity_names_normalized_nonempty",
+      sql`length(trim(${table.normalizedName})) > 0`,
+    ),
+    check("entity_names_slug_nonempty", sql`length(trim(${table.slug})) > 0`),
+    check(
+      "entity_names_kind_known",
+      sql`${table.nameKind} in (${sqlStringList(resolutionDesignationKindValues)})`,
+    ),
+    check(
+      "entity_names_confidence_valid",
+      sql`${table.confidence} between 0 and 1`,
+    ),
+    ...provenanceChecks(table),
+  ],
+);
+
+export const entityPresentations = knowledgeSchema.table(
+  "entity_presentations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    ...provenanceColumns(),
+    title: text("title").notNull(),
+    shortDescription: text("short_description"),
+    titleKind: text("title_kind").default("normalized").notNull(),
+    sourceNameIds: uuid("source_name_ids")
+      .array()
+      .default(sql`'{}'::uuid[]`)
+      .notNull(),
+    claimIds: uuid("claim_ids")
+      .array()
+      .default(sql`'{}'::uuid[]`)
+      .notNull(),
+    sourceStateHash: text("source_state_hash").notNull(),
+    publicationState: publicationState("publication_state")
+      .default("candidate")
+      .notNull(),
+    extractionRunId: uuid("extraction_run_id").references(
+      () => ingestionRuns.id,
+    ),
+    modelVersionId: uuid("model_version_id").references(() => modelVersions.id),
+    promptVersionId: uuid("prompt_version_id").references(
+      () => promptVersions.id,
+    ),
+    inputHash: text("input_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("entity_presentations_identity_idx").on(
+      table.entityId,
+      table.visibleFromChapter,
+      table.inputHash,
+    ),
+    index("entity_presentations_lookup_idx")
+      .on(table.entityId, table.visibleFromChapter.desc())
+      .where(sql`${table.publicationState} = 'published'`),
+    check(
+      "entity_presentations_title_nonempty",
+      sql`length(trim(${table.title})) > 0`,
+    ),
+    check(
+      "entity_presentations_title_length",
+      sql`length(${table.title}) <= 160`,
+    ),
+    check(
+      "entity_presentations_description_length",
+      sql`${table.shortDescription} is null or length(${table.shortDescription}) <= 280`,
+    ),
+    check(
+      "entity_presentations_kind_known",
+      sql`${table.titleKind} in ('attested', 'normalized', 'contextual')`,
+    ),
+    check(
+      "entity_presentations_source_hash_nonempty",
+      sql`length(trim(${table.sourceStateHash})) > 0`,
+    ),
+    ...provenanceChecks(table),
+  ],
+);
+
+export const entityPresentationBuilds = knowledgeSchema.table(
+  "entity_presentation_builds",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    boundaryChapter: integer("boundary_chapter").notNull(),
+    sourceStateHash: text("source_state_hash").notNull(),
+    compilerFingerprint: text("compiler_fingerprint").notNull(),
+    inputHash: text("input_hash").notNull(),
+    presentationId: uuid("presentation_id")
+      .notNull()
+      .references(() => entityPresentations.id),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("entity_presentation_builds_identity_idx").on(
+      table.entityId,
+      table.boundaryChapter,
+      table.inputHash,
+    ),
+    index("entity_presentation_builds_lookup_idx").on(
+      table.entityId,
+      table.boundaryChapter.desc(),
+    ),
+    check(
+      "entity_presentation_builds_boundary_positive",
+      sql`${table.boundaryChapter} > 0`,
+    ),
+    check(
+      "entity_presentation_builds_source_hash_nonempty",
+      sql`length(trim(${table.sourceStateHash})) > 0`,
+    ),
+    check(
+      "entity_presentation_builds_compiler_nonempty",
+      sql`length(trim(${table.compilerFingerprint})) > 0`,
+    ),
+    check(
+      "entity_presentation_builds_input_hash_nonempty",
+      sql`length(trim(${table.inputHash})) > 0`,
+    ),
+  ],
+);
+
+export const observations = knowledgeSchema.table(
+  "observations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    evidenceSpanId: uuid("evidence_span_id")
+      .notNull()
+      .references(() => evidenceSpans.id),
+    ...provenanceColumns(),
+    sequenceInChapter: integer("sequence_in_chapter").notNull(),
+    readerText: text("reader_text").notNull(),
+    importance: importance("importance").default("context").notNull(),
+    epistemicStatus: epistemicStatus("epistemic_status")
+      .default("observed")
+      .notNull(),
+    confidence: confidence(),
+    sourceLocator: jsonb("source_locator")
+      .$type<Record<string, unknown>>()
+      .default({})
+      .notNull(),
+    evidenceText: text("evidence_text"),
+    publicationState: publicationState("publication_state")
+      .default("candidate")
+      .notNull(),
+    extractionRunId: uuid("extraction_run_id").references(
+      () => ingestionRuns.id,
+    ),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("observations_entity_chapter_idx")
+      .on(table.entityId, table.visibleFromChapter, table.sequenceInChapter)
+      .where(sql`${table.publicationState} = 'published'`),
+    check(
+      "observations_sequence_nonnegative",
+      sql`${table.sequenceInChapter} >= 0`,
+    ),
+    check("observations_reader_text_nonempty", sql`length(trim(${table.readerText})) > 0`),
+    check(
+      "observations_confidence_valid",
+      sql`${table.confidence} between 0 and 1`,
+    ),
+    ...provenanceChecks(table),
+  ],
+);
+
+export const relationshipObservations = knowledgeSchema.table(
+  "relationship_observations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    subjectEntityId: uuid("subject_entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    objectEntityId: uuid("object_entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    evidenceSpanId: uuid("evidence_span_id")
+      .notNull()
+      .references(() => evidenceSpans.id),
+    ...provenanceColumns(),
+    sequenceInChapter: integer("sequence_in_chapter").notNull(),
+    predicate: text("predicate").notNull(),
+    readerText: text("reader_text"),
+    importance: importance("importance").default("context").notNull(),
+    epistemicStatus: epistemicStatus("epistemic_status")
+      .default("observed")
+      .notNull(),
+    confidence: confidence(),
+    sourceLocator: jsonb("source_locator")
+      .$type<Record<string, unknown>>()
+      .default({})
+      .notNull(),
+    evidenceText: text("evidence_text"),
+    publicationState: publicationState("publication_state")
+      .default("candidate")
+      .notNull(),
+    extractionRunId: uuid("extraction_run_id").references(
+      () => ingestionRuns.id,
+    ),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("relationships_subject_chapter_idx")
+      .on(table.subjectEntityId, table.visibleFromChapter)
+      .where(sql`${table.publicationState} = 'published'`),
+    index("relationships_object_chapter_idx")
+      .on(table.objectEntityId, table.visibleFromChapter)
+      .where(sql`${table.publicationState} = 'published'`),
+    check(
+      "relationships_sequence_nonnegative",
+      sql`${table.sequenceInChapter} >= 0`,
+    ),
+    check("relationships_predicate_nonempty", sql`length(trim(${table.predicate})) > 0`),
+    check(
+      "relationships_confidence_valid",
+      sql`${table.confidence} between 0 and 1`,
+    ),
+    check(
+      "relationships_self_reference_explicit",
+      sql`${table.subjectEntityId} <> ${table.objectEntityId} or ${table.predicate} in ('same_as', 'self_reference')`,
+    ),
+    ...provenanceChecks(table),
+  ],
+);
+
+export const structuredObservations = knowledgeSchema.table(
+  "structured_observations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    subjectEntityId: uuid("subject_entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    relatedEntityId: uuid("related_entity_id").references(() => entities.id, {
+      onDelete: "set null",
+    }),
+    evidenceSpanId: uuid("evidence_span_id")
+      .notNull()
+      .references(() => evidenceSpans.id),
+    ...provenanceColumns(),
+    sequenceInChapter: integer("sequence_in_chapter").notNull(),
+    detailKind: structuredDetailKind("detail_kind").notNull(),
+    position: integer("position"),
+    readerText: text("reader_text").notNull(),
+    amount: text("amount"),
+    unit: text("unit"),
+    importance: importance("importance").default("context").notNull(),
+    epistemicStatus: epistemicStatus("epistemic_status")
+      .default("observed")
+      .notNull(),
+    confidence: confidence(),
+    sourceLocator: jsonb("source_locator")
+      .$type<Record<string, unknown>>()
+      .default({})
+      .notNull(),
+    evidenceText: text("evidence_text"),
+    publicationState: publicationState("publication_state")
+      .default("candidate")
+      .notNull(),
+    extractionRunId: uuid("extraction_run_id").references(
+      () => ingestionRuns.id,
+    ),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("structured_subject_kind_chapter_idx")
+      .on(
+        table.subjectEntityId,
+        table.detailKind,
+        table.visibleFromChapter,
+      )
+      .where(sql`${table.publicationState} = 'published'`),
+    check(
+      "structured_sequence_nonnegative",
+      sql`${table.sequenceInChapter} >= 0`,
+    ),
+    check(
+      "structured_position_nonnegative",
+      sql`${table.position} is null or ${table.position} >= 0`,
+    ),
+    check("structured_reader_text_nonempty", sql`length(trim(${table.readerText})) > 0`),
+    check(
+      "structured_confidence_valid",
+      sql`${table.confidence} between 0 and 1`,
+    ),
+    ...provenanceChecks(table),
+  ],
+);
+
+export const entitySnapshots = knowledgeSchema.table(
+  "entity_snapshots",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    ...provenanceColumns(),
+    summary: text("summary").notNull(),
+    keyPoints: text("key_points")
+      .array()
+      .default(sql`'{}'::text[]`)
+      .notNull(),
+    summaryClaimIds: uuid("summary_claim_ids")
+      .array()
+      .default(sql`'{}'::uuid[]`)
+      .notNull(),
+    chapterUpdate: jsonb("chapter_update")
+      .$type<Array<{ text: string; claimIds: string[] }>>()
+      .default([])
+      .notNull(),
+    publicationState: publicationState("publication_state")
+      .default("candidate")
+      .notNull(),
+    extractionRunId: uuid("extraction_run_id").references(
+      () => ingestionRuns.id,
+    ),
+    modelVersionId: uuid("model_version_id").references(() => modelVersions.id),
+    promptVersionId: uuid("prompt_version_id").references(
+      () => promptVersions.id,
+    ),
+    sourceStateHash: text("source_state_hash").default("legacy").notNull(),
+    inputHash: text("input_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("entity_snapshots_identity_idx").on(
+      table.entityId,
+      table.visibleFromChapter,
+      table.inputHash,
+    ),
+    index("entity_snapshots_lookup_idx")
+      .on(table.entityId, table.visibleFromChapter.desc())
+      .where(sql`${table.publicationState} = 'published'`),
+    check("entity_snapshots_summary_nonempty", sql`length(trim(${table.summary})) > 0`),
+    ...provenanceChecks(table),
+  ],
+);
+
+export const artifactDependencies = knowledgeSchema.table(
+  "artifact_dependencies",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    derivedKind: text("derived_kind").notNull(),
+    derivedId: uuid("derived_id").notNull(),
+    inputKind: text("input_kind").notNull(),
+    inputId: uuid("input_id").notNull(),
+    inputVisibleFromChapter: integer("input_visible_from_chapter").notNull(),
+    inputHash: text("input_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("artifact_dependencies_identity_idx").on(
+      table.derivedKind,
+      table.derivedId,
+      table.inputKind,
+      table.inputId,
+    ),
+    index("artifact_dependencies_derived_idx").on(
+      table.derivedKind,
+      table.derivedId,
+    ),
+    index("artifact_dependencies_input_idx").on(
+      table.inputKind,
+      table.inputId,
+    ),
+    check(
+      "artifact_dependencies_input_chapter_positive",
+      sql`${table.inputVisibleFromChapter} > 0`,
+    ),
+    check(
+      "artifact_dependencies_kinds_known",
+      sql`${table.derivedKind} in ('snapshot', 'entity_presentation', 'search_document', 'image_annotation', 'redirect')
+        and ${table.inputKind} in ('asset_placement', 'evidence_span', 'entity_name', 'observation', 'relationship', 'structured_detail', 'image_annotation')`,
+    ),
+  ],
+);
+
+export const claimAdjudications = knowledgeSchema.table(
+  "claim_adjudications",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    claimKind: text("claim_kind").$type<ClaimKind>().notNull(),
+    claimId: uuid("claim_id").notNull(),
+    action: text("action").$type<ClaimAction>().notNull(),
+    replacementClaimId: uuid("replacement_claim_id"),
+    reasonCode: text("reason_code").notNull(),
+    ingestionRunId: uuid("ingestion_run_id").references(() => ingestionRuns.id),
+    recordedAt: timestamp("recorded_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("claim_adjudications_claim_idx").on(
+      table.claimKind,
+      table.claimId,
+      table.recordedAt,
+    ),
+    check(
+      "claim_adjudications_kind_known",
+      sql`${table.claimKind} in (${sqlStringList(claimKindValues)})`,
+    ),
+    check(
+      "claim_adjudications_action_known",
+      sql`${table.action} in (${sqlStringList(claimActionValues)})`,
+    ),
+    check(
+      "claim_adjudications_replacement_valid",
+      sql`(${table.action} = 'supersede' and ${table.replacementClaimId} is not null)
+        or (${table.action} <> 'supersede' and ${table.replacementClaimId} is null)`,
+    ),
+  ],
+);
+
+export type Entity = typeof entities.$inferSelect;
+export type NewEntity = typeof entities.$inferInsert;
+export type EntityName = typeof entityNames.$inferSelect;
+export type NewEntityName = typeof entityNames.$inferInsert;
+export type EntityPresentation = typeof entityPresentations.$inferSelect;
+export type NewEntityPresentation = typeof entityPresentations.$inferInsert;
+export type EntityPresentationBuild =
+  typeof entityPresentationBuilds.$inferSelect;
+export type NewEntityPresentationBuild =
+  typeof entityPresentationBuilds.$inferInsert;
+export type Observation = typeof observations.$inferSelect;
+export type NewObservation = typeof observations.$inferInsert;
+export type RelationshipObservation =
+  typeof relationshipObservations.$inferSelect;
+export type StructuredObservation =
+  typeof structuredObservations.$inferSelect;
+export type HistorianToolInvocation =
+  typeof historianToolInvocations.$inferSelect;
+export type EntityResolutionDecisionRecord =
+  typeof entityResolutionDecisions.$inferSelect;
+export type NewEntityResolutionDecisionRecord =
+  typeof entityResolutionDecisions.$inferInsert;
+export type HistorianResolutionReceipt =
+  typeof historianResolutionReceipts.$inferSelect;
+export type EvidenceSpan = typeof evidenceSpans.$inferSelect;
+export type ExtractionWorkItem =
+  typeof extractionWorkItems.$inferSelect;
+export type NewExtractionWorkItem =
+  typeof extractionWorkItems.$inferInsert;
+export type MentionCoverageItem =
+  typeof mentionCoverageItems.$inferSelect;
+export type NewMentionCoverageItem =
+  typeof mentionCoverageItems.$inferInsert;
+export type ArtifactDependency = typeof artifactDependencies.$inferSelect;
+export type ClaimAdjudication = typeof claimAdjudications.$inferSelect;

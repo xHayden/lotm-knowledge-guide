@@ -1,0 +1,4496 @@
+{
+  "id": "6bb497b7-50b7-464c-b389-4cc33da157f2",
+  "prevId": "c22ca99c-08f5-47c1-9959-d62eefc871c2",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "knowledge.artifact_dependencies": {
+      "name": "artifact_dependencies",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "derived_kind": {
+          "name": "derived_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "derived_id": {
+          "name": "derived_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input_kind": {
+          "name": "input_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input_id": {
+          "name": "input_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input_visible_from_chapter": {
+          "name": "input_visible_from_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input_hash": {
+          "name": "input_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "artifact_dependencies_identity_idx": {
+          "name": "artifact_dependencies_identity_idx",
+          "columns": [
+            {
+              "expression": "derived_kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "derived_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "input_kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "input_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "artifact_dependencies_derived_idx": {
+          "name": "artifact_dependencies_derived_idx",
+          "columns": [
+            {
+              "expression": "derived_kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "derived_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "artifact_dependencies_book_id_books_id_fk": {
+          "name": "artifact_dependencies_book_id_books_id_fk",
+          "tableFrom": "artifact_dependencies",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "artifact_dependencies_input_chapter_positive": {
+          "name": "artifact_dependencies_input_chapter_positive",
+          "value": "\"knowledge\".\"artifact_dependencies\".\"input_visible_from_chapter\" > 0"
+        },
+        "artifact_dependencies_kinds_known": {
+          "name": "artifact_dependencies_kinds_known",
+          "value": "\"knowledge\".\"artifact_dependencies\".\"derived_kind\" in ('snapshot', 'search_document', 'image_annotation', 'redirect')\n        and \"knowledge\".\"artifact_dependencies\".\"input_kind\" in ('asset_placement', 'evidence_span', 'entity_name', 'observation', 'relationship', 'structured_detail', 'image_annotation')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.claim_adjudications": {
+      "name": "claim_adjudications",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "claim_kind": {
+          "name": "claim_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "claim_id": {
+          "name": "claim_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "replacement_claim_id": {
+          "name": "replacement_claim_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason_code": {
+          "name": "reason_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ingestion_run_id": {
+          "name": "ingestion_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "claim_adjudications_claim_idx": {
+          "name": "claim_adjudications_claim_idx",
+          "columns": [
+            {
+              "expression": "claim_kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "claim_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "recorded_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "claim_adjudications_book_id_books_id_fk": {
+          "name": "claim_adjudications_book_id_books_id_fk",
+          "tableFrom": "claim_adjudications",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "claim_adjudications_ingestion_run_id_ingestion_runs_id_fk": {
+          "name": "claim_adjudications_ingestion_run_id_ingestion_runs_id_fk",
+          "tableFrom": "claim_adjudications",
+          "tableTo": "ingestion_runs",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "ingestion_run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "claim_adjudications_kind_known": {
+          "name": "claim_adjudications_kind_known",
+          "value": "\"knowledge\".\"claim_adjudications\".\"claim_kind\" in ('entity_name', 'observation', 'relationship', 'structured_detail', 'snapshot', 'image_annotation')"
+        },
+        "claim_adjudications_action_known": {
+          "name": "claim_adjudications_action_known",
+          "value": "\"knowledge\".\"claim_adjudications\".\"action\" in ('publish', 'retract', 'supersede')"
+        },
+        "claim_adjudications_replacement_valid": {
+          "name": "claim_adjudications_replacement_valid",
+          "value": "(\"knowledge\".\"claim_adjudications\".\"action\" = 'supersede' and \"knowledge\".\"claim_adjudications\".\"replacement_claim_id\" is not null)\n        or (\"knowledge\".\"claim_adjudications\".\"action\" <> 'supersede' and \"knowledge\".\"claim_adjudications\".\"replacement_claim_id\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.entities": {
+      "name": "entities",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stable_key": {
+          "name": "stable_key",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "internal_kind_hint": {
+          "name": "internal_kind_hint",
+          "type": "entity_kind",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'unknown'"
+        },
+        "source_document_id": {
+          "name": "source_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_chapter": {
+          "name": "origin_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "entities_book_stable_key_idx": {
+          "name": "entities_book_stable_key_idx",
+          "columns": [
+            {
+              "expression": "book_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "stable_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "entities_book_id_books_id_fk": {
+          "name": "entities_book_id_books_id_fk",
+          "tableFrom": "entities",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "entities_source_document_id_documents_id_fk": {
+          "name": "entities_source_document_id_documents_id_fk",
+          "tableFrom": "entities",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "source_document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "entities_origin_positive": {
+          "name": "entities_origin_positive",
+          "value": "\"knowledge\".\"entities\".\"origin_chapter\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.entity_names": {
+      "name": "entity_names",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence_span_id": {
+          "name": "evidence_span_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_document_id": {
+          "name": "source_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_chapter": {
+          "name": "origin_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "visible_from_chapter": {
+          "name": "visible_from_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "display_name": {
+          "name": "display_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "normalized_name": {
+          "name": "normalized_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name_kind": {
+          "name": "name_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'name'"
+        },
+        "is_preferred": {
+          "name": "is_preferred",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "confidence": {
+          "name": "confidence",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "publication_state": {
+          "name": "publication_state",
+          "type": "publication_state",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'candidate'"
+        },
+        "extraction_run_id": {
+          "name": "extraction_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "entity_names_book_slug_idx": {
+          "name": "entity_names_book_slug_idx",
+          "columns": [
+            {
+              "expression": "book_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "slug",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "entity_names_entity_chapter_idx": {
+          "name": "entity_names_entity_chapter_idx",
+          "columns": [
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "visible_from_chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "entity_names_book_id_books_id_fk": {
+          "name": "entity_names_book_id_books_id_fk",
+          "tableFrom": "entity_names",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "entity_names_entity_id_entities_id_fk": {
+          "name": "entity_names_entity_id_entities_id_fk",
+          "tableFrom": "entity_names",
+          "tableTo": "entities",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "entity_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "entity_names_evidence_span_id_evidence_spans_id_fk": {
+          "name": "entity_names_evidence_span_id_evidence_spans_id_fk",
+          "tableFrom": "entity_names",
+          "tableTo": "evidence_spans",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "evidence_span_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "entity_names_source_document_id_documents_id_fk": {
+          "name": "entity_names_source_document_id_documents_id_fk",
+          "tableFrom": "entity_names",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "source_document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "entity_names_extraction_run_id_ingestion_runs_id_fk": {
+          "name": "entity_names_extraction_run_id_ingestion_runs_id_fk",
+          "tableFrom": "entity_names",
+          "tableTo": "ingestion_runs",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "extraction_run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "entity_names_display_nonempty": {
+          "name": "entity_names_display_nonempty",
+          "value": "length(trim(\"knowledge\".\"entity_names\".\"display_name\")) > 0"
+        },
+        "entity_names_normalized_nonempty": {
+          "name": "entity_names_normalized_nonempty",
+          "value": "length(trim(\"knowledge\".\"entity_names\".\"normalized_name\")) > 0"
+        },
+        "entity_names_slug_nonempty": {
+          "name": "entity_names_slug_nonempty",
+          "value": "length(trim(\"knowledge\".\"entity_names\".\"slug\")) > 0"
+        },
+        "entity_names_confidence_valid": {
+          "name": "entity_names_confidence_valid",
+          "value": "\"knowledge\".\"entity_names\".\"confidence\" between 0 and 1"
+        },
+        "visible_from_not_before_origin": {
+          "name": "visible_from_not_before_origin",
+          "value": "\"knowledge\".\"entity_names\".\"visible_from_chapter\" >= \"knowledge\".\"entity_names\".\"origin_chapter\""
+        },
+        "origin_chapter_positive": {
+          "name": "origin_chapter_positive",
+          "value": "\"knowledge\".\"entity_names\".\"origin_chapter\" > 0"
+        },
+        "visible_from_chapter_positive": {
+          "name": "visible_from_chapter_positive",
+          "value": "\"knowledge\".\"entity_names\".\"visible_from_chapter\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.entity_snapshots": {
+      "name": "entity_snapshots",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_document_id": {
+          "name": "source_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_chapter": {
+          "name": "origin_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "visible_from_chapter": {
+          "name": "visible_from_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "summary": {
+          "name": "summary",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key_points": {
+          "name": "key_points",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "summary_claim_ids": {
+          "name": "summary_claim_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::uuid[]"
+        },
+        "chapter_update": {
+          "name": "chapter_update",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "publication_state": {
+          "name": "publication_state",
+          "type": "publication_state",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'candidate'"
+        },
+        "extraction_run_id": {
+          "name": "extraction_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "model_version_id": {
+          "name": "model_version_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "prompt_version_id": {
+          "name": "prompt_version_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "input_hash": {
+          "name": "input_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "entity_snapshots_identity_idx": {
+          "name": "entity_snapshots_identity_idx",
+          "columns": [
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "visible_from_chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "input_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "entity_snapshots_lookup_idx": {
+          "name": "entity_snapshots_lookup_idx",
+          "columns": [
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "visible_from_chapter",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"knowledge\".\"entity_snapshots\".\"publication_state\" = 'published'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "entity_snapshots_book_id_books_id_fk": {
+          "name": "entity_snapshots_book_id_books_id_fk",
+          "tableFrom": "entity_snapshots",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "entity_snapshots_entity_id_entities_id_fk": {
+          "name": "entity_snapshots_entity_id_entities_id_fk",
+          "tableFrom": "entity_snapshots",
+          "tableTo": "entities",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "entity_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "entity_snapshots_source_document_id_documents_id_fk": {
+          "name": "entity_snapshots_source_document_id_documents_id_fk",
+          "tableFrom": "entity_snapshots",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "source_document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "entity_snapshots_extraction_run_id_ingestion_runs_id_fk": {
+          "name": "entity_snapshots_extraction_run_id_ingestion_runs_id_fk",
+          "tableFrom": "entity_snapshots",
+          "tableTo": "ingestion_runs",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "extraction_run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "entity_snapshots_model_version_id_model_versions_id_fk": {
+          "name": "entity_snapshots_model_version_id_model_versions_id_fk",
+          "tableFrom": "entity_snapshots",
+          "tableTo": "model_versions",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "model_version_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "entity_snapshots_prompt_version_id_prompt_versions_id_fk": {
+          "name": "entity_snapshots_prompt_version_id_prompt_versions_id_fk",
+          "tableFrom": "entity_snapshots",
+          "tableTo": "prompt_versions",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "prompt_version_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "entity_snapshots_summary_nonempty": {
+          "name": "entity_snapshots_summary_nonempty",
+          "value": "length(trim(\"knowledge\".\"entity_snapshots\".\"summary\")) > 0"
+        },
+        "visible_from_not_before_origin": {
+          "name": "visible_from_not_before_origin",
+          "value": "\"knowledge\".\"entity_snapshots\".\"visible_from_chapter\" >= \"knowledge\".\"entity_snapshots\".\"origin_chapter\""
+        },
+        "origin_chapter_positive": {
+          "name": "origin_chapter_positive",
+          "value": "\"knowledge\".\"entity_snapshots\".\"origin_chapter\" > 0"
+        },
+        "visible_from_chapter_positive": {
+          "name": "visible_from_chapter_positive",
+          "value": "\"knowledge\".\"entity_snapshots\".\"visible_from_chapter\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.evidence_spans": {
+      "name": "evidence_spans",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_document_id": {
+          "name": "source_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_block_id": {
+          "name": "source_block_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_chapter": {
+          "name": "origin_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "start_code_point": {
+          "name": "start_code_point",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end_code_point": {
+          "name": "end_code_point",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exact_text_hash": {
+          "name": "exact_text_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_content_hash": {
+          "name": "source_content_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "extraction_run_id": {
+          "name": "extraction_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "publication_state": {
+          "name": "publication_state",
+          "type": "publication_state",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'candidate'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "evidence_spans_identity_idx": {
+          "name": "evidence_spans_identity_idx",
+          "columns": [
+            {
+              "expression": "source_block_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "start_code_point",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "end_code_point",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "exact_text_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "extraction_run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "evidence_spans_document_chapter_idx": {
+          "name": "evidence_spans_document_chapter_idx",
+          "columns": [
+            {
+              "expression": "source_document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "origin_chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "evidence_spans_book_id_books_id_fk": {
+          "name": "evidence_spans_book_id_books_id_fk",
+          "tableFrom": "evidence_spans",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "evidence_spans_source_document_id_documents_id_fk": {
+          "name": "evidence_spans_source_document_id_documents_id_fk",
+          "tableFrom": "evidence_spans",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "source_document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "evidence_spans_source_block_id_source_blocks_id_fk": {
+          "name": "evidence_spans_source_block_id_source_blocks_id_fk",
+          "tableFrom": "evidence_spans",
+          "tableTo": "source_blocks",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "source_block_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "evidence_spans_extraction_run_id_ingestion_runs_id_fk": {
+          "name": "evidence_spans_extraction_run_id_ingestion_runs_id_fk",
+          "tableFrom": "evidence_spans",
+          "tableTo": "ingestion_runs",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "extraction_run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "evidence_spans_offsets_valid": {
+          "name": "evidence_spans_offsets_valid",
+          "value": "\"knowledge\".\"evidence_spans\".\"start_code_point\" >= 0 and \"knowledge\".\"evidence_spans\".\"end_code_point\" > \"knowledge\".\"evidence_spans\".\"start_code_point\""
+        },
+        "evidence_spans_origin_positive": {
+          "name": "evidence_spans_origin_positive",
+          "value": "\"knowledge\".\"evidence_spans\".\"origin_chapter\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.historian_resolution_receipts": {
+      "name": "historian_resolution_receipts",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "ingestion_run_id": {
+          "name": "ingestion_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tool_invocation_id": {
+          "name": "tool_invocation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_document_id": {
+          "name": "source_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "boundary_chapter": {
+          "name": "boundary_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "current_chapter": {
+          "name": "current_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "block_id": {
+          "name": "block_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mention_start_code_point": {
+          "name": "mention_start_code_point",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mention_end_code_point": {
+          "name": "mention_end_code_point",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mention_text_hash": {
+          "name": "mention_text_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "arguments_hash": {
+          "name": "arguments_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "result_hash": {
+          "name": "result_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "historian_resolution_receipts_identity_idx": {
+          "name": "historian_resolution_receipts_identity_idx",
+          "columns": [
+            {
+              "expression": "ingestion_run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "block_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "mention_start_code_point",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "mention_end_code_point",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "historian_resolution_receipts_run_idx": {
+          "name": "historian_resolution_receipts_run_idx",
+          "columns": [
+            {
+              "expression": "ingestion_run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "historian_resolution_receipts_ingestion_run_id_ingestion_runs_id_fk": {
+          "name": "historian_resolution_receipts_ingestion_run_id_ingestion_runs_id_fk",
+          "tableFrom": "historian_resolution_receipts",
+          "tableTo": "ingestion_runs",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "ingestion_run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "historian_resolution_receipts_tool_invocation_id_historian_tool_invocations_id_fk": {
+          "name": "historian_resolution_receipts_tool_invocation_id_historian_tool_invocations_id_fk",
+          "tableFrom": "historian_resolution_receipts",
+          "tableTo": "historian_tool_invocations",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "tool_invocation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "historian_resolution_receipts_book_id_books_id_fk": {
+          "name": "historian_resolution_receipts_book_id_books_id_fk",
+          "tableFrom": "historian_resolution_receipts",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "historian_resolution_receipts_source_document_id_documents_id_fk": {
+          "name": "historian_resolution_receipts_source_document_id_documents_id_fk",
+          "tableFrom": "historian_resolution_receipts",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "source_document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "historian_resolution_receipts_entity_id_entities_id_fk": {
+          "name": "historian_resolution_receipts_entity_id_entities_id_fk",
+          "tableFrom": "historian_resolution_receipts",
+          "tableTo": "entities",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "entity_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "historian_resolution_receipts_boundary_valid": {
+          "name": "historian_resolution_receipts_boundary_valid",
+          "value": "\"knowledge\".\"historian_resolution_receipts\".\"boundary_chapter\" >= 0 and \"knowledge\".\"historian_resolution_receipts\".\"current_chapter\" = \"knowledge\".\"historian_resolution_receipts\".\"boundary_chapter\" + 1"
+        },
+        "historian_resolution_receipts_offsets_valid": {
+          "name": "historian_resolution_receipts_offsets_valid",
+          "value": "\"knowledge\".\"historian_resolution_receipts\".\"mention_start_code_point\" >= 0 and \"knowledge\".\"historian_resolution_receipts\".\"mention_end_code_point\" > \"knowledge\".\"historian_resolution_receipts\".\"mention_start_code_point\""
+        },
+        "historian_resolution_receipts_block_nonempty": {
+          "name": "historian_resolution_receipts_block_nonempty",
+          "value": "length(trim(\"knowledge\".\"historian_resolution_receipts\".\"block_id\")) > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.historian_tool_invocations": {
+      "name": "historian_tool_invocations",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "ingestion_run_id": {
+          "name": "ingestion_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "boundary_chapter": {
+          "name": "boundary_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tool_name": {
+          "name": "tool_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "arguments_hash": {
+          "name": "arguments_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "result_hash": {
+          "name": "result_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "result_count": {
+          "name": "result_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "cache_hit": {
+          "name": "cache_hit",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "historian_tool_invocations_run_idx": {
+          "name": "historian_tool_invocations_run_idx",
+          "columns": [
+            {
+              "expression": "ingestion_run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "historian_tool_invocations_ingestion_run_id_ingestion_runs_id_fk": {
+          "name": "historian_tool_invocations_ingestion_run_id_ingestion_runs_id_fk",
+          "tableFrom": "historian_tool_invocations",
+          "tableTo": "ingestion_runs",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "ingestion_run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "historian_tool_invocations_book_id_books_id_fk": {
+          "name": "historian_tool_invocations_book_id_books_id_fk",
+          "tableFrom": "historian_tool_invocations",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "historian_tool_boundary_nonnegative": {
+          "name": "historian_tool_boundary_nonnegative",
+          "value": "\"knowledge\".\"historian_tool_invocations\".\"boundary_chapter\" >= 0"
+        },
+        "historian_tool_result_count_nonnegative": {
+          "name": "historian_tool_result_count_nonnegative",
+          "value": "\"knowledge\".\"historian_tool_invocations\".\"result_count\" >= 0"
+        },
+        "historian_tool_name_known": {
+          "name": "historian_tool_name_known",
+          "value": "\"knowledge\".\"historian_tool_invocations\".\"tool_name\" in ('search_prior_knowledge', 'get_prior_topic', 'get_prior_connections', 'resolve_prior_name')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.ingestion_runs": {
+      "name": "ingestion_runs",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "chapter": {
+          "name": "chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stage": {
+          "name": "stage",
+          "type": "ingestion_stage",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "run_state",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "model_version_id": {
+          "name": "model_version_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "prompt_version_id": {
+          "name": "prompt_version_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "input_hash": {
+          "name": "input_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "output_hash": {
+          "name": "output_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "diagnostic_code": {
+          "name": "diagnostic_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "candidate_count": {
+          "name": "candidate_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "accepted_count": {
+          "name": "accepted_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "ingestion_runs_chapter_stage_idx": {
+          "name": "ingestion_runs_chapter_stage_idx",
+          "columns": [
+            {
+              "expression": "book_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "stage",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "ingestion_runs_book_id_books_id_fk": {
+          "name": "ingestion_runs_book_id_books_id_fk",
+          "tableFrom": "ingestion_runs",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "ingestion_runs_document_id_documents_id_fk": {
+          "name": "ingestion_runs_document_id_documents_id_fk",
+          "tableFrom": "ingestion_runs",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "ingestion_runs_model_version_id_model_versions_id_fk": {
+          "name": "ingestion_runs_model_version_id_model_versions_id_fk",
+          "tableFrom": "ingestion_runs",
+          "tableTo": "model_versions",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "model_version_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ingestion_runs_prompt_version_id_prompt_versions_id_fk": {
+          "name": "ingestion_runs_prompt_version_id_prompt_versions_id_fk",
+          "tableFrom": "ingestion_runs",
+          "tableTo": "prompt_versions",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "prompt_version_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "ingestion_runs_chapter_positive": {
+          "name": "ingestion_runs_chapter_positive",
+          "value": "\"knowledge\".\"ingestion_runs\".\"chapter\" is null or \"knowledge\".\"ingestion_runs\".\"chapter\" > 0"
+        },
+        "ingestion_runs_candidate_count_nonnegative": {
+          "name": "ingestion_runs_candidate_count_nonnegative",
+          "value": "\"knowledge\".\"ingestion_runs\".\"candidate_count\" >= 0"
+        },
+        "ingestion_runs_accepted_count_valid": {
+          "name": "ingestion_runs_accepted_count_valid",
+          "value": "\"knowledge\".\"ingestion_runs\".\"accepted_count\" >= 0 and \"knowledge\".\"ingestion_runs\".\"accepted_count\" <= \"knowledge\".\"ingestion_runs\".\"candidate_count\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.model_versions": {
+      "name": "model_versions",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'ollama'"
+        },
+        "model_tag": {
+          "name": "model_tag",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model_digest": {
+          "name": "model_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dimensions": {
+          "name": "dimensions",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "configuration_hash": {
+          "name": "configuration_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'legacy'"
+        },
+        "configuration": {
+          "name": "configuration",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "model_versions_identity_idx": {
+          "name": "model_versions_identity_idx",
+          "columns": [
+            {
+              "expression": "role",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "provider",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "model_tag",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "coalesce(\"model_digest\", '')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "configuration_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "model_versions_role_known": {
+          "name": "model_versions_role_known",
+          "value": "\"knowledge\".\"model_versions\".\"role\" in ('extraction', 'validation', 'vision', 'embedding', 'snapshot')"
+        },
+        "model_versions_dimensions_positive": {
+          "name": "model_versions_dimensions_positive",
+          "value": "\"knowledge\".\"model_versions\".\"dimensions\" is null or \"knowledge\".\"model_versions\".\"dimensions\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.observations": {
+      "name": "observations",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence_span_id": {
+          "name": "evidence_span_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_document_id": {
+          "name": "source_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_chapter": {
+          "name": "origin_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "visible_from_chapter": {
+          "name": "visible_from_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sequence_in_chapter": {
+          "name": "sequence_in_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reader_text": {
+          "name": "reader_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "importance": {
+          "name": "importance",
+          "type": "importance",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'context'"
+        },
+        "epistemic_status": {
+          "name": "epistemic_status",
+          "type": "epistemic_status",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'observed'"
+        },
+        "confidence": {
+          "name": "confidence",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "source_locator": {
+          "name": "source_locator",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "evidence_text": {
+          "name": "evidence_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "publication_state": {
+          "name": "publication_state",
+          "type": "publication_state",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'candidate'"
+        },
+        "extraction_run_id": {
+          "name": "extraction_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "observations_entity_chapter_idx": {
+          "name": "observations_entity_chapter_idx",
+          "columns": [
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "visible_from_chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sequence_in_chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"knowledge\".\"observations\".\"publication_state\" = 'published'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "observations_book_id_books_id_fk": {
+          "name": "observations_book_id_books_id_fk",
+          "tableFrom": "observations",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "observations_entity_id_entities_id_fk": {
+          "name": "observations_entity_id_entities_id_fk",
+          "tableFrom": "observations",
+          "tableTo": "entities",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "entity_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "observations_evidence_span_id_evidence_spans_id_fk": {
+          "name": "observations_evidence_span_id_evidence_spans_id_fk",
+          "tableFrom": "observations",
+          "tableTo": "evidence_spans",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "evidence_span_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "observations_source_document_id_documents_id_fk": {
+          "name": "observations_source_document_id_documents_id_fk",
+          "tableFrom": "observations",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "source_document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "observations_extraction_run_id_ingestion_runs_id_fk": {
+          "name": "observations_extraction_run_id_ingestion_runs_id_fk",
+          "tableFrom": "observations",
+          "tableTo": "ingestion_runs",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "extraction_run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "observations_sequence_nonnegative": {
+          "name": "observations_sequence_nonnegative",
+          "value": "\"knowledge\".\"observations\".\"sequence_in_chapter\" >= 0"
+        },
+        "observations_reader_text_nonempty": {
+          "name": "observations_reader_text_nonempty",
+          "value": "length(trim(\"knowledge\".\"observations\".\"reader_text\")) > 0"
+        },
+        "observations_confidence_valid": {
+          "name": "observations_confidence_valid",
+          "value": "\"knowledge\".\"observations\".\"confidence\" between 0 and 1"
+        },
+        "visible_from_not_before_origin": {
+          "name": "visible_from_not_before_origin",
+          "value": "\"knowledge\".\"observations\".\"visible_from_chapter\" >= \"knowledge\".\"observations\".\"origin_chapter\""
+        },
+        "origin_chapter_positive": {
+          "name": "origin_chapter_positive",
+          "value": "\"knowledge\".\"observations\".\"origin_chapter\" > 0"
+        },
+        "visible_from_chapter_positive": {
+          "name": "visible_from_chapter_positive",
+          "value": "\"knowledge\".\"observations\".\"visible_from_chapter\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.prompt_versions": {
+      "name": "prompt_versions",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content_hash": {
+          "name": "content_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "template": {
+          "name": "template",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "prompt_versions_role_version_idx": {
+          "name": "prompt_versions_role_version_idx",
+          "columns": [
+            {
+              "expression": "role",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "version",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "prompt_versions_role_known": {
+          "name": "prompt_versions_role_known",
+          "value": "\"knowledge\".\"prompt_versions\".\"role\" in ('extraction', 'validation', 'snapshot', 'vision_caption')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.relationship_observations": {
+      "name": "relationship_observations",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_entity_id": {
+          "name": "subject_entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "object_entity_id": {
+          "name": "object_entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence_span_id": {
+          "name": "evidence_span_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_document_id": {
+          "name": "source_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_chapter": {
+          "name": "origin_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "visible_from_chapter": {
+          "name": "visible_from_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sequence_in_chapter": {
+          "name": "sequence_in_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "predicate": {
+          "name": "predicate",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reader_text": {
+          "name": "reader_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "importance": {
+          "name": "importance",
+          "type": "importance",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'context'"
+        },
+        "epistemic_status": {
+          "name": "epistemic_status",
+          "type": "epistemic_status",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'observed'"
+        },
+        "confidence": {
+          "name": "confidence",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "source_locator": {
+          "name": "source_locator",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "evidence_text": {
+          "name": "evidence_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "publication_state": {
+          "name": "publication_state",
+          "type": "publication_state",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'candidate'"
+        },
+        "extraction_run_id": {
+          "name": "extraction_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "relationships_subject_chapter_idx": {
+          "name": "relationships_subject_chapter_idx",
+          "columns": [
+            {
+              "expression": "subject_entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "visible_from_chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"knowledge\".\"relationship_observations\".\"publication_state\" = 'published'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "relationships_object_chapter_idx": {
+          "name": "relationships_object_chapter_idx",
+          "columns": [
+            {
+              "expression": "object_entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "visible_from_chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"knowledge\".\"relationship_observations\".\"publication_state\" = 'published'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "relationship_observations_book_id_books_id_fk": {
+          "name": "relationship_observations_book_id_books_id_fk",
+          "tableFrom": "relationship_observations",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "relationship_observations_subject_entity_id_entities_id_fk": {
+          "name": "relationship_observations_subject_entity_id_entities_id_fk",
+          "tableFrom": "relationship_observations",
+          "tableTo": "entities",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "subject_entity_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "relationship_observations_object_entity_id_entities_id_fk": {
+          "name": "relationship_observations_object_entity_id_entities_id_fk",
+          "tableFrom": "relationship_observations",
+          "tableTo": "entities",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "object_entity_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "relationship_observations_evidence_span_id_evidence_spans_id_fk": {
+          "name": "relationship_observations_evidence_span_id_evidence_spans_id_fk",
+          "tableFrom": "relationship_observations",
+          "tableTo": "evidence_spans",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "evidence_span_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "relationship_observations_source_document_id_documents_id_fk": {
+          "name": "relationship_observations_source_document_id_documents_id_fk",
+          "tableFrom": "relationship_observations",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "source_document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "relationship_observations_extraction_run_id_ingestion_runs_id_fk": {
+          "name": "relationship_observations_extraction_run_id_ingestion_runs_id_fk",
+          "tableFrom": "relationship_observations",
+          "tableTo": "ingestion_runs",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "extraction_run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "relationships_sequence_nonnegative": {
+          "name": "relationships_sequence_nonnegative",
+          "value": "\"knowledge\".\"relationship_observations\".\"sequence_in_chapter\" >= 0"
+        },
+        "relationships_predicate_nonempty": {
+          "name": "relationships_predicate_nonempty",
+          "value": "length(trim(\"knowledge\".\"relationship_observations\".\"predicate\")) > 0"
+        },
+        "relationships_confidence_valid": {
+          "name": "relationships_confidence_valid",
+          "value": "\"knowledge\".\"relationship_observations\".\"confidence\" between 0 and 1"
+        },
+        "relationships_self_reference_explicit": {
+          "name": "relationships_self_reference_explicit",
+          "value": "\"knowledge\".\"relationship_observations\".\"subject_entity_id\" <> \"knowledge\".\"relationship_observations\".\"object_entity_id\" or \"knowledge\".\"relationship_observations\".\"predicate\" in ('same_as', 'self_reference')"
+        },
+        "visible_from_not_before_origin": {
+          "name": "visible_from_not_before_origin",
+          "value": "\"knowledge\".\"relationship_observations\".\"visible_from_chapter\" >= \"knowledge\".\"relationship_observations\".\"origin_chapter\""
+        },
+        "origin_chapter_positive": {
+          "name": "origin_chapter_positive",
+          "value": "\"knowledge\".\"relationship_observations\".\"origin_chapter\" > 0"
+        },
+        "visible_from_chapter_positive": {
+          "name": "visible_from_chapter_positive",
+          "value": "\"knowledge\".\"relationship_observations\".\"visible_from_chapter\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.structured_observations": {
+      "name": "structured_observations",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_entity_id": {
+          "name": "subject_entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "related_entity_id": {
+          "name": "related_entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "evidence_span_id": {
+          "name": "evidence_span_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_document_id": {
+          "name": "source_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_chapter": {
+          "name": "origin_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "visible_from_chapter": {
+          "name": "visible_from_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sequence_in_chapter": {
+          "name": "sequence_in_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "detail_kind": {
+          "name": "detail_kind",
+          "type": "structured_detail_kind",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reader_text": {
+          "name": "reader_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "unit": {
+          "name": "unit",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "importance": {
+          "name": "importance",
+          "type": "importance",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'context'"
+        },
+        "epistemic_status": {
+          "name": "epistemic_status",
+          "type": "epistemic_status",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'observed'"
+        },
+        "confidence": {
+          "name": "confidence",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "source_locator": {
+          "name": "source_locator",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "evidence_text": {
+          "name": "evidence_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "publication_state": {
+          "name": "publication_state",
+          "type": "publication_state",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'candidate'"
+        },
+        "extraction_run_id": {
+          "name": "extraction_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "structured_subject_kind_chapter_idx": {
+          "name": "structured_subject_kind_chapter_idx",
+          "columns": [
+            {
+              "expression": "subject_entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "detail_kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "visible_from_chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"knowledge\".\"structured_observations\".\"publication_state\" = 'published'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "structured_observations_book_id_books_id_fk": {
+          "name": "structured_observations_book_id_books_id_fk",
+          "tableFrom": "structured_observations",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "structured_observations_subject_entity_id_entities_id_fk": {
+          "name": "structured_observations_subject_entity_id_entities_id_fk",
+          "tableFrom": "structured_observations",
+          "tableTo": "entities",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "subject_entity_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "structured_observations_related_entity_id_entities_id_fk": {
+          "name": "structured_observations_related_entity_id_entities_id_fk",
+          "tableFrom": "structured_observations",
+          "tableTo": "entities",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "related_entity_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "structured_observations_evidence_span_id_evidence_spans_id_fk": {
+          "name": "structured_observations_evidence_span_id_evidence_spans_id_fk",
+          "tableFrom": "structured_observations",
+          "tableTo": "evidence_spans",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "evidence_span_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "structured_observations_source_document_id_documents_id_fk": {
+          "name": "structured_observations_source_document_id_documents_id_fk",
+          "tableFrom": "structured_observations",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "source_document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "structured_observations_extraction_run_id_ingestion_runs_id_fk": {
+          "name": "structured_observations_extraction_run_id_ingestion_runs_id_fk",
+          "tableFrom": "structured_observations",
+          "tableTo": "ingestion_runs",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "extraction_run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "structured_sequence_nonnegative": {
+          "name": "structured_sequence_nonnegative",
+          "value": "\"knowledge\".\"structured_observations\".\"sequence_in_chapter\" >= 0"
+        },
+        "structured_position_nonnegative": {
+          "name": "structured_position_nonnegative",
+          "value": "\"knowledge\".\"structured_observations\".\"position\" is null or \"knowledge\".\"structured_observations\".\"position\" >= 0"
+        },
+        "structured_reader_text_nonempty": {
+          "name": "structured_reader_text_nonempty",
+          "value": "length(trim(\"knowledge\".\"structured_observations\".\"reader_text\")) > 0"
+        },
+        "structured_confidence_valid": {
+          "name": "structured_confidence_valid",
+          "value": "\"knowledge\".\"structured_observations\".\"confidence\" between 0 and 1"
+        },
+        "visible_from_not_before_origin": {
+          "name": "visible_from_not_before_origin",
+          "value": "\"knowledge\".\"structured_observations\".\"visible_from_chapter\" >= \"knowledge\".\"structured_observations\".\"origin_chapter\""
+        },
+        "origin_chapter_positive": {
+          "name": "origin_chapter_positive",
+          "value": "\"knowledge\".\"structured_observations\".\"origin_chapter\" > 0"
+        },
+        "visible_from_chapter_positive": {
+          "name": "visible_from_chapter_positive",
+          "value": "\"knowledge\".\"structured_observations\".\"visible_from_chapter\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.asset_annotations": {
+      "name": "asset_annotations",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "asset_id": {
+          "name": "asset_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "asset_placement_id": {
+          "name": "asset_placement_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_document_id": {
+          "name": "source_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "origin_chapter": {
+          "name": "origin_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "visible_from_chapter": {
+          "name": "visible_from_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "visibility_state": {
+          "name": "visibility_state",
+          "type": "asset_visibility_state",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'quarantined'"
+        },
+        "literal_description": {
+          "name": "literal_description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "context_caption": {
+          "name": "context_caption",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_credit": {
+          "name": "source_credit",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "model_version_id": {
+          "name": "model_version_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "extraction_run_id": {
+          "name": "extraction_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "asset_annotations_book_visibility_idx": {
+          "name": "asset_annotations_book_visibility_idx",
+          "columns": [
+            {
+              "expression": "book_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "visible_from_chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "visibility_state",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "asset_annotations_placement_idx": {
+          "name": "asset_annotations_placement_idx",
+          "columns": [
+            {
+              "expression": "asset_placement_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"knowledge\".\"asset_annotations\".\"asset_placement_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "asset_annotations_book_id_books_id_fk": {
+          "name": "asset_annotations_book_id_books_id_fk",
+          "tableFrom": "asset_annotations",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "asset_annotations_asset_id_assets_id_fk": {
+          "name": "asset_annotations_asset_id_assets_id_fk",
+          "tableFrom": "asset_annotations",
+          "tableTo": "assets",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "asset_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "asset_annotations_asset_placement_id_asset_placements_id_fk": {
+          "name": "asset_annotations_asset_placement_id_asset_placements_id_fk",
+          "tableFrom": "asset_annotations",
+          "tableTo": "asset_placements",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "asset_placement_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "asset_annotations_source_document_id_documents_id_fk": {
+          "name": "asset_annotations_source_document_id_documents_id_fk",
+          "tableFrom": "asset_annotations",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "source_document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "asset_annotations_model_version_id_model_versions_id_fk": {
+          "name": "asset_annotations_model_version_id_model_versions_id_fk",
+          "tableFrom": "asset_annotations",
+          "tableTo": "model_versions",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "model_version_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "asset_annotations_extraction_run_id_ingestion_runs_id_fk": {
+          "name": "asset_annotations_extraction_run_id_ingestion_runs_id_fk",
+          "tableFrom": "asset_annotations",
+          "tableTo": "ingestion_runs",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "extraction_run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "asset_annotations_publish_requires_origin": {
+          "name": "asset_annotations_publish_requires_origin",
+          "value": "\n        \"knowledge\".\"asset_annotations\".\"visibility_state\" in ('quarantined', 'rejected')\n        or (\n          \"knowledge\".\"asset_annotations\".\"origin_chapter\" is not null\n          and \"knowledge\".\"asset_annotations\".\"visible_from_chapter\" is not null\n          and \"knowledge\".\"asset_annotations\".\"visible_from_chapter\" >= \"knowledge\".\"asset_annotations\".\"origin_chapter\"\n          and length(trim(coalesce(\"knowledge\".\"asset_annotations\".\"context_caption\", ''))) > 0\n        )\n      "
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.asset_entities": {
+      "name": "asset_entities",
+      "schema": "knowledge",
+      "columns": {
+        "annotation_id": {
+          "name": "annotation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_document_id": {
+          "name": "source_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_chapter": {
+          "name": "origin_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "visible_from_chapter": {
+          "name": "visible_from_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "publication_state": {
+          "name": "publication_state",
+          "type": "publication_state",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'candidate'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "asset_entities_identity_idx": {
+          "name": "asset_entities_identity_idx",
+          "columns": [
+            {
+              "expression": "annotation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "visible_from_chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "asset_entities_annotation_id_asset_annotations_id_fk": {
+          "name": "asset_entities_annotation_id_asset_annotations_id_fk",
+          "tableFrom": "asset_entities",
+          "tableTo": "asset_annotations",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "annotation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "asset_entities_entity_id_entities_id_fk": {
+          "name": "asset_entities_entity_id_entities_id_fk",
+          "tableFrom": "asset_entities",
+          "tableTo": "entities",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "entity_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "asset_entities_source_document_id_documents_id_fk": {
+          "name": "asset_entities_source_document_id_documents_id_fk",
+          "tableFrom": "asset_entities",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "source_document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "asset_entities_visibility_not_before_origin": {
+          "name": "asset_entities_visibility_not_before_origin",
+          "value": "\"knowledge\".\"asset_entities\".\"visible_from_chapter\" >= \"knowledge\".\"asset_entities\".\"origin_chapter\""
+        },
+        "asset_entities_origin_positive": {
+          "name": "asset_entities_origin_positive",
+          "value": "\"knowledge\".\"asset_entities\".\"origin_chapter\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "knowledge.search_documents": {
+      "name": "search_documents",
+      "schema": "knowledge",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "asset_annotation_id": {
+          "name": "asset_annotation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_document_id": {
+          "name": "source_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_chapter": {
+          "name": "origin_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "visible_from_chapter": {
+          "name": "visible_from_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_kind": {
+          "name": "document_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_claim_kind": {
+          "name": "source_claim_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_claim_id": {
+          "name": "source_claim_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "content_hash": {
+          "name": "content_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "embedding_model_version_id": {
+          "name": "embedding_model_version_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "embedding": {
+          "name": "embedding",
+          "type": "vector(1024)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fts": {
+          "name": "fts",
+          "type": "tsvector",
+          "primaryKey": false,
+          "notNull": false,
+          "generated": {
+            "as": "\n        setweight(to_tsvector('english', coalesce(\"title\", '')), 'A')\n        || setweight(to_tsvector('english', coalesce(\"body\", '')), 'B')\n      ",
+            "type": "stored"
+          }
+        },
+        "publication_state": {
+          "name": "publication_state",
+          "type": "publication_state",
+          "typeSchema": "knowledge",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'candidate'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "search_documents_identity_idx": {
+          "name": "search_documents_identity_idx",
+          "columns": [
+            {
+              "expression": "document_kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "content_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "visible_from_chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "search_documents_fts_idx": {
+          "name": "search_documents_fts_idx",
+          "columns": [
+            {
+              "expression": "fts",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"knowledge\".\"search_documents\".\"publication_state\" = 'published'",
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
+        "search_documents_embedding_idx": {
+          "name": "search_documents_embedding_idx",
+          "columns": [
+            {
+              "expression": "embedding",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last",
+              "opclass": "vector_cosine_ops"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"knowledge\".\"search_documents\".\"publication_state\" = 'published' and \"knowledge\".\"search_documents\".\"embedding\" is not null",
+          "concurrently": false,
+          "method": "hnsw",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "search_documents_book_id_books_id_fk": {
+          "name": "search_documents_book_id_books_id_fk",
+          "tableFrom": "search_documents",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "search_documents_entity_id_entities_id_fk": {
+          "name": "search_documents_entity_id_entities_id_fk",
+          "tableFrom": "search_documents",
+          "tableTo": "entities",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "entity_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "search_documents_asset_annotation_id_asset_annotations_id_fk": {
+          "name": "search_documents_asset_annotation_id_asset_annotations_id_fk",
+          "tableFrom": "search_documents",
+          "tableTo": "asset_annotations",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "asset_annotation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "search_documents_source_document_id_documents_id_fk": {
+          "name": "search_documents_source_document_id_documents_id_fk",
+          "tableFrom": "search_documents",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "source_document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "search_documents_embedding_model_version_id_model_versions_id_fk": {
+          "name": "search_documents_embedding_model_version_id_model_versions_id_fk",
+          "tableFrom": "search_documents",
+          "tableTo": "model_versions",
+          "schemaTo": "knowledge",
+          "columnsFrom": [
+            "embedding_model_version_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "search_documents_kind_known": {
+          "name": "search_documents_kind_known",
+          "value": "\"knowledge\".\"search_documents\".\"document_kind\" in ('entity_name', 'observation', 'relationship', 'structured_detail', 'snapshot', 'image_caption')"
+        },
+        "search_documents_source_claim_known": {
+          "name": "search_documents_source_claim_known",
+          "value": "\n        (\"knowledge\".\"search_documents\".\"document_kind\" in ('entity_name', 'observation', 'relationship', 'structured_detail')\n          and \"knowledge\".\"search_documents\".\"source_claim_id\" is not null\n          and \"knowledge\".\"search_documents\".\"source_claim_kind\" = \"knowledge\".\"search_documents\".\"document_kind\")\n        or (\"knowledge\".\"search_documents\".\"document_kind\" in ('snapshot', 'image_caption'))\n      "
+        },
+        "search_documents_visibility_not_before_origin": {
+          "name": "search_documents_visibility_not_before_origin",
+          "value": "\"knowledge\".\"search_documents\".\"visible_from_chapter\" >= \"knowledge\".\"search_documents\".\"origin_chapter\""
+        },
+        "search_documents_origin_positive": {
+          "name": "search_documents_origin_positive",
+          "value": "\"knowledge\".\"search_documents\".\"origin_chapter\" > 0"
+        },
+        "search_documents_title_nonempty": {
+          "name": "search_documents_title_nonempty",
+          "value": "length(trim(\"knowledge\".\"search_documents\".\"title\")) > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "source.asset_placements": {
+      "name": "asset_placements",
+      "schema": "source",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "asset_id": {
+          "name": "asset_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dom_order": {
+          "name": "dom_order",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_locator": {
+          "name": "source_locator",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "nearby_text": {
+          "name": "nearby_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "asset_placements_unique_idx": {
+          "name": "asset_placements_unique_idx",
+          "columns": [
+            {
+              "expression": "asset_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "dom_order",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "asset_placements_asset_id_assets_id_fk": {
+          "name": "asset_placements_asset_id_assets_id_fk",
+          "tableFrom": "asset_placements",
+          "tableTo": "assets",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "asset_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "asset_placements_document_id_documents_id_fk": {
+          "name": "asset_placements_document_id_documents_id_fk",
+          "tableFrom": "asset_placements",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "asset_placements_order_nonnegative": {
+          "name": "asset_placements_order_nonnegative",
+          "value": "\"source\".\"asset_placements\".\"dom_order\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "source.asset_sources": {
+      "name": "asset_sources",
+      "schema": "source",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "asset_id": {
+          "name": "asset_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_path": {
+          "name": "source_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "asset_sources_book_path_idx": {
+          "name": "asset_sources_book_path_idx",
+          "columns": [
+            {
+              "expression": "book_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source_path",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "asset_sources_asset_idx": {
+          "name": "asset_sources_asset_idx",
+          "columns": [
+            {
+              "expression": "asset_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "asset_sources_book_id_books_id_fk": {
+          "name": "asset_sources_book_id_books_id_fk",
+          "tableFrom": "asset_sources",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "asset_sources_asset_id_assets_id_fk": {
+          "name": "asset_sources_asset_id_assets_id_fk",
+          "tableFrom": "asset_sources",
+          "tableTo": "assets",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "asset_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "source.assets": {
+      "name": "assets",
+      "schema": "source",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content_hash": {
+          "name": "content_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "media_type": {
+          "name": "media_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "byte_length": {
+          "name": "byte_length",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "width": {
+          "name": "width",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "height": {
+          "name": "height",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "storage_object_path": {
+          "name": "storage_object_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "assets_book_hash_idx": {
+          "name": "assets_book_hash_idx",
+          "columns": [
+            {
+              "expression": "book_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "content_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "assets_book_id_books_id_fk": {
+          "name": "assets_book_id_books_id_fk",
+          "tableFrom": "assets",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "assets_byte_length_nonnegative": {
+          "name": "assets_byte_length_nonnegative",
+          "value": "\"source\".\"assets\".\"byte_length\" >= 0"
+        },
+        "assets_width_positive": {
+          "name": "assets_width_positive",
+          "value": "\"source\".\"assets\".\"width\" is null or \"source\".\"assets\".\"width\" > 0"
+        },
+        "assets_height_positive": {
+          "name": "assets_height_positive",
+          "value": "\"source\".\"assets\".\"height\" is null or \"source\".\"assets\".\"height\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "source.books": {
+      "name": "books",
+      "schema": "source",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "author": {
+          "name": "author",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "language": {
+          "name": "language",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'en'"
+        },
+        "edition": {
+          "name": "edition",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_hash": {
+          "name": "source_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expected_chapters": {
+          "name": "expected_chapters",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "parsed_through_chapter": {
+          "name": "parsed_through_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "published_through_chapter": {
+          "name": "published_through_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "reader_through_chapter": {
+          "name": "reader_through_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "books_slug_idx": {
+          "name": "books_slug_idx",
+          "columns": [
+            {
+              "expression": "slug",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "books_expected_chapters_positive": {
+          "name": "books_expected_chapters_positive",
+          "value": "\"source\".\"books\".\"expected_chapters\" is null or \"source\".\"books\".\"expected_chapters\" > 0"
+        },
+        "books_parsed_through_nonnegative": {
+          "name": "books_parsed_through_nonnegative",
+          "value": "\"source\".\"books\".\"parsed_through_chapter\" >= 0"
+        },
+        "books_published_through_nonnegative": {
+          "name": "books_published_through_nonnegative",
+          "value": "\"source\".\"books\".\"published_through_chapter\" >= 0"
+        },
+        "books_reader_through_nonnegative": {
+          "name": "books_reader_through_nonnegative",
+          "value": "\"source\".\"books\".\"reader_through_chapter\" >= 0"
+        },
+        "books_publication_not_ahead_of_parse": {
+          "name": "books_publication_not_ahead_of_parse",
+          "value": "\"source\".\"books\".\"published_through_chapter\" <= \"source\".\"books\".\"parsed_through_chapter\""
+        },
+        "books_reader_not_ahead_of_publication": {
+          "name": "books_reader_not_ahead_of_publication",
+          "value": "\"source\".\"books\".\"reader_through_chapter\" <= \"source\".\"books\".\"published_through_chapter\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "source.documents": {
+      "name": "documents",
+      "schema": "source",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "book_id": {
+          "name": "book_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "spine_index": {
+          "name": "spine_index",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_path": {
+          "name": "source_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "document_kind",
+          "typeSchema": "source",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'unknown'"
+        },
+        "canonical_chapter": {
+          "name": "canonical_chapter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "normalized_text": {
+          "name": "normalized_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "content_hash": {
+          "name": "content_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "parse_state": {
+          "name": "parse_state",
+          "type": "parse_state",
+          "typeSchema": "source",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "diagnostic_code": {
+          "name": "diagnostic_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "documents_book_spine_idx": {
+          "name": "documents_book_spine_idx",
+          "columns": [
+            {
+              "expression": "book_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "spine_index",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "documents_book_path_idx": {
+          "name": "documents_book_path_idx",
+          "columns": [
+            {
+              "expression": "book_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source_path",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "documents_canonical_chapter_idx": {
+          "name": "documents_canonical_chapter_idx",
+          "columns": [
+            {
+              "expression": "book_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "canonical_chapter",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"source\".\"documents\".\"canonical_chapter\" is not null and \"source\".\"documents\".\"kind\" = 'chapter'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "documents_parse_state_idx": {
+          "name": "documents_parse_state_idx",
+          "columns": [
+            {
+              "expression": "book_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "parse_state",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "documents_book_id_books_id_fk": {
+          "name": "documents_book_id_books_id_fk",
+          "tableFrom": "documents",
+          "tableTo": "books",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "book_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "documents_spine_nonnegative": {
+          "name": "documents_spine_nonnegative",
+          "value": "\"source\".\"documents\".\"spine_index\" >= 0"
+        },
+        "documents_chapter_positive": {
+          "name": "documents_chapter_positive",
+          "value": "\"source\".\"documents\".\"canonical_chapter\" is null or \"source\".\"documents\".\"canonical_chapter\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "source.source_blocks": {
+      "name": "source_blocks",
+      "schema": "source",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "block_id": {
+          "name": "block_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "block_order": {
+          "name": "block_order",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "source_block_kind",
+          "typeSchema": "source",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exact_text": {
+          "name": "exact_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "start_code_point": {
+          "name": "start_code_point",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end_code_point": {
+          "name": "end_code_point",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text_hash": {
+          "name": "text_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "source_blocks_document_block_idx": {
+          "name": "source_blocks_document_block_idx",
+          "columns": [
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "block_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "source_blocks_document_order_idx": {
+          "name": "source_blocks_document_order_idx",
+          "columns": [
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "block_order",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "source_blocks_document_id_documents_id_fk": {
+          "name": "source_blocks_document_id_documents_id_fk",
+          "tableFrom": "source_blocks",
+          "tableTo": "documents",
+          "schemaTo": "source",
+          "columnsFrom": [
+            "document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "source_blocks_order_nonnegative": {
+          "name": "source_blocks_order_nonnegative",
+          "value": "\"source\".\"source_blocks\".\"block_order\" >= 0"
+        },
+        "source_blocks_offsets_valid": {
+          "name": "source_blocks_offsets_valid",
+          "value": "\"source\".\"source_blocks\".\"start_code_point\" >= 0 and \"source\".\"source_blocks\".\"end_code_point\" > \"source\".\"source_blocks\".\"start_code_point\""
+        },
+        "source_blocks_text_nonempty": {
+          "name": "source_blocks_text_nonempty",
+          "value": "length(\"source\".\"source_blocks\".\"exact_text\") > 0"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "knowledge.asset_visibility_state": {
+      "name": "asset_visibility_state",
+      "schema": "knowledge",
+      "values": [
+        "quarantined",
+        "candidate",
+        "published",
+        "rejected"
+      ]
+    },
+    "source.document_kind": {
+      "name": "document_kind",
+      "schema": "source",
+      "values": [
+        "frontmatter",
+        "chapter",
+        "side_story",
+        "backmatter",
+        "unknown"
+      ]
+    },
+    "knowledge.entity_kind": {
+      "name": "entity_kind",
+      "schema": "knowledge",
+      "values": [
+        "term",
+        "person",
+        "identity",
+        "place",
+        "organization",
+        "event",
+        "item",
+        "artifact",
+        "material",
+        "deity",
+        "mythical_figure",
+        "pathway",
+        "sequence",
+        "potion",
+        "ability",
+        "recipe",
+        "ingredient",
+        "ritual",
+        "requirement",
+        "species",
+        "creature",
+        "document",
+        "language",
+        "symbol",
+        "currency",
+        "measurement",
+        "other",
+        "unknown"
+      ]
+    },
+    "knowledge.epistemic_status": {
+      "name": "epistemic_status",
+      "schema": "knowledge",
+      "values": [
+        "observed",
+        "claimed",
+        "rumored",
+        "deduced",
+        "confirmed",
+        "disputed"
+      ]
+    },
+    "knowledge.importance": {
+      "name": "importance",
+      "schema": "knowledge",
+      "values": [
+        "context",
+        "notable",
+        "critical"
+      ]
+    },
+    "knowledge.ingestion_stage": {
+      "name": "ingestion_stage",
+      "schema": "knowledge",
+      "values": [
+        "parse",
+        "extract",
+        "validate",
+        "snapshot",
+        "embed",
+        "image",
+        "publish"
+      ]
+    },
+    "source.parse_state": {
+      "name": "parse_state",
+      "schema": "source",
+      "values": [
+        "pending",
+        "parsed",
+        "quarantined",
+        "failed"
+      ]
+    },
+    "knowledge.publication_state": {
+      "name": "publication_state",
+      "schema": "knowledge",
+      "values": [
+        "candidate",
+        "quarantined",
+        "published",
+        "rejected"
+      ]
+    },
+    "knowledge.run_state": {
+      "name": "run_state",
+      "schema": "knowledge",
+      "values": [
+        "pending",
+        "running",
+        "succeeded",
+        "failed",
+        "quarantined"
+      ]
+    },
+    "source.source_block_kind": {
+      "name": "source_block_kind",
+      "schema": "source",
+      "values": [
+        "heading",
+        "paragraph",
+        "list_item",
+        "blockquote",
+        "caption"
+      ]
+    },
+    "knowledge.structured_detail_kind": {
+      "name": "structured_detail_kind",
+      "schema": "knowledge",
+      "values": [
+        "classification",
+        "definition",
+        "event_participant",
+        "event_cause",
+        "event_consequence",
+        "event_outcome",
+        "place_parent",
+        "place_origin",
+        "organization_membership",
+        "organization_role",
+        "ownership",
+        "possession",
+        "creation",
+        "use",
+        "transfer",
+        "destruction",
+        "title",
+        "domain",
+        "symbol",
+        "pathway_sequence",
+        "pathway_compatibility",
+        "recipe_ingredient",
+        "recipe_quantity",
+        "recipe_instruction",
+        "recipe_substitution",
+        "ritual_prerequisite",
+        "ritual_step",
+        "ritual_risk",
+        "ritual_result",
+        "ability_effect",
+        "ability_cost",
+        "ability_limit",
+        "ability_countermeasure",
+        "other"
+      ]
+    }
+  },
+  "schemas": {
+    "knowledge": "knowledge",
+    "source": "source"
+  },
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

@@ -1,0 +1,5 @@
+ALTER TYPE "knowledge"."ingestion_stage" ADD VALUE 'reconcile' BEFORE 'publish';--> statement-breakpoint
+ALTER TABLE "knowledge"."historian_tool_invocations" DROP CONSTRAINT "historian_tool_name_known";--> statement-breakpoint
+ALTER TABLE "knowledge"."prompt_versions" DROP CONSTRAINT "prompt_versions_role_known";--> statement-breakpoint
+ALTER TABLE "knowledge"."historian_tool_invocations" ADD CONSTRAINT "historian_tool_name_known" CHECK ("knowledge"."historian_tool_invocations"."tool_name" in ('search_prior_knowledge', 'find_prior_identity_candidates', 'get_prior_topic', 'get_prior_connections', 'resolve_prior_name'));--> statement-breakpoint
+ALTER TABLE "knowledge"."prompt_versions" ADD CONSTRAINT "prompt_versions_role_known" CHECK ("knowledge"."prompt_versions"."role" in ('extraction', 'validation', 'snapshot', 'vision_caption', 'identity_resolution'));

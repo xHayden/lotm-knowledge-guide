@@ -1,0 +1,86 @@
+---
+/**
+ * A superscript source marker, in the style of a wiki reference.
+ *
+ * The exact supporting quotations stay available for audit but no longer
+ * interrupt the chapter log as a block of disclosure widgets. The marker is a
+ * real button so it works by hover, keyboard focus, and touch alike, and the
+ * quote text is always in the DOM for assistive technology.
+ */
+interface Props {
+  index: number;
+  sources: Array<{
+    quote: string;
+    location: string;
+  }>;
+}
+
+const { index, sources } = Astro.props;
+const panelId = `citation-${crypto.randomUUID().slice(0, 8)}`;
+---
+
+<span class="citation" data-citation>
+  <button
+    class="citation__marker"
+    type="button"
+    aria-expanded="false"
+    aria-controls={panelId}
+    aria-label={
+      sources.length === 1
+        ? "Show the source quote"
+        : `Show ${sources.length} source quotes`
+    }
+  >{index}</button>
+  <span class="citation__panel" id={panelId} role="note">
+    {
+      sources.map((source) => (
+        <span class="citation__source">
+          <span class="citation__location">{source.location}</span>
+          <q class="citation__quote">{source.quote}</q>
+        </span>
+      ))
+    }
+  </span>
+</span>
+
+<script>
+  // Hover and keyboard focus are handled in CSS. This adds tap-to-open for
+  // touch, where hover does not exist, and keeps the panel on screen.
+  function closeAll(except?: Element) {
+    for (const marker of document.querySelectorAll<HTMLButtonElement>(
+      '.citation__marker[aria-expanded="true"]',
+    )) {
+      if (marker !== except) marker.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  document.addEventListener("click", (event) => {
+    const marker = (event.target as Element | null)?.closest?.(
+      ".citation__marker",
+    );
+    if (!(marker instanceof HTMLButtonElement)) {
+      closeAll();
+      return;
+    }
+    const open = marker.getAttribute("aria-expanded") === "true";
+    closeAll(marker);
+    marker.setAttribute("aria-expanded", open ? "false" : "true");
+
+    const citation = marker.closest(".citation");
+    if (!open && citation instanceof HTMLElement) {
+      // Measure against the viewport and flip the panel if it would overflow.
+      citation.classList.remove("citation--flip");
+      const panel = citation.querySelector(".citation__panel");
+      if (panel instanceof HTMLElement) {
+        const { right } = panel.getBoundingClientRect();
+        if (right > window.innerWidth - 8) {
+          citation.classList.add("citation--flip");
+        }
+      }
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeAll();
+  });
+</script>

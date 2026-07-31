@@ -1,0 +1,64 @@
+---
+import { getReaderImages } from "@lotm/db";
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import { db, readerScope } from "@/lib/database";
+
+const scope = await readerScope(Astro.locals.reader.chapter);
+const images = await getReaderImages(db, scope, { limit: 500 });
+---
+
+<BaseLayout
+  title="Images"
+  chapter={scope.chapter}
+  published={scope.publishedThroughChapter}
+  description={`Imagery of people, places, and scenes from Lord of the Mysteries, limited to what is known through Chapter ${scope.chapter}.`}
+>
+  <header class="folio-heading">
+    <h1>Images</h1>
+    <p class="lede">
+      Each image appears only once you reach the point in the text where it
+      belongs. Its chapter label records that source placement.
+    </p>
+  </header>
+
+  {
+    images.length > 0 ? (
+      <section class="section-stack" aria-labelledby="images-heading">
+        <div class="search-summary">
+          <h2 id="images-heading">All images</h2>
+          <span class="status-label">
+            {images.length} through Chapter {scope.chapter}
+          </span>
+        </div>
+        <div class="plate-grid">
+          {images.map((image) => (
+            <figure class="image-figure">
+              <img
+                src={`/api/image/${image.annotationId}`}
+                alt=""
+                width={image.width ?? undefined}
+                height={image.height ?? undefined}
+                loading="lazy"
+              />
+              <figcaption>
+                <span class="chapter-stamp">Chapter {image.chapter}</span>
+                {image.credit && (
+                  <span class="index-label">{image.credit}</span>
+                )}
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+      </section>
+    ) : (
+      <section class="empty-state">
+        <h2>No images are available</h2>
+        <p>
+          An image is held back until it has a valid source chapter and stored
+          asset. This says nothing about whether there are images in later
+          chapters.
+        </p>
+      </section>
+    )
+  }
+</BaseLayout>

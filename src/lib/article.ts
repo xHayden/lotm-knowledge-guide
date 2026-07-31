@@ -1,0 +1,280 @@
+import type {
+  ReaderContextualMention,
+  ReaderEntityPage,
+  ReaderObservation,
+  ReaderStructuredDetail,
+} from "@lotm/db";
+import { substantiallyDuplicatesFact } from "@lotm/editorial";
+
+export interface ArticleFact {
+  id: string;
+  text: string;
+  quote: string | null;
+  chapter: number;
+  importance: ReaderObservation["importance"];
+  status: ReaderObservation["status"];
+}
+
+export interface ArticleSection {
+  title: string;
+  facts: ArticleFact[];
+}
+
+export interface ReaderArticle {
+  lead: string | null;
+  sections: ArticleSection[];
+  chapterRecord: Array<{
+    chapter: number;
+    facts: ArticleFact[];
+  }>;
+}
+
+export interface ReaderChapterTimeline {
+  chapter: number;
+  items: Array<{ text: string; claimIds: string[] }>;
+}
+
+function sectionFor(
+  entityKind: string | undefined,
+  fact: ReaderObservation | ReaderStructuredDetail,
+): string | null {
+  const text = fact.text.toLocaleLowerCase();
+  const detailKind = "kind" in fact ? fact.kind : "";
+
+  if (entityKind === "currency") {
+    if (/portrait|front|back|color|shimmer|appearance/.test(text))
+      return "Appearance";
+    if (/denomination|halfpence|quarter-pence|five pence/.test(text))
+      return "Denominations";
+    if (/purchasing power|worth|value|cost/.test(text)) return "Value";
+    if (/mint|circulat|ascend|issued/.test(text))
+      return "Circulation";
+  }
+  if (entityKind === "ritual") {
+    if (detailKind === "ritual_prerequisite") return "Requirements";
+    if (detailKind === "ritual_step") return "Procedure";
+    if (
+      ["ritual_risk", "ritual_result"].includes(detailKind) ||
+      /risk|result|effect|cause/.test(text)
+    )
+      return "Effects and risks";
+  }
+  if (entityKind === "recipe") {
+    if (detailKind.startsWith("recipe_ingredient")) return "Ingredients";
+    if (
+      detailKind === "recipe_quantity" ||
+      detailKind === "recipe_substitution"
+    )
+      return "Measurements and substitutions";
+    if (detailKind === "recipe_instruction") return "Preparation";
+  }
+  if (entityKind === "ability") {
+    if (detailKind === "ability_effect") return "Effects";
+    if (detailKind === "ability_cost") return "Costs";
+    if (detailKind === "ability_limit") return "Limitations";
+    if (detailKind === "ability_countermeasure") return "Countermeasures";
+  }
+  if (entityKind === "person" || entityKind === "identity") {
+    if (
+      /\bappearance\b|\b(?:black|brown|blue|green|gray|grey|blond|blonde|red|white|dark|light)\s+(?:eyes|hair)\b|\b(?:eyes|hair)\b.{0,30}\b(?:black|brown|blue|green|gray|grey|blond|blonde|red|white|dark|light)\b|\b(?:thin|slender|stocky|broad|tall|short|average)\s+(?:build|features?|figure|man|woman)\b|\bwear(?:s|ing)?\b/.test(
+        text,
+      )
+    )
+      return "Appearance";
+    if (
+      /works?|graduate|family|brother|sister|born|origin|citizen|lives?|mother|father|education|university|school/.test(
+        text,
+      )
+    )
+      return "Background";
+    if (fact.importance === "critical") return "Current circumstances";
+    // Episodic observations remain in the chapter chronology. They are not a
+    // substitute for a current encyclopedia section.
+    return null;
+  }
+  if (entityKind === "place") return "Description";
+  if (entityKind === "document") return "Description";
+  if (entityKind === "item" || entityKind === "artifact") {
+    if (detailKind === "use" || /used|use|function|purpose/.test(text))
+      return "Use";
+    return "Description";
+  }
+  if (
+    ["classification", "definition", "title", "domain", "symbol"].includes(
+      detailKind,
+    )
+  )
+    return "Overview";
+  return "Overview";
+}
+
+function sectionLimit(title: string) {
+  if (title === "Current circumstances") return 2;
+  if (title === "Appearance") return 4;
+  if (
+    [
+      "Requirements",
+      "Procedure",
+      "Effects and risks",
+      "Ingredients",
+      "Measurements and substitutions",
+      "Preparation",
+    ].includes(title)
+  ) {
+    return 8;
+  }
+  return 6;
+}
+
+function curateSectionFacts(title: string, facts: ArticleFact[]) {
+  const importance = { critical: 3, notable: 2, context: 1 } as const;
+  const curated: ArticleFact[] = [];
+  for (const fact of [...facts].sort(
+    (left, right) =>
+      (importance[right.importance] ?? 0) -
+        (importance[left.importance] ?? 0) ||
+      right.chapter - left.chapter,
+  )) {
+    if (
+      curated.some((existing) =>
+        substantiallyDuplicatesFact(existing.text, fact.text),
+      )
+    ) {
+      continue;
+    }
+    curated.push(fact);
+    if (curated.length >= sectionLimit(title)) break;
+  }
+  return curated;
+}
+
+function contextualLead(mention: ReaderContextualMention) {
+  const name = mention.sourceTopic.name;
+  if (
+    mention.sourceTopic.kind === "ritual" &&
+    mention.kind === "ritual_step"
+  ) {
+    const ordinal = mention.text.match(
+      /\b(first|second|third|fourth|fifth|sixth)\b/i,
+    )?.[1];
+    return ordinal
+      ? `This name is used in the ${ordinal.toLocaleLowerCase()} step of ${name}.`
+      : `This name is used as an invocation during ${name}.`;
+  }
+  return `This topic is known through its connection to ${name}.`;
+}
+
+function chooseLead(entity: ReaderEntityPage, facts: ArticleFact[]) {
+  if (entity.summary) return entity.summary;
+  if (entity.contextualMentions[0]) {
+    return contextualLead(entity.contextualMentions[0]);
+  }
+  const direct = [
+    ...entity.structuredDetails.filter((fact) => fact.kind === "definition"),
+    ...entity.observations,
+    ...entity.structuredDetails,
+  ];
+  const general =
+    direct.find((fact) =>
+      /\b(is|are|was|were|refers to|consists of|serves as)\b/i.test(fact.text),
+    ) ?? direct[0];
+  return general?.text ?? facts[0]?.text ?? null;
+}
+
+export function buildReaderArticle(entity: ReaderEntityPage): ReaderArticle {
+  const rawFacts = [
+    ...entity.observations,
+    ...entity.structuredDetails,
+  ].sort(
+    (left, right) =>
+      left.chapter - right.chapter || left.sequence - right.sequence,
+  );
+  const unique: typeof rawFacts = [];
+  for (const fact of rawFacts) {
+    if (
+      unique.some((existing) =>
+        substantiallyDuplicatesFact(existing.text, fact.text),
+      )
+    )
+      continue;
+    unique.push(fact);
+  }
+  const facts = unique.map<ArticleFact>((fact) => ({
+    id: fact.id,
+    text: fact.text,
+    quote: fact.quote,
+    chapter: fact.chapter,
+    importance: fact.importance,
+    status: fact.status,
+  }));
+  const lead = chooseLead(entity, facts);
+  const sections = new Map<string, ArticleFact[]>();
+  for (const fact of unique) {
+    if (lead && substantiallyDuplicatesFact(lead, fact.text)) continue;
+    const title = sectionFor(entity.topic.kind, fact);
+    if (!title) continue;
+    const values = sections.get(title) ?? [];
+    values.push({
+      id: fact.id,
+      text: fact.text,
+      quote: fact.quote,
+      chapter: fact.chapter,
+      importance: fact.importance,
+      status: fact.status,
+    });
+    sections.set(title, values);
+  }
+  if (entity.contextualMentions.length > 0) {
+    const contextFacts = entity.contextualMentions.map<ArticleFact>(
+      (mention) => ({
+        id: mention.id,
+        text: mention.text,
+        quote: mention.quote,
+        chapter: mention.chapter,
+        importance: mention.importance,
+        status: mention.status,
+      }),
+    );
+    sections.set("Context", curateSectionFacts("Context", contextFacts));
+  }
+  const chapterRecord = new Map<number, ArticleFact[]>();
+  for (const fact of facts) {
+    const values = chapterRecord.get(fact.chapter) ?? [];
+    values.push(fact);
+    chapterRecord.set(fact.chapter, values);
+  }
+  return {
+    lead,
+    sections: [...sections]
+      .map(([title, sectionFacts]) => ({
+        title,
+        facts: curateSectionFacts(title, sectionFacts),
+      }))
+      .filter((section) => section.facts.length > 0),
+    chapterRecord: [...chapterRecord]
+      .sort(([left], [right]) => right - left)
+      .map(([chapter, chapterFacts]) => ({
+        chapter,
+        facts: chapterFacts,
+      })),
+  };
+}
+
+export function buildReaderChapterTimeline(
+  entity: ReaderEntityPage,
+  article: ReaderArticle,
+): ReaderChapterTimeline[] {
+  if (entity.chapterUpdates.length > 0) {
+    return entity.chapterUpdates.map((group) => ({
+      chapter: group.chapter,
+      items: group.items,
+    }));
+  }
+  return article.chapterRecord.map((group) => ({
+    chapter: group.chapter,
+    items: group.facts.map((fact) => ({
+      text: fact.text,
+      claimIds: [fact.id],
+    })),
+  }));
+}

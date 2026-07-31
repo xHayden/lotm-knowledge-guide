@@ -1,0 +1,368 @@
+---
+import {
+  getEntityPage,
+  getMentionedReaderTopics,
+  getReaderImages,
+  isIdentityPredicate,
+  normalizeReaderTopicKey,
+} from "@lotm/db";
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import Citation from "@/components/Citation.astro";
+import LinkedText from "@/components/LinkedText.astro";
+import {
+  buildReaderArticle,
+  buildReaderChapterTimeline,
+} from "@/lib/article";
+import { buildReaderConnections } from "@/lib/connections";
+import { db, readerScope } from "@/lib/database";
+
+const scope = await readerScope(Astro.locals.reader.chapter);
+const slug = Astro.params.slug ?? "";
+const entity = await getEntityPage(db, scope, slug);
+if (!entity) Astro.response.status = 404;
+const images = entity
+  ? await getReaderImages(db, scope, {
+      entityId: entity.topic.entityId,
+      limit: 12,
+    })
+  : [];
+const article = entity ? buildReaderArticle(entity) : null;
+// The article lead doubles as the meta description, clipped to the length
+// search results actually display.
+const metaDescription = article?.lead
+  ? article.lead.length > 160
+    ? `${article.lead.slice(0, 157).trimEnd()}…`
+    : article.lead
+  : undefined;
+const chapterTimeline =
+  entity && article
+    ? buildReaderChapterTimeline(entity, article)
+    : [];
+const kindLabel = entity?.topic.kind?.replaceAll("_", " ") ?? "topic";
+const articleTexts =
+  entity && article
+    ? (
+        [
+          article.lead,
+          ...article.sections.flatMap((section) =>
+            section.facts.map((fact) => fact.text),
+          ),
+          ...entity.chapterUpdates.flatMap((group) =>
+            group.items.map((item) => item.text),
+          ),
+        ] as Array<string | null>
+      ).filter((text): text is string => Boolean(text))
+    : [];
+const mentionedTopics = entity
+  ? await getMentionedReaderTopics(
+      db,
+      scope,
+      articleTexts,
+      entity.topic.entityId,
+    )
+  : [];
+const selfNames = new Set(
+  entity
+    ? [entity.topic.name, ...entity.aliases.map((alias) => alias.name)].map(
+        normalizeReaderTopicKey,
+      )
+    : [],
+);
+const articleRelationships = entity
+  ? entity.relationships.filter(
+      (relationship) =>
+        !isIdentityPredicate(relationship.predicate),
+    )
+  : [];
+const articleConnections = buildReaderConnections(articleRelationships, {
+  structuredConnections: entity?.structuredConnections ?? [],
+});
+const linkedTopics = entity
+  ? [
+      ...new Map(
+        [
+          ...articleRelationships.map(
+            (relationship) => relationship.relatedTopic,
+          ),
+          ...entity.structuredConnections.map(
+            (connection) => connection.relatedTopic,
+          ),
+          ...entity.contextualMentions.map((mention) => mention.sourceTopic),
+          ...mentionedTopics,
+        ]
+          .filter(
+            (topic) =>
+              !selfNames.has(normalizeReaderTopicKey(topic.name)),
+          )
+          .map((topic) => [
+            normalizeReaderTopicKey(topic.name),
+            topic,
+          ]),
+      ).values(),
+    ]
+  : [];
+const otherNames = entity
+  ? [
+      ...new Map(
+        entity.aliases
+          .filter(
+            (alias) =>
+              normalizeReaderTopicKey(alias.name) !==
+              normalizeReaderTopicKey(entity.topic.name),
+          )
+          .map((alias) => [normalizeReaderTopicKey(alias.name), alias]),
+      ).values(),
+    ]
+  : [];
+const claimsById = entity
+  ? new Map(
+      [
+        ...entity.observations,
+        ...entity.structuredDetails,
+        ...entity.relationships,
+        ...entity.contextualMentions,
+      ].map((claim) => [claim.id, claim]),
+    )
+  : new Map();
+
+---
+
+<BaseLayout
+  title={entity?.topic.name ?? "Entry unavailable"}
+  chapter={scope.chapter}
+  published={scope.publishedThroughChapter}
+  description={metaDescription}
+  noindex={!entity}
+  reading
+>
+  {
+    entity ? (
+      <>
+        <header class="article-header">
+          {/* Category and boundary live in the Quick facts panel; repeating
+              them above the title was noise. */}
+          <h1>{entity.topic.name}</h1>
+          {article?.lead && (
+            <p class="article-lead">
+              <LinkedText text={article.lead} topics={linkedTopics} />
+            </p>
+          )}
+        </header>
+
+        {entity.overviewStatus === "evidence_fallback" && (
+          <aside class="notice notice--inset" role="note">
+            <span>
+              Overview incomplete. This entry is showing its verified facts
+              directly because its generated overview could not be completed.
+              A later article repair can improve the presentation.
+            </span>
+          </aside>
+        )}
+
+        <div class="article-layout">
+          <article class="article-body">
+            {entity.keyPoints.length > 0 && (
+              <section class="article-section" aria-labelledby="key-points-heading">
+                <h2 id="key-points-heading">In brief</h2>
+                <div class="article-section__content">
+                  <ul class="key-points">
+                    {entity.keyPoints.map((point) => (
+                      <li>
+                        {/* One element child: the marker sits in column 1 and
+                            the prose must stay a single grid item. */}
+                        <span>
+                          <LinkedText text={point} topics={linkedTopics} />
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </section>
+            )}
+
+            {article?.sections.map((section, sectionIndex) => {
+              const headingId = `article-section-${sectionIndex}`;
+              return (
+                <section class="article-section" aria-labelledby={headingId}>
+                  <h2 id={headingId}>{section.title}</h2>
+                  <div class="article-section__content">
+                    <div class="article-prose">
+                      {section.facts.map((fact) => (
+                        <p>
+                          <LinkedText text={fact.text} topics={linkedTopics} />
+                          {!["observed", "confirmed"].includes(fact.status) && (
+                            <small class="epistemic-label">{fact.status}</small>
+                          )}
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              );
+            })}
+
+            {chapterTimeline.length > 0 ? (
+              <section class="article-block" aria-labelledby="history-heading">
+                <h2 id="history-heading">What we learned, by chapter</h2>
+                <div class="ledger">
+                  {chapterTimeline.map((group) => (
+                    <article class="ledger__entry">
+                      <h3 class="ledger__chapter">Chapter {group.chapter}</h3>
+                      <ul class="ledger__facts">
+                        {group.items.map((item, itemIndex) => {
+                          // Citations hang off the individual observation they
+                          // support, rather than pooling at the end of the
+                          // chapter where they belonged to nothing in particular.
+                          const itemSources = [
+                            ...new Map(
+                              item.claimIds.flatMap((claimId) => {
+                                const claim = claimsById.get(claimId);
+                                const quote = claim?.quote?.trim();
+                                if (!claim || !quote) return [];
+                                const location =
+                                  claim.sourceParagraph === null
+                                    ? `Chapter ${claim.chapter}`
+                                    : `Chapter ${claim.chapter} · Paragraph ${claim.sourceParagraph}`;
+                                const source = {
+                                  quote,
+                                  location,
+                                };
+                                return [
+                                  [
+                                    `${claim.chapter}:${claim.sourceParagraph ?? "chapter"}:${quote}`,
+                                    source,
+                                  ] as const,
+                                ];
+                              }),
+                            ).values(),
+                          ];
+                          return (
+                            <li>
+                              <span>
+                                <LinkedText
+                                  text={item.text.replace(
+                                    /^chapter\s+\d+\s*:\s*/i,
+                                    "",
+                                  )}
+                                  topics={linkedTopics}
+                                />
+                                {itemSources.length > 0 && (
+                                  <Citation
+                                    index={itemIndex + 1}
+                                    sources={itemSources}
+                                  />
+                                )}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            ) : (
+              <p class="muted">
+                This subject is known by name, but there is not enough validated
+                context for an article yet.
+              </p>
+            )}
+
+            {articleConnections.length > 0 && (
+              <section
+                class="article-block article-block--wide"
+                aria-labelledby="connections-heading"
+              >
+                <h2 id="connections-heading">Connections</h2>
+                <dl class="connection-list">
+                  {articleConnections.map(({ relatedTopic, facts }) => (
+                    <div>
+                      <dt>
+                        <a href={`/entity/${relatedTopic.slug}`}>
+                          {relatedTopic.name}
+                        </a>
+                      </dt>
+                      <dd>
+                        {facts.length === 1 ? (
+                          <span>{facts[0]?.text}</span>
+                        ) : (
+                          <ul>
+                            {facts.map((fact) => <li>{fact.text}</li>)}
+                          </ul>
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <a class="secondary-link" href={`/graph/${entity.topic.slug}`}>
+                  View connection map
+                </a>
+              </section>
+            )}
+          </article>
+
+          <aside class="article-sidebar" aria-label="Article details">
+            <div class="plate">
+              <p class="plate__title">Quick facts</p>
+              <dl class="infobox">
+                <div>
+                  <dt>Category</dt>
+                  <dd>{kindLabel}</dd>
+                </div>
+                <div>
+                  <dt>First known</dt>
+                  <dd>Chapter {entity.topic.firstKnownChapter}</dd>
+                </div>
+              </dl>
+            </div>
+
+            {otherNames.length > 0 && (
+              <div class="plate">
+                <p class="plate__title">Also known as</p>
+                <ul class="name-list">
+                  {otherNames.map((alias) => (
+                    <li>{alias.name}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {images.length > 0 && (
+              <div class="plate">
+                <p class="plate__title">Images</p>
+                <div style="display:grid;gap:var(--space-md)">
+                  {images.slice(0, 3).map((image) => (
+                    <figure class="sidebar-image">
+                      <img
+                        src={`/api/image/${image.annotationId}`}
+                        alt=""
+                        width={image.width ?? undefined}
+                        height={image.height ?? undefined}
+                        loading="lazy"
+                      />
+                      <figcaption>Chapter {image.chapter}</figcaption>
+                    </figure>
+                  ))}
+                </div>
+              </div>
+            )}
+          </aside>
+        </div>
+      </>
+    ) : (
+      <section class="empty-state">
+        <h1>Nothing is recorded here</h1>
+        <p>
+          This address is not part of the known index at Chapter {scope.chapter}.
+          Unknown and not-yet-introduced entries deliberately return the same
+          response.
+        </p>
+        <p>
+          <a class="secondary-link" href="/">
+            Return to the index
+          </a>
+        </p>
+      </section>
+    )
+  }
+</BaseLayout>

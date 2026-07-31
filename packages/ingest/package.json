@@ -1,0 +1,48 @@
+{
+  "name": "@lotm/ingest",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "inspect": "node --import tsx src/cli.ts inspect",
+    "import": "node --import tsx src/cli.ts import",
+    "ingest": "node --import tsx src/cli.ts complete",
+    "baseline": "node --import tsx src/cli.ts baseline",
+    "claims": "node --import tsx src/cli.ts ingest",
+    "images": "node --import tsx src/cli.ts images",
+    "snapshots": "node --import tsx src/cli.ts snapshots",
+    "audit": "node --import tsx src/cli.ts audit",
+    "search:probe": "node --import tsx src/cli.ts search-probe",
+    "audit:boundary": "node --import tsx src/cli.ts boundary-audit",
+    "audit:canaries": "node --import tsx src/cli.ts corpus-canaries",
+    "audit:resolutions": "node --import tsx src/cli.ts resolution-audit",
+    "audit:review": "node --import tsx src/cli.ts chapter-review-audit",
+    "audit:topics": "node --import tsx src/cli.ts topic-admission-audit",
+    "repair:articles": "node --import tsx src/cli.ts repair-articles",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@lotm/db": "workspace:*",
+    "@lotm/editorial": "workspace:*",
+    "@lotm/llm": "workspace:*",
+    "@supabase/supabase-js": "2.110.8",
+    "cheerio": "1.2.0",
+    "dotenv": "17.4.2",
+    "drizzle-orm": "0.45.2",
+    "jsonrepair": "3.15.0",
+    "postgres": "3.4.9",
+    "sharp": "0.35.3",
+    "unzipper": "0.12.5",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/unzipper": "0.10.11",
+    "tsx": "4.23.1",
+    "typescript": "6.0.3",
+    "vitest": "4.1.10"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

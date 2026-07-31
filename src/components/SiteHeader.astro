@@ -1,0 +1,284 @@
+---
+import Icon, { type IconName } from "@/components/Icon.astro";
+import ThemeToggle from "@/components/ThemeToggle.astro";
+import foolSymbol from "@/assets/fool-symbol.png";
+
+interface Props {
+  chapter: number;
+  published: number;
+  currentPath: string;
+  query?: string;
+}
+
+const { chapter, published, currentPath, query = "" } = Astro.props;
+
+// `/maintenance` stays routable but is deliberately not advertised here: it is
+// a local diagnostics view, not part of the reading experience.
+const nav: Array<{ href: string; label: string; icon: IconName }> = [
+  { href: "/", label: "Articles", icon: "book-open" },
+  { href: "/images", label: "Images", icon: "images" },
+  { href: "/progress", label: "Progress", icon: "book-marked" },
+  { href: "/support", label: "Support", icon: "coffee" },
+];
+
+const safePublished = Math.max(1, published);
+const fraction = Math.min(1, Math.max(0, chapter / safePublished));
+---
+
+<header class="site-header">
+  <div class="site-header__inner">
+    <a class="brand" href="/">
+      <span class="brand__mark" aria-hidden="true">
+        <img
+          src={foolSymbol.src}
+          alt=""
+          width={foolSymbol.width}
+          height={foolSymbol.height}
+          decoding="async"
+        />
+      </span>
+      <span class="brand__text">
+        <span class="brand__title">Lord of the Mysteries</span>
+        <span class="brand__edition">Knowledge guide</span>
+      </span>
+    </a>
+
+    <div class="search" data-search>
+      <form class="global-search" action="/search" method="get" role="search">
+        <span class="global-search__sigil">
+          <Icon name="search" size={15} />
+        </span>
+        <label for="global-query">
+          Search known people, places, terms, and events
+        </label>
+        <input
+          id="global-query"
+          name="q"
+          type="search"
+          value={query}
+          placeholder="Search the guide…"
+          autocomplete="off"
+          role="combobox"
+          aria-expanded="false"
+          aria-controls="search-suggestions"
+          aria-autocomplete="list"
+          maxlength="300"
+          data-search-input
+        />
+        <button type="submit">Search</button>
+      </form>
+      <ul
+        class="suggestions"
+        id="search-suggestions"
+        role="listbox"
+        aria-label="Search suggestions"
+        hidden
+        data-search-list
+      >
+      </ul>
+    </div>
+
+    <a class="progress-readout" href="/progress">
+      <span class="progress-readout__text">
+        <span class="progress-readout__label">Reading through</span>
+        <span class="progress-readout__value">
+          {/* The short form is swapped in on narrow screens. */}
+          <span class="progress-readout__long">Chapter {chapter}</span>
+          <span class="progress-readout__short">Ch. {chapter}</span>
+        </span>
+      </span>
+    </a>
+
+    <div class="site-bar">
+      <nav class="site-nav" aria-label="Primary">
+        {
+          nav.map((item) => (
+            <a
+              href={item.href}
+              aria-current={
+                currentPath === item.href ||
+                (item.href !== "/" && currentPath.startsWith(item.href))
+                  ? "page"
+                  : undefined
+              }
+            >
+              <Icon name={item.icon} size={15} />
+              {item.label}
+            </a>
+          ))
+        }
+      </nav>
+      <ThemeToggle />
+    </div>
+  </div>
+
+  {/* The header's bottom edge doubles as the reading position. */}
+  <div class="boundary-meter" aria-hidden="true">
+    <div
+      class="boundary-meter__fill"
+      style={`width:${(fraction * 100).toFixed(3)}%`}
+    >
+    </div>
+  </div>
+</header>
+
+<script>
+  const root = document.querySelector<HTMLElement>("[data-search]");
+  const input = document.querySelector<HTMLInputElement>("[data-search-input]");
+  const list = document.querySelector<HTMLUListElement>("[data-search-list]");
+
+  if (root && input && list) {
+    let active = -1;
+    let items: Array<{ name: string; slug: string; chapter: number }> = [];
+    let timer = 0;
+    let sequence = 0;
+
+    const close = () => {
+      list.hidden = true;
+      list.replaceChildren();
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+      active = -1;
+      items = [];
+    };
+
+    const highlight = () => {
+      for (const [index, node] of [...list.children].entries()) {
+        const selected = index === active;
+        node.classList.toggle("is-active", selected);
+        node.setAttribute("aria-selected", String(selected));
+      }
+      if (active >= 0) {
+        input.setAttribute("aria-activedescendant", `suggestion-${active}`);
+      } else {
+        input.removeAttribute("aria-activedescendant");
+      }
+    };
+
+    const render = () => {
+      list.replaceChildren(
+        ...items.map((item, index) => {
+          const li = document.createElement("li");
+          li.id = `suggestion-${index}`;
+          li.role = "option";
+          li.setAttribute("aria-selected", "false");
+
+          const link = document.createElement("a");
+          link.href = `/entity/${item.slug}`;
+          const name = document.createElement("span");
+          name.textContent = item.name;
+          const chapter = document.createElement("small");
+          chapter.textContent = `Chapter ${item.chapter}`;
+          link.append(name, chapter);
+          li.append(link);
+          return li;
+        }),
+      );
+      list.hidden = items.length === 0;
+      input.setAttribute("aria-expanded", String(items.length > 0));
+      active = -1;
+      highlight();
+    };
+
+    const fetchSuggestions = async (value: string) => {
+      // Responses can land out of order; only the newest request may render.
+      const ticket = ++sequence;
+      try {
+        const response = await fetch(
+          `/api/suggest?q=${encodeURIComponent(value)}`,
+          { headers: { Accept: "application/json" } },
+        );
+        if (!response.ok || ticket !== sequence) return;
+        const data = (await response.json()) as { results: typeof items };
+        if (ticket !== sequence) return;
+        items = data.results ?? [];
+        render();
+      } catch {
+        // A failed suggestion lookup must never block submitting the form.
+        close();
+      }
+    };
+
+    let composing = false;
+    let lastQuery = "";
+
+    input.addEventListener("compositionstart", () => {
+      composing = true;
+    });
+    input.addEventListener("compositionend", () => {
+      composing = false;
+      input.dispatchEvent(new Event("input"));
+    });
+
+    const schedule = () => {
+      // Mid-composition keystrokes are not real queries yet.
+      if (composing) return;
+      const value = input.value.trim();
+      window.clearTimeout(timer);
+
+      if (value.length === 0) {
+        sequence += 1;
+        lastQuery = "";
+        close();
+        return;
+      }
+      if (value === lastQuery) return;
+
+      // Trailing-edge debounce: one request after typing pauses, rather than
+      // one per keystroke. In-flight responses are discarded by `sequence`.
+      timer = window.setTimeout(() => {
+        lastQuery = value;
+        void fetchSuggestions(value);
+      }, 160);
+    };
+
+    input.addEventListener("input", schedule);
+
+    input.addEventListener("keydown", (event) => {
+      if (list.hidden || items.length === 0) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        active = (active + step + items.length + 1) % (items.length + 1);
+        if (active === items.length) active = -1;
+        highlight();
+        return;
+      }
+      if (event.key === "Enter" && active >= 0) {
+        event.preventDefault();
+        window.location.href = `/entity/${items[active].slug}`;
+        return;
+      }
+      if (event.key === "Escape") {
+        close();
+      }
+    });
+
+    document.addEventListener("click", (event) => {
+      if (!root.contains(event.target as Node)) close();
+    });
+
+    input.addEventListener("focus", () => {
+      if (items.length > 0) list.hidden = false;
+    });
+  }
+
+  // `/` focuses search from anywhere, the way a reference tool should behave.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) {
+      return;
+    }
+    const focused = document.activeElement;
+    if (
+      focused instanceof HTMLInputElement ||
+      focused instanceof HTMLTextAreaElement ||
+      (focused instanceof HTMLElement && focused.isContentEditable)
+    ) {
+      return;
+    }
+    if (!input) return;
+    event.preventDefault();
+    input.focus();
+    input.select();
+  });
+</script>

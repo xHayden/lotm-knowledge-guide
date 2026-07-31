@@ -1,0 +1,1 @@
+ALTER TABLE "knowledge"."historian_tool_invocations" DROP CONSTRAINT "historian_tool_name_known";

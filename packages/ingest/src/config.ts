@@ -1,0 +1,87 @@
+import { fileURLToPath } from "node:url";
+import { config as loadEnvironment } from "dotenv";
+import { z } from "zod";
+import runtimeDefaults from "../../../config/runtime-defaults.json" with {
+  type: "json",
+};
+import { readerEmbeddingDimensions } from "@lotm/db";
+
+loadEnvironment({
+  path: fileURLToPath(new URL("../../../.env.local", import.meta.url)),
+  quiet: true,
+});
+
+const environmentSchema = z.object({
+  BOOK_SLUG: z.string().min(1).default(runtimeDefaults.bookSlug),
+  BOOK_SOURCE: z
+    .string()
+    .min(1)
+    .default(runtimeDefaults.bookSource),
+  INGEST_TARGET_CHAPTER: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(runtimeDefaults.ingestTargetChapter),
+  DATABASE_URL: z
+    .string()
+    .url()
+    .default(runtimeDefaults.databaseUrl),
+  SUPABASE_URL: z.string().url().default(runtimeDefaults.supabaseUrl),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
+  LLM_CHAT_PROVIDER: z
+    .enum(["ollama", "vercel-ai-gateway"])
+    .optional(),
+  AI_GATEWAY_API_KEY: z.string().trim().min(1).optional(),
+  AI_GATEWAY_MODEL: z.string().trim().min(1).optional(),
+  AI_GATEWAY_REASONING_EFFORT: z
+    .enum(["none", "low", "medium", "high", "xhigh", "max"])
+    .optional(),
+  AI_GATEWAY_STREAM: z.enum(["0", "1"]).optional(),
+  OLLAMA_BASE_URL: z.string().url().default(runtimeDefaults.ollamaBaseUrl),
+  OLLAMA_EXTRACTION_MODEL: z
+    .string()
+    .min(1)
+    .default(runtimeDefaults.extractionModel),
+  OLLAMA_VISION_MODEL: z
+    .string()
+    .min(1)
+    .default(runtimeDefaults.visionModel),
+  OLLAMA_EMBEDDING_MODEL: z
+    .string()
+    .min(1)
+    .default(runtimeDefaults.embeddingModel),
+  OLLAMA_EMBEDDING_DIMENSIONS: z.coerce
+    .number()
+    .int()
+    .refine(
+      (value) => value === readerEmbeddingDimensions,
+      `The database vector contract is fixed at ${readerEmbeddingDimensions} dimensions.`,
+    )
+    .default(
+      runtimeDefaults.embeddingDimensions as typeof readerEmbeddingDimensions,
+    ),
+}).superRefine((environment, context) => {
+  if (
+    environment.LLM_CHAT_PROVIDER === "vercel-ai-gateway" &&
+    !environment.AI_GATEWAY_API_KEY
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["AI_GATEWAY_API_KEY"],
+      message:
+        "AI_GATEWAY_API_KEY is required when LLM_CHAT_PROVIDER=vercel-ai-gateway.",
+    });
+  }
+});
+
+export type IngestionConfig = z.infer<typeof environmentSchema>;
+
+export function parseIngestionConfig(
+  environment: NodeJS.ProcessEnv,
+): IngestionConfig {
+  return environmentSchema.parse(environment);
+}
+
+export function getConfig(): IngestionConfig {
+  return parseIngestionConfig(process.env);
+}

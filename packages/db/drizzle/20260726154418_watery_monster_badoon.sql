@@ -1,0 +1,4 @@
+DROP INDEX "knowledge"."asset_annotations_placement_idx";--> statement-breakpoint
+ALTER TABLE "knowledge"."asset_annotations" ADD COLUMN "input_hash" text DEFAULT 'legacy' NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "asset_annotations_placement_input_idx" ON "knowledge"."asset_annotations" USING btree ("asset_placement_id","input_hash") WHERE "knowledge"."asset_annotations"."asset_placement_id" is not null;--> statement-breakpoint
+ALTER TABLE "knowledge"."asset_annotations" ADD CONSTRAINT "asset_annotations_input_hash_nonempty" CHECK (length(trim("knowledge"."asset_annotations"."input_hash")) > 0);

@@ -1,0 +1,2 @@
+-- Intentionally empty. Reader-visible knowledge is produced from the local EPUB
+-- by the provenance-checked ingestion pipeline, never from fictional seed data.

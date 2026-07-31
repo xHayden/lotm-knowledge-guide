@@ -1,0 +1,121 @@
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  lte,
+} from "drizzle-orm";
+import type { Database } from "../client";
+import {
+  entities,
+  entityNames,
+  evidenceSpans,
+  sourceBlocks,
+} from "../schema";
+import type { ReaderTopic } from "./contracts";
+import { activeClaimSql } from "./eligibility";
+import { presentReaderTopics } from "./identity";
+import { selectReaderDesignation } from "./policies";
+import type { ReaderScope } from "./scope";
+
+export interface VisibleReaderNameRow extends ReaderTopic {
+  normalizedName: string;
+}
+
+export async function loadVisiblePreferredNameRows(
+  db: Database,
+  scope: ReaderScope,
+  options: {
+    entityIds?: readonly string[];
+    limit?: number;
+  } = {},
+): Promise<VisibleReaderNameRow[]> {
+  if (options.entityIds?.length === 0) return [];
+
+  const rows = await db
+    .select({
+      entityId: entityNames.entityId,
+      slug: entityNames.slug,
+      name: entityNames.displayName,
+      normalizedName: entityNames.normalizedName,
+      firstKnownChapter: entityNames.visibleFromChapter,
+      kind: entities.internalKindHint,
+      nameId: entityNames.id,
+      nameKind: entityNames.nameKind,
+      sourceOrder: sourceBlocks.order,
+      evidenceStartCodePoint: evidenceSpans.startCodePoint,
+    })
+    .from(entityNames)
+    .innerJoin(entities, eq(entities.id, entityNames.entityId))
+    .innerJoin(
+      evidenceSpans,
+      eq(evidenceSpans.id, entityNames.evidenceSpanId),
+    )
+    .innerJoin(
+      sourceBlocks,
+      eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
+    )
+    .where(
+      and(
+        eq(entityNames.bookId, scope.bookId),
+        eq(entityNames.publicationState, "published"),
+        lte(entityNames.visibleFromChapter, scope.chapter),
+        activeClaimSql("entity_name", entityNames.id),
+        options.entityIds
+          ? inArray(entityNames.entityId, [...options.entityIds])
+          : undefined,
+      ),
+    )
+    .orderBy(
+      asc(entityNames.entityId),
+      asc(entityNames.visibleFromChapter),
+      asc(sourceBlocks.order),
+      asc(evidenceSpans.startCodePoint),
+      asc(entityNames.id),
+    );
+
+  const rowsByEntity = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const names = rowsByEntity.get(row.entityId) ?? [];
+    names.push(row);
+    rowsByEntity.set(row.entityId, names);
+  }
+  const selected = [...rowsByEntity.values()].flatMap((names) => {
+    const designation = selectReaderDesignation(
+      scope.bookSlug,
+      scope.chapter,
+      names.map((name) => ({
+        ...name,
+        id: name.nameId,
+        text: name.name,
+        chapter: name.firstKnownChapter,
+      })),
+    );
+    if (!designation) return [];
+    const {
+      nameId: _nameId,
+      sourceOrder: _sourceOrder,
+      evidenceStartCodePoint: _evidenceStartCodePoint,
+      id: _id,
+      text: _text,
+      chapter: _chapter,
+      ...topic
+    } = designation.sourceName;
+    return [topic];
+  });
+  return options.limit === undefined
+    ? selected
+    : selected.slice(0, options.limit);
+}
+
+export async function loadVisibleReaderTopics(
+  db: Database,
+  scope: ReaderScope,
+  options: {
+    entityIds?: readonly string[];
+    limit?: number;
+  } = {},
+) {
+  const rows = await loadVisiblePreferredNameRows(db, scope, options);
+  return presentReaderTopics(db, scope, rows);
+}

@@ -1,0 +1,2294 @@
+import { describe, expect, it } from "vitest";
+import {
+  DrizzleError,
+  DrizzleQueryError,
+} from "drizzle-orm";
+import {
+  bindEditorialRealizations,
+  buildDeterministicEntityPresentation,
+  buildDeterministicEditorialPlan,
+  buildDeterministicEditorialArticle,
+  compileEditorialPlan,
+  compileEditorialRealizationClaimGroups,
+  compactEditorialSummary,
+  contextualizeRelationshipForEditorial,
+  deduplicateEditorialClaims,
+  deduplicateEditorialClaimsForProse,
+  deterministicEditorialFallbackIsSafe,
+  deterministicEditorialFallbackFailure,
+  deterministicChapterUpdatesAreSafe,
+  deterministicChapterUpdateText,
+  editorialGroundingVerificationSchema,
+  editorialProjectionInputHash,
+  editorialPlanIsStructurallyValid,
+  editorialPolicyDependencyFingerprint,
+  editorialSummaryCoversCorePlan,
+  editorialSummaryUsesRequiredSparseContext,
+  normalizeEditorialPlanStructure,
+  editorialRequestTimeoutMs,
+  editorialSourceStateHash,
+  editorialStructuredRepairAttempts,
+  entityArticleProjection,
+  entityPresentationContentEqual,
+  entityPresentationProjection,
+  inventsDirectSubjectLocation,
+  maximumEditorialPlanSelections,
+  needsGeneratedEntityPresentation,
+  readerTextMentionsName,
+  publishedSnapshotBuildActivatesReaderBoundary,
+  resolvePublishedSnapshotBuildRange,
+  safeSnapshotFailureCode,
+  snapshotFailureTrace,
+  stableEditorialCacheInput,
+  validatedEditorialClaimForWriter,
+} from "./snapshots";
+import { renderDirectIdentityProposition } from "@lotm/editorial";
+import {
+  claimsAtSummaryBoundary,
+  containmentSimilarity,
+  hasDirectQuotation,
+  hasEpisodicEditorialLead,
+  hasEditorialMetaProse,
+  hasInternalCitationMarkers,
+  hasDefinitionFirstEditorialLead,
+  hasWeakEditorialLead,
+  hasRepetitiveArticleProse,
+  maximumEditorialSummaryLength,
+  mentionsTopicName,
+  statementDefinesSubject,
+  stripAttestedQuotationMarks,
+  stripInternalCitationMarkers,
+} from "../audit/articles";
+
+describe("snapshot failure diagnostics", () => {
+  it("classifies a database failure through Drizzle and publication wrappers", () => {
+    const postgresError = Object.assign(
+      new Error(
+        'duplicate key value violates unique constraint "artifact_dependencies_pkey"',
+      ),
+      {
+        name: "PostgresError",
+        code: "23505",
+        detail: "Key already exists.",
+        constraint_name: "artifact_dependencies_pkey",
+      },
+    );
+    const drizzleError = new DrizzleQueryError(
+      "insert into artifact_dependencies",
+      [],
+      postgresError,
+    );
+    const publicationError = new Error(
+      `SNAPSHOT_PUBLICATION:${safeSnapshotFailureCode(drizzleError)}`,
+      { cause: drizzleError },
+    );
+
+    expect(safeSnapshotFailureCode(drizzleError)).toBe(
+      "SNAPSHOT_DATABASE_FAILURE",
+    );
+    expect(
+      safeSnapshotFailureCode(
+        new DrizzleError({
+          message: "Database adapter failed",
+        }),
+      ),
+    ).toBe("SNAPSHOT_DATABASE_FAILURE");
+    expect(drizzleError.name).toBe("Error");
+    expect(safeSnapshotFailureCode(publicationError)).toBe(
+      "SNAPSHOT_PUBLICATION:SNAPSHOT_DATABASE_FAILURE",
+    );
+    expect(snapshotFailureTrace(publicationError)).toEqual([
+      expect.objectContaining({
+        depth: 0,
+        name: "Error",
+        message:
+          "SNAPSHOT_PUBLICATION:SNAPSHOT_DATABASE_FAILURE",
+      }),
+      expect.objectContaining({
+        depth: 1,
+        name: "DrizzleQueryError",
+        message:
+          "Failed query: insert into artifact_dependencies\nparams: ",
+      }),
+      expect.objectContaining({
+        depth: 2,
+        name: "PostgresError",
+        metadata: expect.objectContaining({
+          code: "23505",
+          detail: "Key already exists.",
+          constraint_name: "artifact_dependencies_pkey",
+        }),
+      }),
+    ]);
+  });
+
+  it("retains the exact private cause when no bounded code applies", () => {
+    const error = new Error("A library threw an unfamiliar message");
+
+    expect(safeSnapshotFailureCode(error)).toBe(
+      "SNAPSHOT_UNCLASSIFIED_FAILURE",
+    );
+    expect(snapshotFailureTrace(error)).toEqual([
+      expect.objectContaining({
+        depth: 0,
+        name: "Error",
+        message: "A library threw an unfamiliar message",
+        stack: expect.stringContaining(
+          "A library threw an unfamiliar message",
+        ),
+      }),
+    ]);
+  });
+});
+
+describe("editorial content planning", () => {
+  it("audits an immutable summary against claims visible at its own boundary", () => {
+    const claims = [
+      { id: "chapter-1", chapter: 1 },
+      { id: "chapter-2", chapter: 2 },
+      { id: "chapter-3", chapter: 3 },
+    ];
+    expect(claimsAtSummaryBoundary(claims, 1)).toEqual([
+      claims[0],
+    ]);
+    expect(claimsAtSummaryBoundary(claims, null)).toEqual([]);
+  });
+
+  it("rejects reader-directed narration as editorial meta prose", () => {
+    expect(
+      hasEditorialMetaProse(
+        "At this point, readers learn that Klein lives in Tingen.",
+      ),
+    ).toBe(true);
+  });
+
+  it("renders attested identity evidence as a direct reader proposition", () => {
+    expect(
+      renderDirectIdentityProposition({
+        canonicalName: "Tingen Technical School",
+        attestedAlternateNames: [
+          "Tingen Technical School",
+          "Technical School",
+        ],
+        sourceText:
+          "The text establishes that 'Tingen Technical School' is the full name and 'Technical School' refers to the same entity.",
+      }),
+    ).toBe(
+      "Technical School is another name for Tingen Technical School.",
+    );
+    expect(
+      renderDirectIdentityProposition({
+        canonicalName: "Republic of Orvale",
+        attestedAlternateNames: [
+          "Republic of Orvale",
+          "Kingdom of Orvale",
+        ],
+        sourceText:
+          "The Kingdom of Orvale became the Republic of Orvale.",
+        identityKind: "evolving_state_name",
+      }),
+    ).toBe(
+      "Kingdom of Orvale is an earlier designation for Republic of Orvale.",
+    );
+  });
+
+  it("keeps evidence-dropdown quotes out of the prose writer packet", () => {
+    expect(
+      validatedEditorialClaimForWriter({
+        id: "claim-1",
+        kind: "observation",
+        chapter: 1,
+        statement: "The Feysac language is ancient.",
+        quote:
+          "The Feysac language is ancient and the source of every language.",
+        status: "observed",
+        importance: "context",
+      }),
+    ).toEqual({
+      id: "claim-1",
+      kind: "observation",
+      chapter: 1,
+      statement: "The Feysac language is ancient.",
+      status: "observed",
+      importance: "context",
+    });
+  });
+
+  it("distinguishes one-boundary appends from explicit historical rebuilds", () => {
+    expect(
+      resolvePublishedSnapshotBuildRange(30, {
+        fromChapter: 30,
+        throughChapter: 30,
+      }),
+    ).toEqual({
+      fromChapter: 30,
+      throughChapter: 30,
+    });
+    expect(resolvePublishedSnapshotBuildRange(30)).toEqual({
+      fromChapter: 1,
+      throughChapter: 30,
+    });
+    expect(
+      resolvePublishedSnapshotBuildRange(30, {
+        fromChapter: 12,
+        throughChapter: 40,
+      }),
+    ).toEqual({
+      fromChapter: 12,
+      throughChapter: 30,
+    });
+  });
+
+  it("keeps direct snapshot backfills non-activating by default", () => {
+    expect(publishedSnapshotBuildActivatesReaderBoundary()).toBe(false);
+    expect(
+      publishedSnapshotBuildActivatesReaderBoundary({
+        activateReaderBoundary: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("rejects invalid historical build boundaries", () => {
+    expect(() =>
+      resolvePublishedSnapshotBuildRange(30, { fromChapter: 0 }),
+    ).toThrow("SNAPSHOT_FROM_CHAPTER_INVALID");
+    expect(() =>
+      resolvePublishedSnapshotBuildRange(30, { throughChapter: 1.5 }),
+    ).toThrow("SNAPSHOT_THROUGH_CHAPTER_INVALID");
+  });
+
+  it("automatically fingerprints imported editorial policy code", async () => {
+    expect(await editorialPolicyDependencyFingerprint()).toMatch(
+      /^[a-f0-9]{64}$/u,
+    );
+  });
+
+  it("compiles bounded stable-first selections from model-proposed index classes", () => {
+    const normalized = normalizeEditorialPlanStructure(
+      {
+        stableClaimIndexes: [0, 1, 0],
+        episodicClaimIndexes: [2],
+      },
+      3,
+    );
+    expect(normalized).toEqual({
+      selections: [
+        {
+          claimIndex: 0,
+          editorialClass: "stable",
+          priority: "core",
+        },
+        {
+          claimIndex: 1,
+          editorialClass: "stable",
+          priority: "core",
+        },
+        {
+          claimIndex: 2,
+          editorialClass: "episodic",
+          priority: "supporting",
+        },
+      ],
+    });
+    expect(editorialPlanIsStructurallyValid(normalized, 3)).toBe(true);
+  });
+
+  it("uses the lead budget for stable orientation without treating every fact as core", () => {
+    const normalized = normalizeEditorialPlanStructure(
+      {
+        stableClaimIndexes: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+        episodicClaimIndexes: [9],
+      },
+      10,
+    );
+    expect(normalized.selections).toHaveLength(
+      maximumEditorialPlanSelections,
+    );
+    expect(
+      normalized.selections.map((selection) => selection.claimIndex),
+    ).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(
+      normalized.selections.map((selection) => selection.priority),
+    ).toEqual([
+      "core",
+      "core",
+      "core",
+      "core",
+      "supporting",
+      "supporting",
+    ]);
+    expect(editorialPlanIsStructurallyValid(normalized, 10)).toBe(true);
+  });
+
+  it("requires the writer to realize every trusted core selection", () => {
+    const plan = normalizeEditorialPlanStructure(
+      {
+        stableClaimIndexes: [3, 1, 4, 2, 0],
+        episodicClaimIndexes: [],
+      },
+      5,
+    );
+    expect(editorialSummaryCoversCorePlan(plan, [3, 1, 4, 2])).toBe(
+      true,
+    );
+    expect(editorialSummaryCoversCorePlan(plan, [3, 1, 4])).toBe(
+      false,
+    );
+    expect(
+      editorialSummaryCoversCorePlan(plan, [3, 1, 4, 2, 0]),
+    ).toBe(true);
+  });
+
+  it("adds omitted stable baseline facts as supporting context, not new core obligations", () => {
+    const claims = [
+      {
+        id: "education",
+        kind: "observation" as const,
+        chapter: 1,
+        statement:
+          "Oren recently graduated from the Department of History at Arbor University.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+      {
+        id: "attendance",
+        kind: "relationship" as const,
+        chapter: 1,
+        statement: "Oren studied at Arbor University.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+      {
+        id: "episode",
+        kind: "observation" as const,
+        chapter: 1,
+        statement: "Oren felt pain in his head.",
+        quote: null,
+        status: "observed",
+        importance: "critical",
+      },
+    ];
+    const compiled = compileEditorialPlan(
+      {
+        stableClaimIndexes: [1],
+        episodicClaimIndexes: [2],
+      },
+      claims,
+      "Arbor University",
+    );
+    expect(compiled.selections).toEqual([
+      {
+        claimIndex: 1,
+        editorialClass: "stable",
+        priority: "core",
+      },
+      {
+        claimIndex: 0,
+        editorialClass: "stable",
+        priority: "supporting",
+      },
+      {
+        claimIndex: 2,
+        editorialClass: "episodic",
+        priority: "supporting",
+      },
+    ]);
+    expect(editorialPlanIsStructurallyValid(compiled, claims.length)).toBe(
+      true,
+    );
+  });
+
+  it("consolidates redundant advice before assigning core obligations", () => {
+    const claims = [
+      {
+        id: "generic-education",
+        kind: "observation" as const,
+        chapter: 1,
+        statement: "Oren is a history graduate.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+      {
+        id: "specific-education",
+        kind: "relationship" as const,
+        chapter: 1,
+        statement:
+          "Oren is a recent history graduate from Arbor University.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+      {
+        id: "location",
+        kind: "observation" as const,
+        chapter: 1,
+        statement: "Oren lives in Arbor.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+      {
+        id: "family",
+        kind: "observation" as const,
+        chapter: 1,
+        statement: "Oren has an elder brother.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+    ];
+
+    const compiled = compileEditorialPlan(
+      {
+        stableClaimIndexes: [0, 1, 2, 3],
+        episodicClaimIndexes: [],
+      },
+      claims,
+      "Oren",
+    );
+
+    expect(
+      compiled.selections.map((selection) => selection.claimIndex),
+    ).toEqual([1, 2, 3]);
+    expect(
+      compiled.selections.map((selection) => selection.priority),
+    ).toEqual(["core", "core", "core"]);
+    const article = buildDeterministicEditorialArticle(
+      {
+        entityId: "oren",
+        name: "Oren",
+        kind: "person",
+        chapter: 1,
+        names: [],
+        needsSnapshot: true,
+        needsPresentation: false,
+        previousSummary: null,
+        previousKeyPoints: [],
+        currentClaimIds: claims.map((claim) => claim.id),
+        claims,
+      },
+      compiled.selections.map(
+        (selection) => claims[selection.claimIndex]!.id,
+      ),
+    );
+    expect(
+      compiled.selections
+        .filter((selection) => selection.priority === "core")
+        .every((selection) =>
+          article.summary.claimIds.includes(
+            claims[selection.claimIndex]!.id,
+          ),
+        ),
+    ).toBe(true);
+  });
+
+  it("places an eligible subject definition in the first core slot", () => {
+    const claims = [
+      {
+        id: "location",
+        kind: "observation" as const,
+        chapter: 1,
+        statement: "Oren lives in Arbor.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+      {
+        id: "identity",
+        kind: "relationship" as const,
+        chapter: 1,
+        statement: "Oren is the identity of Rowan.",
+        quote: null,
+        status: "confirmed",
+        importance: "critical",
+      },
+      {
+        id: "education",
+        kind: "observation" as const,
+        chapter: 1,
+        statement: "Oren graduated from Arbor University.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+    ];
+    const compiled = compileEditorialPlan(
+      {
+        stableClaimIndexes: [0, 2],
+        episodicClaimIndexes: [],
+      },
+      claims,
+      "Oren",
+    );
+    expect(compiled.selections.slice(0, 3)).toEqual([
+      {
+        claimIndex: 1,
+        editorialClass: "stable",
+        priority: "core",
+      },
+      {
+        claimIndex: 0,
+        editorialClass: "stable",
+        priority: "core",
+      },
+      {
+        claimIndex: 2,
+        editorialClass: "stable",
+        priority: "core",
+      },
+    ]);
+  });
+
+  it("places a full subject orientation ahead of a shortened contextual claim", () => {
+    const claims = [
+      {
+        id: "shortened",
+        kind: "relationship" as const,
+        chapter: 3,
+        statement: "Melissa borrows tools from her Technical School.",
+        quote: null,
+        status: "confirmed",
+        importance: "context",
+      },
+      {
+        id: "oriented",
+        kind: "relationship" as const,
+        chapter: 3,
+        statement:
+          "Melissa is a student at Tingen Technical School.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+    ];
+
+    const compiled = compileEditorialPlan(
+      {
+        stableClaimIndexes: [0],
+        episodicClaimIndexes: [],
+      },
+      claims,
+      "Tingen Technical School",
+    );
+
+    expect(compiled.selections[0]).toEqual({
+      claimIndex: 1,
+      editorialClass: "stable",
+      priority: "core",
+    });
+  });
+
+  it("requires unique in-range claims, a core selection, and stable-first order", () => {
+    expect(
+      editorialPlanIsStructurallyValid(
+        {
+          selections: [
+            {
+              claimIndex: 1,
+              editorialClass: "stable",
+              priority: "core",
+            },
+            {
+              claimIndex: 0,
+              editorialClass: "stable",
+              priority: "core",
+            },
+            {
+              claimIndex: 2,
+              editorialClass: "episodic",
+              priority: "supporting",
+            },
+          ],
+        },
+        3,
+      ),
+    ).toBe(true);
+    expect(
+      editorialPlanIsStructurallyValid(
+        {
+          selections: [
+            {
+              claimIndex: 2,
+              editorialClass: "episodic",
+              priority: "core",
+            },
+            {
+              claimIndex: 1,
+              editorialClass: "stable",
+              priority: "supporting",
+            },
+          ],
+        },
+        3,
+      ),
+    ).toBe(false);
+    expect(
+      editorialPlanIsStructurallyValid(
+        {
+          selections: [
+            {
+              claimIndex: 0,
+              editorialClass: "stable",
+              priority: "core",
+            },
+            {
+              claimIndex: 2,
+              editorialClass: "episodic",
+              priority: "core",
+            },
+          ],
+        },
+        3,
+      ),
+    ).toBe(false);
+    expect(
+      editorialPlanIsStructurallyValid(
+        {
+          selections: [
+            {
+              claimIndex: 0,
+              editorialClass: "stable",
+              priority: "core",
+            },
+            {
+              claimIndex: 0,
+              editorialClass: "stable",
+              priority: "supporting",
+            },
+          ],
+        },
+        3,
+      ),
+    ).toBe(false);
+  });
+
+  it("has a deterministic definition-first fallback when the selector is unavailable", () => {
+    const plan = buildDeterministicEditorialPlan(
+      [
+        {
+          id: "episode",
+          kind: "observation",
+          chapter: 1,
+          statement: "Oren experienced a severe headache.",
+          quote: null,
+          status: "observed",
+          importance: "critical",
+        },
+        {
+          id: "identity",
+          kind: "relationship",
+          chapter: 1,
+          statement: "Oren is Mara's elder brother.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+        },
+        {
+          id: "education",
+          kind: "observation",
+          chapter: 1,
+          statement: "Oren is a recent history graduate.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+        },
+      ],
+      "Oren",
+    );
+    expect(
+      plan.selections.map((selection) => ({
+        claimIndex: selection.claimIndex,
+        editorialClass: selection.editorialClass,
+      })),
+    ).toEqual([
+      { claimIndex: 1, editorialClass: "stable" },
+      { claimIndex: 2, editorialClass: "stable" },
+      { claimIndex: 0, editorialClass: "episodic" },
+    ]);
+  });
+});
+
+describe("editorial response normalization", () => {
+  it("keeps local editorial requests bounded for corpus-scale resumption", () => {
+    expect(editorialRequestTimeoutMs).toBe(120_000);
+    expect(editorialStructuredRepairAttempts).toBe(0);
+  });
+
+  it("binds exact indexed prose units to compiler-owned claims", () => {
+    expect(
+      bindEditorialRealizations(
+        {
+          realizations: [
+            [0, "Oren is Mara's elder brother."],
+            [1, "He works at the Lantern Archive."],
+          ],
+        },
+        [[4], [7]],
+      ),
+    ).toEqual({
+      sentences: [
+        {
+          text: "Oren is Mara's elder brother.",
+          claimIndexes: [4],
+        },
+        {
+          text: "He works at the Lantern Archive.",
+          claimIndexes: [7],
+        },
+      ],
+    });
+  });
+
+  it("pairs adjacent stable claims while keeping episodes atomic", () => {
+    expect(
+      compileEditorialRealizationClaimGroups([
+        { claimIndex: 4, editorialClass: "stable" },
+        { claimIndex: 7, editorialClass: "stable" },
+        { claimIndex: 9, editorialClass: "stable" },
+        { claimIndex: 11, editorialClass: "episodic" },
+        { claimIndex: 12, editorialClass: "episodic" },
+      ], new Set()),
+    ).toEqual([[4, 7], [9], [11], [12]]);
+    expect(
+      bindEditorialRealizations(
+        {
+          realizations: [
+            [
+              0,
+              "Oren is Mara's elder brother and works at the Lantern Archive.",
+            ],
+          ],
+        },
+        [[4, 7]],
+      ),
+    ).toEqual({
+      sentences: [
+        {
+          text:
+            "Oren is Mara's elder brother and works at the Lantern Archive.",
+          claimIndexes: [4, 7],
+        },
+      ],
+    });
+  });
+
+  it("keeps inverse contextual claims atomic during prose realization", () => {
+    expect(
+      compileEditorialRealizationClaimGroups(
+        [
+          { claimIndex: 2, editorialClass: "stable" },
+          { claimIndex: 4, editorialClass: "stable" },
+          { claimIndex: 7, editorialClass: "stable" },
+        ],
+        new Set([2, 4]),
+      ),
+    ).toEqual([[2], [4], [7]]);
+  });
+
+  it("attributes incoming relationships to their source topic", () => {
+    expect(
+      contextualizeRelationshipForEditorial({
+        statement:
+          "Mara is a citizen of Orvale, North Ward, Orvale City.",
+        direction: "incoming",
+        relatedTopicName: "Mara",
+        subjectName: "North Ward",
+      }),
+    ).toEqual({
+      statement:
+        "Mara: Mara is a citizen of Orvale, North Ward, Orvale City.",
+      contextual: true,
+    });
+    expect(
+      contextualizeRelationshipForEditorial({
+        statement: "North Ward is part of Orvale City.",
+        direction: "outgoing",
+        relatedTopicName: "Orvale City",
+        subjectName: "North Ward",
+      }),
+    ).toEqual({
+      statement: "North Ward is part of Orvale City.",
+      contextual: false,
+    });
+  });
+
+  it("rejects a geographic hierarchy invented from contextual citizenship", () => {
+    expect(
+      inventsDirectSubjectLocation(
+        "North Ward is located inside Orvale City.",
+        "North Ward",
+        [
+          {
+            statement:
+              "Mara is a citizen of Orvale, North Ward, Orvale City.",
+            contextual: true,
+          },
+        ],
+      ),
+    ).toBe(true);
+    expect(
+      inventsDirectSubjectLocation(
+        "North Ward is located inside Orvale City.",
+        "North Ward",
+        [
+          {
+            statement:
+              "North Ward is located inside Orvale City.",
+            contextual: false,
+          },
+        ],
+      ),
+    ).toBe(false);
+  });
+
+  it("rejects missing, duplicate, or unknown prose units", () => {
+    expect(() =>
+      bindEditorialRealizations(
+        { realizations: [[0, "Only one unit."]] },
+        [[4], [7]],
+      ),
+    ).toThrow("EDITORIAL_REALIZATION_CARDINALITY_INVALID");
+    expect(() =>
+      bindEditorialRealizations(
+        {
+          realizations: [
+            [0, "First."],
+            [0, "Duplicate."],
+          ],
+        },
+        [[4], [7]],
+      ),
+    ).toThrow("EDITORIAL_REALIZATION_CARDINALITY_INVALID");
+    expect(() =>
+      bindEditorialRealizations(
+        {
+          realizations: [
+            [0, "First."],
+            [2, "Unknown."],
+          ],
+        },
+        [[4], [7]],
+      ),
+    ).toThrow("EDITORIAL_REALIZATION_CARDINALITY_INVALID");
+  });
+
+  it("normalizes only exact equivalent grounding verdict envelopes", () => {
+    expect(
+      editorialGroundingVerificationSchema.parse({
+        supported: true,
+      }),
+    ).toEqual({ supported: true });
+    expect(editorialGroundingVerificationSchema.parse(true)).toEqual({
+      supported: true,
+    });
+    expect(
+      editorialGroundingVerificationSchema.parse("supported"),
+    ).toEqual({ supported: true });
+    expect(
+      editorialGroundingVerificationSchema.parse("unsupported"),
+    ).toEqual({ supported: false });
+    expect(() =>
+      editorialGroundingVerificationSchema.parse(
+        "The summary seems supported.",
+      ),
+    ).toThrow();
+  });
+});
+
+describe("contextual snapshot scheduling", () => {
+  it("uses whole-name boundaries", () => {
+    expect(
+      readerTextMentionsName(
+        "The Loen Kingdom enacted the Basic Education Law.",
+        "Loen Kingdom",
+      ),
+    ).toBe(true);
+    expect(readerTextMentionsName("He opened it.", "pen")).toBe(false);
+    expect(readerTextMentionsName("A copper penny.", "pen")).toBe(false);
+  });
+});
+
+describe("chapter-versioned entity presentations", () => {
+  it("uses the model only for generic designations that may need context", () => {
+    expect(
+      needsGeneratedEntityPresentation({
+        kind: "item",
+        name: "brass revolver",
+      }),
+    ).toBe(true);
+    expect(
+      needsGeneratedEntityPresentation({
+        kind: "document",
+        name: "Quintessential Divination and Arcane Arts",
+      }),
+    ).toBe(false);
+    expect(
+      needsGeneratedEntityPresentation({
+        kind: "person",
+        name: "Klein Moretti",
+      }),
+    ).toBe(false);
+    expect(
+      needsGeneratedEntityPresentation({
+        kind: "deity",
+        name: "Evernight Goddess",
+      }),
+    ).toBe(false);
+  });
+
+  it("sentence-cases generic source names without inventing context", () => {
+    expect(
+      buildDeterministicEntityPresentation({
+        name: "ink bottle",
+        names: [
+          {
+            id: "name-1",
+            text: "ink bottle",
+            kind: "name",
+            chapter: 1,
+          },
+        ],
+      }),
+    ).toEqual({
+      title: "Ink bottle",
+      shortDescription: null,
+      titleKind: "normalized",
+      sourceNameIds: ["name-1"],
+      claimIds: [],
+    });
+  });
+
+  it("reuses a presentation only when reader-visible content is unchanged", () => {
+    const presentation = {
+      title: "Ink bottle with an embossed angel pattern",
+      shortDescription: "A black container.",
+      titleKind: "contextual",
+    };
+    expect(
+      entityPresentationContentEqual(presentation, {
+        ...presentation,
+      }),
+    ).toBe(true);
+    expect(
+      entityPresentationContentEqual(presentation, {
+        ...presentation,
+        title: "Ink bottle",
+      }),
+    ).toBe(false);
+  });
+
+  it("hashes the complete semantic input independently of generated IDs and order", () => {
+    const base = {
+      entityId: "entity-1",
+      chapter: 3,
+      names: [
+        {
+          id: "name-a",
+          text: "Arbor",
+          kind: "name",
+          chapter: 1,
+        },
+        {
+          id: "name-b",
+          text: "Old Arbor",
+          kind: "alias",
+          chapter: 3,
+        },
+      ],
+      claims: [
+        {
+          id: "claim-a",
+          kind: "observation" as const,
+          chapter: 1,
+          statement: "Arbor is a city.",
+          quote: "Arbor was a city",
+          status: "observed",
+          importance: "notable",
+        },
+        {
+          id: "claim-b",
+          kind: "relationship" as const,
+          chapter: 3,
+          statement: "Arbor is within a county.",
+          quote: "Arbor in the county",
+          status: "observed",
+          importance: "context",
+        },
+      ],
+    };
+    const regenerated = {
+      ...base,
+      names: [...base.names]
+        .reverse()
+        .map((name, index) => ({ ...name, id: `new-name-${index}` })),
+      claims: [...base.claims]
+        .reverse()
+        .map((claim, index) => ({ ...claim, id: `new-claim-${index}` })),
+    };
+
+    expect(editorialSourceStateHash(regenerated)).toBe(
+      editorialSourceStateHash(base),
+    );
+  });
+
+  it("invalidates only projections whose complete inputs changed", () => {
+    const input = {
+      entityId: "entity-1",
+      name: "notebook",
+      kind: "document",
+      chapter: 2,
+      names: [
+        {
+          id: "name-1",
+          text: "notebook",
+          kind: "name",
+          chapter: 1,
+        },
+      ],
+      claims: [
+        {
+          id: "claim-1",
+          kind: "observation" as const,
+          chapter: 2,
+          statement: "The notebook contains handwriting.",
+          quote: null,
+          status: "observed",
+          importance: "notable",
+        },
+      ],
+      previousSummary: "A notebook is present.",
+      previousKeyPoints: [],
+    };
+    const changedContinuity = {
+      ...input,
+      previousSummary: "A notebook is on a desk.",
+    };
+
+    expect(
+      editorialProjectionInputHash(
+        input,
+        entityArticleProjection,
+        "compiler-a",
+      ),
+    ).not.toBe(
+      editorialProjectionInputHash(
+        changedContinuity,
+        entityArticleProjection,
+        "compiler-a",
+      ),
+    );
+    expect(
+      editorialProjectionInputHash(
+        input,
+        entityPresentationProjection,
+        "compiler-a",
+      ),
+    ).toBe(
+      editorialProjectionInputHash(
+        changedContinuity,
+        entityPresentationProjection,
+        "compiler-a",
+      ),
+    );
+    expect(
+      editorialProjectionInputHash(
+        input,
+        entityPresentationProjection,
+        "compiler-a",
+      ),
+    ).not.toBe(
+      editorialProjectionInputHash(
+        input,
+        entityPresentationProjection,
+        "compiler-b",
+      ),
+    );
+  });
+
+});
+
+describe("editorial claim deduplication", () => {
+  it("keeps one same-chapter paraphrase while preserving uncertainty", () => {
+    const base = {
+      kind: "observation" as const,
+      chapter: 3,
+      quote: null,
+      status: "observed",
+      importance: "notable",
+    };
+    const claims = deduplicateEditorialClaims([
+      {
+        ...base,
+        id: "claim-1",
+        statement:
+          "The ancient language of Feysac is considered the origin of all languages in the Northern Continent.",
+      },
+      {
+        ...base,
+        id: "claim-2",
+        statement:
+          "The ancient language of Feysac is the origin of all languages in the Northern Continent.",
+      },
+      {
+        ...base,
+        id: "claim-3",
+        status: "claimed",
+        statement:
+          "The ancient language of Feysac is claimed to be the origin of all languages in the Northern Continent.",
+      },
+    ]);
+
+    expect(claims.map((claim) => claim.id)).toEqual([
+      "claim-1",
+      "claim-3",
+    ]);
+  });
+
+  it("collapses perception-framed copies of the same scene fact", () => {
+    const base = {
+      kind: "observation" as const,
+      chapter: 1,
+      quote: null,
+      status: "observed",
+      importance: "context",
+    };
+    const claims = deduplicateEditorialClaims([
+      {
+        ...base,
+        id: "claim-1",
+        statement:
+          "A stack of approximately eight books is to the left of the notebook.",
+      },
+      {
+        ...base,
+        id: "claim-2",
+        statement:
+          "Zhou Mingrui saw a stack of about eight books to the left of the notebook.",
+      },
+    ]);
+
+    expect(claims).toHaveLength(1);
+  });
+
+  it("collapses same-chapter prose duplicates while retaining stronger certainty", () => {
+    const claims = deduplicateEditorialClaimsForProse([
+      {
+        id: "deduced",
+        kind: "observation",
+        chapter: 4,
+        statement: "One crown is equivalent to twenty soli.",
+        quote: null,
+        status: "deduced",
+        importance: "notable",
+      },
+      {
+        id: "confirmed",
+        kind: "structured_detail",
+        chapter: 4,
+        statement: "A crown is equivalent to twenty soli.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+    ]);
+
+    expect(claims.map((claim) => claim.id)).toEqual(["confirmed"]);
+  });
+
+  it("does not equate an acquisition event with an ownership state", () => {
+    const claims = deduplicateEditorialClaimsForProse([
+      {
+        id: "purchase",
+        kind: "observation",
+        chapter: 2,
+        statement:
+          "Klein Moretti previously purchased a book titled Quintessential Divination and Arcane Arts of the Qin and Han Dynasty at an old bookstore.",
+        quote: null,
+        status: "observed",
+        importance: "notable",
+      },
+      {
+        id: "ownership",
+        kind: "relationship",
+        chapter: 2,
+        statement:
+          "Klein Moretti owns a book titled Quintessential Divination and Arcane Arts of the Qin and Han Dynasty.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+    ]);
+
+    expect(claims.map((claim) => claim.id)).toEqual([
+      "purchase",
+      "ownership",
+    ]);
+  });
+
+  it("does not let a long artifact title collapse different properties", () => {
+    const claims = deduplicateEditorialClaimsForProse([
+      {
+        id: "binding",
+        kind: "observation",
+        chapter: 2,
+        statement:
+          "The book Quintessential Divination and Arcane Arts of the Qin and Han Dynasty is thread-bound.",
+        quote: null,
+        status: "observed",
+        importance: "notable",
+      },
+      {
+        id: "script",
+        kind: "observation",
+        chapter: 2,
+        statement:
+          "The book Quintessential Divination and Arcane Arts of the Qin and Han Dynasty uses vertical script.",
+        quote: null,
+        status: "observed",
+        importance: "notable",
+      },
+    ]);
+
+    expect(claims.map((claim) => claim.id)).toEqual([
+      "binding",
+      "script",
+    ]);
+  });
+
+  it("consolidates repeated facts in cumulative prose but preserves chronology", () => {
+    const claims = [
+      {
+        id: "chapter-2",
+        kind: "relationship" as const,
+        chapter: 2,
+        statement: "Benson is Klein Moretti's elder brother.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+      {
+        id: "chapter-3",
+        kind: "relationship" as const,
+        chapter: 3,
+        statement: "Benson is Klein's elder brother.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+    ];
+
+    expect(deduplicateEditorialClaims(claims)).toHaveLength(2);
+    expect(deduplicateEditorialClaimsForProse(claims)).toHaveLength(1);
+  });
+});
+
+describe("deterministic editorial fallback", () => {
+  it("orients a provable sparse sales statement around its subject", () => {
+    const article = buildDeterministicEditorialArticle({
+      entityId: "topic",
+      name: "lemon cakes",
+      kind: "item",
+      chapter: 4,
+      names: [
+        {
+          id: "name-1",
+          text: "lemon cakes",
+          kind: "name",
+          chapter: 4,
+        },
+      ],
+      needsSnapshot: true,
+      needsPresentation: true,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["claim-1"],
+      claims: [
+        {
+          id: "claim-1",
+          kind: "observation",
+          chapter: 4,
+          statement: "The bakery sells lemon cakes.",
+          quote: "some lemon cakes for sale at the bakery",
+          status: "observed",
+          importance: "context",
+        },
+      ],
+    });
+
+    expect(article.summary.text).toBe(
+      "Lemon cakes are sold by the bakery.",
+    );
+    expect(article.chapterUpdate[0]?.text).toBe(
+      "Lemon cakes are sold by the bakery.",
+    );
+  });
+
+  it("proves exact validated claim composition without another model verdict", () => {
+    const input = {
+      entityId: "entity-1",
+      name: "Arbor",
+      kind: "place",
+      chapter: 4,
+      names: [
+        {
+          id: "name-1",
+          text: "Arbor",
+          kind: "name",
+          chapter: 4,
+        },
+      ],
+      needsSnapshot: true,
+      needsPresentation: true,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["claim-1", "claim-2"],
+      claims: [
+        {
+          id: "claim-1",
+          kind: "observation" as const,
+          chapter: 4,
+          statement: "Arbor is a southern nation.",
+          quote: null,
+          status: "deduced",
+          importance: "context",
+        },
+        {
+          id: "claim-2",
+          kind: "relationship" as const,
+          chapter: 4,
+          statement: "A ruler placed Arbor under his protection.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+        },
+      ],
+    };
+    const article = buildDeterministicEditorialArticle(input);
+
+    expect(article.summary.text.startsWith("Arbor is")).toBe(true);
+    expect(
+      deterministicChapterUpdatesAreSafe(
+        input,
+        article.chapterUpdate,
+      ),
+    ).toBe(true);
+    expect(
+      deterministicChapterUpdatesAreSafe(input, [
+        {
+          ...article.chapterUpdate[0]!,
+          text: "Arbor is prosperous.",
+        },
+      ]),
+    ).toBe(false);
+    expect(deterministicEditorialFallbackIsSafe(input, article)).toBe(
+      true,
+    );
+    expect(
+      deterministicEditorialFallbackIsSafe(input, {
+        ...article,
+        summary: {
+          ...article.summary,
+          text: `${article.summary.text} It is prosperous.`,
+        },
+      }),
+    ).toBe(false);
+    expect(
+      deterministicEditorialFallbackFailure(input, {
+        ...article,
+        summary: {
+          ...article.summary,
+          text: `${article.summary.text} It is prosperous.`,
+        },
+      }),
+    ).toBe("SUMMARY_NOT_EXACT");
+  });
+
+  it("deduplicates fallback prose without discarding core citations", () => {
+    const input = {
+      entityId: "entity-1",
+      name: "Arbor",
+      kind: "place",
+      chapter: 4,
+      names: [
+        {
+          id: "name-1",
+          text: "Arbor",
+          kind: "name",
+          chapter: 4,
+        },
+      ],
+      needsSnapshot: true,
+      needsPresentation: false,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["claim-1", "claim-2"],
+      claims: [
+        {
+          id: "claim-1",
+          kind: "observation" as const,
+          chapter: 4,
+          statement: "Arbor is a southern nation.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+        },
+        {
+          id: "claim-2",
+          kind: "observation" as const,
+          chapter: 4,
+          statement:
+            "Arbor is a southern nation under a ruler's protection.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+        },
+      ],
+    };
+    const article = buildDeterministicEditorialArticle(input, [
+      "claim-1",
+      "claim-2",
+    ]);
+
+    expect(article.summary.text).toBe(
+      "Arbor is a southern nation under a ruler's protection.",
+    );
+    expect(article.summary.claimIds).toEqual([
+      "claim-1",
+      "claim-2",
+    ]);
+    expect(deterministicEditorialFallbackFailure(input, article)).toBe(
+      null,
+    );
+  });
+
+  it("keeps quotation-bearing claims in the chapter log but out of a viable lead", () => {
+    const input = {
+      entityId: "language",
+      name: "Hermes language",
+      kind: "language",
+      chapter: 1,
+      names: [
+        {
+          id: "name-1",
+          text: "Hermes language",
+          kind: "name",
+          chapter: 1,
+        },
+      ],
+      needsSnapshot: true,
+      needsPresentation: true,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["use", "inscription"],
+      claims: [
+        {
+          id: "use",
+          kind: "observation" as const,
+          chapter: 1,
+          statement:
+            "The Hermes language is often found in ancient mausoleums related to rituals and prayers.",
+          quote: "the Hermes language often found in ancient mausoleums",
+          status: "claimed",
+          importance: "notable",
+        },
+        {
+          id: "inscription",
+          kind: "observation" as const,
+          chapter: 1,
+          statement:
+            "The notebook text written in the Hermes language says, “Everyone will die, including me.”",
+          quote: "The dark ink said: “Everyone will die, including me.”",
+          status: "observed",
+          importance: "critical",
+        },
+      ],
+    };
+
+    const article = buildDeterministicEditorialArticle(input, [
+      "use",
+      "inscription",
+    ]);
+
+    expect(article.summary.claimIds).toEqual(["use"]);
+    expect(article.summary.text).not.toContain("Everyone will die");
+    expect(article.chapterUpdate.map((item) => item.claimIds)).toEqual([
+      ["use"],
+      ["inscription"],
+    ]);
+    expect(deterministicEditorialFallbackFailure(input, article)).toBe(
+      null,
+    );
+  });
+
+  it("preserves distinct place relations despite repeated entity names", () => {
+    const claims = [
+      {
+        id: "origin",
+        kind: "relationship" as const,
+        chapter: 1,
+        statement: "Klein Moretti is from the City of Tingen.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+      {
+        id: "residence",
+        kind: "relationship" as const,
+        chapter: 1,
+        statement: "Klein Moretti lives in the City of Tingen.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+      {
+        id: "citizenship",
+        kind: "relationship" as const,
+        chapter: 1,
+        statement:
+          "Klein Moretti is a citizen of the City of Tingen in Awwa County.",
+        quote: null,
+        status: "confirmed",
+        importance: "notable",
+      },
+    ];
+    const input = {
+      entityId: "tingen",
+      name: "City of Tingen",
+      kind: "place",
+      chapter: 1,
+      names: [],
+      needsSnapshot: true,
+      needsPresentation: false,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: claims.map((claim) => claim.id),
+      claims,
+    };
+
+    const article = buildDeterministicEditorialArticle(input);
+
+    expect(article.summary.claimIds).toEqual([
+      "origin",
+      "residence",
+      "citizenship",
+    ]);
+    expect(
+      hasRepetitiveArticleProse(article.summary.text),
+    ).toBe(true);
+    expect(deterministicEditorialFallbackFailure(input, article)).toBe(
+      null,
+    );
+  });
+
+  it("retains a contextual source's canonical name in exact fallback", () => {
+    const input = {
+      entityId: "backlund-university",
+      name: "Backlund University",
+      kind: "organization",
+      chapter: 3,
+      names: [],
+      needsSnapshot: true,
+      needsPresentation: false,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["recommendation"],
+      claims: [
+        {
+          id: "recommendation",
+          kind: "observation" as const,
+          chapter: 3,
+          statement:
+            "Klein Moretti: Klein had received a recommendation letter for Backlund University.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+          contextual: true,
+        },
+      ],
+    };
+
+    const article = buildDeterministicEditorialArticle(input);
+
+    expect(article.summary.text).toBe(
+      "Klein Moretti had received a recommendation letter for Backlund University.",
+    );
+    expect(
+      editorialSummaryUsesRequiredSparseContext(
+        input,
+        article.summary.text,
+      ),
+    ).toBe(true);
+    expect(deterministicEditorialFallbackFailure(input, article)).toBe(
+      null,
+    );
+  });
+
+  it("renders safe subject-first inverses for contextual place facts", () => {
+    const input = {
+      entityId: "north-ward",
+      name: "North Ward",
+      kind: "place",
+      chapter: 1,
+      names: [],
+      needsSnapshot: true,
+      needsPresentation: false,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["citizenship", "origin"],
+      claims: [
+        {
+          id: "citizenship",
+          kind: "relationship" as const,
+          chapter: 1,
+          statement:
+            "Mara: Mara is a citizen of Orvale, North Ward, Orvale City.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+          contextual: true,
+        },
+        {
+          id: "origin",
+          kind: "structured_detail" as const,
+          chapter: 1,
+          statement: "Mara: Mara is from North Ward.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+          contextual: true,
+        },
+      ],
+    };
+
+    const article = buildDeterministicEditorialArticle(input);
+
+    expect(article.summary.text).toBe(
+      "North Ward is included in Mara’s stated citizenship. North Ward is Mara’s place of origin.",
+    );
+    expect(deterministicEditorialFallbackFailure(input, article)).toBe(
+      null,
+    );
+  });
+
+  it("does not treat lexical distance from validated evidence as a quality metric", () => {
+    const input = {
+      entityId: "language",
+      name: "Hermes language",
+      kind: "language",
+      chapter: 1,
+      names: [
+        {
+          id: "name-1",
+          text: "Hermes language",
+          kind: "name",
+          chapter: 1,
+        },
+      ],
+      needsSnapshot: true,
+      needsPresentation: false,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["use"],
+      claims: [
+        {
+          id: "use",
+          kind: "observation" as const,
+          chapter: 1,
+          statement:
+            "The Hermes language is often found in ancient mausoleums related to rituals and prayers.",
+          quote:
+            "the Hermes language often found in ancient mausoleums related to rituals and prayers",
+          status: "claimed",
+          importance: "notable",
+        },
+      ],
+    };
+
+    const article = buildDeterministicEditorialArticle(input);
+
+    expect(deterministicEditorialFallbackFailure(input, article)).toBe(
+      null,
+    );
+  });
+});
+
+describe("editorial prose quality", () => {
+  it("removes model-local citation markers without changing prose", () => {
+    const generated =
+      "The Hermes language is used in a notebook. [1] Klein studied it. [0, 2]";
+    expect(hasInternalCitationMarkers(generated)).toBe(true);
+    expect(stripInternalCitationMarkers(generated)).toBe(
+      "The Hermes language is used in a notebook. Klein studied it.",
+    );
+    expect(
+      hasInternalCitationMarkers(
+        "The Hermes language is used in a notebook.",
+      ),
+    ).toBe(false);
+  });
+
+  it("recognizes a bounded identity alias as a definition-first appositive", () => {
+    expect(
+      statementDefinesSubject(
+        "Oren, also known as Rowan, is a historian in Arbor.",
+        "Oren",
+      ),
+    ).toBe(true);
+    expect(
+      hasDefinitionFirstEditorialLead(
+        "Oren, the identity of Rowan, is a historian in Arbor.",
+        "Oren",
+        ["Oren is the identity of Rowan."],
+      ),
+    ).toBe(true);
+    expect(
+      hasDefinitionFirstEditorialLead(
+        "Klein Moretti, who is the identity of Zhou Mingrui, is a citizen of the Loen Kingdom.",
+        "Klein Moretti",
+        ["Klein Moretti is the identity of Zhou Mingrui."],
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps direct quotations in evidence rather than encyclopedia leads", () => {
+    expect(
+      hasDirectQuotation(
+        "The notebook says “Everyone will die.”",
+      ),
+    ).toBe(true);
+    expect(
+      hasDirectQuotation(
+        "The notebook contains a fatalistic message.",
+      ),
+    ).toBe(false);
+    expect(
+      hasDirectQuotation(
+        "Melissa studies in Tingen Technical School’s Steam and Machinery department.",
+      ),
+    ).toBe(false);
+    expect(
+      hasDirectQuotation(
+        "The notebook contains ‘a fatalistic message.’",
+      ),
+    ).toBe(true);
+  });
+
+  it("removes quotation punctuation only from attested designations", () => {
+    const normalized = stripAttestedQuotationMarks(
+      "The ritual appears in ‘Quintessential Divination and Arcane Arts’ beside “an unsupported warning.”",
+      [
+        "The book Quintessential Divination and Arcane Arts contains the ritual.",
+      ],
+    );
+    expect(normalized).toBe(
+      "The ritual appears in Quintessential Divination and Arcane Arts beside “an unsupported warning.”",
+    );
+    expect(hasDirectQuotation(normalized)).toBe(true);
+    expect(
+      hasDirectQuotation(
+        stripAttestedQuotationMarks(
+          "The ritual appears in ‘Quintessential Divination and Arcane Arts’.",
+          [
+            "The book Quintessential Divination and Arcane Arts contains the ritual.",
+          ],
+        ),
+      ),
+    ).toBe(false);
+  });
+
+  it("requires a sparse contextual page to retain why the reader knows it", () => {
+    const input = {
+      entityId: "place-1",
+      name: "Alder County",
+      kind: "place",
+      chapter: 1,
+      names: [],
+      needsSnapshot: true,
+      needsPresentation: false,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["claim-1"],
+      claims: [
+        {
+          id: "claim-1",
+          kind: "observation" as const,
+          chapter: 1,
+          statement:
+            "Oren: Oren lives in Alder County in the Kingdom of Orvale.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+          contextual: true,
+        },
+      ],
+    };
+    expect(
+      editorialSummaryUsesRequiredSparseContext(
+        input,
+        "Alder County is in the Kingdom of Orvale.",
+      ),
+    ).toBe(false);
+    expect(
+      editorialSummaryUsesRequiredSparseContext(
+        input,
+        "Alder County is where Oren lives in the Kingdom of Orvale.",
+      ),
+    ).toBe(true);
+  });
+
+  it("uses the validated standalone proposition as the chapter update", () => {
+    const claim = {
+      id: "feysac-origin",
+      kind: "observation" as const,
+      chapter: 1,
+      statement:
+        "The Feysac language is considered the source of all languages on the Northern Continent.",
+      quote:
+        "Feysac language—considered the source of all languages in the Northern Continent",
+      status: "confirmed",
+      importance: "notable",
+    };
+    const update = deterministicChapterUpdateText(
+      claim,
+      "Feysac language",
+    );
+
+    expect(update).toBe(
+      "The Feysac language is considered the source of all languages on the Northern Continent.",
+    );
+  });
+
+  it("requires a stable definition first when the claims provide one", () => {
+    const claims = [
+      "Benson is the elder brother of Klein Moretti.",
+      "Benson's savings include several soli notes.",
+    ];
+    expect(
+      hasDefinitionFirstEditorialLead(
+        "Benson is the elder brother of Klein Moretti. His savings include several soli notes.",
+        "Benson",
+        claims,
+      ),
+    ).toBe(true);
+    expect(
+      hasDefinitionFirstEditorialLead(
+        "Benson's savings include several soli notes. Benson is the elder brother of Klein Moretti.",
+        "Benson",
+        claims,
+      ),
+    ).toBe(false);
+    expect(
+      hasDefinitionFirstEditorialLead(
+        "The term sounds like tarot cards on Earth. Earth is mentioned in the comparison.",
+        "Earth",
+        [
+          "On Earth, tarot cards are used for divination.",
+          "On Earth, the temperature is below thirty degrees.",
+        ],
+      ),
+    ).toBe(true);
+    expect(
+      hasDefinitionFirstEditorialLead(
+        "Mr. Franky is a landlord who closely monitors water usage.",
+        "Mr. Franky",
+        ["Mr. Franky is a landlord."],
+      ),
+    ).toBe(true);
+    expect(
+      hasDefinitionFirstEditorialLead(
+        "Klein Moretti, the identity of Zhou Mingrui, is a citizen of the Loen Kingdom residing in Tingen.",
+        "Klein Moretti",
+        ["Klein Moretti is the identity of Zhou Mingrui."],
+      ),
+    ).toBe(true);
+  });
+
+  it("does not mistake a subject's episodic property for its definition", () => {
+    const name = "silver vine-leaf pocket watch";
+    expect(
+      statementDefinesSubject(
+        "The silver vine-leaf pocket watch is a second-hand item that occasionally malfunctions.",
+        name,
+      ),
+    ).toBe(true);
+    expect(
+      statementDefinesSubject(
+        "The silver vine-leaf pocket watch's second hand was not moving.",
+        name,
+      ),
+    ).toBe(false);
+
+    const claims = [
+      {
+        id: "claim-action",
+        kind: "observation" as const,
+        chapter: 3,
+        statement:
+          "The silver vine-leaf pocket watch's second hand was not moving when Zhou Mingrui looked at it.",
+        quote: null,
+        status: "observed",
+        importance: "notable",
+      },
+      {
+        id: "claim-definition",
+        kind: "structured_detail" as const,
+        chapter: 3,
+        statement:
+          "The silver vine-leaf pocket watch is a second-hand item that occasionally malfunctions.",
+        quote: null,
+        status: "observed",
+        importance: "notable",
+      },
+    ];
+    const input = {
+      entityId: "watch-1",
+      name,
+      kind: "item",
+      chapter: 3,
+      names: [
+        {
+          id: "name-watch",
+          text: name,
+          kind: "name",
+          chapter: 3,
+        },
+      ],
+      needsSnapshot: true,
+      needsPresentation: true,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: claims.map((claim) => claim.id),
+      claims,
+    };
+    const article = buildDeterministicEditorialArticle(input);
+
+    expect(article.summary.text).toMatch(
+      /^The silver vine-leaf pocket watch is a second-hand item/u,
+    );
+    expect(deterministicEditorialFallbackIsSafe(input, article)).toBe(
+      true,
+    );
+  });
+
+  it("detects duplicate facts and repeated sentence frames", () => {
+    expect(
+      hasRepetitiveArticleProse(
+        "The copper penny circulated after King George III ascended. The copper penny was circulated after King George III took the throne.",
+      ),
+    ).toBe(true);
+    expect(
+      hasRepetitiveArticleProse(
+        "Melissa used inferior tea leaves to make tea. Melissa used about ten tea leaves for the drink.",
+      ),
+    ).toBe(false);
+    expect(
+      hasRepetitiveArticleProse(
+        "Benson's savings include several notes, including two five-soli notes. Benson has two five-soli notes.",
+      ),
+    ).toBe(true);
+  });
+
+  it("allows related but distinct encyclopedia sentences", () => {
+    expect(
+      hasRepetitiveArticleProse(
+        "Benson is Klein Moretti's elder brother. He works for an import and export company and helps support the family.",
+      ),
+    ).toBe(false);
+  });
+
+  it("recognizes ordinary singular and plural topic mentions", () => {
+    expect(
+      mentionsTopicName(
+        "Copper pennies circulated after the ascension.",
+        "copper penny",
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects editorial scaffolding from reader prose", () => {
+    expect(
+      hasEditorialMetaProse(
+        "Only one detail is known so far about Awwa County.",
+      ),
+    ).toBe(true);
+    expect(
+      hasEditorialMetaProse(
+        "This chapter establishes: Klein is a citizen of Awwa County.",
+      ),
+    ).toBe(true);
+    expect(
+      hasEditorialMetaProse(
+        "The text explicitly states that one designation became another, establishing a rename/evolution.",
+      ),
+    ).toBe(true);
+    expect(
+      hasEditorialMetaProse(
+        "The text describes a political transition and the candidate profile identifies its successor.",
+      ),
+    ).toBe(true);
+    expect(
+      hasEditorialMetaProse(
+        "Klein Moretti is a citizen of Awwa County.",
+      ),
+    ).toBe(false);
+  });
+
+  it("rejects transient scene state as an encyclopedia lead", () => {
+    expect(
+      hasEpisodicEditorialLead(
+        "The brass revolver is covered in crimson light. It is a semi-regulated firearm kept in Klein's room.",
+        "brass revolver",
+        5,
+      ),
+    ).toBe(true);
+    expect(
+      hasEpisodicEditorialLead(
+        "The brass revolver is a semi-regulated firearm kept in Klein's room.",
+        "brass revolver",
+        5,
+      ),
+    ).toBe(false);
+    expect(
+      hasEpisodicEditorialLead(
+        "Awwa County is located in the Loen Kingdom.",
+        "Awwa County",
+        5,
+        "place",
+      ),
+    ).toBe(false);
+  });
+
+  it("requires evidence-rich leads to orient the subject immediately", () => {
+    expect(
+      hasWeakEditorialLead(
+        "Klein's possible suicide went unnoticed. Klein Moretti is a history graduate.",
+        "Klein Moretti",
+        8,
+      ),
+    ).toBe(true);
+    expect(
+      hasWeakEditorialLead(
+        "Klein Moretti is a history graduate living in Tingen. He is trying to understand his circumstances.",
+        "Klein Moretti",
+        8,
+      ),
+    ).toBe(false);
+    expect(
+      hasWeakEditorialLead(
+        "Klein's mentor recommended him to Backlund University.",
+        "Backlund University",
+        1,
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps the encyclopedia lead compact enough to scan", () => {
+    expect(maximumEditorialSummaryLength).toBe(900);
+  });
+
+  it("compacts a long lead only at complete sentence boundaries", () => {
+    const longLead = [
+      "Klein Moretti is a history graduate living in Tingen.",
+      "He is Benson and Melissa's brother.",
+      "He is currently trying to understand his circumstances.",
+    ].join(" ");
+    expect(compactEditorialSummary(longLead, 100)).toBe(
+      "Klein Moretti is a history graduate living in Tingen. He is Benson and Melissa's brother.",
+    );
+  });
+});
+
+describe("editorial cache identity", () => {
+  it("is stable across regenerated database and claim UUIDs", () => {
+    const packet = (entityId: string, claimId: string) => ({
+      subject: {
+        entityId,
+        name: "notebook",
+        currentClaimIds: [claimId],
+        claims: [
+          {
+            id: claimId,
+            kind: "observation",
+            chapter: 2,
+            statement: "The notebook contains a fatalistic sentence.",
+            quote: "Everyone will die, including me.",
+            status: "observed",
+            importance: "notable",
+          },
+        ],
+      },
+    });
+
+    expect(
+      stableEditorialCacheInput(
+        packet(
+          "26526569-67c5-42ce-adf8-9901dd309bff",
+          "1ad88bf2-f13a-4bfe-911b-46556cbc5fe6",
+        ),
+      ),
+    ).toEqual(
+      stableEditorialCacheInput(
+        packet(
+          "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        ),
+      ),
+    );
+  });
+});
+
+describe("deterministic editorial fallback", () => {
+  it("preserves a validated content plan instead of re-ranking by narrative importance", () => {
+    const input = {
+      entityId: "topic",
+      name: "Oren",
+      kind: "person",
+      chapter: 3,
+      names: [
+        {
+          id: "name-1",
+          text: "Oren",
+          kind: "name",
+          chapter: 3,
+        },
+      ],
+      needsSnapshot: true,
+      needsPresentation: true,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["identity", "role", "injury"],
+      claims: [
+        {
+          id: "injury",
+          kind: "observation" as const,
+          chapter: 3,
+          statement: "Oren has a severe wound.",
+          quote: "a severe wound",
+          status: "observed",
+          importance: "critical",
+        },
+        {
+          id: "identity",
+          kind: "relationship" as const,
+          chapter: 3,
+          statement: "Oren is Mara's elder brother.",
+          quote: "Mara's elder brother, Oren",
+          status: "observed",
+          importance: "context",
+        },
+        {
+          id: "role",
+          kind: "observation" as const,
+          chapter: 3,
+          statement: "Oren works as an archivist.",
+          quote: "worked as an archivist",
+          status: "observed",
+          importance: "notable",
+        },
+      ],
+    };
+    const article = buildDeterministicEditorialArticle(input, [
+      "identity",
+      "role",
+    ]);
+    expect(article.summary.claimIds).toEqual(["identity", "role"]);
+    expect(article.summary.text).not.toContain("wound");
+  });
+
+  it("uses a self-contained claim directly for a sparse overview", () => {
+    const article = buildDeterministicEditorialArticle({
+      entityId: "topic",
+      name: "Backlund University",
+      kind: "organization",
+      chapter: 3,
+      names: [
+        {
+          id: "name-1",
+          text: "Backlund University",
+          kind: "name",
+          chapter: 3,
+        },
+      ],
+      needsSnapshot: true,
+      needsPresentation: true,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["claim-1"],
+      claims: [
+        {
+          id: "claim-1",
+          kind: "observation",
+          chapter: 3,
+          statement:
+            "Klein's mentor gave him a recommendation letter for Backlund University.",
+          quote:
+            "His mentor had given him a recommendation letter for Backlund University.",
+          status: "observed",
+          importance: "notable",
+        },
+      ],
+    });
+
+    expect(article.summary.text).toBe(
+      "Klein's mentor gave him a recommendation letter for Backlund University.",
+    );
+    expect(article.chapterUpdate[0]?.text).toBe(
+      "Klein's mentor gave him a recommendation letter for Backlund University.",
+    );
+  });
+
+  it("uses only cited claim prose and preserves uncertainty", () => {
+    const article = buildDeterministicEditorialArticle({
+      entityId: "topic",
+      name: "wound",
+      kind: "other",
+      chapter: 2,
+      names: [
+        {
+          id: "name-1",
+          text: "wound",
+          kind: "name",
+          chapter: 2,
+        },
+      ],
+      needsSnapshot: true,
+      needsPresentation: true,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["claim-1", "claim-2"],
+      claims: [
+        {
+          id: "claim-1",
+          kind: "observation",
+          chapter: 2,
+          statement: "The wound is visibly healing.",
+          quote: "the discernible growth of flesh and blood",
+          status: "observed",
+          importance: "critical",
+        },
+        {
+          id: "claim-2",
+          kind: "observation",
+          chapter: 2,
+          statement:
+            "Zhou Mingrui deduces the healing may be caused by transmigration.",
+          quote: "The restorative effects that transmigration brings?",
+          status: "deduced",
+          importance: "notable",
+        },
+      ],
+    });
+
+    expect(article.summary.text).toContain("The wound is visibly healing.");
+    expect(article.chapterUpdate[1]?.text).toBe(
+      "Zhou Mingrui deduces the healing may be caused by transmigration.",
+    );
+    expect(article.chapterUpdate.flatMap((item) => item.claimIds)).toEqual([
+      "claim-1",
+      "claim-2",
+    ]);
+  });
+});

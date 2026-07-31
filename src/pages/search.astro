@@ -1,0 +1,79 @@
+---
+import { searchReaderKnowledge } from "@lotm/db";
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import { db, readerScope } from "@/lib/database";
+import { embedSearchQuery } from "@/lib/embedding";
+
+const scope = await readerScope(Astro.locals.reader.chapter);
+const query = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 300);
+const embedding = query ? await embedSearchQuery(query) : null;
+const results = query
+  ? await searchReaderKnowledge(db, scope, {
+      query,
+      embedding,
+      limit: 15,
+    })
+  : [];
+---
+
+<BaseLayout
+  title={query ? `Search results for “${query}”` : "Search"}
+  chapter={scope.chapter}
+  published={scope.publishedThroughChapter}
+  description="Search people, places, terms, and events — results stay within the chapters you have read."
+  noindex={Boolean(query)}
+  query={query}
+>
+  <header class="folio-heading">
+    <h1>{query ? "Search results" : "Search the guide"}</h1>
+    <p class="lede">
+      Searches names and meaning together, limited to Chapter {scope.chapter} and
+      earlier.
+    </p>
+  </header>
+
+  {
+    query && results.length > 0 ? (
+      <section class="section-stack" aria-labelledby="results-heading">
+        <div class="search-summary">
+          <h2 id="results-heading">Matches for “{query}”</h2>
+          <span class="status-label" role="status">
+            {results.length} known {results.length === 1 ? "entry" : "entries"}
+          </span>
+        </div>
+        <div class="search-results">
+          {results.map((result) => (
+            <a class="search-result" href={`/entity/${result.slug}`}>
+              <h2>{result.name}</h2>
+              <p>{result.excerpt}</p>
+              <span class="search-result__meta">
+                Introduced in Chapter {result.firstKnownChapter}
+              </span>
+            </a>
+          ))}
+        </div>
+      </section>
+    ) : query ? (
+      <section class="empty-state">
+        <h2>Nothing matches “{query}” yet</h2>
+        <p>
+          Try a name or phrase you have already come across. This result does
+          not tell you whether anything exists in later chapters.
+        </p>
+        <p>
+          <a class="secondary-link" href="/">
+            Back to all articles
+          </a>
+        </p>
+      </section>
+    ) : (
+      <section class="empty-state">
+        <h2>Enter a name, place, object, event, or term</h2>
+        <p>
+          Press <kbd>/</kbd> anywhere in the guide to jump straight to the
+          search box.
+        </p>
+      </section>
+    )
+  }
+</BaseLayout>

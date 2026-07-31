@@ -1,0 +1,76 @@
+---
+import Icon from "@/components/Icon.astro";
+
+/**
+ * Light/dark switch.
+ *
+ * The palette is built on `light-dark()`, so switching themes only means
+ * setting `color-scheme` on the root element — no class-swapping across every
+ * token. With no stored choice the site follows the system setting.
+ *
+ * `role="switch"` rather than a plain button: the control has an on/off state
+ * that assistive technology should announce, and the knob position is the
+ * visual form of that same state.
+ */
+---
+
+<button
+  class="theme-toggle"
+  type="button"
+  role="switch"
+  aria-checked="false"
+  aria-label="Dark theme"
+  data-theme-toggle
+>
+  <span class="theme-toggle__knob">
+    <span class="theme-toggle__sun"><Icon name="sun" size={12} /></span>
+    <span class="theme-toggle__moon"><Icon name="moon" size={12} /></span>
+  </span>
+</button>
+
+<script>
+  const root = document.documentElement;
+  const button = document.querySelector<HTMLButtonElement>("[data-theme-toggle]");
+  const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+
+  function resolved() {
+    const stored = root.dataset.theme;
+    if (stored === "light" || stored === "dark") return stored;
+    return systemDark.matches ? "dark" : "light";
+  }
+
+  function sync() {
+    button?.setAttribute("aria-checked", String(resolved() === "dark"));
+  }
+
+  button?.addEventListener("click", () => {
+    const next = resolved() === "dark" ? "light" : "dark";
+
+    // Cross-fade the palette instead of snapping. The flag is removed once the
+    // transition ends so ordinary interactions keep their own timings.
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      root.dataset.themeTransition = "";
+      window.setTimeout(() => delete root.dataset.themeTransition, 420);
+    }
+
+    root.dataset.theme = next;
+    root.style.colorScheme = next;
+    try {
+      localStorage.setItem("theme", next);
+    } catch {
+      // Private browsing can refuse storage; the theme still applies for the
+      // rest of this page's lifetime.
+    }
+    sync();
+    // Canvas components sample their colours from computed styles, so they
+    // need an explicit nudge to repaint.
+    window.dispatchEvent(new CustomEvent("themechange"));
+  });
+
+  // Only relevant while following the system setting.
+  systemDark.addEventListener("change", () => {
+    if (!root.dataset.theme) sync();
+  });
+
+  sync();
+</script>

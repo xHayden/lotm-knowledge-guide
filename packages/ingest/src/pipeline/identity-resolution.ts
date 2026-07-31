@@ -1,0 +1,1223 @@
+import { z } from "zod";
+import type { IngestionConfig } from "../config";
+import type { SourceBlock } from "../epub/contracts";
+import { cachedJsonArtifact } from "../lib/cache";
+import { moduleSourceFingerprint, sha256 } from "../lib/hash";
+import { entityResolutionDemonstrations } from "../prompts/demonstrations";
+import {
+  extractionOutputSchema,
+  type ExtractionOutput,
+} from "./contracts";
+import {
+  Historian,
+  type ResolutionCandidateCard,
+  type ResolutionDecisionAuditInput,
+} from "./historian";
+import {
+  chatModelIdentity,
+  retryTransientModelOperation,
+  structuredAgentChat,
+  structuredAgentContextWindow,
+  structuredOutputProtocolVersion,
+} from "./ollama";
+
+const resolutionCacheDirectory = new URL(
+  "../../../../.data/identity-resolution-cache/",
+  import.meta.url,
+);
+
+export async function getIdentityResolutionPipelineFingerprint() {
+  const fingerprints = await Promise.all([
+    moduleSourceFingerprint(import.meta.url),
+    moduleSourceFingerprint(new URL("./historian.ts", import.meta.url)),
+  ]);
+  return sha256(fingerprints.join("\0"));
+}
+
+export const resolvedDesignationKindSchema = z.enum([
+  "name",
+  "alias",
+  "title",
+  "translation",
+  "provisional",
+]);
+export type ResolvedDesignationKind = z.infer<
+  typeof resolvedDesignationKindSchema
+>;
+
+const entityResolutionWireDecisionSchema = z.object({
+  decision: z.enum(["existing", "new", "unresolved"]),
+  candidateHandle: z.string().min(1).nullable(),
+  designationKind: resolvedDesignationKindSchema.nullable(),
+});
+
+export const entityResolutionDecisionSchema =
+  entityResolutionWireDecisionSchema.extend({
+    referentId: z.string().min(1),
+  });
+
+export const entityResolutionOutputSchema =
+  entityResolutionWireDecisionSchema;
+
+export type EntityResolutionDecision = z.infer<
+  typeof entityResolutionDecisionSchema
+>;
+
+export interface CurrentResolutionEntry {
+  ref: string;
+  preferredName: string;
+  kind: string;
+  nameKind?: ResolvedDesignationKind;
+  blockId?: string;
+  evidenceQuote?: string;
+  /**
+   * Bounded local prose around the earlier mention. Same-chapter candidates
+   * cannot use historian tools yet, so this is the evidence the resolver needs
+   * to distinguish a continuing referent from a homonym.
+   */
+  sourceContext: string;
+}
+
+export interface ResolvedPriorReference {
+  currentMention: string;
+  blockId: string;
+  receiptId: string;
+  knownName: string;
+  knownKind: string;
+  knownNameKind: ResolvedDesignationKind;
+}
+
+/**
+ * One source-local referent plus the resolver's proposed assignment. The
+ * chapter review consumes these original work items before claims are
+ * generated, so it can correct both a false create and a false extend without
+ * reconstructing the referent from already-remapped aliases.
+ */
+export interface ResolutionReviewAssignment {
+  entity: ExtractionOutput["entities"][number];
+  context: string;
+  priorCandidateSetId: string;
+  priorCandidates: ResolutionCandidateCard[];
+  initialDecision: EntityResolutionDecision;
+  initialTarget: {
+    ref: string;
+    preferredName: string;
+    kind: string;
+    nameKind?: ResolvedDesignationKind;
+  } | null;
+  initialPriorReference: ResolvedPriorReference | null;
+}
+
+export interface ModelCandidateCard {
+  candidateHandle: string;
+  source: "prior_chapter" | "current_chapter";
+  name: string;
+  nameKind: ResolvedDesignationKind;
+  matchedDesignation: string | null;
+  kind: string;
+  firstKnownChapter: number | null;
+  exactMatch: boolean;
+  lexicalMatch: boolean;
+  nameContainment: boolean;
+  sameEvidence: boolean;
+  semanticDistance: number | null;
+  excerpt: string;
+  knownDesignations?: string[];
+}
+
+interface PreparedReferent {
+  entity: ExtractionOutput["entities"][number];
+  context: string;
+  priorCandidateSetId: string;
+  priorCandidates: ResolutionCandidateCard[];
+  currentCandidates: Map<string, CurrentResolutionEntry>;
+  cards: ModelCandidateCard[];
+}
+
+const candidateExpansionArgumentsSchema = z.object({
+  candidateHandle: z.string().min(1),
+  query: z.string().trim().min(1).max(200).optional(),
+});
+
+const neighborExpansionArgumentsSchema =
+  candidateExpansionArgumentsSchema.extend({
+    direction: z
+      .enum(["incoming", "outgoing", "both"])
+      .default("both"),
+    predicates: z
+      .array(z.string().trim().min(1).max(100))
+      .max(8)
+      .default([]),
+  });
+
+function jsonSchemaParameters(schema: z.ZodType) {
+  const { $schema: _schema, ...parameters } = z.toJSONSchema(schema);
+  return parameters;
+}
+
+const resolverToolDefinitions = [
+  {
+    type: "function" as const,
+    function: {
+      name: "get_candidate_facts",
+      description:
+        "Read compact Chapter N-1 facts for one prior_chapter candidate already shown for the current referent. Use only when the candidate cards do not establish whether the mention continues that entity.",
+      parameters: jsonSchemaParameters(
+        candidateExpansionArgumentsSchema,
+      ),
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "get_candidate_neighbors",
+      description:
+        "Read compact Chapter N-1 relationships for one prior_chapter candidate already shown for the current referent. Use only when local role, family, possession, affiliation, or location context can distinguish candidates.",
+      parameters: jsonSchemaParameters(
+        neighborExpansionArgumentsSchema,
+      ),
+    },
+  },
+] as const;
+
+const entityResolutionSystemPrompt = `
+You resolve source-local referent candidates before any facts are extracted.
+All prior-corpus candidates were retrieved through a Chapter N-1 scoped tool.
+Never use model memory as corpus state.
+
+Return exactly one decision for the single supplied referent:
+
+- existing: the local passage establishes that this is the same durable
+  referent as one supplied candidate.
+- new: the passage establishes a durable referent and none of its shown
+  candidates is that referent.
+- unresolved: the candidate identity is ambiguous or the passage is
+  insufficient. Preserve it as private unresolved work. It does not enter the
+  claim registry and does not create a reader-visible entity. Never attach its
+  proposed facts to a different available entity merely to avoid deferral.
+
+For existing decisions, also classify the current designation:
+- name: a newly learned proper, personal, or official name that should replace
+  an earlier vague heading;
+- alias: a shortened or alternate name that should remain searchable without
+  replacing the established heading;
+- title: an adopted role, card, persona, or honorific;
+- translation: an explicit translation; or
+- provisional: a stable relational or contextual designation used while no
+  proper name is known. A property or descriptive predicate is not a
+  designation and should make the referent unresolved when it is the only
+  proposed heading.
+
+designationKind must be non-null only for existing decisions. It must be null
+for new and unresolved decisions because a newly created entity keeps its
+source-local heading, while unresolved work is not published.
+
+An exact name, shared word, kind, theme, or co-occurrence is candidate evidence,
+not identity proof. A shortened name can continue a fuller name when the local
+passage supports continuity. A new proper name can continue a relationally
+described person. In a relational apposition such as "her elder brother,
+Oren," Oren continues the elder-brother object, never the person denoted by
+"her." Contextual place or item descriptions can continue an earlier referent
+when ownership, location, participants, or ongoing action establish it.
+A continuous viewpoint, consciousness, or actor may acquire a personal name,
+embodied identity, title, or persona; when the supplied narrative explicitly
+links that continuity, extend the same persistent character object and store
+the new designation. A character's momentary confusion is not by itself proof,
+but it also does not override an otherwise explicit narrative bridge. True
+homonyms and merely related people remain distinct. Unsupported or merely
+speculated identity is unresolved or a later relationship, never a merge.
+
+Candidate signal fields explain why trusted retrieval included a candidate.
+exactMatch, lexicalMatch, nameContainment, and sameEvidence are retrieval
+signals only. In particular, containment can describe related but different
+things, and exact names can be homonyms. For a prior candidate, name is the
+canonical reader topic while matchedDesignation is the earlier source
+designation found by lexical retrieval. exactMatch applies to that matched
+designation, not necessarily to the canonical name. A canonical name that
+differs from an exactly matched designation is expected after an established
+identity merge; it is not contradictory candidate evidence. Decide from the
+supplied source.
+
+For existing, candidateHandle must be one handle shown for the current
+referent. For new and unresolved it must be null. Use the optional candidate
+fact and neighbor tools only for difficult prior_chapter candidates. Tool
+context helps identity resolution but is never evidence for a new Chapter N
+fact. Return JSON only in this shape:
+{"decision":"new","candidateHandle":null,"designationKind":null}
+`.trim();
+
+function normalizeIdentityText(value: string) {
+  return value
+    .normalize("NFKC")
+    .toLocaleLowerCase()
+    .replace(/[^\p{Letter}\p{Number}]+/gu, " ")
+    .trim();
+}
+
+function usefulTokens(value: string) {
+  return new Set(
+    normalizeIdentityText(value)
+      .split(" ")
+      .filter((token) => [...token].length >= 3),
+  );
+}
+
+function nameContainment(left: string, right: string) {
+  const normalizedLeft = normalizeIdentityText(left);
+  const normalizedRight = normalizeIdentityText(right);
+  return (
+    normalizedLeft.length > 0 &&
+    normalizedRight.length > 0 &&
+    normalizedLeft !== normalizedRight &&
+    (normalizedLeft.includes(normalizedRight) ||
+      normalizedRight.includes(normalizedLeft))
+  );
+}
+
+export function selectCurrentResolutionCandidates(
+  entity: ExtractionOutput["entities"][number],
+  registry: readonly CurrentResolutionEntry[],
+) {
+  const normalizedName = normalizeIdentityText(entity.preferredName);
+  const entityTokens = usefulTokens(entity.preferredName);
+  const entriesByRef = new Map<string, CurrentResolutionEntry[]>();
+  for (const candidate of registry) {
+    const entries = entriesByRef.get(candidate.ref) ?? [];
+    entries.push(candidate);
+    entriesByRef.set(candidate.ref, entries);
+  }
+
+  // Current-chapter continuity is a semantic decision, so trusted code must
+  // not hide a valid object merely because two of its designations share no
+  // tokens (for example a personal name and a title). The chapter registry is
+  // already bounded and source ordered; expose every distinct earlier object
+  // and retain lexical/evidence fields only as non-authoritative signals.
+  return [...entriesByRef.values()].map((entries) => {
+    const candidate = entries.at(-1)!;
+    const exact = entries.some(
+      (entry) =>
+        normalizeIdentityText(entry.preferredName) === normalizedName,
+    );
+    const containment = entries.some((entry) =>
+      nameContainment(
+        entity.preferredName,
+        entry.preferredName,
+      ),
+    );
+    const lexical = entries.some((entry) => {
+      const candidateTokens = usefulTokens(entry.preferredName);
+      return (
+        normalizeIdentityText(entry.preferredName) ===
+          normalizedName ||
+        [...entityTokens].some((token) =>
+          candidateTokens.has(token),
+        )
+      );
+    });
+    const sameEvidence = entries.some((entry) => {
+      const sameBlock =
+        Boolean(entity.blockId) &&
+        entity.blockId === entry.blockId;
+      const candidateEvidence = entry.evidenceQuote;
+      return (
+        sameBlock &&
+        Boolean(entity.evidenceQuote) &&
+        typeof candidateEvidence === "string" &&
+        candidateEvidence.length > 0 &&
+        (entity.evidenceQuote === candidateEvidence ||
+          entity.evidenceQuote.includes(candidateEvidence) ||
+          candidateEvidence.includes(entity.evidenceQuote))
+      );
+    });
+    return {
+      candidate,
+      exact,
+      lexical,
+      containment,
+      sameEvidence,
+      knownDesignations: [
+        ...new Set(entries.map((entry) => entry.preferredName)),
+      ],
+      sourceContexts: [
+        ...new Set(entries.map((entry) => entry.sourceContext)),
+      ],
+    };
+  });
+}
+
+export function resolutionDecisionSetIsValid(
+  referents: readonly {
+    referentId: string;
+    candidateHandles: readonly string[];
+  }[],
+  decisions: readonly EntityResolutionDecision[],
+) {
+  if (decisions.length !== referents.length) return false;
+  const decisionsByReferent = new Map<
+    string,
+    EntityResolutionDecision[]
+  >();
+  for (const decision of decisions) {
+    const values =
+      decisionsByReferent.get(decision.referentId) ?? [];
+    values.push(decision);
+    decisionsByReferent.set(decision.referentId, values);
+  }
+  return referents.every((referent) => {
+    const values = decisionsByReferent.get(referent.referentId);
+    if (values?.length !== 1) return false;
+    const [decision] = values;
+    if (!decision) return false;
+    if (decision.decision === "existing") {
+      return (
+        decision.candidateHandle !== null &&
+        decision.designationKind !== null &&
+        referent.candidateHandles.includes(
+          decision.candidateHandle,
+        )
+      );
+    }
+    return (
+      decision.candidateHandle === null &&
+      decision.designationKind === null
+    );
+  });
+}
+
+function sourceOrder(
+  entities: readonly ExtractionOutput["entities"][number][],
+  blocks: readonly SourceBlock[],
+) {
+  const blockOrder = new Map(
+    blocks.map((block) => [block.id, block.order]),
+  );
+  const blockText = new Map(
+    blocks.map((block) => [block.id, block.text]),
+  );
+  return [...entities].sort(
+    (left, right) =>
+      (blockOrder.get(left.blockId) ?? Number.MAX_SAFE_INTEGER) -
+        (blockOrder.get(right.blockId) ?? Number.MAX_SAFE_INTEGER) ||
+      (blockText.get(left.blockId)?.indexOf(left.evidenceQuote) ?? -1) -
+        (blockText.get(right.blockId)?.indexOf(right.evidenceQuote) ?? -1) ||
+      left.candidateId.localeCompare(right.candidateId),
+  );
+}
+
+export function sourceContextForEntity(
+  block: SourceBlock,
+  evidenceQuote: string,
+  blocks: readonly SourceBlock[],
+) {
+  const maximumContextLength = 2_000;
+  const blockIndex = blocks.findIndex(
+    (candidate) => candidate.id === block.id,
+  );
+  if (blockIndex < 0) {
+    return block.text.slice(0, maximumContextLength);
+  }
+  const targetEvidenceIndex = block.text.indexOf(evidenceQuote);
+  const neighborhood = blocks.slice(
+    Math.max(0, blockIndex - 3),
+    blockIndex + 4,
+  );
+  const headers = neighborhood.map(
+    (candidate) =>
+      `[${candidate.id === block.id ? "target" : "adjacent"} ${candidate.id.slice(0, 80)}]\n`,
+  );
+  const separatorLength = Math.max(0, neighborhood.length - 1) * 2;
+  const textBudget = Math.max(
+    0,
+    maximumContextLength -
+      separatorLength -
+      headers.reduce((sum, header) => sum + header.length, 0),
+  );
+  const adjacentCount = Math.max(0, neighborhood.length - 1);
+  const targetBudget =
+    adjacentCount === 0
+      ? textBudget
+      : Math.min(
+          900,
+          Math.max(500, Math.floor(textBudget * 0.45)),
+        );
+  const adjacentBudget =
+    adjacentCount === 0
+      ? 0
+      : Math.floor(
+          Math.max(0, textBudget - targetBudget) /
+            adjacentCount,
+        );
+  const centeredTargetExcerpt = (limit: number) => {
+    if (limit <= 0) return "";
+    if (targetEvidenceIndex < 0) {
+      return block.text.slice(0, limit);
+    }
+    const quoteLength = Math.min(evidenceQuote.length, limit);
+    const before = Math.floor((limit - quoteLength) * 0.4);
+    const start = Math.max(0, targetEvidenceIndex - before);
+    return block.text.slice(start, start + limit);
+  };
+  return neighborhood
+    .map((candidate, index) => {
+      const excerpt =
+        candidate.id === block.id
+          ? centeredTargetExcerpt(targetBudget)
+          : candidate.text.slice(0, adjacentBudget);
+      return `${headers[index]}${excerpt}`;
+    })
+    .join("\n\n");
+}
+
+export function currentCandidateSourceContext(
+  context: string,
+  evidenceQuote: string,
+) {
+  // The same words can occur in an adjacent block before the actual source
+  // occurrence. Prefer the explicitly labelled target section so the bounded
+  // excerpt cannot drift to the wrong character or object.
+  const targetMarker = context.indexOf("[target ");
+  const evidenceIndex =
+    targetMarker >= 0
+      ? context.indexOf(evidenceQuote, targetMarker)
+      : context.indexOf(evidenceQuote);
+  if (evidenceIndex < 0) return context.slice(0, 2_000);
+  const start = Math.max(0, evidenceIndex - 800);
+  return context.slice(
+    start,
+    Math.min(
+      context.length,
+      evidenceIndex + evidenceQuote.length + 1_200,
+    ),
+  );
+}
+
+function currentResolutionEntry(
+  entity: ExtractionOutput["entities"][number],
+  context: string,
+  ref = entity.ref,
+): CurrentResolutionEntry {
+  return {
+    ref,
+    preferredName: entity.preferredName,
+    kind: entity.kind,
+    nameKind: entity.nameKind ?? "provisional",
+    blockId: entity.blockId,
+    evidenceQuote: entity.evidenceQuote,
+    sourceContext: currentCandidateSourceContext(
+      context,
+      entity.evidenceQuote,
+    ),
+  };
+}
+
+function resolveMappedRef(
+  reference: string,
+  remap: ReadonlyMap<string, string>,
+) {
+  let resolved = reference;
+  const seen = new Set<string>();
+  while (remap.has(resolved) && !seen.has(resolved)) {
+    seen.add(resolved);
+    const next = remap.get(resolved);
+    if (!next || next === resolved) break;
+    resolved = next;
+  }
+  return resolved;
+}
+
+function stripFactEntityId(
+  result: unknown,
+  candidateHandle: string,
+) {
+  if (!result || typeof result !== "object") return result;
+  const { entityRef: _entityRef, ...record } =
+    result as Record<string, unknown>;
+  return { ...record, candidateHandle };
+}
+
+function stripNeighborEntityIds(
+  result: unknown,
+  candidateHandle: string,
+) {
+  if (!result || typeof result !== "object") return result;
+  const record = result as Record<string, unknown>;
+  const neighbors = Array.isArray(record.neighbors)
+    ? record.neighbors.map((neighbor) => {
+        if (!neighbor || typeof neighbor !== "object") return neighbor;
+        const neighborRecord = neighbor as Record<string, unknown>;
+        const stripEndpoint = (endpoint: unknown) => {
+          if (!endpoint || typeof endpoint !== "object") return endpoint;
+          const { entityRef: _entityRef, ...safe } =
+            endpoint as Record<string, unknown>;
+          return safe;
+        };
+        return {
+          ...neighborRecord,
+          subject: stripEndpoint(neighborRecord.subject),
+          object: stripEndpoint(neighborRecord.object),
+        };
+      })
+    : [];
+  const { entityRef: _entityRef, ...safe } = record;
+  return { ...safe, candidateHandle, neighbors };
+}
+
+function protocolReferents(
+  referents: readonly PreparedReferent[],
+) {
+  return referents.map((referent) => ({
+    referentId: referent.entity.candidateId,
+    candidateHandles: referent.cards.map(
+      (candidate) => candidate.candidateHandle,
+    ),
+  }));
+}
+
+async function resolveWithModel(input: {
+  config: IngestionConfig;
+  historian: Historian;
+  chapter: number;
+  referent: PreparedReferent;
+}) {
+  const outputSchema = entityResolutionOutputSchema;
+  const expectedReferents = protocolReferents([input.referent]);
+  const bindDecision = (
+    decision: z.infer<typeof entityResolutionWireDecisionSchema>,
+  ): EntityResolutionDecision => ({
+    referentId: input.referent.entity.candidateId,
+    ...decision,
+  });
+  const outputIsValid = (
+    output: z.infer<typeof entityResolutionOutputSchema>,
+  ) =>
+    resolutionDecisionSetIsValid(expectedReferents, [
+      bindDecision(output),
+    ]);
+  const request = {
+    currentChapter: input.chapter,
+    sourceBlocks: [
+      {
+        blockId: input.referent.entity.blockId,
+        passages: [input.referent.context],
+      },
+    ],
+    referent: {
+      proposedName: input.referent.entity.preferredName,
+      proposedKind: input.referent.entity.kind,
+      blockId: input.referent.entity.blockId,
+      evidenceQuote: input.referent.entity.evidenceQuote,
+      candidates: input.referent.cards,
+    },
+  };
+  const cached = await cachedJsonArtifact({
+    directory: resolutionCacheDirectory,
+    key: {
+      phase: "entity_resolution",
+      compilerFingerprint:
+        await getIdentityResolutionPipelineFingerprint(),
+      structuredOutputProtocolVersion,
+      model: chatModelIdentity(input.config).cacheTag,
+      contextWindow: structuredAgentContextWindow,
+      prompt: entityResolutionSystemPrompt,
+      demonstrations: entityResolutionDemonstrations,
+      schema: z.toJSONSchema(outputSchema),
+      request,
+    },
+    schema: outputSchema,
+    accept: outputIsValid,
+    shouldCache: outputIsValid,
+    generate: async () => {
+      try {
+        return await retryTransientModelOperation(
+          async (retryIndex) => {
+            const agentTrace: unknown[] = [];
+            try {
+              const output = await structuredAgentChat(
+                input.config,
+                outputSchema,
+                [
+                  {
+                    role: "system",
+                    content: entityResolutionSystemPrompt,
+                  },
+                  ...entityResolutionDemonstrations.flatMap(
+                    (demonstration) => [
+                      {
+                        role: "user" as const,
+                        content: JSON.stringify(demonstration.user),
+                      },
+                      {
+                        role: "assistant" as const,
+                        content: JSON.stringify(
+                          demonstration.assistant,
+                        ),
+                      },
+                    ],
+                  ),
+                  { role: "user", content: JSON.stringify(request) },
+                ],
+                resolverToolDefinitions,
+                async (name, rawArguments) => {
+                  const raw =
+                    name === "get_candidate_facts"
+                      ? candidateExpansionArgumentsSchema.parse(
+                          rawArguments,
+                        )
+                      : neighborExpansionArgumentsSchema.parse(
+                          rawArguments,
+                        );
+                  const prior = input.referent.priorCandidates.find(
+                    (candidate) =>
+                      candidate.candidateHandle ===
+                      raw.candidateHandle,
+                  );
+                  if (!prior) {
+                    return {
+                      status:
+                        "candidate_not_prior_or_not_in_referent_set",
+                    };
+                  }
+                  const entityId =
+                    input.historian.resolutionCandidateEntityId(
+                      input.referent.priorCandidateSetId,
+                      raw.candidateHandle,
+                    );
+                  if (!entityId) {
+                    return { status: "candidate_not_found" };
+                  }
+                  if (name === "get_candidate_facts") {
+                    return stripFactEntityId(
+                      await input.historian.call(
+                        "get_prior_entity_facts",
+                        {
+                          entityRef: entityId,
+                          query: raw.query,
+                          limit: 8,
+                        },
+                        "model",
+                      ),
+                      raw.candidateHandle,
+                    );
+                  }
+                  const neighborArguments =
+                    neighborExpansionArgumentsSchema.parse(raw);
+                  return stripNeighborEntityIds(
+                    await input.historian.call(
+                      "get_prior_neighbors",
+                      {
+                        entityRef: entityId,
+                        direction: neighborArguments.direction,
+                        predicates: neighborArguments.predicates,
+                        limit: 8,
+                      },
+                      "model",
+                    ),
+                    raw.candidateHandle,
+                  );
+                },
+                {
+                  operation: "entity_resolution",
+                  maxCallsPerToolSignature: 2,
+                  numContext: structuredAgentContextWindow,
+                  seed: 42 + retryIndex,
+                  onTrace: (event) => agentTrace.push(event),
+                },
+              );
+              // The model owns only semantic choice fields. Trusted code binds
+              // the sole referent ID and validates candidate membership and
+              // designation-kind nullability inside the retry boundary.
+              if (!outputIsValid(output)) {
+                throw new Error(
+                  "OLLAMA_STRUCTURED_SCHEMA_INVALID:ENTITY_RESOLUTION_DECISION_INVALID",
+                );
+              }
+              return output;
+            } catch (error) {
+              process.stdout.write(
+                `${JSON.stringify({
+                  stage: "entity_resolution_attempt_failed",
+                  chapter: input.chapter,
+                  referentId: input.referent.entity.candidateId,
+                  retryIndex,
+                  failureCode:
+                    error instanceof Error
+                      ? error.message
+                      : "UNKNOWN",
+                  agentTrace,
+                })}\n`,
+              );
+              throw error;
+            }
+          },
+          {
+            operation: "entity_resolution",
+          },
+        );
+      } catch (error) {
+        process.stdout.write(
+          `${JSON.stringify({
+            stage: "entity_resolution_failed",
+            chapter: input.chapter,
+            referentId: input.referent.entity.candidateId,
+            failureCode:
+              error instanceof Error ? error.message : "UNKNOWN",
+          })}\n`,
+        );
+        throw error;
+      }
+    },
+  });
+  return {
+    output: bindDecision(cached.value),
+    cacheHit: cached.cacheHit,
+  };
+}
+
+export async function resolveInventoryEntities(input: {
+  config: IngestionConfig;
+  historian: Historian;
+  chapter: number;
+  blocks: SourceBlock[];
+  output: ExtractionOutput;
+  currentRegistry: readonly CurrentResolutionEntry[];
+  priorReferenceOffset: number;
+}) {
+  const orderedEntities = sourceOrder(
+    input.output.entities,
+    input.blocks,
+  );
+  const blockById = new Map(
+    input.blocks.map((block) => [block.id, block]),
+  );
+  const prepared: PreparedReferent[] = [];
+  const earlierCandidates: CurrentResolutionEntry[] = [];
+
+  for (const entity of orderedEntities) {
+    const block = blockById.get(entity.blockId);
+    if (!block) continue;
+    const context = sourceContextForEntity(
+      block,
+      entity.evidenceQuote,
+      input.blocks,
+    );
+    const priorSet = await input.historian.findResolutionCandidates({
+      mention: entity.preferredName,
+      context,
+      kind: entity.kind,
+      // Keep a broad, bounded tool result available to the chapter reviewer.
+      // Identity aliases can be lexically unrelated (Zhou/Klein,
+      // Roselle/Emperor Caesar), so a four-card semantic cutoff made the
+      // correct prior object impossible to select downstream.
+      limit: 8,
+    });
+    const currentMatches = selectCurrentResolutionCandidates(
+      entity,
+      [...input.currentRegistry, ...earlierCandidates],
+    );
+    const currentCandidates = new Map<
+      string,
+      CurrentResolutionEntry
+    >();
+    const currentCards = currentMatches.map(
+      (
+        {
+          candidate,
+          exact,
+          lexical,
+          containment,
+          sameEvidence,
+          knownDesignations,
+          sourceContexts,
+        },
+        index,
+      ) => {
+        const candidateHandle = `current:${index}`;
+        currentCandidates.set(candidateHandle, candidate);
+        return {
+          candidateHandle,
+          source: "current_chapter" as const,
+          name: candidate.preferredName,
+          nameKind: candidate.nameKind ?? "provisional",
+          matchedDesignation: null,
+          kind: candidate.kind,
+          firstKnownChapter: input.chapter,
+          exactMatch: exact,
+          lexicalMatch: lexical,
+          nameContainment: containment,
+          sameEvidence,
+          semanticDistance: null,
+          excerpt: sourceContexts.join("\n\n").slice(0, 2_000),
+          knownDesignations,
+        };
+      },
+    );
+    prepared.push({
+      entity,
+      context,
+      priorCandidateSetId: priorSet.candidateSetId,
+      priorCandidates: priorSet.candidates,
+      currentCandidates,
+      cards: [
+        ...priorSet.candidates.map((candidate) => ({
+          ...candidate,
+          source: "prior_chapter" as const,
+          nameContainment: nameContainment(
+            entity.preferredName,
+            candidate.matchedDesignation ?? candidate.name,
+          ),
+          sameEvidence: false,
+        })),
+        ...currentCards,
+      ],
+    });
+    earlierCandidates.push(currentResolutionEntry(entity, context));
+  }
+
+  if (prepared.length === 0) {
+    return {
+      output: input.output,
+      priorReferences: [] as ResolvedPriorReference[],
+      currentEntries: [] as CurrentResolutionEntry[],
+      decisions: [] as EntityResolutionDecision[],
+      reviewAssignments: [] as ResolutionReviewAssignment[],
+      cacheHit: false,
+      unresolvedCount: 0,
+    };
+  }
+
+  const modelResults: Awaited<
+    ReturnType<typeof resolveWithModel>
+  >[] = [];
+  const modelStateByReferent = new Map<
+    string,
+    { cacheHit: boolean }
+  >();
+  // One referent is one semantic component. Its request, tool boundary, and
+  // response contract are singular rather than a one-item batch.
+  for (const referent of prepared) {
+    const result = await resolveWithModel({
+      config: input.config,
+      historian: input.historian,
+      chapter: input.chapter,
+      referent,
+    });
+    modelResults.push(result);
+    modelStateByReferent.set(referent.entity.candidateId, {
+      cacheHit: result.cacheHit,
+    });
+  }
+  const initialDecisions = modelResults.map(
+    (result) => result.output,
+  );
+  const decisionsByReferent = new Map<
+    string,
+    EntityResolutionDecision[]
+  >();
+  for (const decision of initialDecisions) {
+    const values = decisionsByReferent.get(decision.referentId) ?? [];
+    values.push(decision);
+    decisionsByReferent.set(decision.referentId, values);
+  }
+  const remap = new Map<string, string>();
+  const droppedRefs = new Set<string>();
+  const acceptedEntities: ExtractionOutput["entities"] = [];
+  const syntheticAliases: ExtractionOutput["aliases"] = [];
+  const priorReferences: ResolvedPriorReference[] = [];
+  const currentEntries: CurrentResolutionEntry[] = [];
+  const normalizedDecisions: EntityResolutionDecision[] = [];
+  const reviewAssignments: ResolutionReviewAssignment[] = [];
+  const auditInputs: ResolutionDecisionAuditInput[] = [];
+  let nextPriorIndex = input.priorReferenceOffset;
+
+  for (const referent of prepared) {
+    const modelState = modelStateByReferent.get(
+      referent.entity.candidateId,
+    ) ?? { cacheHit: false };
+    const decisions =
+      decisionsByReferent.get(referent.entity.candidateId) ?? [];
+    const decision =
+      decisions.length === 1 ? decisions[0] : undefined;
+    if (!decision) {
+      throw new Error("ENTITY_RESOLUTION_DECISION_MISSING");
+    }
+    let reasonCode: ResolutionDecisionAuditInput["reasonCode"] =
+      "model_decision";
+    const addAudit = (
+      normalizedDecision: EntityResolutionDecision,
+      selectedRef: string | null,
+      selectedEntityId: string | null,
+    ) => {
+      auditInputs.push({
+        candidateSetId: referent.priorCandidateSetId,
+        blockId: referent.entity.blockId,
+        referentCandidateId: referent.entity.candidateId,
+        proposedName: referent.entity.preferredName,
+        proposedKind: referent.entity.kind,
+        evidenceQuote: referent.entity.evidenceQuote,
+        candidateSet: referent.cards,
+        decision: normalizedDecision.decision,
+        designationKind: normalizedDecision.designationKind,
+        reasonCode,
+        selectedCandidateHandle:
+          normalizedDecision.decision === "existing"
+            ? normalizedDecision.candidateHandle
+            : null,
+        selectedRef,
+        selectedEntityId,
+        resolverCacheHit: modelState.cacheHit,
+      });
+    };
+    const addReviewAssignment = (
+      normalizedDecision: EntityResolutionDecision,
+      initialTarget: ResolutionReviewAssignment["initialTarget"],
+      initialPriorReference: ResolvedPriorReference | null = null,
+    ) => {
+      reviewAssignments.push({
+        entity: referent.entity,
+        context: referent.context,
+        priorCandidateSetId: referent.priorCandidateSetId,
+        priorCandidates: referent.priorCandidates,
+        initialDecision: normalizedDecision,
+        initialTarget,
+        initialPriorReference,
+      });
+    };
+
+    if (decision.decision === "new") {
+      remap.set(referent.entity.ref, referent.entity.ref);
+      acceptedEntities.push(referent.entity);
+      currentEntries.push(
+        currentResolutionEntry(
+          referent.entity,
+          referent.context,
+        ),
+      );
+      const normalizedDecision = {
+        ...decision,
+        candidateHandle: null,
+      } satisfies EntityResolutionDecision;
+      normalizedDecisions.push(normalizedDecision);
+      addAudit(normalizedDecision, referent.entity.ref, null);
+      addReviewAssignment(normalizedDecision, null);
+      continue;
+    }
+
+    if (
+      decision.decision === "existing" &&
+      decision.candidateHandle
+    ) {
+      const current = referent.currentCandidates.get(
+        decision.candidateHandle,
+      );
+      if (current) {
+        const targetRef = resolveMappedRef(current.ref, remap);
+        const designationKind = decision.designationKind;
+        if (designationKind && !droppedRefs.has(targetRef)) {
+          remap.set(referent.entity.ref, targetRef);
+          currentEntries.push(
+            currentResolutionEntry(
+              referent.entity,
+              referent.context,
+              targetRef,
+            ),
+          );
+          if (targetRef.startsWith("prior:")) {
+            priorReferences.push({
+              currentMention: referent.entity.preferredName,
+              blockId: referent.entity.blockId,
+              receiptId: targetRef,
+              knownName: current.preferredName,
+              knownKind: current.kind,
+              knownNameKind:
+                current.nameKind ?? "provisional",
+            });
+          }
+          if (
+            normalizeIdentityText(referent.entity.preferredName) !==
+            normalizeIdentityText(current.preferredName)
+          ) {
+            syntheticAliases.push({
+              candidateId: `${referent.entity.candidateId}:resolved-alias`,
+              entityRef: targetRef,
+              name: referent.entity.preferredName,
+              nameKind: designationKind,
+              blockId: referent.entity.blockId,
+              evidenceQuote: referent.entity.evidenceQuote,
+            });
+          }
+          normalizedDecisions.push(decision);
+          addAudit(
+            decision,
+            targetRef,
+            input.historian.resolveReference(targetRef) ?? null,
+          );
+          addReviewAssignment(decision, {
+            ref: targetRef,
+            preferredName: current.preferredName,
+            kind: current.kind,
+            nameKind: current.nameKind,
+          });
+          continue;
+        }
+        reasonCode = "selected_target_unavailable";
+      }
+
+      const prior = referent.priorCandidates.find(
+        (candidate) =>
+          candidate.candidateHandle === decision.candidateHandle,
+      );
+      if (prior) {
+        const block = blockById.get(referent.entity.blockId);
+        const receiptId =
+          block &&
+          (await input.historian.issueResolutionReceipt({
+            candidateSetId: referent.priorCandidateSetId,
+            candidateHandle: decision.candidateHandle,
+            blockId: referent.entity.blockId,
+            blockStartCodePoint: block.startCodePoint,
+            blockText: block.text,
+            currentMention: referent.entity.evidenceQuote,
+          }));
+        const designationKind = decision.designationKind;
+        if (receiptId && designationKind) {
+          const localReceiptId = `prior:${nextPriorIndex}`;
+          nextPriorIndex += 1;
+          input.historian.bindReferenceAlias(
+            localReceiptId,
+            receiptId,
+          );
+          remap.set(referent.entity.ref, localReceiptId);
+          priorReferences.push({
+            currentMention: referent.entity.preferredName,
+            blockId: referent.entity.blockId,
+            receiptId: localReceiptId,
+            knownName: prior.name,
+            knownKind: prior.kind,
+            knownNameKind: prior.nameKind,
+          });
+          const initialPriorReference = priorReferences.at(-1)!;
+          currentEntries.push(
+            currentResolutionEntry(
+              referent.entity,
+              referent.context,
+              localReceiptId,
+            ),
+          );
+          if (
+            normalizeIdentityText(referent.entity.preferredName) !==
+            normalizeIdentityText(prior.name)
+          ) {
+            syntheticAliases.push({
+              candidateId: `${referent.entity.candidateId}:resolved-alias`,
+              entityRef: localReceiptId,
+              name: referent.entity.preferredName,
+              nameKind: designationKind,
+              blockId: referent.entity.blockId,
+              evidenceQuote: referent.entity.evidenceQuote,
+            });
+          }
+          normalizedDecisions.push(decision);
+          addAudit(
+            decision,
+            localReceiptId,
+            input.historian.resolveReference(localReceiptId) ?? null,
+          );
+          addReviewAssignment(
+            decision,
+            {
+              ref: localReceiptId,
+              preferredName: prior.name,
+              kind: prior.kind,
+              nameKind: prior.nameKind,
+            },
+            initialPriorReference,
+          );
+          continue;
+        }
+        reasonCode = designationKind
+          ? "selected_target_unavailable"
+          : "decision_contract_invalid";
+      } else if (reasonCode === "model_decision") {
+        reasonCode = "selected_candidate_invalid";
+      }
+    }
+
+    // An unresolved source-local referent is private repair work, not an
+    // affirmative entity creation. Publishing it here contaminates the next
+    // Historian boundary and forces routine post-publication duplicate repair.
+    droppedRefs.add(referent.entity.ref);
+    const unresolvedDecision = {
+      referentId: referent.entity.candidateId,
+      decision: "unresolved",
+      candidateHandle: null,
+      designationKind: null,
+    } satisfies EntityResolutionDecision;
+    normalizedDecisions.push(unresolvedDecision);
+    addAudit(unresolvedDecision, null, null);
+    addReviewAssignment(unresolvedDecision, null);
+  }
+
+  await input.historian.recordResolutionDecisions(auditInputs);
+
+  const remapRef = (reference: string) =>
+    resolveMappedRef(reference, remap);
+  const acceptedRefs = new Set([
+    ...acceptedEntities.map((entity) => entity.ref),
+    ...currentEntries.map((entry) => entry.ref),
+    ...input.currentRegistry.map((entry) => entry.ref),
+  ]);
+  const aliasKeys = new Set<string>();
+  const aliases = [...syntheticAliases, ...input.output.aliases]
+    .map((alias) => ({
+      ...alias,
+      entityRef: remapRef(alias.entityRef),
+    }))
+    .filter((alias) => {
+      if (!acceptedRefs.has(alias.entityRef)) return false;
+      const key = `${alias.entityRef}\0${normalizeIdentityText(alias.name)}`;
+      if (aliasKeys.has(key)) return false;
+      aliasKeys.add(key);
+      return true;
+    });
+  const output = extractionOutputSchema.parse({
+    entities: acceptedEntities,
+    aliases,
+    observations: [],
+    relationships: [],
+    details: [],
+  });
+  const unresolvedCount = normalizedDecisions.filter(
+    (decision) => decision.decision === "unresolved",
+  ).length;
+  const allCallsCacheHit = modelResults.every(
+    (result) => result.cacheHit,
+  );
+  process.stdout.write(
+    `${JSON.stringify({
+      stage: "entity_resolution",
+      chapter: input.chapter,
+      referents: prepared.length,
+      existing:
+        normalizedDecisions.filter(
+          (decision) => decision.decision === "existing",
+        ).length,
+      created:
+        normalizedDecisions.filter(
+          (decision) => decision.decision === "new",
+        ).length,
+      unresolved: unresolvedCount,
+      componentCount: prepared.length,
+      cacheHit: allCallsCacheHit,
+      decisionHash: sha256(JSON.stringify(normalizedDecisions)),
+    })}\n`,
+  );
+  return {
+    output,
+    priorReferences,
+    currentEntries,
+    decisions: normalizedDecisions,
+    reviewAssignments,
+    cacheHit: allCallsCacheHit,
+    unresolvedCount,
+  };
+}

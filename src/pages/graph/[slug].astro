@@ -1,0 +1,209 @@
+---
+import {
+  getEntityPage,
+  getReaderGraph,
+} from "@lotm/db";
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import Constellation from "@/components/Constellation.astro";
+import {
+  buildReaderConnectionGraphEdges,
+  buildReaderConnections,
+} from "@/lib/connections";
+import { db, readerScope } from "@/lib/database";
+
+const scope = await readerScope(Astro.locals.reader.chapter);
+const entity = await getEntityPage(db, scope, Astro.params.slug ?? "");
+if (!entity) Astro.response.status = 404;
+
+// The design brief asks the map to *open* focused rather than on an
+// overwhelming universe map, so the full graph is opt-in via ?view=all.
+const showAll = Astro.url.searchParams.get("view") === "all";
+
+const fullGraph =
+  entity && showAll ? await getReaderGraph(db, scope) : null;
+
+// Confirmed identity bookkeeping has already collapsed into one reader topic
+// and is removed by the shared connection compiler. An uncertain identity
+// remains a real, directional connection between separate subjects.
+const neighbours = entity
+  ? buildReaderConnections(
+      entity.relationships,
+      {
+        structuredConnections: entity.structuredConnections,
+      },
+    ).filter(
+      (connection) =>
+        connection.relatedTopic.entityId !== entity.topic.entityId,
+    )
+  : [];
+
+// Focused mode: the entity plus its direct neighbours.
+const focusNodes = entity
+  ? [
+      {
+        id: entity.topic.entityId,
+        name: entity.topic.name,
+        slug: entity.topic.slug,
+        chapter: entity.topic.firstKnownChapter,
+      },
+      ...neighbours.map((connection) => ({
+        id: connection.relatedTopic.entityId,
+        name: connection.relatedTopic.name,
+        slug: connection.relatedTopic.slug,
+        chapter: connection.relatedTopic.firstKnownChapter,
+      })),
+    ]
+  : [];
+const focusEdges = entity
+  ? buildReaderConnectionGraphEdges(
+      entity.topic.entityId,
+      entity.relationships,
+      entity.structuredConnections,
+    )
+  : [];
+
+const graphNodes = fullGraph
+  ? fullGraph.nodes.map((topic) => ({
+      id: topic.entityId,
+      name: topic.name,
+      slug: topic.slug,
+      chapter: topic.firstKnownChapter,
+    }))
+  : focusNodes;
+const graphEdges = fullGraph
+  ? fullGraph.edges.map((edge) => ({
+      source: edge.source,
+      target: edge.target,
+      predicate: edge.predicate,
+    }))
+  : focusEdges;
+---
+
+<BaseLayout
+  title={entity ? `${entity.topic.name} — connections` : "Map unavailable"}
+  chapter={scope.chapter}
+  published={scope.publishedThroughChapter}
+  description={
+    entity
+      ? `How ${entity.topic.name} connects to the people, places, and events known through Chapter ${scope.chapter}.`
+      : undefined
+  }
+  noindex={!entity}
+>
+  {
+    entity ? (
+      <>
+        <header class="folio-heading">
+          <h1>{showAll ? "Connection map" : entity.topic.name}</h1>
+          <p class="lede">
+            {showAll
+              ? `Every connection between subjects you have met through Chapter ${scope.chapter}.`
+              : `How ${entity.topic.name} connects to everything else you have read.`}
+          </p>
+        </header>
+
+        <section class="section-stack" aria-labelledby="map-heading">
+          <div class="rule-heading">
+            <h2 id="map-heading">
+              {showAll ? "Everything known" : "Direct connections"}
+            </h2>
+            <span class="status-label">
+              {graphNodes.length} subjects · {graphEdges.length} links
+            </span>
+          </div>
+
+          <div class="map-modes" role="group" aria-label="Map scope">
+            <a
+              class="map-modes__option"
+              href={`/graph/${entity.topic.slug}`}
+              aria-current={showAll ? undefined : "true"}
+            >
+              This subject
+            </a>
+            <a
+              class="map-modes__option"
+              href={`/graph/${entity.topic.slug}?view=all`}
+              aria-current={showAll ? "true" : undefined}
+            >
+              Everything known
+            </a>
+          </div>
+
+          {graphEdges.length > 0 ? (
+            <Constellation
+              nodes={graphNodes}
+              edges={graphEdges}
+              focusId={entity.topic.entityId}
+            />
+          ) : (
+            <div class="empty-state">
+              <p>No validated connection is available at this boundary.</p>
+            </div>
+          )}
+
+          {fullGraph?.truncated && (
+            <p class="muted">
+              The map is showing the earliest connections only; later ones are
+              omitted to keep it readable.
+            </p>
+          )}
+        </section>
+
+        <section class="section-stack" aria-labelledby="list-heading">
+          <div class="rule-heading">
+            <h2 id="list-heading">Connection ledger</h2>
+          </div>
+          {neighbours.length > 0 ? (
+            <div class="relationships">
+              {neighbours.map((connection) => (
+                <a
+                  class="relationship"
+                  href={`/entity/${connection.relatedTopic.slug}`}
+                >
+                  <span class="relationship__predicate">
+                    {connection.facts
+                      .map((fact) => {
+                        const predicate = fact.predicate.replaceAll("_", " ");
+                        return fact.direction === "outgoing"
+                          ? `${entity.topic.name} → ${predicate} → ${connection.relatedTopic.name}`
+                          : `${connection.relatedTopic.name} → ${predicate} → ${entity.topic.name}`;
+                      })
+                      .join(" · ")}
+                  </span>
+                  <h3>{connection.relatedTopic.name}</h3>
+                  {connection.facts.map((fact) => <p>{fact.text}</p>)}
+                  <span class="chapter-stamp">
+                    Chapter {
+                      Math.min(
+                        ...connection.facts.map(
+                          (fact) => fact.chapter ?? scope.chapter,
+                        ),
+                      )
+                    }
+                  </span>
+                </a>
+              ))}
+            </div>
+          ) : (
+            <div class="empty-state">
+              <p>No validated connection is available at this boundary.</p>
+            </div>
+          )}
+        </section>
+      </>
+    ) : (
+      <section class="empty-state">
+        <h1>Nothing is mapped here</h1>
+        <p>
+          This map is unavailable at Chapter {scope.chapter}. Unknown and
+          not-yet-introduced topics return the same response.
+        </p>
+        <p>
+          <a class="secondary-link" href="/">
+            Return to the index
+          </a>
+        </p>
+      </section>
+    )
+  }
+</BaseLayout>

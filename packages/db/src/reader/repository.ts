@@ -1,0 +1,1520 @@
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  lte,
+  ne,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
+import type { Database } from "../client";
+import {
+  books,
+  assetAnnotations,
+  assetEntities,
+  assets,
+  entities,
+  entityNames,
+  entitySnapshots,
+  evidenceSpans,
+  observations,
+  relationshipObservations,
+  searchDocuments,
+  sourceBlocks,
+  structuredObservations,
+} from "../schema";
+import type {
+  ReaderEntityPage,
+  ReaderImage,
+  ReaderRelationship,
+  ReaderSearchResult,
+  ReaderStructuredConnection,
+  ReaderTopic,
+  SearchInput,
+} from "./contracts";
+import { searchInputSchema } from "./contracts";
+import { createReaderScope, type ReaderScope } from "./scope";
+import { activeClaimSql } from "./eligibility";
+import {
+  canonicalizeKnownIdentityReferences,
+  canonicalizeIdentityReferenceText,
+  presentReaderTopics,
+  readerIdentityReferenceReplacements,
+  resolveReaderIdentityIndex,
+} from "./identity";
+import {
+  normalizeReaderSearchText,
+  placeLinkNameVariants,
+  readerTextContainsName,
+  readerTextMentionPattern,
+} from "./text";
+import {
+  loadVisiblePreferredNameRows,
+  loadVisibleReaderTopics,
+} from "./topics";
+
+const PUBLISHED = "published" as const;
+
+function sourceParagraphSql() {
+  return sql<number | null>`
+    case
+      when ${sourceBlocks.kind} = 'paragraph' then (
+        select count(*)::integer
+        from ${sourceBlocks} as source_paragraph
+        where source_paragraph.document_id = ${sourceBlocks.documentId}
+          and source_paragraph.kind = 'paragraph'
+          and source_paragraph.block_order <= ${sourceBlocks.order}
+      )
+      else null
+    end
+  `;
+}
+
+export async function getMentionedReaderTopics(
+  db: Database,
+  scope: ReaderScope,
+  texts: readonly string[],
+  excludeEntityId?: string,
+): Promise<ReaderTopic[]> {
+  const corpus = texts.filter(Boolean).join("\n");
+  if (!corpus) return [];
+  const normalizedCorpusForSql = corpus
+    .normalize("NFKC")
+    .replace(/[‘’]/g, "'")
+    .toLocaleLowerCase();
+  const normalizedNameForSql = sql<string>`lower(
+    replace(
+      replace(${entityNames.displayName}, ${"’"}, ${"'"}),
+      ${"‘"},
+      ${"'"}
+    )
+  )`;
+  const rows = await db
+    .select({
+      entityId: entityNames.entityId,
+      slug: entityNames.slug,
+      name: entityNames.displayName,
+      firstKnownChapter: entityNames.visibleFromChapter,
+      kind: entities.internalKindHint,
+    })
+    .from(entityNames)
+    .innerJoin(entities, eq(entities.id, entityNames.entityId))
+    .where(
+      and(
+        eq(entityNames.bookId, scope.bookId),
+        eq(entityNames.publicationState, PUBLISHED),
+        lte(entityNames.visibleFromChapter, scope.chapter),
+        activeClaimSql("entity_name", entityNames.id),
+        or(
+          sql`position(${normalizedNameForSql} in ${normalizedCorpusForSql}) > 0`,
+          // Place names also need conservative render-time variants such as
+          // "Tingen" for "City of Tingen". The final whole-token matcher
+          // still decides whether a returned row is actually present.
+          eq(entities.internalKindHint, "place"),
+        ),
+      ),
+    )
+    .orderBy(
+      desc(sql`length(${entityNames.displayName})`),
+      asc(entityNames.visibleFromChapter),
+      asc(entityNames.id),
+    );
+  const seen = new Set<string>();
+  const topics: ReaderTopic[] = [];
+  for (const row of rows) {
+    if (row.entityId === excludeEntityId) continue;
+    const names = [
+      row.name,
+      ...(row.kind === "place" ? placeLinkNameVariants(row.name) : []),
+    ];
+    for (const name of names) {
+      const key = name.normalize("NFKC").toLocaleLowerCase();
+      if (seen.has(key) || !readerTextContainsName(corpus, name)) {
+        continue;
+      }
+      seen.add(key);
+      topics.push({
+        entityId: row.entityId,
+        slug: row.slug,
+        name,
+        firstKnownChapter: row.firstKnownChapter,
+        kind: row.kind ?? undefined,
+      });
+    }
+  }
+  const presented = await presentReaderTopics(db, scope, topics);
+  const excludedCanonicalId = excludeEntityId
+    ? presented.identity.canonicalEntityId(excludeEntityId)
+    : null;
+  return [
+    ...new Map(
+      presented.topics
+        .filter((topic) => topic.entityId !== excludedCanonicalId)
+        .map((topic) => [topic.entityId, topic]),
+    ).values(),
+  ];
+}
+
+export async function resolveReaderScope(
+  db: Database,
+  bookSlug: string,
+  requestedChapter: number,
+): Promise<ReaderScope | null> {
+  const [book] = await db
+    .select({
+      id: books.id,
+      slug: books.slug,
+      publishedThroughChapter: books.publishedThroughChapter,
+      readerThroughChapter: books.readerThroughChapter,
+    })
+    .from(books)
+    .where(eq(books.slug, bookSlug))
+    .limit(1);
+
+  if (!book) return null;
+  if (book.readerThroughChapter < 1) return null;
+
+  return createReaderScope({
+    bookId: book.id,
+    bookSlug: book.slug,
+    requestedChapter,
+    publishedThroughChapter: book.readerThroughChapter,
+  });
+}
+
+export interface ReaderGraphEdge {
+  source: string;
+  target: string;
+  predicate: string;
+  chapter: number;
+}
+
+export interface ReaderGraph {
+  nodes: ReaderTopic[];
+  edges: ReaderGraphEdge[];
+  /** True when the edge cap trimmed the result. */
+  truncated: boolean;
+}
+
+export interface ReaderEdgeLedgerRow {
+  id: string;
+  sourceKind: "relationship" | "structured_detail";
+  predicate: string;
+  sourceEntityId: string;
+  targetEntityId: string;
+  chapter: number;
+  sequence: number;
+}
+
+/**
+ * One chapter-gated typed edge ledger for graph, article-connection audits,
+ * and any future reader projection. Semantic edges come only from the two
+ * evidence-bearing relationship stores; generated prose never participates.
+ */
+export async function getVisibleReaderEdgeLedger(
+  db: Database,
+  scope: ReaderScope,
+  options: { edgeLimit?: number } = {},
+) {
+  const edgeLimit = options.edgeLimit ?? 1500;
+  const [relationshipRows, structuredRows] = await Promise.all([
+    db
+      .select({
+        id: relationshipObservations.id,
+        predicate: relationshipObservations.predicate,
+        sourceEntityId: relationshipObservations.subjectEntityId,
+        targetEntityId: relationshipObservations.objectEntityId,
+        chapter: relationshipObservations.visibleFromChapter,
+        sequence: relationshipObservations.sequenceInChapter,
+      })
+      .from(relationshipObservations)
+      .where(
+        and(
+          eq(relationshipObservations.bookId, scope.bookId),
+          eq(relationshipObservations.publicationState, PUBLISHED),
+          lte(
+            relationshipObservations.visibleFromChapter,
+            scope.chapter,
+          ),
+          activeClaimSql("relationship", relationshipObservations.id),
+        ),
+      )
+      .orderBy(
+        asc(relationshipObservations.visibleFromChapter),
+        asc(relationshipObservations.sequenceInChapter),
+      )
+      .limit(edgeLimit + 1),
+    db
+      .select({
+        id: structuredObservations.id,
+        predicate: structuredObservations.detailKind,
+        sourceEntityId: structuredObservations.subjectEntityId,
+        targetEntityId: structuredObservations.relatedEntityId,
+        chapter: structuredObservations.visibleFromChapter,
+        sequence: structuredObservations.sequenceInChapter,
+      })
+      .from(structuredObservations)
+      .where(
+        and(
+          eq(structuredObservations.bookId, scope.bookId),
+          isNotNull(structuredObservations.relatedEntityId),
+          eq(structuredObservations.publicationState, PUBLISHED),
+          lte(
+            structuredObservations.visibleFromChapter,
+            scope.chapter,
+          ),
+          activeClaimSql(
+            "structured_detail",
+            structuredObservations.id,
+          ),
+        ),
+      )
+      .orderBy(
+        asc(structuredObservations.visibleFromChapter),
+        asc(structuredObservations.sequenceInChapter),
+      )
+      .limit(edgeLimit + 1),
+  ]);
+  const rows: ReaderEdgeLedgerRow[] = [
+    ...relationshipRows.map((row) => ({
+      ...row,
+      sourceKind: "relationship" as const,
+    })),
+    ...structuredRows.flatMap((row) =>
+      row.targetEntityId
+        ? [{
+            ...row,
+            sourceKind: "structured_detail" as const,
+            targetEntityId: row.targetEntityId,
+          }]
+        : [],
+    ),
+  ].sort(
+    (left, right) =>
+      left.chapter - right.chapter ||
+      left.sequence - right.sequence ||
+      left.id.localeCompare(right.id),
+  );
+  return {
+    rows: rows.slice(0, edgeLimit),
+    truncated: rows.length > edgeLimit,
+  };
+}
+
+/**
+ * The whole relationship graph visible at the reader's boundary.
+ *
+ * Gating is stricter than it looks: an edge survives only when *both* of its
+ * endpoints resolve to a name already visible at this chapter. Dropping
+ * half-visible edges is what stops the map from revealing that some unnamed
+ * later entity exists, which a node with no readable label would otherwise do.
+ */
+export async function getReaderGraph(
+  db: Database,
+  scope: ReaderScope,
+  options: { edgeLimit?: number } = {},
+): Promise<ReaderGraph> {
+  const edgeLimit = options.edgeLimit ?? 1500;
+  const ledger = await getVisibleReaderEdgeLedger(
+    db,
+    scope,
+    { edgeLimit },
+  );
+  const edgeRows = ledger.rows;
+  if (edgeRows.length === 0) return { nodes: [], edges: [], truncated: false };
+
+  const entityIds = [
+    ...new Set(
+      edgeRows.flatMap((row) => [row.sourceEntityId, row.targetEntityId]),
+    ),
+  ];
+  const presented = await loadVisibleReaderTopics(db, scope, {
+    entityIds,
+  });
+  const byId = new Map<string, ReaderTopic>();
+  for (const topic of presented.topics) {
+    byId.set(topic.entityId, topic);
+  }
+
+  const seen = new Set<string>();
+  const edges: ReaderGraphEdge[] = [];
+  for (const row of edgeRows) {
+    const source = presented.identity.canonicalEntityId(
+      row.sourceEntityId,
+    );
+    const target = presented.identity.canonicalEntityId(
+      row.targetEntityId,
+    );
+    // Now also catches relations between two aliases of one identity.
+    if (source === target) continue;
+    if (!byId.has(source) || !byId.has(target)) continue;
+    // Collapse repeats of the same relation between the same pair.
+    const key = `${source} ${target} ${row.predicate}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    edges.push({
+      source,
+      target,
+      predicate: row.predicate,
+      chapter: row.chapter,
+    });
+  }
+
+  // Only keep entities that actually anchor a surviving edge.
+  const connected = new Set(edges.flatMap((edge) => [edge.source, edge.target]));
+  return {
+    nodes: [...byId.values()].filter((topic) => connected.has(topic.entityId)),
+    edges,
+    truncated: ledger.truncated,
+  };
+}
+
+/**
+ * Name-prefix lookup for search typeahead.
+ *
+ * The main reader search runs through `websearch_to_tsquery`, which only
+ * matches whole words, so a partial word like "kle" finds nothing. Suggestions
+ * need prefix semantics instead, and they are matched against names rather
+ * than document bodies.
+ *
+ * Chapter gating is identical to every other reader query: only names already
+ * visible at the boundary are considered, so a partial spelling can never
+ * surface a name the reader has not reached. An unknown prefix and a
+ * not-yet-introduced prefix both return an empty list.
+ */
+export async function suggestReaderTopics(
+  db: Database,
+  scope: ReaderScope,
+  rawQuery: string,
+  limit = 8,
+): Promise<ReaderTopic[]> {
+  const query = rawQuery
+    .normalize("NFKC")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase();
+  if (query.length === 0) return [];
+
+  const escaped = query.replace(/[\\%_]/g, (match) => `\\${match}`);
+  const rows = await db
+    .selectDistinctOn([entityNames.entityId], {
+      entityId: entityNames.entityId,
+      slug: entityNames.slug,
+      name: entityNames.displayName,
+      normalized: entityNames.normalizedName,
+      firstKnownChapter: entityNames.visibleFromChapter,
+      kind: entities.internalKindHint,
+    })
+    .from(entityNames)
+    .innerJoin(entities, eq(entities.id, entityNames.entityId))
+    .where(
+      and(
+        eq(entityNames.bookId, scope.bookId),
+        eq(entityNames.publicationState, PUBLISHED),
+        lte(entityNames.visibleFromChapter, scope.chapter),
+        activeClaimSql("entity_name", entityNames.id),
+        or(
+          // Prefix of the whole name, or of any word inside it.
+          sql`${entityNames.normalizedName} like ${`${escaped}%`} escape '\\'`,
+          sql`${entityNames.normalizedName} like ${`% ${escaped}%`} escape '\\'`,
+        ),
+      ),
+    )
+    .orderBy(
+      entityNames.entityId,
+      desc(entityNames.visibleFromChapter),
+      desc(entityNames.id),
+    );
+
+  const rankedRows = rows
+    .sort((left, right) => {
+      // Names that start with the query outrank mid-name word matches, then
+      // shorter names, then alphabetical.
+      const leftStarts = left.normalized.startsWith(query) ? 0 : 1;
+      const rightStarts = right.normalized.startsWith(query) ? 0 : 1;
+      return (
+        leftStarts - rightStarts ||
+        left.name.length - right.name.length ||
+        left.name.localeCompare(right.name)
+      );
+    })
+    .slice(0, Math.min(rows.length, limit * 4))
+    .map((row) => ({
+      entityId: row.entityId,
+      slug: row.slug,
+      name: row.name,
+      firstKnownChapter: row.firstKnownChapter,
+      kind: row.kind ?? undefined,
+    }));
+  const presented = await presentReaderTopics(db, scope, rankedRows);
+  return [
+    ...new Map(
+      presented.topics.map((topic) => [topic.entityId, topic]),
+    ).values(),
+  ].slice(0, limit);
+}
+
+/**
+ * Every chapter-visible article, canonicalized through the same identity
+ * presentation used by article links and search.
+ *
+ * Extraction decides which entities deserve records. Once a record has a
+ * published name at the reader boundary, relevance may rank it but must never
+ * hide it from the article index.
+ */
+export async function getAllReaderTopics(
+  db: Database,
+  scope: ReaderScope,
+): Promise<ReaderTopic[]> {
+  const rows = await loadVisiblePreferredNameRows(db, scope);
+  if (rows.length === 0) return [];
+  const canonical = await presentReaderTopics(db, scope, rows);
+  const topics = new Map<string, ReaderTopic>();
+  for (const topic of canonical.topics) {
+    topics.set(topic.entityId, topic);
+  }
+  return [...topics.values()]
+    .sort(
+      (left, right) =>
+        left.firstKnownChapter - right.firstKnownChapter ||
+        left.name.localeCompare(right.name),
+    );
+}
+
+export async function getEntityPage(
+  db: Database,
+  scope: ReaderScope,
+  slug: string,
+): Promise<ReaderEntityPage | null> {
+  const [resolved] = await db
+    .select({
+      entityId: entityNames.entityId,
+      slug: entityNames.slug,
+      name: entityNames.displayName,
+      firstKnownChapter: entityNames.visibleFromChapter,
+      kind: entities.internalKindHint,
+    })
+    .from(entityNames)
+    .innerJoin(entities, eq(entities.id, entityNames.entityId))
+    .where(
+      and(
+        eq(entityNames.bookId, scope.bookId),
+        eq(entityNames.slug, slug),
+        eq(entityNames.publicationState, PUBLISHED),
+        lte(entityNames.visibleFromChapter, scope.chapter),
+        activeClaimSql("entity_name", entityNames.id),
+      ),
+    )
+    .limit(1);
+
+  // A future slug and an unknown slug intentionally share this path.
+  if (!resolved) return null;
+
+  const identityIndex = await resolveReaderIdentityIndex(
+    db,
+    scope,
+    [resolved],
+  );
+  const identityResolution = identityIndex.resolve(resolved.entityId);
+  const identityEntityIds = [...identityResolution.memberEntityIds];
+  const canonicalName = identityResolution.canonicalName;
+  if (!canonicalName) return null;
+
+  const [
+    topic,
+    snapshot,
+    aliasRows,
+    observationRows,
+    structuredRows,
+    structuredConnectionRows,
+    relationshipRows,
+  ] = await Promise.all([
+    db
+      .select({
+        entityId: entityNames.entityId,
+        slug: entityNames.slug,
+        name: entityNames.displayName,
+        firstKnownChapter: entityNames.visibleFromChapter,
+        kind: entities.internalKindHint,
+      })
+      .from(entityNames)
+      .innerJoin(entities, eq(entities.id, entityNames.entityId))
+      .where(
+        and(
+          eq(entityNames.id, canonicalName.id),
+          eq(entityNames.publicationState, PUBLISHED),
+          lte(entityNames.visibleFromChapter, scope.chapter),
+          activeClaimSql("entity_name", entityNames.id),
+        ),
+      )
+      .limit(1),
+    db
+      .select({
+        id: entitySnapshots.id,
+        summary: entitySnapshots.summary,
+        keyPoints: entitySnapshots.keyPoints,
+        chapter: entitySnapshots.visibleFromChapter,
+        chapterUpdate: entitySnapshots.chapterUpdate,
+      })
+      .from(entitySnapshots)
+      .where(
+        and(
+          inArray(entitySnapshots.entityId, identityEntityIds),
+          eq(entitySnapshots.publicationState, PUBLISHED),
+          lte(entitySnapshots.visibleFromChapter, scope.chapter),
+          activeClaimSql("snapshot", entitySnapshots.id),
+        ),
+      )
+      .orderBy(
+        desc(entitySnapshots.visibleFromChapter),
+        desc(entitySnapshots.createdAt),
+      ),
+    db
+      .select({
+        id: entityNames.id,
+        name: entityNames.displayName,
+        kind: entityNames.nameKind,
+        chapter: entityNames.visibleFromChapter,
+      })
+      .from(entityNames)
+      .where(
+        and(
+          inArray(entityNames.entityId, identityEntityIds),
+          eq(entityNames.publicationState, PUBLISHED),
+          lte(entityNames.visibleFromChapter, scope.chapter),
+          activeClaimSql("entity_name", entityNames.id),
+        ),
+      )
+      .orderBy(
+        asc(entityNames.visibleFromChapter),
+        asc(entityNames.createdAt),
+      ),
+    db
+      .select({
+        id: observations.id,
+        chapter: observations.visibleFromChapter,
+        sequence: observations.sequenceInChapter,
+        text: observations.readerText,
+        quote: observations.evidenceText,
+        sourceParagraph: sourceParagraphSql(),
+        importance: observations.importance,
+        status: observations.epistemicStatus,
+      })
+      .from(observations)
+      .innerJoin(
+        evidenceSpans,
+        eq(evidenceSpans.id, observations.evidenceSpanId),
+      )
+      .innerJoin(
+        sourceBlocks,
+        eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
+      )
+      .where(
+        and(
+          inArray(observations.entityId, identityEntityIds),
+          eq(observations.publicationState, PUBLISHED),
+          lte(observations.visibleFromChapter, scope.chapter),
+          activeClaimSql("observation", observations.id),
+        ),
+      )
+      .orderBy(
+        asc(observations.visibleFromChapter),
+        asc(observations.sequenceInChapter),
+        asc(observations.createdAt),
+      ),
+    db
+      .select({
+        id: structuredObservations.id,
+        chapter: structuredObservations.visibleFromChapter,
+        sequence: structuredObservations.sequenceInChapter,
+        text: structuredObservations.readerText,
+        quote: structuredObservations.evidenceText,
+        sourceParagraph: sourceParagraphSql(),
+        importance: structuredObservations.importance,
+        status: structuredObservations.epistemicStatus,
+        kind: structuredObservations.detailKind,
+        position: structuredObservations.position,
+        amount: structuredObservations.amount,
+        unit: structuredObservations.unit,
+      })
+      .from(structuredObservations)
+      .innerJoin(
+        evidenceSpans,
+        eq(evidenceSpans.id, structuredObservations.evidenceSpanId),
+      )
+      .innerJoin(
+        sourceBlocks,
+        eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
+      )
+      .where(
+        and(
+          inArray(
+            structuredObservations.subjectEntityId,
+            identityEntityIds,
+          ),
+          eq(structuredObservations.publicationState, PUBLISHED),
+          lte(structuredObservations.visibleFromChapter, scope.chapter),
+          activeClaimSql("structured_detail", structuredObservations.id),
+        ),
+      )
+      .orderBy(
+        asc(structuredObservations.visibleFromChapter),
+        asc(structuredObservations.sequenceInChapter),
+        asc(structuredObservations.createdAt),
+      ),
+    db
+      .select({
+        id: structuredObservations.id,
+        chapter: structuredObservations.visibleFromChapter,
+        sequence: structuredObservations.sequenceInChapter,
+        text: structuredObservations.readerText,
+        quote: structuredObservations.evidenceText,
+        sourceParagraph: sourceParagraphSql(),
+        importance: structuredObservations.importance,
+        status: structuredObservations.epistemicStatus,
+        kind: structuredObservations.detailKind,
+        position: structuredObservations.position,
+        amount: structuredObservations.amount,
+        unit: structuredObservations.unit,
+        subjectEntityId: structuredObservations.subjectEntityId,
+        relatedEntityId: structuredObservations.relatedEntityId,
+      })
+      .from(structuredObservations)
+      .innerJoin(
+        evidenceSpans,
+        eq(evidenceSpans.id, structuredObservations.evidenceSpanId),
+      )
+      .innerJoin(
+        sourceBlocks,
+        eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
+      )
+      .where(
+        and(
+          eq(structuredObservations.bookId, scope.bookId),
+          isNotNull(structuredObservations.relatedEntityId),
+          eq(structuredObservations.publicationState, PUBLISHED),
+          lte(
+            structuredObservations.visibleFromChapter,
+            scope.chapter,
+          ),
+          activeClaimSql(
+            "structured_detail",
+            structuredObservations.id,
+          ),
+          or(
+            inArray(
+              structuredObservations.subjectEntityId,
+              identityEntityIds,
+            ),
+            inArray(
+              structuredObservations.relatedEntityId,
+              identityEntityIds,
+            ),
+          ),
+        ),
+      )
+      .orderBy(
+        asc(structuredObservations.visibleFromChapter),
+        asc(structuredObservations.sequenceInChapter),
+        asc(structuredObservations.createdAt),
+      ),
+    db
+      .select({
+        id: relationshipObservations.id,
+        chapter: relationshipObservations.visibleFromChapter,
+        sequence: relationshipObservations.sequenceInChapter,
+        text: relationshipObservations.readerText,
+        quote: relationshipObservations.evidenceText,
+        sourceParagraph: sourceParagraphSql(),
+        importance: relationshipObservations.importance,
+        status: relationshipObservations.epistemicStatus,
+        predicate: relationshipObservations.predicate,
+        sourceLocator: relationshipObservations.sourceLocator,
+        subjectEntityId: relationshipObservations.subjectEntityId,
+        objectEntityId: relationshipObservations.objectEntityId,
+      })
+      .from(relationshipObservations)
+      .innerJoin(
+        evidenceSpans,
+        eq(evidenceSpans.id, relationshipObservations.evidenceSpanId),
+      )
+      .innerJoin(
+        sourceBlocks,
+        eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
+      )
+      .where(
+        and(
+          eq(relationshipObservations.bookId, scope.bookId),
+          eq(relationshipObservations.publicationState, PUBLISHED),
+          lte(
+            relationshipObservations.visibleFromChapter,
+            scope.chapter,
+          ),
+          activeClaimSql("relationship", relationshipObservations.id),
+          or(
+            inArray(
+              relationshipObservations.subjectEntityId,
+              identityEntityIds,
+            ),
+            inArray(
+              relationshipObservations.objectEntityId,
+              identityEntityIds,
+            ),
+          ),
+        ),
+      )
+      .orderBy(
+        asc(relationshipObservations.visibleFromChapter),
+        asc(relationshipObservations.sequenceInChapter),
+        asc(relationshipObservations.createdAt),
+      ),
+  ]);
+
+  if (!topic[0]) return null;
+  const displayedTopic = await presentReaderTopics(db, scope, [
+    {
+      ...topic[0],
+      sourceName: topic[0].name,
+    },
+  ]);
+  const stableDisplayTopic = displayedTopic.topics[0];
+  if (!stableDisplayTopic) return null;
+
+  const contextualMentionNames = [
+    ...new Set([topic[0].name, ...aliasRows.map((alias) => alias.name)]),
+  ];
+  const [structuredContextualRows, observationContextualRows] =
+    await Promise.all([
+      db
+        .select({
+          id: structuredObservations.id,
+          chapter: structuredObservations.visibleFromChapter,
+          sequence: structuredObservations.sequenceInChapter,
+          text: structuredObservations.readerText,
+          quote: structuredObservations.evidenceText,
+          sourceParagraph: sourceParagraphSql(),
+          importance: structuredObservations.importance,
+          status: structuredObservations.epistemicStatus,
+          kind: structuredObservations.detailKind,
+          sourceEntityId: structuredObservations.subjectEntityId,
+        })
+        .from(structuredObservations)
+        .innerJoin(
+          evidenceSpans,
+          eq(evidenceSpans.id, structuredObservations.evidenceSpanId),
+        )
+        .innerJoin(
+          sourceBlocks,
+          eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
+        )
+        .where(
+          and(
+            eq(structuredObservations.bookId, scope.bookId),
+            identityEntityIds.length === 1
+              ? ne(
+                  structuredObservations.subjectEntityId,
+                  identityEntityIds[0] as string,
+                )
+              : notInArray(
+                  structuredObservations.subjectEntityId,
+                  identityEntityIds,
+                ),
+            eq(structuredObservations.publicationState, PUBLISHED),
+            lte(structuredObservations.visibleFromChapter, scope.chapter),
+            activeClaimSql(
+              "structured_detail",
+              structuredObservations.id,
+            ),
+            or(
+              ...contextualMentionNames.map(
+                (name) =>
+                  sql`${structuredObservations.readerText} ~* ${readerTextMentionPattern(name)}`,
+              ),
+            ),
+          ),
+        )
+        .orderBy(
+          asc(structuredObservations.visibleFromChapter),
+          asc(structuredObservations.sequenceInChapter),
+        )
+        .limit(24),
+      db
+        .select({
+          id: observations.id,
+          chapter: observations.visibleFromChapter,
+          sequence: observations.sequenceInChapter,
+          text: observations.readerText,
+          quote: observations.evidenceText,
+          sourceParagraph: sourceParagraphSql(),
+          importance: observations.importance,
+          status: observations.epistemicStatus,
+          sourceEntityId: observations.entityId,
+        })
+        .from(observations)
+        .innerJoin(
+          evidenceSpans,
+          eq(evidenceSpans.id, observations.evidenceSpanId),
+        )
+        .innerJoin(
+          sourceBlocks,
+          eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
+        )
+        .where(
+          and(
+            eq(observations.bookId, scope.bookId),
+            identityEntityIds.length === 1
+              ? ne(observations.entityId, identityEntityIds[0] as string)
+              : notInArray(observations.entityId, identityEntityIds),
+            eq(observations.publicationState, PUBLISHED),
+            lte(observations.visibleFromChapter, scope.chapter),
+            activeClaimSql("observation", observations.id),
+            or(
+              ...contextualMentionNames.map(
+                (name) =>
+                  sql`${observations.readerText} ~* ${readerTextMentionPattern(name)}`,
+              ),
+            ),
+          ),
+        )
+        .orderBy(
+          asc(observations.visibleFromChapter),
+          asc(observations.sequenceInChapter),
+        )
+        .limit(24),
+    ]);
+  const contextualRows = [
+    ...structuredContextualRows.map((row) => ({
+      ...row,
+      sourceClaimKind: "structured_detail" as const,
+    })),
+    ...observationContextualRows.map((row) => ({
+      ...row,
+      kind: "observation",
+      sourceClaimKind: "observation" as const,
+    })),
+  ]
+    .sort(
+      (left, right) =>
+        left.chapter - right.chapter ||
+        left.sequence - right.sequence ||
+        left.id.localeCompare(right.id),
+    )
+    .slice(0, 24);
+  const contextEntityIds = [
+    ...new Set(contextualRows.map((row) => row.sourceEntityId)),
+  ];
+  const presentedContextNames = await loadVisibleReaderTopics(db, scope, {
+    entityIds: contextEntityIds,
+  });
+  const contextNamesById = presentedContextNames.bySourceEntityId;
+
+  const structuredRelatedIds = structuredConnectionRows.flatMap(
+    (detail) => {
+      if (!detail.relatedEntityId) return [];
+      return [
+        identityEntityIds.includes(detail.subjectEntityId)
+          ? detail.relatedEntityId
+          : detail.subjectEntityId,
+      ];
+    },
+  );
+  const relatedIds = [
+    ...new Set(
+      [
+        ...relationshipRows.map((relationship) =>
+          identityEntityIds.includes(relationship.subjectEntityId)
+            ? relationship.objectEntityId
+            : relationship.subjectEntityId,
+        ),
+        ...structuredRelatedIds,
+      ],
+    ),
+  ];
+  const presentedRelatedNames = await loadVisibleReaderTopics(db, scope, {
+    entityIds: relatedIds,
+  });
+  const relatedById = presentedRelatedNames.bySourceEntityId;
+  const relationships: ReaderRelationship[] = relationshipRows.flatMap(
+    (relationship) => {
+      const outgoing =
+        identityEntityIds.includes(relationship.subjectEntityId);
+      const relatedId = outgoing
+        ? relationship.objectEntityId
+        : relationship.subjectEntityId;
+      const relatedTopic = relatedById.get(relatedId);
+      if (!relatedTopic) return [];
+      const relatedIdentity =
+        presentedRelatedNames.identity.resolve(relatedId);
+      const relationshipText =
+        relationship.text ?? relationship.predicate;
+      const identityKindValue =
+        relationship.sourceLocator.resolutionKind;
+      const identityKind =
+        identityKindValue === "same_referent" ||
+        identityKindValue === "renamed_designation" ||
+        identityKindValue === "evolving_state_name"
+          ? identityKindValue
+          : null;
+      return [
+        {
+          id: relationship.id,
+          chapter: relationship.chapter,
+          sequence: relationship.sequence,
+          text: relatedIdentity.canonicalizeReaderReferences
+            ? canonicalizeIdentityReferenceText(
+                relationshipText,
+                relatedTopic.name,
+                relatedIdentity.secondaryNames,
+              )
+            : relationshipText,
+          quote: relationship.quote,
+          sourceParagraph: relationship.sourceParagraph,
+          importance: relationship.importance,
+          status: relationship.status,
+          predicate: relationship.predicate,
+          direction: outgoing ? "outgoing" : "incoming",
+          relatedTopic,
+          identityKind,
+          relevance:
+            (relationship.importance === "critical"
+              ? 6
+              : relationship.importance === "notable"
+                ? 3
+                : 1) +
+            (relationship.status === "confirmed"
+              ? 2
+              : relationship.status === "observed"
+                ? 1
+                : 0),
+        },
+      ];
+    },
+  );
+  const structuredConnections: ReaderStructuredConnection[] =
+    structuredConnectionRows.flatMap((detail) => {
+      if (!detail.relatedEntityId) return [];
+      const outgoing = identityEntityIds.includes(
+        detail.subjectEntityId,
+      );
+      const relatedId = outgoing
+        ? detail.relatedEntityId
+        : detail.subjectEntityId;
+      const relatedTopic = relatedById.get(relatedId);
+      if (
+        !relatedTopic ||
+        relatedTopic.entityId === stableDisplayTopic.entityId
+      ) {
+        return [];
+      }
+      const relatedIdentity =
+        presentedRelatedNames.identity.resolve(relatedId);
+      return [{
+        id: detail.id,
+        chapter: detail.chapter,
+        sequence: detail.sequence,
+        text: relatedIdentity.canonicalizeReaderReferences
+          ? canonicalizeIdentityReferenceText(
+              detail.text,
+              relatedTopic.name,
+              relatedIdentity.secondaryNames,
+            )
+          : detail.text,
+        quote: detail.quote,
+        sourceParagraph: detail.sourceParagraph,
+        importance: detail.importance,
+        status: detail.status,
+        kind: detail.kind,
+        position: detail.position,
+        amount: detail.amount,
+        unit: detail.unit,
+        direction: outgoing ? "outgoing" : "incoming",
+        relatedTopic,
+        relevance:
+          (detail.importance === "critical"
+            ? 6
+            : detail.importance === "notable"
+              ? 3
+              : 1) +
+          (detail.status === "confirmed"
+            ? 2
+            : detail.status === "observed"
+              ? 1
+              : 0),
+      }];
+    });
+  const chapterUpdatesByChapter = new Map<
+    number,
+    ReaderEntityPage["chapterUpdates"][number]
+  >();
+  for (const row of snapshot) {
+    if (
+      row.chapterUpdate.length === 0 ||
+      chapterUpdatesByChapter.has(row.chapter)
+    ) {
+      continue;
+    }
+    chapterUpdatesByChapter.set(row.chapter, {
+      snapshotId: row.id,
+      chapter: row.chapter,
+      items: row.chapterUpdate,
+    });
+  }
+
+  const rewriteIdentityReference = (text: string) =>
+    identityResolution.canonicalizeReaderReferences
+      ? canonicalizeIdentityReferenceText(
+          text,
+          stableDisplayTopic.name,
+          aliasRows.map((alias) => alias.name),
+        )
+      : text;
+  const knownIdentityReplacements =
+    await readerIdentityReferenceReplacements(db, scope);
+  const rewriteKnownIdentityReferences = (text: string) =>
+    canonicalizeKnownIdentityReferences(
+      rewriteIdentityReference(text),
+      knownIdentityReplacements,
+    );
+  return {
+    topic: stableDisplayTopic,
+    chapter: scope.chapter,
+    overviewStatus:
+      snapshot[0]?.summary
+        ? "generated"
+        : "evidence_fallback",
+    summary: snapshot[0]?.summary
+      ? rewriteKnownIdentityReferences(snapshot[0].summary)
+      : null,
+    summaryChapter: snapshot[0]?.chapter ?? null,
+    keyPoints:
+      snapshot[0]?.keyPoints.map(rewriteKnownIdentityReferences) ?? [],
+    aliases: aliasRows,
+    observations: observationRows.map((row) => ({
+      ...row,
+      text: rewriteKnownIdentityReferences(row.text),
+    })),
+    structuredDetails: structuredRows.map((row) => ({
+      ...row,
+      text: rewriteKnownIdentityReferences(row.text),
+    })),
+    structuredConnections: structuredConnections.map((connection) => ({
+      ...connection,
+      text: rewriteKnownIdentityReferences(connection.text),
+    })).sort(
+      (left, right) =>
+        right.relevance - left.relevance ||
+        right.chapter - left.chapter ||
+        left.relatedTopic.name.localeCompare(right.relatedTopic.name),
+    ),
+    relationships: relationships.map((relationship) => ({
+      ...relationship,
+      text: rewriteKnownIdentityReferences(relationship.text),
+    })).sort(
+      (left, right) =>
+        right.relevance - left.relevance ||
+        right.chapter - left.chapter ||
+        left.relatedTopic.name.localeCompare(right.relatedTopic.name),
+    ),
+    contextualMentions: contextualRows.flatMap((row) => {
+      const sourceTopic = contextNamesById.get(row.sourceEntityId);
+      if (!sourceTopic) return [];
+      const sourceIdentity =
+        presentedContextNames.identity.resolve(row.sourceEntityId);
+      return [{
+        ...row,
+        text: rewriteKnownIdentityReferences(
+          sourceIdentity.canonicalizeReaderReferences
+          ? canonicalizeIdentityReferenceText(
+              row.text,
+              sourceTopic.name,
+              sourceIdentity.secondaryNames,
+            )
+          : row.text,
+        ),
+        sourceTopic,
+      }];
+    }),
+    chapterUpdates: [...chapterUpdatesByChapter.values()].map(
+      (update) => ({
+        ...update,
+        items: update.items.map((item) => ({
+          ...item,
+          text: rewriteKnownIdentityReferences(item.text),
+        })),
+      }),
+    ),
+  };
+}
+
+interface RankedDocument {
+  id: string;
+  entityId: string | null;
+  body: string;
+  chapter: number;
+  rank: number;
+}
+
+export const maximumReaderSemanticDistance = 0.6;
+
+export function readerNameMatchBoost(
+  query: string,
+  names: readonly string[],
+) {
+  const normalizedQuery = normalizeReaderSearchText(query);
+  if (!normalizedQuery) return 0;
+  const normalizedNames = names.map(normalizeReaderSearchText);
+  if (normalizedNames.some((name) => name === normalizedQuery)) return 2;
+  if (
+    normalizedNames.some(
+      (name) =>
+        name.startsWith(normalizedQuery) ||
+        normalizedQuery.startsWith(name),
+    )
+  ) {
+    return 0.5;
+  }
+  if (normalizedNames.some((name) => name.includes(normalizedQuery))) {
+    return 0.2;
+  }
+  return 0;
+}
+
+export function readerSearchQueryIsPrivateDesignationOnly(
+  matchingNameChapters: readonly number[],
+  readerChapter: number,
+) {
+  return (
+    matchingNameChapters.some((chapter) => chapter > readerChapter) &&
+    !matchingNameChapters.some((chapter) => chapter <= readerChapter)
+  );
+}
+
+export function readerSearchExcerpt(text: string, limit = 280) {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (normalized.length <= limit) return normalized;
+  const clipped = normalized.slice(0, limit + 1);
+  const sentenceEnd = Math.max(
+    clipped.lastIndexOf(". "),
+    clipped.lastIndexOf("? "),
+    clipped.lastIndexOf("! "),
+  );
+  if (sentenceEnd >= Math.min(80, Math.floor(limit * 0.4))) {
+    return clipped.slice(0, sentenceEnd + 1);
+  }
+  const wordEnd = clipped.lastIndexOf(" ", limit);
+  return `${clipped.slice(0, Math.max(wordEnd, limit - 40)).trim()}…`;
+}
+
+function reciprocalRankFuse(
+  fullText: RankedDocument[],
+  semantic: RankedDocument[],
+  k = 50,
+) {
+  const fused = new Map<
+    string,
+    { entityId: string; excerpt: string; chapter: number; score: number }
+  >();
+
+  for (const list of [fullText, semantic]) {
+    for (const document of list) {
+      if (!document.entityId) continue;
+      const current = fused.get(document.entityId);
+      const score = 1 / (k + document.rank);
+
+      if (!current) {
+        fused.set(document.entityId, {
+          entityId: document.entityId,
+          excerpt: document.body,
+          chapter: document.chapter,
+          score,
+        });
+      } else {
+        current.score += score;
+        current.chapter = Math.min(current.chapter, document.chapter);
+        if (document.rank === 1) current.excerpt = document.body;
+      }
+    }
+  }
+
+  return [...fused.values()].sort((a, b) => b.score - a.score);
+}
+
+export async function searchReaderKnowledge(
+  db: Database,
+  scope: ReaderScope,
+  rawInput: SearchInput,
+): Promise<ReaderSearchResult[]> {
+  const input = searchInputSchema.parse(rawInput);
+  const normalizedDesignationQuery = input.query
+    .normalize("NFKC")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase();
+  const matchingDesignationRows = await db
+    .select({
+      chapter: entityNames.visibleFromChapter,
+    })
+    .from(entityNames)
+    .where(
+      and(
+        eq(entityNames.bookId, scope.bookId),
+        eq(entityNames.publicationState, PUBLISHED),
+        activeClaimSql("entity_name", entityNames.id),
+        or(
+          eq(entityNames.normalizedName, normalizedDesignationQuery),
+          sql`${entityNames.normalizedName} like ${`${normalizedDesignationQuery}%`}`,
+          sql`${normalizedDesignationQuery} like ${entityNames.normalizedName} || '%'`,
+          sql`${entityNames.normalizedName} like ${`%${normalizedDesignationQuery}%`}`,
+        ),
+      ),
+    );
+  if (
+    readerSearchQueryIsPrivateDesignationOnly(
+      matchingDesignationRows.map((row) => row.chapter),
+      scope.chapter,
+    )
+  ) {
+    return [];
+  }
+  const candidateLimit = Math.min(input.limit * 4, 200);
+  const eligible = and(
+    eq(searchDocuments.bookId, scope.bookId),
+    eq(searchDocuments.publicationState, PUBLISHED),
+    lte(searchDocuments.visibleFromChapter, scope.chapter),
+    activeClaimSql(
+      sql`${searchDocuments.sourceClaimKind}`,
+      searchDocuments.sourceClaimId,
+    ),
+  );
+
+  const textQuery = sql`websearch_to_tsquery('english', ${input.query})`;
+  const fullTextPromise = db
+    .select({
+      id: searchDocuments.id,
+      entityId: searchDocuments.entityId,
+      body: searchDocuments.body,
+      chapter: searchDocuments.visibleFromChapter,
+      score: sql<number>`ts_rank_cd(${searchDocuments.fts}, ${textQuery})`,
+    })
+    .from(searchDocuments)
+    .where(and(eligible, sql`${searchDocuments.fts} @@ ${textQuery}`))
+    .orderBy(
+      desc(sql`ts_rank_cd(${searchDocuments.fts}, ${textQuery})`),
+      desc(searchDocuments.visibleFromChapter),
+      asc(searchDocuments.id),
+    )
+    .limit(candidateLimit);
+
+  const semanticPromise: Promise<
+    Array<{
+      id: string;
+      entityId: string | null;
+      body: string;
+      chapter: number;
+      distance: number;
+    }>
+  > = input.embedding
+    ? db
+        .execute<{
+          id: string;
+          entityId: string | null;
+          body: string;
+          chapter: number;
+          distance: number;
+        }>(sql`
+          with eligible as materialized (
+            select
+              ${searchDocuments.id} as id,
+              ${searchDocuments.entityId} as entity_id,
+              ${searchDocuments.body} as body,
+              ${searchDocuments.visibleFromChapter} as visible_from_chapter,
+              ${searchDocuments.embedding} as embedding
+            from ${searchDocuments}
+            where
+              ${searchDocuments.bookId} = ${scope.bookId}
+              and ${searchDocuments.publicationState} = ${PUBLISHED}
+              and ${searchDocuments.visibleFromChapter} <= ${scope.chapter}
+              and ${searchDocuments.embedding} is not null
+              and ${searchDocuments.documentKind} <> 'entity_name'
+              and ${activeClaimSql(
+                sql`${searchDocuments.sourceClaimKind}`,
+                searchDocuments.sourceClaimId,
+              )}
+          )
+          select
+            id,
+            entity_id as "entityId",
+            body,
+            visible_from_chapter as chapter,
+            embedding <=> ${JSON.stringify(input.embedding)}::vector as distance
+          from eligible
+          order by distance asc, visible_from_chapter asc, id asc
+          limit ${candidateLimit}
+        `)
+        .then((rows) => Array.from(rows))
+    : Promise.resolve([]);
+
+  const [fullTextRows, semanticRows] = await Promise.all([
+    fullTextPromise,
+    semanticPromise,
+  ]);
+  const rankedText = fullTextRows.map((row, index) => ({
+    ...row,
+    rank: index + 1,
+  }));
+  const rankedSemantic = semanticRows
+    .filter((row) => row.distance <= maximumReaderSemanticDistance)
+    .map((row, index) => ({
+      ...row,
+      rank: index + 1,
+    }));
+  const fused = reciprocalRankFuse(rankedText, rankedSemantic).slice(
+    0,
+    candidateLimit,
+  );
+
+  if (fused.length === 0) return [];
+
+  const safeNames = await loadVisiblePreferredNameRows(db, scope, {
+    entityIds: fused.map((item) => item.entityId),
+  });
+
+  const namesByEntity = new Map(
+    safeNames.map((name) => [name.entityId, name]),
+  );
+
+  const rawResults = fused.flatMap((item) => {
+    const name = namesByEntity.get(item.entityId);
+    if (!name) return [];
+    return [
+      {
+        ...name,
+        excerpt: item.excerpt,
+        score: item.score,
+      },
+    ];
+  });
+  const canonicalResults = await Promise.all(
+    rawResults.map(async (result) => {
+      const page = await getEntityPage(db, scope, result.slug);
+      if (!page) {
+        return null;
+      }
+      const evidenceFallback =
+        page.observations[0]?.text ??
+        page.structuredDetails[0]?.text ??
+        page.relationships[0]?.text ??
+        page.contextualMentions[0]?.text ??
+        null;
+      if (!page.summary && !evidenceFallback) return null;
+      const eligibleNames = [
+        page.topic.name,
+        ...page.aliases.map((alias) => alias.name),
+      ];
+      return {
+        ...page.topic,
+        excerpt: readerSearchExcerpt(
+          page.summary ?? evidenceFallback ?? result.excerpt,
+        ),
+        score:
+          result.score +
+          readerNameMatchBoost(input.query, eligibleNames),
+      };
+    }),
+  );
+  const deduplicated = new Map<string, ReaderSearchResult>();
+  for (const result of canonicalResults) {
+    if (!result) continue;
+    const existing = deduplicated.get(result.entityId);
+    if (!existing || result.score > existing.score) {
+      deduplicated.set(result.entityId, result);
+    }
+  }
+  return [...deduplicated.values()]
+    .sort(
+      (left, right) =>
+        right.score - left.score ||
+        left.name.localeCompare(right.name),
+    )
+    .slice(0, input.limit);
+}
+
+export async function getReaderImages(
+  db: Database,
+  scope: ReaderScope,
+  options: { entityId?: string; limit?: number } = {},
+): Promise<ReaderImage[]> {
+  const limit = Math.max(1, Math.min(options.limit ?? 60, 500));
+  const entityFilter = options.entityId
+    ? sql`exists (
+        select 1
+        from ${assetEntities} link
+        where link.annotation_id = ${assetAnnotations.id}
+          and link.entity_id = ${options.entityId}
+          and link.publication_state = ${PUBLISHED}
+          and link.visible_from_chapter <= ${scope.chapter}
+    )`
+    : undefined;
+  const images = await db
+    .select({
+      annotationId: assetAnnotations.id,
+      chapter: assetAnnotations.visibleFromChapter,
+      credit: assetAnnotations.sourceCredit,
+      width: assets.width,
+      height: assets.height,
+    })
+    .from(assetAnnotations)
+    .innerJoin(assets, eq(assets.id, assetAnnotations.assetId))
+    .where(
+      and(
+        eq(assetAnnotations.bookId, scope.bookId),
+        eq(assetAnnotations.visibilityState, PUBLISHED),
+        lte(assetAnnotations.visibleFromChapter, scope.chapter),
+        activeClaimSql("image_annotation", assetAnnotations.id),
+        entityFilter,
+      ),
+    )
+    .orderBy(
+      desc(assetAnnotations.visibleFromChapter),
+      asc(assetAnnotations.createdAt),
+    )
+    .limit(limit);
+  return images.flatMap((image) =>
+    image.chapter !== null
+      ? [{
+          ...image,
+          chapter: image.chapter,
+        }]
+      : [],
+  );
+}
+
+export async function getReaderImageAsset(
+  db: Database,
+  scope: ReaderScope,
+  annotationId: string,
+) {
+  const [image] = await db
+    .select({
+      storageObjectPath: assets.storageObjectPath,
+      mediaType: assets.mediaType,
+      contentHash: assets.contentHash,
+    })
+    .from(assetAnnotations)
+    .innerJoin(assets, eq(assets.id, assetAnnotations.assetId))
+    .where(
+      and(
+        eq(assetAnnotations.id, annotationId),
+        eq(assetAnnotations.bookId, scope.bookId),
+        eq(assetAnnotations.visibilityState, PUBLISHED),
+        lte(assetAnnotations.visibleFromChapter, scope.chapter),
+        activeClaimSql("image_annotation", assetAnnotations.id),
+      ),
+    )
+    .limit(1);
+  return image ?? null;
+}

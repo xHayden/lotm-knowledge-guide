@@ -1,0 +1,179 @@
+---
+import AiDisclaimer from "@/components/AiDisclaimer.astro";
+import SiteHeader from "@/components/SiteHeader.astro";
+import foolSymbol from "@/assets/fool-symbol.png";
+import "@/styles/global.css";
+
+// Preloaded so the webfonts are in flight during head parsing instead of after
+// the stylesheet resolves, which is what caused text to reflow post-load.
+// Literata is variable (one file covers every weight); Amiri is static, so the
+// 700 face that every heading uses is the one worth preloading. Imported
+// through Vite so the hashed build URL matches the one the @font-face uses.
+import amiriLatin from "@fontsource/amiri/files/amiri-latin-700-normal.woff2?url";
+import literataLatin from "@fontsource-variable/literata/files/literata-latin-standard-normal.woff2?url";
+
+interface Props {
+  title: string;
+  description?: string;
+  chapter: number;
+  published: number;
+  query?: string;
+  reading?: boolean;
+  /** Keep this page out of search engines (search results, diagnostics). */
+  noindex?: boolean;
+}
+
+const {
+  title,
+  description = "A spoiler-safe Lord of the Mysteries encyclopedia. People, places, terms, and events are revealed only through the chapter you have read.",
+  chapter,
+  published,
+  query,
+  reading = false,
+  noindex = false,
+} = Astro.props;
+
+const siteName = "A Spoiler-Free Guide to Lord of the Mysteries";
+// The home page is the site itself; every other page prefixes its own name.
+const fullTitle =
+  Astro.url.pathname === "/" ? siteName : `${title} · ${siteName}`;
+// SITE_URL (via astro.config) makes canonical and social URLs stable across
+// deploys; the request origin is only a fallback for local use.
+const origin = Astro.site ?? Astro.url.origin;
+const canonical = new URL(Astro.url.pathname, origin);
+const socialImage = new URL(foolSymbol.src, origin);
+
+// Crawlers carry no reader cookie, so search engines index the Chapter 1 view
+// of every page — the guide's own gating is what keeps spoilers out of
+// snippets, not indexing rules.
+const websiteSchema =
+  Astro.url.pathname === "/"
+    ? JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        name: siteName,
+        url: origin.toString(),
+        description,
+        potentialAction: {
+          "@type": "SearchAction",
+          target: {
+            "@type": "EntryPoint",
+            urlTemplate: `${new URL("/search", origin)}?q={search_term_string}`,
+          },
+          "query-input": "required name=search_term_string",
+        },
+      })
+    : null;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="description" content={description} />
+    {noindex && <meta name="robots" content="noindex, nofollow" />}
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" type="image/png" href={foolSymbol.src} />
+    <link rel="apple-touch-icon" href={foolSymbol.src} />
+    <meta property="og:site_name" content={siteName} />
+    <meta property="og:type" content={reading ? "article" : "website"} />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={socialImage} />
+    <meta property="og:image:width" content={String(foolSymbol.width)} />
+    <meta property="og:image:height" content={String(foolSymbol.height)} />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content={fullTitle} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={socialImage} />
+    {
+      websiteSchema && (
+        <script is:inline type="application/ld+json" set:html={websiteSchema} />
+      )
+    }
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      href={literataLatin}
+      crossorigin
+    />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      href={amiriLatin}
+      crossorigin
+    />
+    <meta
+      name="theme-color"
+      content="#f6f1e7"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#14161f"
+      media="(prefers-color-scheme: dark)"
+    />
+    <title>{fullTitle}</title>
+    {/* Applied before first paint so a stored theme never flashes the other
+        one, and a dismissed AI notice never flashes back. Inline and blocking
+        on purpose. */}
+    <script is:inline>
+      try {
+        const stored = localStorage.getItem("theme");
+        if (stored === "light" || stored === "dark") {
+          document.documentElement.dataset.theme = stored;
+          document.documentElement.style.colorScheme = stored;
+        }
+        if (localStorage.getItem("ai-notice") === "dismissed") {
+          document.documentElement.dataset.aiNotice = "dismissed";
+        }
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to known content</a>
+    <div class="site-shell">
+      <AiDisclaimer />
+      <SiteHeader
+        chapter={chapter}
+        published={published}
+        currentPath={Astro.url.pathname}
+        query={query}
+      />
+      <main
+        id="main-content"
+        class:list={["page", { "page--reading": reading }]}
+      >
+        <slot />
+      </main>
+      <footer class="footer">
+        <p>
+          This guide only shows what you have read through <a
+            href="/progress"
+            title="Change your reading progress">Chapter {chapter}</a
+          >.
+        </p>
+        <p>
+          Records are compiled from the novel by AI models and can contain
+          errors.
+        </p>
+        <p>
+          <a
+            href="https://github.com/xHayden/lotm-knowledge-guide"
+            target="_blank"
+            rel="noopener external"
+          >
+            Source on GitHub
+          </a>
+        </p>
+      </footer>
+    </div>
+  </body>
+</html>

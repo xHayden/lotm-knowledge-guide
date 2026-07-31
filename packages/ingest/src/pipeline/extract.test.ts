@@ -1,0 +1,1838 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import {
+  tolerantEntityAliasOutputSchema,
+  wireClaimOutputSchema,
+  wireTargetedGleaningOutputSchema,
+  type ExtractionOutput,
+} from "./contracts";
+import {
+  claimsForRecall,
+  claimsForModelRecall,
+  claimReferencesAreSupplied,
+  deduplicateValidatedClaims,
+  expandContiguousEvidenceQuote,
+  extractionPacketComponentCharacters,
+  extractionPhaseTasks,
+  extractionTargetCharacters,
+  filterPriorReferencesForBlocks,
+  filterIndependentEntityDiscoveries,
+  filterResolvedSelfRelationships,
+  gapResolutionIdsAreComplete,
+  withExactGapResolutionIds,
+  isAdaptiveExtractionFailure,
+  mergeExactCurrentChapterEntities,
+  namespaceSplitCandidates,
+  normalizeEntityAliasWireOutput,
+  normalizeWireOutput,
+  partitionExtractionRequestForSplit,
+  promoteInventoryDesignationsToReferents,
+  pruneOrphanEntities,
+  remapExtractionReferences,
+  sourceLocalAliasTargetsAreSupplied,
+  splitExtractionTargetBlocks,
+  withExactClaimReferences,
+} from "./extract";
+import type { Historian } from "./historian";
+
+const evidence = {
+  blockId: "chapter-2:block-1",
+  evidenceQuote: "luck enhancement ritual",
+};
+
+describe("extraction prompt telemetry", () => {
+  it("classifies provisional and primary designations during inventory", () => {
+    expect(extractionPhaseTasks.entities_aliases).toContain(
+      "provisional",
+    );
+    expect(extractionPhaseTasks.entities_aliases).toContain(
+      "proper, personal, or official name",
+    );
+  });
+
+  it("reports component sizes without logging component content", () => {
+    expect(
+      extractionPacketComponentCharacters({
+        targetBlocks: [{ text: "private source text" }],
+        priorReferences: [{ knownName: "Prior topic" }],
+      }),
+    ).toEqual({
+      priorReferences: 29,
+      targetBlocks: 32,
+    });
+  });
+
+  it("keeps only receipt context that intersects the current window", () => {
+    expect(
+      filterPriorReferencesForBlocks(
+        [
+          { blockId: "chapter-2:block-1", receiptId: "prior:0" },
+          { blockId: "chapter-2:block-9", receiptId: "prior:1" },
+        ],
+        [{ id: "chapter-2:block-1" }, { id: "chapter-2:block-2" }],
+      ),
+    ).toEqual([
+      { blockId: "chapter-2:block-1", receiptId: "prior:0" },
+    ]);
+  });
+
+  it("requires one response for every supplied gap ID", () => {
+    expect(
+      gapResolutionIdsAreComplete(
+        ["gap:1", "gap:2"],
+        ["gap:2", "gap:1"],
+      ),
+    ).toBe(true);
+    expect(
+      gapResolutionIdsAreComplete(
+        ["gap:1", "gap:2"],
+        ["gap:1", "gap:1"],
+      ),
+    ).toBe(false);
+    expect(
+      gapResolutionIdsAreComplete(
+        ["gap:1", "gap:2"],
+        ["gap:1", "gap:foreign"],
+      ),
+    ).toBe(false);
+  });
+
+  it("requires every generated claim ref to come from the supplied registry", () => {
+    expect(
+      claimReferencesAreSupplied(
+        {
+          observations: [{ entityRef: "current:0" }],
+          relationships: [{
+            subjectRef: "current:0",
+            objectRef: "prior:0",
+          }],
+          details: [{
+            subjectRef: "current:0",
+            relatedRef: null,
+          }],
+        },
+        ["current:0", "prior:0"],
+      ),
+    ).toBe(true);
+    expect(
+      claimReferencesAreSupplied(
+        {
+          observations: [{ entityRef: "invented:klein" }],
+        },
+        ["current:0", "prior:0"],
+      ),
+    ).toBe(false);
+  });
+
+  it("puts the exact supplied claim refs in the model-visible schema", () => {
+    const schema = withExactClaimReferences(
+      wireClaimOutputSchema,
+      ["current:0", "current:1", "current:0"],
+    );
+    const candidate = {
+      candidateId: "observation:1",
+      entityRef: "current:0",
+      readerText: "A supported fact.",
+      importance: "context" as const,
+      epistemicStatus: "confirmed" as const,
+      blockId: "chapter-1:block-1",
+      evidenceQuote: "A supported fact.",
+    };
+    const validPacket = {
+      observations: [candidate],
+      relationships: [{
+        ...candidate,
+        subjectRef: "current:0",
+        predicate: "knows",
+        objectRef: "current:1",
+      }],
+      details: [{
+        ...candidate,
+        subjectRef: "current:0",
+        relatedRef: null,
+        detailKind: "ritual_step" as const,
+        position: 1,
+        amount: null,
+        unit: null,
+      }],
+    };
+    const jsonSchema = z.toJSONSchema(schema);
+    const countReferenceEnums = (value: unknown): number => {
+      if (Array.isArray(value)) {
+        return value.reduce(
+          (total, child) => total + countReferenceEnums(child),
+          0,
+        );
+      }
+      if (!value || typeof value !== "object") return 0;
+      const record = value as Record<string, unknown>;
+      const own =
+        JSON.stringify(record.enum) ===
+        JSON.stringify(["current:0", "current:1"])
+          ? 1
+          : 0;
+      return (
+        own +
+        Object.values(record).reduce<number>(
+          (total, child) => total + countReferenceEnums(child),
+          0,
+        )
+      );
+    };
+
+    expect(countReferenceEnums(jsonSchema)).toBe(5);
+    expect(schema.safeParse(validPacket).success).toBe(true);
+    const foreignPackets = [
+      {
+        ...validPacket,
+        observations: [{
+          ...validPacket.observations[0],
+          entityRef: "invented:klein",
+        }],
+      },
+      {
+        ...validPacket,
+        relationships: [{
+          ...validPacket.relationships[0],
+          subjectRef: "invented:klein",
+        }],
+      },
+      {
+        ...validPacket,
+        relationships: [{
+          ...validPacket.relationships[0],
+          objectRef: "invented:klein",
+        }],
+      },
+      {
+        ...validPacket,
+        details: [{
+          ...validPacket.details[0],
+          subjectRef: "invented:klein",
+        }],
+      },
+      {
+        ...validPacket,
+        details: [{
+          ...validPacket.details[0],
+          relatedRef: "invented:klein",
+        }],
+      },
+    ];
+    for (const foreignPacket of foreignPackets) {
+      const rejected = schema.safeParse(foreignPacket);
+      expect(rejected.success).toBe(false);
+      if (rejected.success) continue;
+      expect(
+        rejected.error.issues.some(
+          (issue) => issue.code === "custom",
+        ),
+      ).toBe(false);
+    }
+
+    const emptyRegistrySchema = withExactClaimReferences(
+      wireClaimOutputSchema,
+      [],
+    );
+    expect(
+      emptyRegistrySchema.safeParse({
+        observations: [],
+        relationships: [],
+        details: [],
+      }).success,
+    ).toBe(true);
+    expect(
+      JSON.stringify(
+        z.toJSONSchema(emptyRegistrySchema),
+      ),
+    ).toContain('"maxItems":0');
+    expect(
+      emptyRegistrySchema.safeParse({
+        observations: [candidate],
+        relationships: [],
+        details: [],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("puts expected gap IDs and cardinality in the model-visible schema", () => {
+    const schema = withExactGapResolutionIds(
+      withExactClaimReferences(
+        wireTargetedGleaningOutputSchema,
+        ["current:0"],
+      ),
+      ["gap:1", "gap:2"],
+    );
+    const valid = {
+      gapResolutions: [
+        {
+          gapId: "gap:1",
+          disposition: "no_material_claim" as const,
+          rationale: "The mention is incidental.",
+        },
+        {
+          gapId: "gap:2",
+          disposition: "claim_proposed" as const,
+          rationale: "The output contains the supported claim.",
+        },
+      ],
+      observations: [],
+      relationships: [],
+      details: [],
+    };
+    const jsonSchema = JSON.stringify(z.toJSONSchema(schema));
+
+    expect(jsonSchema).toContain('"enum":["gap:1","gap:2"]');
+    expect(jsonSchema).toContain('"minItems":2');
+    expect(jsonSchema).toContain('"maxItems":2');
+    expect(schema.safeParse(valid).success).toBe(true);
+    expect(
+      schema.safeParse({
+        ...valid,
+        gapResolutions: [
+          valid.gapResolutions[0],
+          valid.gapResolutions[0],
+        ],
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("validated claim identity", () => {
+  it("collapses duplicate pass outputs after resolving their references", () => {
+    const output: ExtractionOutput = {
+      entities: [],
+      aliases: [],
+      observations: [
+        {
+          candidateId: "primary:manual-script",
+          entityRef: "prior:manual-a",
+          readerText: "The Field Manual uses vertical script.",
+          importance: "context",
+          epistemicStatus: "confirmed",
+          confidence: 1,
+          ...evidence,
+        },
+        {
+          candidateId: "recall:manual-script",
+          entityRef: "prior:manual-b",
+          readerText: "The Field Manual uses vertical script!",
+          importance: "notable",
+          epistemicStatus: "confirmed",
+          confidence: 1,
+          ...evidence,
+        },
+      ],
+      relationships: [
+        {
+          candidateId: "primary:mara-manual",
+          subjectRef: "prior:mara-a",
+          predicate: "bought",
+          objectRef: "prior:manual-a",
+          readerText: "Mara bought the Field Manual.",
+          importance: "notable",
+          epistemicStatus: "confirmed",
+          confidence: 1,
+          ...evidence,
+        },
+        {
+          candidateId: "recall:mara-manual",
+          subjectRef: "prior:mara-b",
+          predicate: "BOUGHT",
+          objectRef: "prior:manual-b",
+          readerText: "Mara bought the Field Manual!",
+          importance: "notable",
+          epistemicStatus: "confirmed",
+          confidence: 1,
+          ...evidence,
+        },
+        {
+          candidateId: "recall:mara-found-manual",
+          subjectRef: "prior:mara-b",
+          predicate: "found",
+          objectRef: "prior:manual-b",
+          readerText: "Mara found the Field Manual.",
+          importance: "notable",
+          epistemicStatus: "confirmed",
+          confidence: 1,
+          ...evidence,
+        },
+      ],
+      details: [],
+    };
+    const entityIds = new Map([
+      ["prior:mara-a", "entity:mara"],
+      ["prior:mara-b", "entity:mara"],
+      ["prior:manual-a", "entity:manual"],
+      ["prior:manual-b", "entity:manual"],
+    ]);
+
+    const deduplicated = deduplicateValidatedClaims(
+      output,
+      (reference) => entityIds.get(reference),
+    );
+
+    expect(deduplicated.observations).toHaveLength(1);
+    expect(
+      deduplicated.relationships.map((claim) => claim.predicate),
+    ).toEqual(["bought", "found"]);
+  });
+
+  it("preserves distinct epistemic states for the same wording", () => {
+    const output: ExtractionOutput = {
+      entities: [],
+      aliases: [],
+      observations: [
+        {
+          candidateId: "claimed",
+          entityRef: "new:manual",
+          readerText: "The Field Manual is authentic.",
+          importance: "notable",
+          epistemicStatus: "claimed",
+          confidence: 1,
+          ...evidence,
+        },
+        {
+          candidateId: "confirmed",
+          entityRef: "new:manual",
+          readerText: "The Field Manual is authentic.",
+          importance: "notable",
+          epistemicStatus: "confirmed",
+          confidence: 1,
+          ...evidence,
+        },
+      ],
+      relationships: [],
+      details: [],
+    };
+
+    expect(deduplicateValidatedClaims(output).observations).toHaveLength(2);
+  });
+});
+
+describe("bounded claim recall", () => {
+  it("passes typed existing claims with their exact evidence", () => {
+    expect(
+      claimsForRecall({
+        entities: [],
+        aliases: [],
+        observations: [
+          {
+            candidateId: "observation:manual-script",
+            entityRef: "known:manual",
+            readerText: "The Field Manual uses vertical script.",
+            importance: "context",
+            epistemicStatus: "confirmed",
+            confidence: 1,
+            blockId: "chapter-2:block-1",
+            evidenceQuote: "Its vertical script made it difficult to read.",
+          },
+        ],
+        relationships: [
+          {
+            candidateId: "relationship:mara-manual",
+            subjectRef: "known:mara",
+            predicate: "bought",
+            objectRef: "known:manual",
+            readerText: "Mara bought the Field Manual.",
+            importance: "notable",
+            epistemicStatus: "confirmed",
+            confidence: 1,
+            blockId: "chapter-2:block-1",
+            evidenceQuote: "Mara bought the Field Manual.",
+          },
+        ],
+        details: [],
+      }),
+    ).toEqual([
+      {
+        claimType: "observation",
+        candidateId: "observation:manual-script",
+        blockId: "chapter-2:block-1",
+        readerText: "The Field Manual uses vertical script.",
+        evidenceQuote: "Its vertical script made it difficult to read.",
+        entityRef: "known:manual",
+      },
+      {
+        claimType: "relationship",
+        candidateId: "relationship:mara-manual",
+        blockId: "chapter-2:block-1",
+        readerText: "Mara bought the Field Manual.",
+        evidenceQuote: "Mara bought the Field Manual.",
+        subjectRef: "known:mara",
+        predicate: "bought",
+        objectRef: "known:manual",
+      },
+    ]);
+  });
+
+  it("expands ordered unique evidence fragments into one exact span", () => {
+    const source =
+      "Mara found a thread-bound Field Manual at the market. She carried it home. Its vertical script was difficult to read.";
+
+    expect(
+      expandContiguousEvidenceQuote(
+        source,
+        "a thread-bound Field Manual at the market. ... Its vertical script was difficult to read.",
+      ),
+    ).toBe(
+      "a thread-bound Field Manual at the market. She carried it home. Its vertical script was difficult to read.",
+    );
+  });
+
+  it("does not expand ambiguous or unordered evidence fragments", () => {
+    const source =
+      "The manual was old. The manual was useful. Mara read it.";
+
+    expect(
+      expandContiguousEvidenceQuote(
+        source,
+        "The manual ... Mara read it.",
+      ),
+    ).toBe("The manual ... Mara read it.");
+    expect(
+      expandContiguousEvidenceQuote(
+        source,
+        "Mara read it. ... The manual was old.",
+      ),
+    ).toBe("Mara read it. ... The manual was old.");
+  });
+
+  it("repairs only source-exact separator formatting", () => {
+    const source =
+      "The orientation ritual was written in the Field Manual, so she bought it.";
+
+    expect(
+      expandContiguousEvidenceQuote(
+        source,
+        "The orientation_ritual was written in the Field Manual",
+      ),
+    ).toBe(
+      "The orientation ritual was written in the Field Manual",
+    );
+    expect(
+      expandContiguousEvidenceQuote(source, "so, she bought it."),
+    ).toBe("so she bought it.");
+    expect(
+      expandContiguousEvidenceQuote(
+        source,
+        "The ritual was written in the Field Manual",
+      ),
+    ).toBe("The ritual was written in the Field Manual");
+  });
+
+  it("projects a unique case-only evidence mismatch to exact source text", () => {
+    const source =
+      "When she arrived, she found the Field Manual. She bought it.";
+
+    expect(
+      expandContiguousEvidenceQuote(
+        source,
+        "She found the Field Manual. She bought it.",
+      ),
+    ).toBe("she found the Field Manual. She bought it.");
+    expect(
+      expandContiguousEvidenceQuote(
+        "She arrived. She arrived.",
+        "she arrived.",
+      ),
+    ).toBe("she arrived.");
+  });
+});
+
+describe("adaptive extraction windows", () => {
+  it("uses a corpus-scale normal window before adaptive subdivision", () => {
+    expect(extractionTargetCharacters).toBe(6_000);
+  });
+
+  it("balances multiple blocks without changing their IDs", () => {
+    const blocks = [
+      { blockId: "a", kind: "paragraph" as const, text: "a".repeat(180) },
+      { blockId: "b", kind: "paragraph" as const, text: "b".repeat(180) },
+      { blockId: "c", kind: "paragraph" as const, text: "c".repeat(180) },
+    ];
+    const split = splitExtractionTargetBlocks(blocks);
+
+    expect(split).not.toBeNull();
+    expect(split?.flat().map((block) => block.blockId)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+    expect(split?.[0]).not.toHaveLength(0);
+    expect(split?.[1]).not.toHaveLength(0);
+  });
+
+  it("splits one oversized block while preserving its evidence ID", () => {
+    const split = splitExtractionTargetBlocks([
+      {
+        blockId: "chapter-4:block-5",
+        kind: "paragraph",
+        text: `${"left ".repeat(80)}${"right ".repeat(80)}`,
+      },
+    ]);
+
+    expect(split?.[0][0]?.blockId).toBe("chapter-4:block-5");
+    expect(split?.[1][0]?.blockId).toBe("chapter-4:block-5");
+    expect(
+      `${split?.[0][0]?.text} ${split?.[1][0]?.text}`.replace(/\s+/g, " "),
+    ).toContain("left");
+  });
+
+  it("partitions block-scoped work for exact child contracts", () => {
+    const blocks = [
+      { blockId: "a", kind: "paragraph" as const, text: "a".repeat(180) },
+      { blockId: "b", kind: "paragraph" as const, text: "b".repeat(180) },
+      { blockId: "c", kind: "paragraph" as const, text: "c".repeat(180) },
+    ];
+    const split = splitExtractionTargetBlocks(blocks);
+    expect(split).not.toBeNull();
+    if (!split) return;
+
+    const partitioned = partitionExtractionRequestForSplit(
+      {
+        targetBlocks: blocks,
+        referentGaps: blocks.map((block) => ({
+          gapId: `referent:${block.blockId}`,
+          blockId: block.blockId,
+        })),
+        coverageGaps: blocks.map((block) => ({
+          gapId: `coverage:${block.blockId}`,
+          blockId: block.blockId,
+        })),
+        existingClaims: blocks.map((block) => ({
+          candidateId: `claim:${block.blockId}`,
+          blockId: block.blockId,
+        })),
+        priorReferences: blocks.map((block) => ({
+          registryRef: `current:${block.blockId}`,
+          blockId: block.blockId,
+        })),
+      },
+      split,
+    );
+    expect(partitioned).not.toBeNull();
+    if (!partitioned) return;
+
+    const [left, right] = partitioned;
+    expect(left.referentGaps.map((gap) => gap.blockId)).toEqual(
+      split[0].map((block) => block.blockId),
+    );
+    expect(right.coverageGaps.map((gap) => gap.blockId)).toEqual(
+      split[1].map((block) => block.blockId),
+    );
+    expect(left.existingClaims.map((claim) => claim.blockId)).toEqual(
+      split[0].map((block) => block.blockId),
+    );
+    expect(right.priorReferences.map((reference) => reference.blockId)).toEqual(
+      split[1].map((block) => block.blockId),
+    );
+    const leftGapIds = left.referentGaps.map((gap) => gap.gapId);
+    const rightGapIds = right.referentGaps.map((gap) => gap.gapId);
+    expect(
+      gapResolutionIdsAreComplete(leftGapIds, [...leftGapIds]),
+    ).toBe(true);
+    expect(
+      gapResolutionIdsAreComplete(rightGapIds, [...rightGapIds]),
+    ).toBe(true);
+    expect(
+      gapResolutionIdsAreComplete(leftGapIds, [
+        ...leftGapIds,
+        ...rightGapIds,
+      ]),
+    ).toBe(false);
+  });
+
+  it("does not split one evidence block across its bounded work item", () => {
+    const blocks = [
+      {
+        blockId: "chapter-4:block-5",
+        kind: "paragraph" as const,
+        text: `${"left ".repeat(80)}${"right ".repeat(80)}`,
+      },
+    ];
+    const split = splitExtractionTargetBlocks(blocks);
+    expect(split).not.toBeNull();
+    if (!split) return;
+
+    expect(
+      partitionExtractionRequestForSplit(
+        {
+          targetBlocks: blocks,
+          referentGaps: [
+            {
+              gapId: "referent:chapter-4:block-5",
+              blockId: "chapter-4:block-5",
+            },
+          ],
+        },
+        split,
+      ),
+    ).toBeNull();
+  });
+
+  it("subdivides only a repeatedly exhausted bounded response", () => {
+    expect(
+      isAdaptiveExtractionFailure(
+        new Error("OLLAMA_STRUCTURED_OUTPUT_BUDGET_EXHAUSTED"),
+      ),
+    ).toBe(true);
+    expect(
+      isAdaptiveExtractionFailure(
+        new Error("OLLAMA_STRUCTURED_JSON_INVALID"),
+      ),
+    ).toBe(false);
+    expect(
+      isAdaptiveExtractionFailure(
+        new Error(
+          "OLLAMA_STRUCTURED_SCHEMA_INVALID:ROOT:INVALID_TYPE",
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      isAdaptiveExtractionFailure(
+        new Error("OLLAMA_REQUEST_FAILED"),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("current-chapter entity canonicalization", () => {
+  it("maps dense claim-stage references back to frozen source-local refs", () => {
+    const output: ExtractionOutput = {
+      entities: [],
+      aliases: [],
+      observations: [
+        {
+          candidateId: "observation:feysac",
+          entityRef: "current:1",
+          readerText:
+            "The Feysac language is considered the source of all languages.",
+          importance: "context",
+          epistemicStatus: "observed",
+          confidence: 1,
+          blockId: "chapter-1:block-1",
+          evidenceQuote: "Feysac language",
+        },
+      ],
+      relationships: [
+        {
+          candidateId: "relationship:learned",
+          subjectRef: "current:0",
+          predicate: "learned",
+          objectRef: "current:1",
+          readerText: "Klein Moretti learned the Feysac language.",
+          importance: "context",
+          epistemicStatus: "observed",
+          confidence: 1,
+          blockId: "chapter-1:block-1",
+          evidenceQuote: "Klein had learned the Feysac language",
+        },
+      ],
+      details: [],
+    };
+
+    expect(
+      remapExtractionReferences(
+        output,
+        new Map([
+          ["current:0", "new:c0:klein-moretti"],
+          ["current:1", "new:c1:feysac-language"],
+        ]),
+      ),
+    ).toMatchObject({
+      observations: [
+        { entityRef: "new:c1:feysac-language" },
+      ],
+      relationships: [
+        {
+          subjectRef: "new:c0:klein-moretti",
+          objectRef: "new:c1:feysac-language",
+        },
+      ],
+    });
+  });
+
+  it("presents prior claims to recall through the same opaque registry handle", () => {
+    const output: ExtractionOutput = {
+      entities: [],
+      aliases: [],
+      observations: [{
+        candidateId: "observation:prior-klein",
+        entityRef: "prior:0",
+        readerText: "Klein Moretti woke in the room.",
+        importance: "context",
+        epistemicStatus: "observed",
+        confidence: 1,
+        ...evidence,
+      }],
+      relationships: [],
+      details: [],
+    };
+
+    expect(
+      claimsForModelRecall(
+        output,
+        new Map([["prior:0", "current:0"]]),
+      ),
+    ).toEqual([
+      expect.objectContaining({ entityRef: "current:0" }),
+    ]);
+  });
+
+  it("keeps an entity corroborated by primary and recall passes", () => {
+    const quote = "Klein Moretti woke beside the desk.";
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "primary:klein",
+          ref: "new:klein-moretti",
+          preferredName: "Klein Moretti",
+          kind: "person",
+          blockId: "chapter-1:block-1",
+          evidenceQuote: "Klein Moretti",
+        },
+        {
+          candidateId: "recall:klein",
+          ref: "new:klein-moretti",
+          preferredName: "Klein Moretti",
+          kind: "person",
+          blockId: "chapter-1:block-1",
+          evidenceQuote: "Klein Moretti",
+        },
+      ],
+      aliases: [],
+      observations: [
+        {
+          candidateId: "observation:klein-woke",
+          entityRef: "new:klein-moretti",
+          readerText: "Klein Moretti woke beside the desk.",
+          importance: "context",
+          epistemicStatus: "observed",
+          confidence: 1,
+          blockId: "chapter-1:block-1",
+          evidenceQuote: quote,
+        },
+      ],
+      relationships: [],
+      details: [],
+    };
+    const filtered = filterIndependentEntityDiscoveries(
+      output,
+      [
+        {
+          id: "chapter-1:block-1",
+          order: 0,
+          kind: "paragraph",
+          text: quote,
+          startCodePoint: 0,
+          endCodePoint: quote.length,
+        },
+      ],
+      { mayReference: () => false } as unknown as Historian,
+    );
+
+    expect(filtered.output.entities).toHaveLength(1);
+    expect(filtered.output.entities[0]?.preferredName).toBe("Klein Moretti");
+    expect(filtered.output.observations).toHaveLength(1);
+    expect(filtered.rejectedCount).toBe(1);
+  });
+
+  it("rejects an invalid discovery without string-rewiring its claims", () => {
+    const quote = "Klein Moretti lives in Lantern Kingdom.";
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "primary:kingdom",
+          ref: "new:kingdom-primary",
+          preferredName: "Lantern Kingdom",
+          kind: "place",
+          blockId: "wrong-block",
+          evidenceQuote: "Lantern Kingdom",
+        },
+        {
+          candidateId: "recall:kingdom",
+          ref: "new:kingdom-recall",
+          preferredName: "Lantern Kingdom",
+          kind: "place",
+          blockId: "chapter-1:block-1",
+          evidenceQuote: "Lantern Kingdom",
+        },
+      ],
+      aliases: [],
+      observations: [
+        {
+          candidateId: "observation:kingdom",
+          entityRef: "new:kingdom-primary",
+          readerText: "Lantern Kingdom is where Klein Moretti lives.",
+          importance: "notable",
+          epistemicStatus: "confirmed",
+          confidence: 1,
+          blockId: "chapter-1:block-1",
+          evidenceQuote: quote,
+        },
+      ],
+      relationships: [],
+      details: [],
+    };
+    const filtered = filterIndependentEntityDiscoveries(
+      output,
+      [
+        {
+          id: "chapter-1:block-1",
+          order: 0,
+          kind: "paragraph",
+          text: quote,
+          startCodePoint: 0,
+          endCodePoint: quote.length,
+        },
+      ],
+      { mayReference: () => false } as unknown as Historian,
+    );
+
+    expect(filtered.output.entities).toEqual([
+      expect.objectContaining({
+        candidateId: "recall:kingdom",
+        ref: "new:kingdom-recall",
+      }),
+    ]);
+    expect(filtered.output.observations).toEqual([]);
+  });
+
+  it("keeps a contextual relational name when the source uses a pronoun", () => {
+    const quote =
+      "Their father was a sergeant in the Imperial Army and died during a colonial conflict.";
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "entity:mara-father",
+          ref: "new:mara-father",
+          preferredName: "Mara's father",
+          kind: "person",
+          blockId: "chapter-1:block-1",
+          evidenceQuote: "Their father",
+        },
+      ],
+      aliases: [],
+      observations: [
+        {
+          candidateId: "observation:mara-father-service",
+          entityRef: "new:mara-father",
+          readerText:
+            "Mara's father served as an Imperial Army sergeant and died during a colonial conflict.",
+          importance: "notable",
+          epistemicStatus: "confirmed",
+          confidence: 1,
+          blockId: "chapter-1:block-1",
+          evidenceQuote: quote,
+        },
+      ],
+      relationships: [],
+      details: [],
+    };
+
+    const filtered = filterIndependentEntityDiscoveries(
+      output,
+      [
+        {
+          id: "chapter-1:block-1",
+          order: 0,
+          kind: "paragraph",
+          text: quote,
+          startCodePoint: 0,
+          endCodePoint: quote.length,
+        },
+      ],
+      { mayReference: () => false } as unknown as Historian,
+    );
+
+    expect(filtered.output.entities).toEqual([
+      expect.objectContaining({
+        preferredName: "Mara's father",
+      }),
+    ]);
+    expect(filtered.output.observations).toHaveLength(1);
+  });
+
+  it("recovers a misspelled entity evidence pointer from its exact unique source name", () => {
+    const quote =
+      "Roselle Gustav established the modern Intis Republic.";
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "entity:roselle-gustav",
+          ref: "new:roselle-gustav",
+          preferredName: "Roselle Gustav",
+          kind: "person",
+          blockId: "chapter-4:block-1",
+          evidenceQuote: "Roselleg Gustav",
+        },
+      ],
+      aliases: [],
+      observations: [],
+      relationships: [],
+      details: [],
+    };
+
+    const filtered = filterIndependentEntityDiscoveries(
+      output,
+      [
+        {
+          id: "chapter-4:block-1",
+          order: 0,
+          kind: "paragraph",
+          text: quote,
+          startCodePoint: 0,
+          endCodePoint: quote.length,
+        },
+      ],
+      { mayReference: () => false } as unknown as Historian,
+    );
+
+    expect(filtered.output.entities).toEqual([
+      expect.objectContaining({
+        preferredName: "Roselle Gustav",
+        evidenceQuote: "Roselle Gustav",
+      }),
+    ]);
+    expect(filtered.rejectedCount).toBe(0);
+  });
+
+  it("repairs evidence before merging corroborated entity passes", () => {
+    const introduction =
+      "The Intis Republic's Consul was Roselle Gustav.";
+    const title =
+      "He became the self-proclaimed Emperor Caesar.";
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "entity:primary:roselle-gustav",
+          ref: "new:roselle-gustav",
+          preferredName: "Roselle Gustav",
+          kind: "person",
+          blockId: "chapter-4:block-1",
+          evidenceQuote: "Roselle Gustav",
+        },
+        {
+          candidateId: "entity:recall:roselle-gustav",
+          ref: "new:roselle-gustav",
+          preferredName: "Roselle Gustav",
+          kind: "person",
+          blockId: "chapter-4:block-1",
+          evidenceQuote: "Roselleg Gustav",
+        },
+        {
+          candidateId: "entity:recall:emperor-caesar",
+          ref: "new:emperor-caesar",
+          preferredName: "Emperor Caesar",
+          kind: "person",
+          blockId: "chapter-4:block-2",
+          evidenceQuote: "Emperor Caesar",
+        },
+      ],
+      aliases: [
+        {
+          candidateId: "alias:primary:emperor-caesar",
+          entityRef: "new:roselle-gustav",
+          name: "Emperor Caesar",
+          nameKind: "title",
+          blockId: "chapter-4:block-2",
+          evidenceQuote: "Emperors Caesar",
+        },
+        {
+          candidateId: "alias:recall:emperor-caesar",
+          entityRef: "new:roselle-gustav",
+          name: "Emperor Caesar",
+          nameKind: "title",
+          blockId: "chapter-4:block-2",
+          evidenceQuote: "Emperor Caesar",
+        },
+      ],
+      observations: [],
+      relationships: [],
+      details: [],
+    };
+    const block = (id: string, order: number, text: string) => ({
+      id,
+      order,
+      kind: "paragraph" as const,
+      text,
+      startCodePoint: 0,
+      endCodePoint: text.length,
+    });
+
+    const filtered = filterIndependentEntityDiscoveries(
+      output,
+      [
+        block("chapter-4:block-1", 0, introduction),
+        block("chapter-4:block-2", 1, title),
+      ],
+      { mayReference: () => false } as unknown as Historian,
+    );
+
+    expect(filtered.output.entities).toEqual([
+      expect.objectContaining({
+        candidateId: "entity:primary:roselle-gustav",
+        preferredName: "Roselle Gustav",
+        evidenceQuote: "Roselle Gustav",
+      }),
+      expect.objectContaining({
+        candidateId: "entity:recall:emperor-caesar",
+        preferredName: "Emperor Caesar",
+      }),
+    ]);
+    expect(filtered.output.aliases).toEqual([
+      expect.objectContaining({
+        candidateId: "alias:primary:emperor-caesar",
+        entityRef: "new:roselle-gustav",
+        name: "Emperor Caesar",
+        evidenceQuote: "Emperor Caesar",
+      }),
+    ]);
+    expect(filtered.rejectedCount).toBe(2);
+  });
+
+  it("does not recover name evidence from an absent or repeated designation", () => {
+    const repeated =
+      "Roselle Gustav wrote a diary. Roselle Gustav changed Intis.";
+    const absent = "The emperor changed Intis.";
+    const output = (blockId: string): ExtractionOutput => ({
+      entities: [
+        {
+          candidateId: `entity:${blockId}`,
+          ref: `new:${blockId}`,
+          preferredName: "Roselle Gustav",
+          kind: "person",
+          blockId,
+          evidenceQuote: "Roselleg Gustav",
+        },
+      ],
+      aliases: [],
+      observations: [],
+      relationships: [],
+      details: [],
+    });
+    const block = (id: string, text: string) => ({
+      id,
+      order: 0,
+      kind: "paragraph" as const,
+      text,
+      startCodePoint: 0,
+      endCodePoint: text.length,
+    });
+
+    expect(
+      filterIndependentEntityDiscoveries(
+        output("repeated"),
+        [block("repeated", repeated)],
+        { mayReference: () => false } as unknown as Historian,
+      ).output.entities,
+    ).toEqual([]);
+    expect(
+      filterIndependentEntityDiscoveries(
+        output("absent"),
+        [block("absent", absent)],
+        { mayReference: () => false } as unknown as Historian,
+      ).output.entities,
+    ).toEqual([]);
+  });
+
+  it("merges exact names across extraction windows and kind guesses", () => {
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "entity:unknown",
+          ref: "new:ritual-unknown",
+          preferredName: "luck enhancement ritual",
+          kind: "unknown",
+          ...evidence,
+        },
+        {
+          candidateId: "entity:ritual",
+          ref: "new:ritual-specific",
+          preferredName: " Luck   Enhancement Ritual ",
+          kind: "ritual",
+          ...evidence,
+        },
+      ],
+      aliases: [],
+      observations: [
+        {
+          candidateId: "observation:1",
+          entityRef: "new:ritual-unknown",
+          readerText:
+            "The luck enhancement ritual may be connected to Zhou Mingrui's situation.",
+          importance: "notable",
+          epistemicStatus: "deduced",
+          confidence: 1,
+          ...evidence,
+        },
+      ],
+      relationships: [
+        {
+          candidateId: "relationship:duplicate-artifact",
+          subjectRef: "new:ritual-unknown",
+          predicate: "associated_with",
+          objectRef: "new:ritual-specific",
+          readerText:
+            "Two duplicate ritual records were incorrectly connected.",
+          importance: "context",
+          epistemicStatus: "observed",
+          confidence: 1,
+          ...evidence,
+        },
+      ],
+      details: [
+        {
+          candidateId: "detail:1",
+          subjectRef: "new:ritual-specific",
+          relatedRef: null,
+          detailKind: "ritual_step",
+          position: 1,
+          amount: null,
+          unit: null,
+          readerText:
+            "The luck enhancement ritual begins with a spoken invocation.",
+          importance: "notable",
+          epistemicStatus: "observed",
+          confidence: 1,
+          ...evidence,
+        },
+      ],
+    };
+
+    const merged = mergeExactCurrentChapterEntities(output);
+
+    expect(merged.entities).toHaveLength(1);
+    expect(merged.entities[0]).toMatchObject({
+      ref: "new:ritual-specific",
+      kind: "ritual",
+    });
+    expect(merged.observations[0]?.entityRef).toBe(
+      "new:ritual-specific",
+    );
+    expect(merged.details[0]?.subjectRef).toBe(
+      "new:ritual-specific",
+    );
+    expect(merged.relationships).toEqual([]);
+  });
+
+  it("keeps a corroborated entity but removes conflicting kind guesses", () => {
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "primary:kingdom",
+          ref: "new:kingdom-primary",
+          preferredName: "Lantern Kingdom",
+          kind: "organization",
+          ...evidence,
+        },
+        {
+          candidateId: "recall:kingdom",
+          ref: "new:kingdom-recall",
+          preferredName: "Lantern Kingdom",
+          kind: "place",
+          ...evidence,
+        },
+      ],
+      aliases: [],
+      observations: [],
+      relationships: [],
+      details: [],
+    };
+
+    expect(mergeExactCurrentChapterEntities(output).entities).toEqual([
+      expect.objectContaining({
+        preferredName: "Lantern Kingdom",
+        kind: "unknown",
+      }),
+    ]);
+  });
+
+  it("keeps identical names from different source occurrences separate", () => {
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "entity:naya-1",
+          ref: "new:naya-1",
+          preferredName: "Naya",
+          kind: "person",
+          blockId: "chapter-1:block-1",
+          evidenceQuote: "Naya entered the room.",
+        },
+        {
+          candidateId: "entity:naya-2",
+          ref: "new:naya-2",
+          preferredName: "Naya",
+          kind: "person",
+          blockId: "chapter-1:block-2",
+          evidenceQuote: "Naya opened the door.",
+        },
+      ],
+      aliases: [],
+      observations: [],
+      relationships: [],
+      details: [],
+    };
+
+    expect(mergeExactCurrentChapterEntities(output).entities).toHaveLength(2);
+  });
+
+  it("drops an alias identical to the preferred name", () => {
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "entity:benson",
+          ref: "new:benson",
+          preferredName: "Benson",
+          kind: "person",
+          nameKind: "name",
+          ...evidence,
+        },
+      ],
+      aliases: [
+        {
+          candidateId: "alias:benson",
+          entityRef: "new:benson",
+          name: " Benson ",
+          nameKind: "name",
+          ...evidence,
+        },
+      ],
+      observations: [],
+      relationships: [],
+      details: [],
+    };
+
+    expect(mergeExactCurrentChapterEntities(output).aliases).toEqual([]);
+  });
+
+  it("keeps a same-text designation when it upgrades the heading kind", () => {
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "entity:klein-provisional",
+          ref: "new:klein",
+          preferredName: "Klein Moretti",
+          kind: "person",
+          nameKind: "provisional",
+          ...evidence,
+        },
+      ],
+      aliases: [
+        {
+          candidateId: "alias:klein-name",
+          entityRef: "new:klein",
+          name: "Klein Moretti",
+          nameKind: "name",
+          ...evidence,
+        },
+      ],
+      observations: [],
+      relationships: [],
+      details: [],
+    };
+
+    expect(
+      mergeExactCurrentChapterEntities(output).aliases,
+    ).toEqual([
+      expect.objectContaining({
+        entityRef: "new:klein",
+        name: "Klein Moretti",
+        nameKind: "name",
+      }),
+    ]);
+  });
+
+  it("does not treat a descriptive modifier as identity proof", () => {
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "entity:desk",
+          ref: "new:desk",
+          preferredName: "desk",
+          kind: "other",
+          ...evidence,
+        },
+        {
+          candidateId: "entity:wooden-desk",
+          ref: "new:wooden-desk",
+          preferredName: "wooden desk",
+          kind: "other",
+          ...evidence,
+        },
+      ],
+      aliases: [],
+      observations: [
+        {
+          candidateId: "observation:wooden-desk",
+          entityRef: "new:wooden-desk",
+          readerText: "The wooden desk stands in front of him.",
+          importance: "context",
+          epistemicStatus: "observed",
+          confidence: 1,
+          ...evidence,
+        },
+      ],
+      relationships: [],
+      details: [],
+    };
+
+    const merged = mergeExactCurrentChapterEntities(output);
+
+    expect(merged.entities).toHaveLength(2);
+    expect(merged.observations[0]?.entityRef).toBe(
+      "new:wooden-desk",
+    );
+    expect(merged.aliases).toEqual([]);
+  });
+});
+
+describe("resolved relationship identity", () => {
+  it("drops a self-edge expressed through two historian receipts", () => {
+    const output: ExtractionOutput = {
+      entities: [],
+      aliases: [],
+      observations: [],
+      relationships: [
+        {
+          candidateId: "relationship:self",
+          subjectRef: "prior:0",
+          predicate: "observed",
+          objectRef: "prior:7",
+          readerText: "The two references resolve to the same topic.",
+          importance: "context",
+          epistemicStatus: "observed",
+          confidence: 1,
+          ...evidence,
+        },
+        {
+          candidateId: "relationship:distinct",
+          subjectRef: "prior:0",
+          predicate: "observed",
+          objectRef: "prior:8",
+          readerText: "The references resolve to different topics.",
+          importance: "context",
+          epistemicStatus: "observed",
+          confidence: 1,
+          ...evidence,
+        },
+      ],
+      details: [],
+    };
+    const resolved = new Map([
+      ["prior:0", "entity-a"],
+      ["prior:7", "entity-a"],
+      ["prior:8", "entity-b"],
+    ]);
+
+    const filtered = filterResolvedSelfRelationships(
+      output,
+      (reference) => resolved.get(reference),
+    );
+
+    expect(filtered.relationships.map((item) => item.candidateId)).toEqual([
+      "relationship:distinct",
+    ]);
+  });
+});
+
+describe("tolerant local reference repair", () => {
+  it("keeps grounded new entities when Gemma returns null refs", () => {
+    const normalized = normalizeWireOutput({
+      entities: [
+        {
+          candidateId: "gas_meter_1",
+          ref: null,
+          preferredName: "gas meter",
+          kind: "item",
+          blockId: "b21",
+          evidenceQuote: "This was a gas meter!",
+        },
+      ],
+      aliases: [],
+      observations: [],
+      relationships: [],
+      details: [],
+    });
+
+    expect(normalized.output.entities[0]).toMatchObject({
+      candidateId: "gas_meter_1",
+      ref: "new:auto:gas_meter_1",
+      preferredName: "gas meter",
+    });
+    expect(normalized.rejectedCount).toBe(0);
+  });
+
+  it("binds a null alias ref to its same-name new entity", () => {
+    const normalized = normalizeWireOutput({
+      entities: [
+        {
+          candidateId: "benson",
+          ref: null,
+          preferredName: "Benson",
+          kind: "person",
+          blockId: "b14",
+          evidenceQuote: "Benson",
+        },
+      ],
+      aliases: [
+        {
+          candidateId: "benson-alias",
+          entityRef: null,
+          name: "Benson",
+          nameKind: "name",
+          blockId: "b14",
+          evidenceQuote: "Benson",
+        },
+      ],
+      observations: [],
+      relationships: [],
+      details: [],
+    });
+
+    expect(normalized.output.aliases[0]?.entityRef).toBe(
+      "new:auto:benson",
+    );
+  });
+
+  it("maps an alias target candidate ID to the entity's declared ref", () => {
+    const normalized = normalizeWireOutput({
+      entities: [
+        {
+          candidateId: "entity:roselle-gustav",
+          ref: "new:roselle-gustav",
+          preferredName: "Roselle Gustav",
+          kind: "person",
+          blockId: "b90",
+          evidenceQuote: "Roselle Gustav",
+        },
+      ],
+      aliases: [
+        {
+          candidateId: "entity:emperor-caesar",
+          entityRef: "entity:roselle-gustav",
+          name: "Emperor Caesar",
+          nameKind: "title",
+          blockId: "b92",
+          evidenceQuote: "Emperor Caesar",
+        },
+      ],
+      observations: [],
+      relationships: [],
+      details: [],
+    });
+
+    expect(normalized.output.aliases).toEqual([
+      expect.objectContaining({
+        entityRef: "new:roselle-gustav",
+        name: "Emperor Caesar",
+        nameKind: "title",
+      }),
+    ]);
+    expect(normalized.rejectedCount).toBe(0);
+  });
+
+  it("accepts only same-packet entity targets for legacy inventory aliases", () => {
+    const entities = [{
+      candidateId: "entity:klein",
+      ref: "new:klein",
+    }];
+    expect(sourceLocalAliasTargetsAreSupplied({
+      entities,
+      aliases: [
+        { entityRef: "new:klein" },
+        { entityRef: "entity:klein" },
+      ],
+    })).toBe(true);
+    expect(sourceLocalAliasTargetsAreSupplied({
+      entities,
+      aliases: [{ entityRef: "prior:unseen" }],
+    })).toBe(false);
+  });
+
+  it("promotes every legacy alias to an independently reviewed referent", () => {
+    const promoted = promoteInventoryDesignationsToReferents({
+      entities: [{
+        candidateId: "entity:klein",
+        ref: "new:klein",
+        preferredName: "Klein Moretti",
+        kind: "person",
+        nameKind: "name",
+        blockId: "b14",
+        evidenceQuote: "Klein Moretti",
+      }],
+      aliases: [{
+        candidateId: "alias:benson",
+        entityRef: "new:klein",
+        name: "Benson",
+        nameKind: "name",
+        blockId: "b14",
+        evidenceQuote: "Benson",
+      }],
+      observations: [],
+      relationships: [],
+      details: [],
+    });
+
+    expect(promoted.aliases).toEqual([]);
+    expect(promoted.entities).toHaveLength(2);
+    expect(promoted.entities[1]).toMatchObject({
+      candidateId: "alias:benson:designation",
+      preferredName: "Benson",
+      kind: "unknown",
+      nameKind: "name",
+      blockId: "b14",
+      evidenceQuote: "Benson",
+    });
+    expect(promoted.entities[1]?.ref).toMatch(
+      /^new:designation-[a-f0-9]{20}$/u,
+    );
+    expect(promoted.entities[1]?.ref).not.toBe("new:klein");
+  });
+
+  it("preserves candidate references through phase and wire namespacing", () => {
+    const namespaced = namespaceSplitCandidates(
+      {
+        entities: [
+          {
+            candidateId: "entity:roselle-gustav",
+            ref: "new:roselle-gustav",
+            preferredName: "Roselle Gustav",
+            kind: "person",
+            blockId: "b90",
+            evidenceQuote: "Roselle Gustav",
+          },
+        ],
+        aliases: [
+          {
+            candidateId: "entity:emperor-caesar",
+            entityRef: "entity:roselle-gustav",
+            name: "Emperor Caesar",
+            nameKind: "title",
+            blockId: "b92",
+            evidenceQuote: "Emperor Caesar",
+          },
+        ],
+      },
+      "recall",
+    );
+    const parsed = tolerantEntityAliasOutputSchema.parse(namespaced);
+    const normalized = normalizeEntityAliasWireOutput(parsed);
+
+    expect(normalized.output.entities[0]).toMatchObject({
+      candidateId: "entity:recall:entity:roselle-gustav",
+      ref: "new:roselle-gustav",
+    });
+    expect(normalized.output.aliases[0]).toMatchObject({
+      candidateId: "alias:recall:entity:emperor-caesar",
+      entityRef: "new:roselle-gustav",
+      name: "Emperor Caesar",
+    });
+    expect(normalized.rejectedCount).toBe(0);
+  });
+
+  it("repairs only structural ref formatting, never semantic ownership", () => {
+    const normalized = normalizeWireOutput(
+      {
+        entities: [],
+        aliases: [],
+        observations: [
+          {
+            candidateId: "obs:tingen",
+            entityRef: "new:c2:auto:entity:new_tingen_city",
+            readerText: "Tingen City contains an apartment.",
+            importance: "context",
+            epistemicStatus: "claimed",
+            confidence: 1,
+            ...evidence,
+          },
+          {
+            candidateId: "obs:penny",
+            entityRef: "prior:wrong",
+            readerText:
+              "The copper penny is the basic currency of the Loen Kingdom.",
+            importance: "notable",
+            epistemicStatus: "observed",
+            confidence: 1,
+            ...evidence,
+          },
+        ],
+        relationships: [],
+        details: [],
+      },
+      [
+        {
+          ref: "new:c2:auto:entity:new:tingen_city",
+          preferredName: "Tingen City",
+        },
+        {
+          ref: "new:c2:auto:entity:new:copper_penny",
+          preferredName: "copper penny",
+        },
+        {
+          ref: "prior:wrong",
+          preferredName: "dressing mirror",
+        },
+      ],
+    );
+
+    expect(
+      normalized.output.observations.map((item) => item.entityRef),
+    ).toEqual([
+      "new:c2:auto:entity:new:tingen_city",
+      "prior:wrong",
+    ]);
+  });
+
+  it("preserves exact refs supported by a shortened designation", () => {
+    const normalized = normalizeWireOutput(
+      {
+        entities: [],
+        aliases: [],
+        observations: [],
+        relationships: [
+          {
+            candidateId: "relationship:ritual-book",
+            subjectRef: "current:ritual",
+            predicate: "is_described_in",
+            objectRef: "current:book",
+            readerText:
+              "The Orientation Ritual is described in the Field Manual.",
+            importance: "notable",
+            epistemicStatus: "confirmed",
+            confidence: 1,
+            ...evidence,
+          },
+        ],
+        details: [],
+      },
+      [
+        {
+          ref: "current:ritual",
+          preferredName: "Orientation Ritual",
+        },
+        {
+          ref: "current:book",
+          preferredName: "Field Manual of Lantern Orientation",
+        },
+      ],
+    );
+
+    expect(normalized.output.relationships[0]).toMatchObject({
+      subjectRef: "current:ritual",
+      objectRef: "current:book",
+    });
+  });
+});
+
+describe("reader-topic publication", () => {
+  it("keeps typed owners and endpoints, not prose-only mentions", () => {
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "entity:empty",
+          ref: "new:empty",
+          preferredName: "isolated noun",
+          kind: "term",
+          ...evidence,
+        },
+        {
+          candidateId: "entity:explained",
+          ref: "new:explained",
+          preferredName: "gas meter",
+          kind: "item",
+          ...evidence,
+        },
+        {
+          candidateId: "entity:related-only",
+          ref: "new:related-only",
+          preferredName: "siblings’ father",
+          kind: "person",
+          ...evidence,
+        },
+        {
+          candidateId: "entity:language-related-only",
+          ref: "new:language-related-only",
+          preferredName: "Feysac",
+          kind: "language",
+          ...evidence,
+        },
+        {
+          candidateId: "entity:contextual",
+          ref: "new:contextual",
+          preferredName: "Lantern Archive",
+          kind: "organization",
+          ...evidence,
+        },
+      ],
+      aliases: [
+        {
+          candidateId: "alias:empty",
+          entityRef: "new:empty",
+          name: "empty alias",
+          nameKind: "alias",
+          ...evidence,
+        },
+      ],
+      observations: [
+        {
+          candidateId: "observation:gas",
+          entityRef: "new:explained",
+          readerText:
+            "The gas meter from the Lantern Archive contains exposed gears.",
+          importance: "context",
+          epistemicStatus: "observed",
+          confidence: 1,
+          ...evidence,
+        },
+      ],
+      relationships: [],
+      details: [
+        {
+          candidateId: "detail:watch-picture",
+          subjectRef: "new:explained",
+          relatedRef: "new:related-only",
+          detailKind: "ownership",
+          position: null,
+          amount: null,
+          unit: null,
+          readerText:
+            "The gas meter contains a picture of the siblings’ father.",
+          importance: "context",
+          epistemicStatus: "observed",
+          confidence: 1,
+          ...evidence,
+        },
+        {
+          candidateId: "detail:language-origin",
+          subjectRef: "new:explained",
+          relatedRef: "new:language-related-only",
+          detailKind: "definition",
+          position: null,
+          amount: null,
+          unit: null,
+          readerText:
+            "The ancient language of Feysac is spoken on the Northern Continent.",
+          importance: "context",
+          epistemicStatus: "observed",
+          confidence: 1,
+          ...evidence,
+        },
+      ],
+    };
+
+    const pruned = pruneOrphanEntities(output);
+
+    expect(pruned.entities.map((item) => item.ref)).toEqual([
+      "new:explained",
+      "new:related-only",
+      "new:language-related-only",
+    ]);
+    expect(pruned.aliases).toEqual([]);
+    expect(pruned.details[0]?.relatedRef).toBe("new:related-only");
+    expect(pruned.details[1]?.relatedRef).toBe(
+      "new:language-related-only",
+    );
+  });
+});

@@ -1,0 +1,20 @@
+.astro/
+.env
+.env.local
+.DS_Store
+dist/
+node_modules/
+packages/*/node_modules/
+playwright-report/
+test-results/
+coverage/
+.codex-tmp/
+.pnpm-store/
+supabase/.branches/
+supabase/.temp/
+
+# Generated ingestion artifacts and extracted copyrighted source material.
+.data/
+
+# Source books are supplied locally and are never redistributed with the code.
+source/*.epub

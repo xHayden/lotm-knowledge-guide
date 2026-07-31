@@ -1,0 +1,925 @@
+import { z } from "zod";
+import type { IngestionConfig } from "../config";
+import type { SourceBlock } from "../epub/contracts";
+import { cachedJsonArtifact } from "../lib/cache";
+import { moduleSourceFingerprint, sha256 } from "../lib/hash";
+import {
+  extractionOutputSchema,
+  type ExtractionOutput,
+} from "./contracts";
+import { type Historian } from "./historian";
+import {
+  chatModelIdentity,
+  retryTransientModelOperation,
+  structuredAgentChat,
+  structuredAgentContextWindow,
+  structuredOutputProtocolVersion,
+} from "./ollama";
+
+const componentReviewCacheDirectory = new URL(
+  "../../../../.data/component-review-cache/",
+  import.meta.url,
+);
+
+export const componentReviewDispositionValues = [
+  "accept",
+  "reject",
+  "defer",
+] as const;
+
+const componentReviewDispositionSchema = z.enum(
+  componentReviewDispositionValues,
+);
+
+export const componentReviewDecisionSchema = z.tuple([
+  z.number().int().nonnegative(),
+  componentReviewDispositionSchema,
+  z.string(),
+]);
+
+export type ComponentReviewDecision = z.infer<
+  typeof componentReviewDecisionSchema
+>;
+
+const componentReviewWireDecisionSchema = z.object({
+  candidateIndex: z.number().int().nonnegative(),
+  disposition: componentReviewDispositionSchema,
+  rationale: z.string().default(""),
+});
+
+function decisionsAreComplete(
+  candidateCount: number,
+  indexes: readonly number[],
+) {
+  return (
+    indexes.length === candidateCount &&
+    new Set(indexes).size === candidateCount &&
+    indexes.every(
+      (candidateIndex) =>
+        candidateIndex >= 0 && candidateIndex < candidateCount,
+    )
+  );
+}
+
+export function componentReviewWireOutputSchema(candidateCount: number) {
+  const decisionSchema = componentReviewWireDecisionSchema.extend({
+    candidateIndex: z
+      .number()
+      .int()
+      .min(0)
+      .max(Math.max(0, candidateCount - 1)),
+  });
+  return z
+    .object({
+      decisions: z
+        .array(decisionSchema)
+        .length(candidateCount),
+    })
+    .superRefine((output, context) => {
+      const indexes = output.decisions.map(
+        (decision) => decision.candidateIndex,
+      );
+      if (!decisionsAreComplete(candidateCount, indexes)) {
+        context.addIssue({
+          code: "custom",
+          path: ["decisions"],
+          message:
+            "Every component candidate must receive exactly one decision.",
+        });
+      }
+    });
+}
+
+function componentReviewOutputSchema(candidateCount: number) {
+  return z
+    .object({
+      decisions: z
+        .array(componentReviewDecisionSchema)
+        .length(candidateCount),
+    })
+    .superRefine((output, context) => {
+      if (
+        !decisionsAreComplete(
+          candidateCount,
+          output.decisions.map(([candidateIndex]) => candidateIndex),
+        )
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["decisions"],
+          message:
+            "Every component candidate must receive exactly one decision.",
+        });
+      }
+    });
+}
+
+export function normalizeComponentReviewOutput(
+  candidateCount: number,
+  value: unknown,
+) {
+  const wire = componentReviewWireOutputSchema(candidateCount).parse(value);
+  return componentReviewOutputSchema(candidateCount).parse({
+    decisions: wire.decisions.map(
+      ({ candidateIndex, disposition, rationale }) => [
+        candidateIndex,
+        disposition,
+        rationale,
+      ],
+    ),
+  });
+}
+
+const componentReviewTraceSchema = z.object({
+  toolName: z.string().min(1),
+  arguments: z.unknown(),
+  result: z.unknown(),
+});
+
+type ReviewCandidateKind =
+  | "entity"
+  | "designation"
+  | "observation"
+  | "relationship"
+  | "structured_detail";
+
+interface ReviewCandidate {
+  candidateId: string;
+  candidateKind: ReviewCandidateKind;
+  blockId: string;
+  evidenceQuote: string;
+  primaryRef: string;
+  secondaryRef: string | null;
+  value: Record<string, unknown>;
+}
+
+interface ReviewComponent {
+  handle: string;
+  componentKind: "entity" | "edge";
+  primaryRef: string;
+  secondaryRef: string | null;
+  candidates: ReviewCandidate[];
+}
+
+export interface ComponentReviewRegistryEntry {
+  ref: string;
+  preferredName: string;
+  kind: string;
+  blockId?: string;
+}
+
+const componentReviewSystemPrompt = `
+You are the terminal semantic reviewer for one resolved knowledge component.
+Candidate generation has no publication authority. You own exact source
+support, claim ownership, relationship endpoints, and epistemic fit for the
+supplied component. Identity review has already frozen designation identity
+and kind. You may accept, reject, or defer a designation candidate, but you
+must not reclassify it.
+
+The complete compact candidate manifest is supplied in the request. You must
+call get_component_source for every candidate index before returning a
+decision. The exact evidenceQuote
+   must itself support the proposition; adjacent blocks may resolve local
+   reference only.
+Use prior fact or neighbor tools only when prior state is needed to distinguish
+   continuity, ownership, or endpoints.
+
+Return one object for every candidate index inside one decisions array:
+{"decisions":[{"candidateIndex":0,"disposition":"accept","rationale":"Exact source supports it."}]}
+
+Use accept only when the exact evidence supports the complete atomic claim,
+its epistemic stance, its semantic owner, and every endpoint. A readerText must
+be a self-contained proposition about its resolved subject, not a dangling
+quote, pronoun-dependent fragment, or commentary about what the source
+establishes, calls, or refers to.
+
+Use reject when evidence omits or contradicts content, the fact belongs to
+another referent, or an edge endpoint is wrong. Explain which condition applies
+in rationale. Use defer when local evidence cannot safely resolve the
+candidate. Do not use story memory or invent IDs, candidates, names, facts, or
+source text. Rationale is audit metadata and may be concise.
+`.trim();
+
+function jsonSchemaParameters(schema: z.ZodType) {
+  const { $schema: _schema, ...parameters } = z.toJSONSchema(schema);
+  return parameters;
+}
+
+function candidateKindOrder(kind: ReviewCandidateKind) {
+  return [
+    "entity",
+    "designation",
+    "observation",
+    "structured_detail",
+    "relationship",
+  ].indexOf(kind);
+}
+
+function reviewCandidates(output: ExtractionOutput) {
+  const candidates: ReviewCandidate[] = [
+    ...output.entities.map((candidate) => ({
+      candidateId: candidate.candidateId,
+      candidateKind: "entity" as const,
+      blockId: candidate.blockId,
+      evidenceQuote: candidate.evidenceQuote,
+      primaryRef: candidate.ref,
+      secondaryRef: null,
+      value: candidate as unknown as Record<string, unknown>,
+    })),
+    ...output.aliases.map((candidate) => ({
+      candidateId: candidate.candidateId,
+      candidateKind: "designation" as const,
+      blockId: candidate.blockId,
+      evidenceQuote: candidate.evidenceQuote,
+      primaryRef: candidate.entityRef,
+      secondaryRef: null,
+      value: candidate as unknown as Record<string, unknown>,
+    })),
+    ...output.observations.map((candidate) => ({
+      candidateId: candidate.candidateId,
+      candidateKind: "observation" as const,
+      blockId: candidate.blockId,
+      evidenceQuote: candidate.evidenceQuote,
+      primaryRef: candidate.entityRef,
+      secondaryRef: null,
+      value: candidate as unknown as Record<string, unknown>,
+    })),
+    ...output.details.map((candidate) => ({
+      candidateId: candidate.candidateId,
+      candidateKind: "structured_detail" as const,
+      blockId: candidate.blockId,
+      evidenceQuote: candidate.evidenceQuote,
+      primaryRef: candidate.subjectRef,
+      secondaryRef: candidate.relatedRef,
+      value: candidate as unknown as Record<string, unknown>,
+    })),
+    ...output.relationships.map((candidate) => ({
+      candidateId: candidate.candidateId,
+      candidateKind: "relationship" as const,
+      blockId: candidate.blockId,
+      evidenceQuote: candidate.evidenceQuote,
+      primaryRef: candidate.subjectRef,
+      secondaryRef: candidate.objectRef,
+      value: candidate as unknown as Record<string, unknown>,
+    })),
+  ];
+  return candidates;
+}
+
+export function buildReviewComponents(
+  output: ExtractionOutput,
+  blocks: readonly SourceBlock[],
+) {
+  const blockOrder = new Map(
+    blocks.map((block) => [block.id, block.order]),
+  );
+  const blockText = new Map(
+    blocks.map((block) => [block.id, block.text]),
+  );
+  const entityCandidates = new Map<string, ReviewCandidate[]>();
+  const edgeCandidates: ReviewCandidate[][] = [];
+  for (const candidate of reviewCandidates(output)) {
+    if (candidate.candidateKind === "relationship") {
+      edgeCandidates.push([candidate]);
+      continue;
+    }
+    const values = entityCandidates.get(candidate.primaryRef) ?? [];
+    values.push(candidate);
+    entityCandidates.set(candidate.primaryRef, values);
+  }
+  const compareCandidates = (
+    left: ReviewCandidate,
+    right: ReviewCandidate,
+  ) =>
+    (blockOrder.get(left.blockId) ?? Number.MAX_SAFE_INTEGER) -
+      (blockOrder.get(right.blockId) ?? Number.MAX_SAFE_INTEGER) ||
+    (blockText.get(left.blockId)?.indexOf(left.evidenceQuote) ?? -1) -
+      (blockText.get(right.blockId)?.indexOf(right.evidenceQuote) ?? -1) ||
+    candidateKindOrder(left.candidateKind) -
+      candidateKindOrder(right.candidateKind) ||
+    left.candidateId.localeCompare(right.candidateId);
+  const pending = [
+    ...[...entityCandidates].map(([primaryRef, candidates]) => ({
+      componentKind: "entity" as const,
+      primaryRef,
+      secondaryRef: null,
+      candidates: candidates.sort(compareCandidates),
+    })),
+    ...edgeCandidates.map((candidates) => ({
+      componentKind: "edge" as const,
+      primaryRef: candidates[0]!.primaryRef,
+      secondaryRef: candidates[0]!.secondaryRef,
+      candidates,
+    })),
+  ].sort((left, right) =>
+    compareCandidates(left.candidates[0]!, right.candidates[0]!),
+  );
+  return pending.map(
+    (component): ReviewComponent => ({
+      ...component,
+      handle: `component:${sha256(
+        JSON.stringify(
+          component.candidates.map((candidate) => candidate.candidateId),
+        ),
+      ).slice(0, 16)}`,
+    }),
+  );
+}
+
+function endpointSummary(
+  reference: string | null,
+  registry: ReadonlyMap<string, ComponentReviewRegistryEntry>,
+) {
+  if (!reference) return null;
+  const entry = registry.get(reference);
+  return entry
+    ? {
+        name: entry.preferredName,
+        kind: entry.kind,
+        introducedInBlock: entry.blockId ?? null,
+      }
+    : { status: "not_in_registry" as const };
+}
+
+function safeCandidateManifest(
+  candidate: ReviewCandidate,
+  candidateIndex: number,
+  registry: ReadonlyMap<string, ComponentReviewRegistryEntry>,
+) {
+  const primary = endpointSummary(candidate.primaryRef, registry);
+  const secondary = endpointSummary(candidate.secondaryRef, registry);
+  switch (candidate.candidateKind) {
+    case "entity":
+      return {
+        candidateIndex,
+        candidateKind: candidate.candidateKind,
+        proposedName: candidate.value.preferredName,
+        proposedKind: candidate.value.kind,
+        proposedDesignationKind: candidate.value.nameKind,
+        targetBlockId: candidate.blockId,
+      };
+    case "designation":
+      return {
+        candidateIndex,
+        candidateKind: candidate.candidateKind,
+        subject: primary,
+        proposedDesignation: candidate.value.name,
+        proposedDesignationKind: candidate.value.nameKind,
+        targetBlockId: candidate.blockId,
+      };
+    case "observation":
+      return {
+        candidateIndex,
+        candidateKind: candidate.candidateKind,
+        subject: primary,
+        readerText: candidate.value.readerText,
+        epistemicStatus: candidate.value.epistemicStatus,
+        targetBlockId: candidate.blockId,
+      };
+    case "relationship":
+      return {
+        candidateIndex,
+        candidateKind: candidate.candidateKind,
+        subject: primary,
+        predicate: candidate.value.predicate,
+        object: secondary,
+        readerText: candidate.value.readerText,
+        epistemicStatus: candidate.value.epistemicStatus,
+        targetBlockId: candidate.blockId,
+      };
+    case "structured_detail":
+      return {
+        candidateIndex,
+        candidateKind: candidate.candidateKind,
+        subject: primary,
+        related: secondary,
+        detailKind: candidate.value.detailKind,
+        position: candidate.value.position,
+        amount: candidate.value.amount,
+        unit: candidate.value.unit,
+        readerText: candidate.value.readerText,
+        epistemicStatus: candidate.value.epistemicStatus,
+        targetBlockId: candidate.blockId,
+      };
+  }
+}
+
+function stripPersistentIds(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripPersistentIds);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(
+        ([key]) =>
+          ![
+            "entityId",
+            "entityRef",
+            "subjectEntityId",
+            "objectEntityId",
+          ].includes(key),
+      )
+      .map(([key, child]) => [key, stripPersistentIds(child)]),
+  );
+}
+
+async function reviewOneComponent(input: {
+  config: IngestionConfig;
+  historian: Historian;
+  chapter: number;
+  blocks: readonly SourceBlock[];
+  component: ReviewComponent;
+  registry: ReadonlyMap<string, ComponentReviewRegistryEntry>;
+}) {
+  const cacheOutputSchema = componentReviewOutputSchema(
+    input.component.candidates.length,
+  );
+  const wireOutputSchema = componentReviewWireOutputSchema(
+    input.component.candidates.length,
+  );
+  const sourceArgumentsSchema = z.object({
+    candidateIndexes: z
+      .array(
+        z
+          .number()
+          .int()
+          .min(0)
+          .max(input.component.candidates.length - 1),
+      )
+      .min(1)
+      .max(12),
+  });
+  const priorArgumentsSchema = z.object({
+    endpoint: z.enum(["primary", "secondary"]).default("primary"),
+    query: z.string().trim().min(1).max(200).optional(),
+    direction: z
+      .enum(["incoming", "outgoing", "both"])
+      .default("both"),
+    predicates: z
+      .array(z.string().trim().min(1).max(100))
+      .max(8)
+      .default([]),
+    limit: z.number().int().min(1).max(12).default(8),
+  });
+  const tools = [
+    {
+      type: "function" as const,
+      function: {
+        name: "get_component_source",
+        description:
+          "Read exact evidence and bounded adjacent source context for supplied candidate indexes.",
+        parameters: jsonSchemaParameters(sourceArgumentsSchema),
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "get_prior_component_facts",
+        description:
+          "Read compact Chapter N-1 facts for one component endpoint when prior state is needed.",
+        parameters: jsonSchemaParameters(priorArgumentsSchema),
+      },
+    },
+    {
+      type: "function" as const,
+      function: {
+        name: "get_prior_component_neighbors",
+        description:
+          "Read compact Chapter N-1 neighbors for one component endpoint when relationship context is needed.",
+        parameters: jsonSchemaParameters(priorArgumentsSchema),
+      },
+    },
+  ];
+  const blockById = new Map(
+    input.blocks.map((block, index) => [block.id, { block, index }]),
+  );
+  const relevantBlocks = [
+    ...new Set(
+      input.component.candidates.map((candidate) => candidate.blockId),
+    ),
+  ].map((blockId) => blockById.get(blockId)?.block).filter(Boolean);
+  const request = {
+    chapter: input.chapter,
+    componentHandle: input.component.handle,
+    componentKind: input.component.componentKind,
+    candidateCount: input.component.candidates.length,
+    candidates: input.component.candidates.map((candidate, index) =>
+      safeCandidateManifest(candidate, index, input.registry),
+    ),
+    sourceBlockIds: relevantBlocks.map((block) => block!.id),
+    instruction:
+      "Inspect every candidate's source with the scoped tool, then return one exact named decision object per candidate index inside the decisions array.",
+  };
+  const cacheSchema = z.object({
+    review: cacheOutputSchema,
+    toolTrace: z.array(componentReviewTraceSchema),
+  });
+  const cached = await cachedJsonArtifact({
+    directory: componentReviewCacheDirectory,
+    key: {
+      phase: "component_review",
+      compilerFingerprint: await moduleSourceFingerprint(import.meta.url),
+      structuredOutputProtocolVersion,
+      model: chatModelIdentity(input.config).cacheTag,
+      contextWindow: structuredAgentContextWindow,
+      systemPrompt: componentReviewSystemPrompt,
+      wireSchema: z.toJSONSchema(wireOutputSchema),
+      cacheSchema: z.toJSONSchema(cacheOutputSchema),
+      request,
+      component: input.component,
+      registry: [
+        ...new Set(
+          input.component.candidates.flatMap((candidate) => [
+            candidate.primaryRef,
+            ...(candidate.secondaryRef ? [candidate.secondaryRef] : []),
+          ]),
+        ),
+      ].map((reference) => endpointSummary(reference, input.registry)),
+      source: relevantBlocks,
+    },
+    schema: cacheSchema,
+    generate: () =>
+      retryTransientModelOperation(
+        async (retryIndex) => {
+          const sourceInspected = new Set<number>();
+          const expectedIndexes = input.component.candidates.map(
+            (_, index) => index,
+          );
+          const toolTrace: Array<z.infer<typeof componentReviewTraceSchema>> =
+            [];
+          const agentTrace: unknown[] = [];
+          const finalReadiness = ():
+            | { ready: true }
+            | {
+                ready: false;
+                feedback: string;
+                progressKey: string;
+              } => {
+            const missingIndexes = expectedIndexes.filter(
+              (index) => !sourceInspected.has(index),
+            );
+            if (missingIndexes.length === 0) {
+              return { ready: true };
+            }
+            return {
+              ready: false,
+              progressKey: `source:${sourceInspected.size}:${missingIndexes.join(",")}`,
+              feedback:
+                `Required component source inspection is incomplete (${sourceInspected.size}/${expectedIndexes.length}). ` +
+                `Call get_component_source with candidateIndexes [${missingIndexes
+                  .slice(0, 12)
+                  .join(", ")}]. Do not return decisions until every candidate index has been inspected.`,
+            };
+          };
+          try {
+            const wireReview = await structuredAgentChat(
+              input.config,
+              wireOutputSchema,
+              [
+                {
+                  role: "system",
+                  content: componentReviewSystemPrompt,
+                },
+                { role: "user", content: JSON.stringify(request) },
+              ],
+              tools,
+              async (name, rawArguments) => {
+                let result: unknown;
+                if (name === "get_component_source") {
+                  const parsed =
+                    sourceArgumentsSchema.parse(rawArguments);
+                  const sourceIndexes = [
+                    ...new Set(parsed.candidateIndexes),
+                  ];
+                  sourceIndexes.forEach((index) =>
+                    sourceInspected.add(index),
+                  );
+                  const contextIndexes = new Set<number>();
+                  for (const candidateIndex of sourceIndexes) {
+                    const candidate =
+                      input.component.candidates[candidateIndex]!;
+                    const located = blockById.get(candidate.blockId);
+                    if (!located) {
+                      throw new Error(
+                        "COMPONENT_REVIEW_SOURCE_BLOCK_MISSING",
+                      );
+                    }
+                    for (const index of [
+                      located.index - 1,
+                      located.index,
+                      located.index + 1,
+                    ]) {
+                      if (
+                        index >= 0 &&
+                        index < input.blocks.length
+                      ) {
+                        contextIndexes.add(index);
+                      }
+                    }
+                  }
+                  result = {
+                    candidates: sourceIndexes.map(
+                      (candidateIndex) => {
+                        const candidate =
+                          input.component.candidates[
+                            candidateIndex
+                          ]!;
+                        return {
+                          candidateIndex,
+                          targetBlockId: candidate.blockId,
+                          evidenceQuote: candidate.evidenceQuote,
+                        };
+                      },
+                    ),
+                    sourceBlocks: [...contextIndexes]
+                      .sort((left, right) => left - right)
+                      .map((index) => {
+                        const block = input.blocks[index]!;
+                        return {
+                          blockId: block.id,
+                          role: sourceIndexes.some(
+                            (candidateIndex) =>
+                              input.component.candidates[
+                                candidateIndex
+                              ]!.blockId === block.id,
+                          )
+                            ? "target"
+                            : "adjacent_context",
+                          kind: block.kind,
+                          text: block.text,
+                        };
+                      }),
+                  };
+                } else {
+                  const parsed =
+                    priorArgumentsSchema.parse(rawArguments);
+                  const reference =
+                    parsed.endpoint === "primary"
+                      ? input.component.primaryRef
+                      : input.component.secondaryRef;
+                  const entityId = reference
+                    ? input.historian.resolveReference(reference)
+                    : undefined;
+                  if (!entityId) {
+                    result = { status: "no_prior_entity" };
+                  } else if (
+                    name === "get_prior_component_facts"
+                  ) {
+                    result = stripPersistentIds(
+                      await input.historian.call(
+                        "get_prior_entity_facts",
+                        {
+                          entityRef: entityId,
+                          query: parsed.query,
+                          limit: parsed.limit,
+                        },
+                        "model",
+                      ),
+                    );
+                  } else if (
+                    name === "get_prior_component_neighbors"
+                  ) {
+                    result = stripPersistentIds(
+                      await input.historian.call(
+                        "get_prior_neighbors",
+                        {
+                          entityRef: entityId,
+                          direction: parsed.direction,
+                          predicates: parsed.predicates,
+                          limit: parsed.limit,
+                        },
+                        "model",
+                      ),
+                    );
+                  } else {
+                    throw new Error(
+                      "COMPONENT_REVIEW_TOOL_UNKNOWN",
+                    );
+                  }
+                }
+                toolTrace.push({
+                  toolName: name,
+                  arguments: rawArguments,
+                  result,
+                });
+                return result;
+              },
+              {
+                operation: "component_review",
+                maxCallsPerToolSignature: 2,
+                numContext: structuredAgentContextWindow,
+                seed: 42 + retryIndex,
+                onTrace: (event) => agentTrace.push(event),
+                finalReadiness,
+              },
+            );
+            if (
+              expectedIndexes.some(
+                (index) => !sourceInspected.has(index),
+              )
+            ) {
+              throw new Error(
+                "OLLAMA_STRUCTURED_SCHEMA_INVALID:COMPONENT_TOOL_COVERAGE_INCOMPLETE",
+              );
+            }
+            const review = normalizeComponentReviewOutput(
+              input.component.candidates.length,
+              wireReview,
+            );
+            return { review, toolTrace };
+          } catch (error) {
+            process.stdout.write(
+              `${JSON.stringify({
+                stage: "component_review_attempt_failed",
+                chapter: input.chapter,
+                componentHandle: input.component.handle,
+                retryIndex,
+                failureCode:
+                  error instanceof Error ? error.message : "UNKNOWN",
+                agentTrace,
+              })}\n`,
+            );
+            throw error;
+          }
+        },
+        {
+          operation: "component_review",
+        },
+      ),
+  });
+  return {
+    ...cached.value,
+    cacheHit: cached.cacheHit,
+  };
+}
+
+function acceptedDecision(decision: ComponentReviewDecision) {
+  return decision[1] === "accept";
+}
+
+/**
+ * Relationships are reviewed independently from their endpoint objects. If a
+ * reviewer rejects or defers a new entity, no separately accepted candidate
+ * may retain that private ref. Centralize this referential cascade here so
+ * publication cannot fail later with a missing entity mapping.
+ */
+export function enforceAcceptedEntityDependencies(
+  output: ExtractionOutput,
+  acceptedCandidateIds: ReadonlySet<string>,
+) {
+  const accepted = new Set(acceptedCandidateIds);
+  const acceptedNewRefs = new Set(
+    output.entities
+      .filter((entity) => accepted.has(entity.candidateId))
+      .map((entity) => entity.ref),
+  );
+  const referenceSurvives = (reference: string) =>
+    !reference.startsWith("new:") ||
+    acceptedNewRefs.has(reference);
+  for (const alias of output.aliases) {
+    if (!referenceSurvives(alias.entityRef)) {
+      accepted.delete(alias.candidateId);
+    }
+  }
+  for (const observation of output.observations) {
+    if (!referenceSurvives(observation.entityRef)) {
+      accepted.delete(observation.candidateId);
+    }
+  }
+  for (const relationship of output.relationships) {
+    if (
+      !referenceSurvives(relationship.subjectRef) ||
+      !referenceSurvives(relationship.objectRef)
+    ) {
+      accepted.delete(relationship.candidateId);
+    }
+  }
+  for (const detail of output.details) {
+    if (
+      !referenceSurvives(detail.subjectRef) ||
+      (detail.relatedRef !== null &&
+        !referenceSurvives(detail.relatedRef))
+    ) {
+      accepted.delete(detail.candidateId);
+    }
+  }
+  return accepted;
+}
+
+export async function reviewExtractionComponents(input: {
+  config: IngestionConfig;
+  historian: Historian;
+  chapter: number;
+  blocks: readonly SourceBlock[];
+  output: ExtractionOutput;
+  registry: readonly ComponentReviewRegistryEntry[];
+}) {
+  const components = buildReviewComponents(input.output, input.blocks);
+  const registry = new Map(
+    [
+      ...input.output.entities.map((entity) => ({
+        ref: entity.ref,
+        preferredName: entity.preferredName,
+        kind: entity.kind,
+        blockId: entity.blockId,
+      })),
+      // This registry already applies the chapter-wide designation hierarchy.
+      // Let it replace an entity's initial source heading so terminal review
+      // sees the same object name that claim extraction used.
+      ...input.registry,
+    ].map((entry) => [entry.ref, entry] as const),
+  );
+  const acceptedCandidateIds = new Set<string>();
+  const reviews: Array<{
+    componentHandle: string;
+    componentKind: ReviewComponent["componentKind"];
+    candidateIds: string[];
+    decisions: ComponentReviewDecision[];
+    toolTrace: Array<z.infer<typeof componentReviewTraceSchema>>;
+    cacheHit: boolean;
+  }> = [];
+  let allCacheHits = true;
+  for (const component of components) {
+    const reviewed = await reviewOneComponent({
+      ...input,
+      component,
+      registry,
+    });
+    allCacheHits &&= reviewed.cacheHit;
+    const decisionsByIndex = new Map(
+      reviewed.review.decisions.map((decision) => [
+        decision[0],
+        decision,
+      ]),
+    );
+    for (const [candidateIndex, candidate] of
+      component.candidates.entries()) {
+      const decision = decisionsByIndex.get(candidateIndex);
+      if (!decision || !acceptedDecision(decision)) {
+        continue;
+      }
+      acceptedCandidateIds.add(candidate.candidateId);
+    }
+    reviews.push({
+      componentHandle: component.handle,
+      componentKind: component.componentKind,
+      candidateIds: component.candidates.map(
+        (candidate) => candidate.candidateId,
+      ),
+      decisions: reviewed.review.decisions.map(
+        ([candidateIndex, disposition, rationale]) => [
+          candidateIndex,
+          disposition,
+          rationale.trim() || "Model supplied no rationale.",
+        ],
+      ),
+      toolTrace: reviewed.toolTrace,
+      cacheHit: reviewed.cacheHit,
+    });
+  }
+  const finalAcceptedCandidateIds =
+    enforceAcceptedEntityDependencies(
+      input.output,
+      acceptedCandidateIds,
+    );
+  const output = extractionOutputSchema.parse({
+    entities: input.output.entities
+      .filter((candidate) =>
+        finalAcceptedCandidateIds.has(candidate.candidateId),
+      ),
+    aliases: input.output.aliases
+      .filter((candidate) =>
+        finalAcceptedCandidateIds.has(candidate.candidateId),
+      ),
+    observations: input.output.observations.filter((candidate) =>
+      finalAcceptedCandidateIds.has(candidate.candidateId),
+    ),
+    relationships: input.output.relationships.filter((candidate) =>
+      finalAcceptedCandidateIds.has(candidate.candidateId),
+    ),
+    details: input.output.details.filter((candidate) =>
+      finalAcceptedCandidateIds.has(candidate.candidateId),
+    ),
+  });
+  process.stdout.write(
+    `${JSON.stringify({
+      stage: "component_review",
+      chapter: input.chapter,
+      components: components.length,
+      candidates: reviewCandidates(input.output).length,
+      accepted: finalAcceptedCandidateIds.size,
+      cacheHit: allCacheHits,
+      decisionHash: sha256(
+        JSON.stringify(
+          reviews.map((review) => review.decisions),
+        ),
+      ),
+    })}\n`,
+  );
+  return {
+    output,
+    reviews,
+    acceptedCandidateIds: finalAcceptedCandidateIds,
+    cacheHit: allCacheHits,
+    componentCount: components.length,
+  };
+}

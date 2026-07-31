@@ -1,0 +1,2 @@
+ALTER TABLE "knowledge"."model_versions" DROP CONSTRAINT "model_versions_role_known";--> statement-breakpoint
+ALTER TABLE "knowledge"."model_versions" ADD CONSTRAINT "model_versions_role_known" CHECK ("knowledge"."model_versions"."role" in ('extraction', 'validation', 'vision', 'embedding', 'snapshot'));

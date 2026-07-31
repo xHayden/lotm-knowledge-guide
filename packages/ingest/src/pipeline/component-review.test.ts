@@ -1,0 +1,390 @@
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import type { SourceBlock } from "../epub/contracts";
+import type { ExtractionOutput } from "./contracts";
+import type { Historian } from "./historian";
+import {
+  buildReviewComponents,
+  componentReviewDecisionSchema,
+  componentReviewWireOutputSchema,
+  enforceAcceptedEntityDependencies,
+  normalizeComponentReviewOutput,
+  reviewExtractionComponents,
+} from "./component-review";
+import { parseStructuredContent } from "./ollama";
+
+vi.mock("../lib/cache", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../lib/cache")>();
+  return {
+    ...actual,
+    cachedJsonArtifact: async <Output>(input: {
+      schema: { parse: (value: unknown) => Output };
+      generate: () => Promise<Output>;
+    }) => ({
+      value: input.schema.parse(await input.generate()),
+      cacheHit: false,
+    }),
+  };
+});
+
+const blocks: SourceBlock[] = [
+  {
+    id: "chapter-1:block-1",
+    order: 1,
+    kind: "paragraph",
+    text: "Mara's elder brother, Oren, opened the Field Manual.",
+    startCodePoint: 0,
+    endCodePoint: 56,
+  },
+  {
+    id: "chapter-1:block-2",
+    order: 2,
+    kind: "paragraph",
+    text: "Oren gave the Field Manual to Mara.",
+    startCodePoint: 57,
+    endCodePoint: 92,
+  },
+];
+
+const output: ExtractionOutput = {
+  entities: [
+    {
+      candidateId: "entity:oren",
+      ref: "new:oren",
+      preferredName: "Mara's elder brother",
+      kind: "person",
+      nameKind: "provisional",
+      blockId: "chapter-1:block-1",
+      evidenceQuote: "Mara's elder brother",
+    },
+  ],
+  aliases: [
+    {
+      candidateId: "name:oren",
+      entityRef: "new:oren",
+      name: "Oren",
+      nameKind: "name",
+      blockId: "chapter-1:block-1",
+      evidenceQuote: "Mara's elder brother, Oren",
+    },
+  ],
+  observations: [
+    {
+      candidateId: "observation:opened",
+      entityRef: "new:oren",
+      readerText: "Oren opened the Field Manual.",
+      importance: "context",
+      epistemicStatus: "confirmed",
+      confidence: 1,
+      blockId: "chapter-1:block-1",
+      evidenceQuote: "Oren, opened the Field Manual",
+    },
+  ],
+  relationships: [
+    {
+      candidateId: "relationship:gave",
+      subjectRef: "new:oren",
+      predicate: "gave",
+      objectRef: "known:mara",
+      readerText: "Oren gave the Field Manual to Mara.",
+      importance: "notable",
+      epistemicStatus: "confirmed",
+      confidence: 1,
+      blockId: "chapter-1:block-2",
+      evidenceQuote: "Oren gave the Field Manual to Mara.",
+    },
+  ],
+  details: [
+    {
+      candidateId: "detail:manual",
+      subjectRef: "new:oren",
+      relatedRef: "known:manual",
+      detailKind: "use",
+      position: null,
+      amount: null,
+      unit: null,
+      readerText: "Oren handled the Field Manual.",
+      importance: "context",
+      epistemicStatus: "confirmed",
+      confidence: 1,
+      blockId: "chapter-1:block-1",
+      evidenceQuote: "Oren, opened the Field Manual",
+    },
+  ],
+};
+
+describe("terminal component review structure", () => {
+  it("reviews one object's designations and owned claims together", () => {
+    const components = buildReviewComponents(output, blocks);
+    const entity = components.find(
+      (component) => component.componentKind === "entity",
+    );
+
+    expect(entity).toMatchObject({
+      primaryRef: "new:oren",
+      secondaryRef: null,
+    });
+    expect(entity?.handle).toMatch(/^component:[a-f0-9]{16}$/u);
+    expect(
+      entity?.candidates.map((candidate) => candidate.candidateKind),
+    ).toEqual([
+      "entity",
+      "designation",
+      "observation",
+      "structured_detail",
+    ]);
+  });
+
+  it("reviews every proposed relationship as its own edge component", () => {
+    const components = buildReviewComponents(output, blocks);
+    const edge = components.find(
+      (component) => component.componentKind === "edge",
+    );
+
+    expect(edge).toMatchObject({
+      primaryRef: "new:oren",
+      secondaryRef: "known:mara",
+    });
+    expect(edge?.handle).toMatch(/^component:[a-f0-9]{16}$/u);
+    expect(edge?.candidates).toHaveLength(1);
+    expect(edge?.candidates[0]?.candidateId).toBe(
+      "relationship:gave",
+    );
+  });
+
+  it("keeps designation classification outside component decisions", () => {
+    expect(
+      JSON.stringify(
+        z.toJSONSchema(componentReviewWireOutputSchema(1)),
+      ),
+    ).not.toContain("designationKind");
+    expect(
+      componentReviewDecisionSchema.safeParse([
+        0,
+        "accept",
+        "Stable relational heading.",
+      ]).success,
+    ).toBe(true);
+    expect(
+      componentReviewDecisionSchema.safeParse([
+        0,
+        "accept",
+        "provisional",
+        "Unbounded free-form kind.",
+      ]).success,
+    ).toBe(false);
+  });
+
+  it("normalizes named wire decisions only after exact coverage checks", () => {
+    expect(
+      normalizeComponentReviewOutput(2, {
+        decisions: [
+          {
+            candidateIndex: 0,
+            disposition: "accept",
+            // A stale model field is irrelevant at this stage and is stripped
+            // rather than allowed to override the identity-reviewed kind.
+            designationKind: "provisional",
+            rationale: "Stable relational heading.",
+          },
+          {
+            candidateIndex: 1,
+            disposition: "reject",
+            rationale: "The exact quote does not support it.",
+          },
+        ],
+      }),
+    ).toEqual({
+      decisions: [
+        [0, "accept", "Stable relational heading."],
+        [
+          1,
+          "reject",
+          "The exact quote does not support it.",
+        ],
+      ],
+    });
+
+    expect(() =>
+      normalizeComponentReviewOutput(2, {
+        decisions: [
+          {
+            candidateIndex: 0,
+            disposition: "accept",
+          },
+          {
+            candidateIndex: 0,
+            disposition: "defer",
+          },
+        ],
+      }),
+    ).toThrow();
+  });
+
+  it("recovers the observed bare array of named decisions", () => {
+    const wire = parseStructuredContent(
+      componentReviewWireOutputSchema(2),
+      JSON.stringify([
+        {
+          candidateIndex: 0,
+          disposition: "accept",
+          rationale: "Supported.",
+        },
+        {
+          candidateIndex: 1,
+          disposition: "defer",
+          rationale: "Ambiguous.",
+        },
+      ]),
+    );
+
+    expect(normalizeComponentReviewOutput(2, wire).decisions).toEqual([
+      [0, "accept", "Supported."],
+      [1, "defer", "Ambiguous."],
+    ]);
+  });
+
+  it("continues an early final until every candidate source is inspected", async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    let responseIndex = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const request = JSON.parse(
+          String(init.body),
+        ) as Record<string, unknown>;
+        requests.push(request);
+        const response = (() => {
+          if (responseIndex === 1) {
+            return {
+              message: {
+                role: "assistant",
+                content: "",
+                tool_calls: [{
+                  function: {
+                    name: "get_component_source",
+                    arguments: { candidateIndexes: [0, 1] },
+                  },
+                }],
+              },
+              done_reason: "stop",
+            };
+          }
+          return {
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                decisions: [
+                  {
+                    candidateIndex: 0,
+                    disposition: "accept",
+                    designationKind: "name",
+                    rationale: "The exact source names Oren.",
+                  },
+                  {
+                    candidateIndex: 1,
+                    disposition: "accept",
+                    designationKind: "title",
+                    rationale:
+                      "The exact source supports the observation.",
+                  },
+                ],
+              }),
+              tool_calls: [],
+            },
+            done_reason: "stop",
+          };
+        })();
+        responseIndex += 1;
+        return {
+          ok: true,
+          json: async () => response,
+        };
+      }),
+    );
+
+    try {
+      const reviewed = await reviewExtractionComponents({
+        config: {
+          BOOK_SLUG: "component-review-test",
+          BOOK_SOURCE: "component-review-test.epub",
+          INGEST_TARGET_CHAPTER: 1,
+          DATABASE_URL: "postgresql://test:test@localhost:5432/test",
+          SUPABASE_URL: "http://localhost:54321",
+          SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
+          OLLAMA_BASE_URL: "http://ollama.invalid",
+          OLLAMA_EXTRACTION_MODEL: "gemma4-test",
+          OLLAMA_VISION_MODEL: "vision-test",
+          OLLAMA_EMBEDDING_MODEL: "embedding-test",
+          OLLAMA_EMBEDDING_DIMENSIONS: 1024,
+        },
+        historian: {} as Historian,
+        chapter: 1,
+        blocks,
+        output: {
+          entities: [{
+            candidateId: "entity:oren-only",
+            ref: "new:oren-only",
+            preferredName: "Oren",
+            kind: "person",
+            nameKind: "provisional",
+            blockId: "chapter-1:block-1",
+            evidenceQuote: "Oren",
+          }],
+          aliases: [],
+          observations: [{
+            candidateId: "observation:oren-opened",
+            entityRef: "new:oren-only",
+            readerText: "Oren opened the Field Manual.",
+            importance: "context",
+            epistemicStatus: "confirmed",
+            confidence: 1,
+            blockId: "chapter-1:block-1",
+            evidenceQuote: "Oren, opened the Field Manual",
+          }],
+          relationships: [],
+          details: [],
+        },
+        registry: [{
+          ref: "new:oren-only",
+          preferredName: "Oren",
+          kind: "person",
+          blockId: "chapter-1:block-1",
+        }],
+      });
+
+      expect(responseIndex).toBe(3);
+      expect(reviewed.output.entities).toHaveLength(1);
+      expect(reviewed.output.entities[0]?.nameKind).toBe(
+        "provisional",
+      );
+      expect(reviewed.output.observations).toHaveLength(1);
+      expect(reviewed.reviews[0]?.toolTrace).toHaveLength(1);
+      const continuedMessages = requests[1]!
+        .messages as Array<{ role: string; content?: string }>;
+      expect(continuedMessages.at(-1)?.content).toContain(
+        "source inspection is incomplete (0/2)",
+      );
+      expect(continuedMessages.at(-1)?.content).toContain(
+        "candidateIndexes [0, 1]",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("cascades a rejected new entity across separately reviewed edges", () => {
+    const accepted = enforceAcceptedEntityDependencies(
+      output,
+      new Set([
+        "name:oren",
+        "observation:opened",
+        "relationship:gave",
+        "detail:manual",
+      ]),
+    );
+
+    expect([...accepted]).toEqual([]);
+  });
+});

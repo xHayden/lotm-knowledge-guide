@@ -1,0 +1,386 @@
+---
+import {
+  books,
+  ingestionRuns,
+  modelVersions,
+} from "@lotm/db";
+import { desc, eq } from "drizzle-orm";
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import runtimeDefaults from "../../config/runtime-defaults.json";
+import { db, tryReaderScope } from "@/lib/database";
+
+// This is the one page that must render before any chapter is reader-ready,
+// so it tolerates a missing scope instead of demanding one.
+const scope = await tryReaderScope(Astro.locals.reader.chapter);
+const bookSlug = scope?.bookSlug ?? runtimeDefaults.bookSlug;
+let databaseAvailable = true;
+let book:
+  | {
+      id: string;
+      parsed: number;
+      published: number;
+      readerReady: number;
+      expected: number | null;
+    }
+  | undefined;
+let runs: Array<{
+  chapter: number | null;
+  stage: string;
+  state: string;
+  accepted: number;
+  diagnostic: string | null;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+}> = [];
+let models: Array<{
+  role: string;
+  provider: string;
+  tag: string;
+  dimensions: number | null;
+  createdAt: Date;
+}> = [];
+
+try {
+  [book] = await db
+    .select({
+      id: books.id,
+      parsed: books.parsedThroughChapter,
+      published: books.publishedThroughChapter,
+      readerReady: books.readerThroughChapter,
+      expected: books.expectedChapters,
+    })
+    .from(books)
+    .where(eq(books.slug, bookSlug))
+    .limit(1);
+  runs = book
+    ? await db
+      .select({
+        chapter: ingestionRuns.chapter,
+        stage: ingestionRuns.stage,
+        state: ingestionRuns.state,
+        accepted: ingestionRuns.acceptedCount,
+        diagnostic: ingestionRuns.diagnosticCode,
+        startedAt: ingestionRuns.startedAt,
+        finishedAt: ingestionRuns.finishedAt,
+      })
+      .from(ingestionRuns)
+      .where(eq(ingestionRuns.bookId, book.id))
+      .orderBy(desc(ingestionRuns.createdAt))
+      .limit(20)
+    : [];
+  models = await db
+    .select({
+      role: modelVersions.role,
+      provider: modelVersions.provider,
+      tag: modelVersions.modelTag,
+      dimensions: modelVersions.dimensions,
+      createdAt: modelVersions.createdAt,
+    })
+    .from(modelVersions)
+    .orderBy(modelVersions.role, desc(modelVersions.createdAt));
+} catch {
+  databaseAvailable = false;
+  book = undefined;
+  runs = [];
+  models = [];
+}
+
+function formatRunDuration(ms: number) {
+  if (ms < 1_000) return `${Math.max(0, Math.round(ms))}ms`;
+  const seconds = ms / 1_000;
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  if (minutes < 60) return `${minutes}m ${rest.toString().padStart(2, "0")}s`;
+  return `${Math.floor(minutes / 60)}h ${(minutes % 60)
+    .toString()
+    .padStart(2, "0")}m`;
+}
+---
+
+<BaseLayout
+  title="Local processing status"
+  chapter={scope?.chapter ?? 0}
+  published={scope?.publishedThroughChapter ?? 0}
+  noindex
+>
+  <header class="folio-heading">
+    <h1>Processing status</h1>
+    <p class="lede">
+      Content-free diagnostics for source import, extraction, validation,
+      embeddings, and image annotation. Reader pages stay fixed to the last
+      completely published chapter.
+    </p>
+  </header>
+
+  {
+    !databaseAvailable && (
+      <p class="notice" role="status">
+        The local knowledge database is temporarily unavailable. Reader pages
+        remain safely closed while services recover.
+      </p>
+    )
+  }
+  {
+    databaseAvailable && !scope && (
+      <p class="notice" role="status">
+        No chapter has finished processing yet, so there is nothing a reader may
+        safely see. A chapter becomes readable only after its articles pass the
+        audit; this page will keep working while that runs.
+      </p>
+    )
+  }
+
+  <section
+    class="section-stack"
+    aria-labelledby="agentic-heading"
+    id="agentic-live"
+    data-expected-chapters={book?.expected ?? ""}
+  >
+    <div class="rule-heading">
+      <h2 id="agentic-heading">Agentic work</h2>
+    </div>
+    <p class="lede">
+      Live model and agent telemetry from the compiler's run log: what each
+      phase is doing, what it costs, how long it takes, and every retry. This
+      view only observes the worker; it never changes pipeline state.
+    </p>
+
+    <div class="live-strip" role="status">
+      <span class="chip" data-live="chip-worker">worker · —</span>
+      <span class="chip" data-live="chip-stream" data-state="warn"
+        >stream · connecting…</span
+      >
+      <span class="chip" data-live="chip-pricing">pricing · —</span>
+      <span class="live-strip__timer">
+        <span class="index-label">Run</span>
+        <b data-live="run-elapsed">—</b>
+      </span>
+      <span class="live-strip__timer">
+        <span class="index-label">Last activity</span>
+        <b data-live="last-activity">—</b>
+      </span>
+    </div>
+
+    <div class="phase-card">
+      <div class="phase-card__row">
+        <span class="index-label">Current phase</span>
+        <b data-live="phase-title">waiting for telemetry…</b>
+        <span class="phase-card__state" data-live="phase-state">—</span>
+        <span class="phase-card__elapsed">
+          <span class="index-label">Elapsed</span>
+          <b data-live="phase-elapsed">—</b>
+        </span>
+      </div>
+      <p class="phase-card__inflight" data-live="inflight" hidden></p>
+    </div>
+
+    <div class="stat-row">
+      <div class="stat">
+        <span class="index-label">Model calls</span>
+        <b data-live="calls">0</b>
+        <p>Requests the transport made, including failed attempts.</p>
+      </div>
+      <div class="stat">
+        <span class="index-label">Tokens in / out</span>
+        <b data-live="tokens">0 / 0</b>
+        <p>Prompt and generated tokens the models reported.</p>
+      </div>
+      <div class="stat">
+        <span class="index-label">Estimated spend</span>
+        <b data-live="cost">—</b>
+        <p>At live gateway rates. Local models cost nothing per token.</p>
+      </div>
+      <div class="stat">
+        <span class="index-label">Retries</span>
+        <b data-live="retries">0</b>
+        <p>Whole-operation retries after transient model failures.</p>
+      </div>
+      <div class="stat">
+        <span class="index-label">Model time</span>
+        <b data-live="model-time">0s</b>
+        <p>Cumulative wall time spent inside model requests.</p>
+      </div>
+      <div class="stat">
+        <span class="index-label">Full-corpus projection</span>
+        <b data-live="projection">—</b>
+        <p>Average finished-chapter cost times the expected corpus.</p>
+      </div>
+    </div>
+
+    <p class="notice" data-live="summary-note" hidden></p>
+
+    <h3 class="live-subhead">Phases</h3>
+    <div class="scroll-x">
+      <table class="maintenance-table">
+        <thead>
+          <tr>
+            <th>Phase</th>
+            <th>Calls</th>
+            <th>Retries</th>
+            <th>Tokens in</th>
+            <th>Tokens out</th>
+            <th>Avg call</th>
+            <th>Model time</th>
+            <th>Est. cost</th>
+          </tr>
+        </thead>
+        <tbody data-live="phases">
+          <tr><td colspan="8">No model calls observed yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="live-grid">
+      <div>
+        <h3 class="live-subhead">Retries by failure</h3>
+        <ul class="live-list" data-live="retry-codes"></ul>
+        <h3 class="live-subhead">Recent retries</h3>
+        <ul class="live-list" data-live="retry-recent"></ul>
+      </div>
+      <div>
+        <h3 class="live-subhead">Agent-loop interventions</h3>
+        <ul class="live-list" data-live="controls"></ul>
+        <h3 class="live-subhead">Chapters</h3>
+        <div class="scroll-x">
+          <table class="maintenance-table">
+            <thead>
+              <tr>
+                <th>Ch.</th>
+                <th>Calls</th>
+                <th>Retries</th>
+                <th>In</th>
+                <th>Out</th>
+                <th>Model time</th>
+                <th>Est. cost</th>
+              </tr>
+            </thead>
+            <tbody data-live="chapters"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <h3 class="live-subhead">Audit feed</h3>
+    <ol class="audit-feed" data-live="feed" aria-live="off">
+      <li data-tone="dim">
+        <time>—</time>
+        <span class="audit-feed__kind">stream</span>
+        <span class="audit-feed__text">Connecting to the run log…</span>
+      </li>
+    </ol>
+  </section>
+
+  <section class="section-stack" aria-labelledby="boundary-heading">
+    <div class="rule-heading">
+      <h2 id="boundary-heading">Corpus boundaries</h2>
+    </div>
+    <div class="stat-row">
+      <div class="stat">
+        <span class="index-label">Parsed source</span>
+        <b>{book?.parsed ?? 0}</b>
+        <p>Canonical chapters structurally imported from the EPUB.</p>
+      </div>
+      <div class="stat">
+        <span class="index-label">Claims published</span>
+        <b>{book?.published ?? 0}</b>
+        <p>Chapters whose claims passed extraction and evidence validation.</p>
+      </div>
+      <div class="stat">
+        <span class="index-label">Reader ready</span>
+        <b>{book?.readerReady ?? 0}</b>
+        <p>Chapters whose article projections also passed every safety gate.</p>
+      </div>
+      <div class="stat">
+        <span class="index-label">Expected corpus</span>
+        <b>{book?.expected ?? "—"}</b>
+        <p>The configured full-book ingestion target.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section-stack" aria-labelledby="runs-heading">
+    <div class="rule-heading">
+      <h2 id="runs-heading">Recent runs</h2>
+    </div>
+    <div class="scroll-x">
+      <table class="maintenance-table">
+        <thead>
+          <tr>
+            <th>Chapter</th>
+            <th>Stage</th>
+            <th>State</th>
+            <th>Duration</th>
+            <th>Accepted</th>
+            <th>Diagnostic</th>
+          </tr>
+        </thead>
+        <tbody>
+          {
+            runs.map((run) => (
+              <tr>
+                <td>{run.chapter ?? "—"}</td>
+                <td>{run.stage}</td>
+                <td data-state={run.state}>{run.state}</td>
+                {run.startedAt && run.finishedAt ? (
+                  <td>
+                    {formatRunDuration(
+                      run.finishedAt.getTime() - run.startedAt.getTime(),
+                    )}
+                  </td>
+                ) : run.startedAt && run.state === "running" ? (
+                  <td data-run-started={run.startedAt.getTime()}>…</td>
+                ) : (
+                  <td>—</td>
+                )}
+                <td>{run.accepted}</td>
+                <td>{run.diagnostic ?? "—"}</td>
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section-stack" aria-labelledby="models-heading">
+    <div class="rule-heading">
+      <h2 id="models-heading">Model provenance</h2>
+    </div>
+    <div class="scroll-x">
+      <table class="maintenance-table">
+        <thead>
+          <tr>
+            <th>Role</th>
+            <th>Provider</th>
+            <th>Model</th>
+            <th>Dimensions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {
+            models.map((model) => (
+              <tr>
+                <td>{model.role}</td>
+                <td>{model.provider}</td>
+                <td>{model.tag}</td>
+                <td>{model.dimensions ?? "—"}</td>
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+    </div>
+  </section>
+</BaseLayout>
+
+<script>
+  import { mountMaintenanceLive } from "../lib/maintenance/live";
+
+  const root = document.getElementById("agentic-live");
+  if (root) {
+    mountMaintenanceLive(root).catch((error) => {
+      console.error("maintenance live view failed to start", error);
+    });
+  }
+</script>

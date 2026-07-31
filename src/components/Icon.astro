@@ -1,0 +1,67 @@
+---
+/**
+ * Lucide icons, inlined at build time.
+ *
+ * Icons are imported explicitly rather than resolved by name at runtime so
+ * only the ones actually used reach the bundle, and a typo becomes a build
+ * error instead of a missing glyph. The strict CSP rules out any icon CDN.
+ */
+import bookOpen from "lucide-static/icons/book-open.svg?raw";
+import images from "lucide-static/icons/images.svg?raw";
+import bookMarked from "lucide-static/icons/book-marked.svg?raw";
+import activity from "lucide-static/icons/activity.svg?raw";
+import search from "lucide-static/icons/search.svg?raw";
+import moonStar from "lucide-static/icons/moon-star.svg?raw";
+import arrowUpRight from "lucide-static/icons/arrow-up-right.svg?raw";
+import share2 from "lucide-static/icons/share-2.svg?raw";
+import sun from "lucide-static/icons/sun.svg?raw";
+import moon from "lucide-static/icons/moon.svg?raw";
+import plus from "lucide-static/icons/plus.svg?raw";
+import minus from "lucide-static/icons/minus.svg?raw";
+import crosshair from "lucide-static/icons/crosshair.svg?raw";
+import sparkles from "lucide-static/icons/sparkles.svg?raw";
+import x from "lucide-static/icons/x.svg?raw";
+import coffee from "lucide-static/icons/coffee.svg?raw";
+
+const ICONS = {
+  "book-open": bookOpen,
+  images,
+  "book-marked": bookMarked,
+  activity,
+  search,
+  "moon-star": moonStar,
+  "arrow-up-right": arrowUpRight,
+  "share-2": share2,
+  sun,
+  moon,
+  plus,
+  minus,
+  crosshair,
+  sparkles,
+  x,
+  coffee,
+} satisfies Record<string, string>;
+
+export type IconName = keyof typeof ICONS;
+
+interface Props {
+  name: IconName;
+  size?: number;
+  class?: string;
+  strokeWidth?: number;
+}
+
+const { name, size = 16, class: className, strokeWidth = 1.75 } = Astro.props;
+
+// Attributes are injected immediately after `<svg`, so they precede Lucide's
+// own width/height/stroke-width. HTML resolves duplicate attributes in favour
+// of the first occurrence, so these win without needing to strip the originals.
+const svg = ICONS[name].replace(
+  "<svg",
+  `<svg width="${size}" height="${size}" stroke-width="${strokeWidth}" aria-hidden="true" focusable="false"${
+    className ? ` class="${className}"` : ""
+  }`,
+);
+---
+
+<Fragment set:html={svg} />

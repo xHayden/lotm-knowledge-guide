@@ -1,0 +1,310 @@
+---
+/**
+ * The aperture: the chapter boundary drawn as a physical instrument.
+ *
+ * The dial reads as a camera iris ringed by a chapter scale. Blades open as
+ * the reader advances, so the widening opening is the knowledge boundary made
+ * literal. Everything it encodes (current chapter, published total) is already
+ * stated in the centred text, so the canvas is decorative and aria-hidden and
+ * the text carries the meaning.
+ */
+interface Props {
+  chapter: number;
+  published: number;
+  label?: string;
+}
+
+const { chapter, published, label = "Knowledge cutoff" } = Astro.props;
+const safePublished = Math.max(1, published);
+const safeChapter = Math.min(Math.max(1, chapter), safePublished);
+const fraction = safeChapter / safePublished;
+---
+
+<div
+  class="aperture"
+  data-aperture
+  data-fraction={fraction.toFixed(6)}
+  data-published={safePublished}
+>
+  <canvas aria-hidden="true"></canvas>
+  <div class="aperture__center">
+    <span class="aperture__label">{label}</span>
+    <span class="aperture__of">Chapter</span>
+    <span class="aperture__value">{safeChapter}</span>
+  </div>
+</div>
+
+<script>
+  const TAU = Math.PI * 2;
+  const START = -Math.PI / 2;
+
+  /**
+   * Custom properties hold `light-dark()` values, which `getPropertyValue`
+   * returns unresolved. Bouncing each token through a probe element's `color`
+   * lets the engine resolve it to a concrete rgb() the canvas can use, and
+   * keeps the palette defined in exactly one place.
+   */
+  function resolvePalette(host: HTMLElement, names: string[]) {
+    const probe = document.createElement("span");
+    // `transition:none` matters: during the theme cross-fade, a transitioning
+    // `color` reports its interpolated value, which would bake half-faded
+    // colours into the canvas until the next reload.
+    probe.style.cssText =
+      "position:absolute;width:0;height:0;visibility:hidden;pointer-events:none;transition:none!important";
+    host.appendChild(probe);
+    const palette: Record<string, string> = {};
+    for (const name of names) {
+      probe.style.color = `var(${name})`;
+      palette[name] = getComputedStyle(probe).color;
+    }
+    probe.remove();
+    return palette;
+  }
+
+  function easeOutCubic(t: number) {
+    return 1 - (1 - t) ** 3;
+  }
+
+  /** A hexagonal iris opening whose edges bow inward like real blades. */
+  function irisPath(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    radius: number,
+    spin: number,
+  ) {
+    const blades = 6;
+    ctx.beginPath();
+    for (let i = 0; i <= blades; i += 1) {
+      const angle = START + spin + (TAU * i) / blades;
+      const x = cx + Math.cos(angle) * radius;
+      const y = cy + Math.sin(angle) * radius;
+      if (i === 0) {
+        ctx.moveTo(x, y);
+        continue;
+      }
+      // Bow each edge toward the centre so the opening reads as overlapping
+      // blades rather than a flat polygon.
+      const mid = angle - TAU / blades / 2;
+      const bow = radius * 0.86;
+      ctx.quadraticCurveTo(
+        cx + Math.cos(mid) * bow,
+        cy + Math.sin(mid) * bow,
+        x,
+        y,
+      );
+    }
+    ctx.closePath();
+  }
+
+  function render(
+    canvas: HTMLCanvasElement,
+    palette: Record<string, string>,
+    fraction: number,
+    published: number,
+    progress: number,
+  ) {
+    const ctx = canvas.getContext("2d");
+    const rect = canvas.getBoundingClientRect();
+    if (!ctx || rect.width === 0) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const R = Math.min(cx, cy);
+    const swept = fraction * progress;
+
+    // --- Bezel -------------------------------------------------------------
+    // A fine graduation independent of the corpus, so the dial still reads as
+    // an instrument when only a handful of chapters have been published.
+    ctx.strokeStyle = palette["--rule"];
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.45;
+    for (let i = 0; i < 120; i += 1) {
+      const angle = START + (i / 120) * TAU;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(angle) * R * 0.915, cy + Math.sin(angle) * R * 0.915);
+      ctx.lineTo(cx + Math.cos(angle) * R * 0.945, cy + Math.sin(angle) * R * 0.945);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 0.955, 0, TAU);
+    ctx.stroke();
+
+    // --- Chapter scale -----------------------------------------------------
+    // One tick per chapter while that stays readable, otherwise a fixed scale
+    // standing in for the corpus. Ticks inside the boundary are inked.
+    const ticks = published <= 72 ? published : 72;
+    const major = ticks <= 12 ? 1 : Math.round(ticks / 12);
+    for (let i = 0; i < ticks; i += 1) {
+      const t = ticks === 1 ? 0 : i / ticks;
+      const angle = START + t * TAU;
+      const isMajor = i % major === 0;
+      const inner = R * (isMajor ? 0.83 : 0.87);
+      const outer = R * 0.945;
+      const read = t <= swept + 1e-9;
+      ctx.strokeStyle = read ? palette["--seal"] : palette["--rule-strong"];
+      ctx.lineWidth = isMajor ? 2 : 1.25;
+      ctx.globalAlpha = read ? 1 : 0.6;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner);
+      ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // --- Boundary arc ------------------------------------------------------
+    ctx.strokeStyle = palette["--rule"];
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 0.795, 0, TAU);
+    ctx.stroke();
+
+    ctx.strokeStyle = palette["--seal"];
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = "butt";
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 0.795, START, START + swept * TAU);
+    ctx.stroke();
+
+    // The reading head sitting on the arc.
+    const headAngle = START + swept * TAU;
+    ctx.fillStyle = palette["--seal"];
+    ctx.beginPath();
+    ctx.arc(
+      cx + Math.cos(headAngle) * R * 0.795,
+      cy + Math.sin(headAngle) * R * 0.795,
+      3,
+      0,
+      TAU,
+    );
+    ctx.fill();
+
+    // --- Iris --------------------------------------------------------------
+    // The opening widens with progress, but never so far closed that the
+    // chapter numeral loses its ground.
+    const bladeOuter = R * 0.735;
+    const open = bladeOuter * (0.66 + 0.28 * swept);
+    const spin = (1 - swept) * 0.16;
+
+    // Shade the blade ring outward so it reads as overlapping metal leaves
+    // rather than a flat washer.
+    const bladeShade = ctx.createRadialGradient(
+      cx,
+      cy,
+      open * 0.75,
+      cx,
+      cy,
+      bladeOuter,
+    );
+    bladeShade.addColorStop(0, palette["--paper-plate"]);
+    bladeShade.addColorStop(1, palette["--paper-sunk"]);
+    ctx.fillStyle = bladeShade;
+    ctx.beginPath();
+    ctx.arc(cx, cy, bladeOuter, 0, TAU);
+    ctx.fill();
+
+    ctx.save();
+    ctx.globalCompositeOperation = "destination-out";
+    irisPath(ctx, cx, cy, open, spin);
+    ctx.fill();
+    ctx.restore();
+
+    // Lit ground inside the opening, drawn beneath the blades.
+    ctx.save();
+    ctx.globalCompositeOperation = "destination-over";
+    ctx.fillStyle = palette["--paper-raised"];
+    ctx.beginPath();
+    ctx.arc(cx, cy, bladeOuter, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+
+    // Blade seams radiating from each vertex of the opening.
+    ctx.strokeStyle = palette["--rule"];
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 6; i += 1) {
+      const angle = START + spin + (TAU * i) / 6;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(angle) * open, cy + Math.sin(angle) * open);
+      ctx.lineTo(
+        cx + Math.cos(angle) * bladeOuter,
+        cy + Math.sin(angle) * bladeOuter,
+      );
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = palette["--rule-strong"];
+    irisPath(ctx, cx, cy, open, spin);
+    ctx.stroke();
+
+    ctx.strokeStyle = palette["--rule"];
+    ctx.beginPath();
+    ctx.arc(cx, cy, bladeOuter, 0, TAU);
+    ctx.stroke();
+  }
+
+  const TOKENS = [
+    "--seal",
+    "--rule",
+    "--rule-strong",
+    "--paper-raised",
+    "--paper-plate",
+    "--paper-sunk",
+  ];
+
+  function mount(host: HTMLElement) {
+    const canvas = host.querySelector("canvas");
+    if (!(canvas instanceof HTMLCanvasElement)) return;
+
+    const fraction = Number(host.dataset.fraction ?? "0");
+    const published = Number(host.dataset.published ?? "1");
+    let palette = resolvePalette(host, TOKENS);
+    let progress = 0;
+
+    const paint = () => render(canvas, palette, fraction, published, progress);
+
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (reduced.matches) {
+      progress = 1;
+      paint();
+    } else {
+      // A single sweep on load, then the instrument rests. No idle animation:
+      // this is a reading surface, not a dashboard.
+      const duration = 1100;
+      let started: number | null = null;
+      const step = (now: number) => {
+        started ??= now;
+        const t = Math.min(1, (now - started) / duration);
+        progress = easeOutCubic(t);
+        paint();
+        if (t < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    }
+
+    new ResizeObserver(() => paint()).observe(canvas);
+
+    // Repaint against the other palette when the system appearance flips.
+    // Repaint against the other palette on a system change or an explicit
+    // theme toggle.
+    const repaint = () => {
+      palette = resolvePalette(host, TOKENS);
+      paint();
+    };
+    window
+      .matchMedia("(prefers-color-scheme: dark)")
+      .addEventListener("change", repaint);
+    window.addEventListener("themechange", repaint);
+  }
+
+  for (const host of document.querySelectorAll<HTMLElement>("[data-aperture]")) {
+    mount(host);
+  }
+</script>

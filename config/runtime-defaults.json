@@ -1,0 +1,19 @@
+{
+  "bookSlug": "lord-of-the-mysteries",
+  "bookTitle": "Lord of the Mysteries",
+  "bookAuthor": "Cuttlefish That Loves Diving",
+  "bookLanguage": "en",
+  "bookEdition": "Webnovel Default EPUB",
+  "expectedChapters": 1430,
+  "bookSource": "./source/Lord.of.the.Mysteries.-.Webnovel.Default.epub",
+  "ingestTargetChapter": 1430,
+  "appUrl": "http://127.0.0.1:4321",
+  "databaseUrl": "postgresql://postgres:postgres@127.0.0.1:55322/postgres",
+  "supabaseUrl": "http://127.0.0.1:55321",
+  "chatProvider": "ollama",
+  "ollamaBaseUrl": "http://127.0.0.1:11434",
+  "extractionModel": "gemma4:26b-mlx",
+  "visionModel": "gemma4:26b-mlx",
+  "embeddingModel": "qwen3-embedding:8b",
+  "embeddingDimensions": 1024
+}

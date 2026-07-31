@@ -1,0 +1,2 @@
+ALTER TABLE "knowledge"."entity_snapshots" ADD COLUMN "summary_claim_ids" uuid[] DEFAULT '{}'::uuid[] NOT NULL;--> statement-breakpoint
+ALTER TABLE "knowledge"."entity_snapshots" ADD COLUMN "chapter_update" jsonb DEFAULT '[]'::jsonb NOT NULL;

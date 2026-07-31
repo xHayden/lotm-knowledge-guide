@@ -1,0 +1,17 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "include": [".astro/types.d.ts", "**/*"],
+  "exclude": ["dist", "packages/ingest"],
+  "compilerOptions": {
+    "ignoreDeprecations": "6.0",
+    "resolveJsonModule": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"],
+      "@lotm/db": ["./packages/db/src/index.ts"],
+      "@lotm/db/*": ["./packages/db/src/*"],
+      "@lotm/editorial": ["./packages/editorial/src/index.ts"],
+      "@lotm/llm": ["./packages/llm/src/index.ts"]
+    }
+  }
+}

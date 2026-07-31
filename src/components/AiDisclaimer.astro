@@ -1,0 +1,33 @@
+---
+import Icon from "@/components/Icon.astro";
+
+/**
+ * Site-wide provenance banner: every record here is machine-compiled, and the
+ * reader deserves to know that before trusting one. Dismissal is remembered in
+ * localStorage and applied before first paint by the head script in
+ * BaseLayout, so the banner never flashes for readers who closed it.
+ */
+---
+
+<aside class="ai-notice" aria-label="About these records">
+  <p>
+    <Icon name="sparkles" size={14} />
+    <span>
+      Records in this guide are compiled from the novel by AI models and can
+      contain errors or omissions.
+    </span>
+  </p>
+  <button type="button" aria-label="Hide this notice" data-ai-notice-dismiss>
+    <Icon name="x" size={14} />
+  </button>
+</aside>
+
+<script>
+  const dismiss = document.querySelector("[data-ai-notice-dismiss]");
+  dismiss?.addEventListener("click", () => {
+    document.documentElement.dataset.aiNotice = "dismissed";
+    try {
+      localStorage.setItem("ai-notice", "dismissed");
+    } catch {}
+  });
+</script>

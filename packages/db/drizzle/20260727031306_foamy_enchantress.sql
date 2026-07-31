@@ -1,0 +1,2 @@
+ALTER TABLE "knowledge"."historian_tool_invocations" DROP CONSTRAINT "historian_tool_name_known";--> statement-breakpoint
+ALTER TABLE "knowledge"."historian_tool_invocations" ADD CONSTRAINT "historian_tool_name_known" CHECK ("knowledge"."historian_tool_invocations"."tool_name" in ('search_prior_knowledge', 'find_prior_identity_candidates', 'find_prior_person_name_fragment', 'get_prior_topic', 'get_prior_connections', 'resolve_prior_name'));

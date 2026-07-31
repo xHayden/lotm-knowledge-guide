@@ -1,0 +1,459 @@
+import {
+  createTelemetryAggregator,
+  formatDuration,
+  formatTokens,
+  formatUsd,
+  type PricingMap,
+  type TelemetrySnapshot,
+} from "./telemetry";
+
+/**
+ * Client controller for the maintenance page's live agentic-work view. It
+ * subscribes to the log tail, aggregates in the browser, and paints into the
+ * server-rendered skeleton. Strictly read-only observation of the compiler.
+ */
+
+interface StreamStatus {
+  serverTimeMs: number;
+  workerPid: number | null;
+  workerAlive: boolean;
+  workerStartedAtMs: number | null;
+  log: {
+    exists: boolean;
+    size: number;
+    mtimeMs: number | null;
+    birthtimeMs: number | null;
+  };
+}
+
+type StreamState = "connecting" | "live" | "reconnecting";
+
+function slot(root: HTMLElement, name: string): HTMLElement {
+  const element = root.querySelector<HTMLElement>(`[data-live="${name}"]`);
+  if (!element) throw new Error(`MAINTENANCE_LIVE_SLOT_MISSING:${name}`);
+  return element;
+}
+
+function cell(text: string): HTMLTableCellElement {
+  const td = document.createElement("td");
+  td.textContent = text;
+  return td;
+}
+
+function costText(estCostUsd: number, unpricedCalls: number): string {
+  if (unpricedCalls > 0 && estCostUsd === 0) return "—";
+  return `${formatUsd(estCostUsd)}${unpricedCalls > 0 ? "+" : ""}`;
+}
+
+function agoText(nowMs: number, thenMs: number): string {
+  return `${formatDuration(Math.max(0, nowMs - thenMs))} ago`;
+}
+
+function clockText(atMs: number): string {
+  return new Date(atMs).toLocaleTimeString("en-US", {
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+async function fetchPricing(): Promise<{
+  prices: PricingMap;
+  source: string;
+}> {
+  try {
+    const response = await fetch("/api/maintenance/pricing");
+    if (!response.ok) throw new Error("PRICING_UNAVAILABLE");
+    const payload = (await response.json()) as {
+      source?: string;
+      prices?: PricingMap;
+    };
+    return {
+      prices: payload.prices ?? {},
+      source: payload.source ?? "unavailable",
+    };
+  } catch {
+    return { prices: {}, source: "unavailable" };
+  }
+}
+
+export async function mountMaintenanceLive(root: HTMLElement) {
+  const expectedChapters = Number.parseInt(
+    root.dataset.expectedChapters ?? "",
+    10,
+  );
+
+  const pricing = await fetchPricing();
+  const aggregator = createTelemetryAggregator(pricing.prices);
+
+  const chips = {
+    worker: slot(root, "chip-worker"),
+    stream: slot(root, "chip-stream"),
+    pricing: slot(root, "chip-pricing"),
+  };
+  const slots = {
+    runElapsed: slot(root, "run-elapsed"),
+    lastActivity: slot(root, "last-activity"),
+    phaseTitle: slot(root, "phase-title"),
+    phaseState: slot(root, "phase-state"),
+    phaseElapsed: slot(root, "phase-elapsed"),
+    inflight: slot(root, "inflight"),
+    calls: slot(root, "calls"),
+    tokens: slot(root, "tokens"),
+    cost: slot(root, "cost"),
+    retries: slot(root, "retries"),
+    modelTime: slot(root, "model-time"),
+    projection: slot(root, "projection"),
+    phases: slot(root, "phases"),
+    chapters: slot(root, "chapters"),
+    retryCodes: slot(root, "retry-codes"),
+    retryRecent: slot(root, "retry-recent"),
+    controls: slot(root, "controls"),
+    feed: slot(root, "feed"),
+    summaryNote: slot(root, "summary-note"),
+  };
+
+  chips.pricing.textContent =
+    pricing.source === "unavailable"
+      ? "pricing unavailable"
+      : `pricing · ${pricing.source}`;
+  chips.pricing.dataset.state =
+    pricing.source === "unavailable" ? "warn" : "ok";
+
+  let status: StreamStatus | null = null;
+  let streamState: StreamState = "connecting";
+  let renderedFeedVersion = -1;
+  let renderQueued = false;
+
+  const setChip = (
+    element: HTMLElement,
+    text: string,
+    state: "ok" | "warn" | "off",
+  ) => {
+    element.textContent = text;
+    element.dataset.state = state;
+  };
+
+  const renderChips = () => {
+    if (status) {
+      if (status.workerAlive) {
+        setChip(chips.worker, `worker · PID ${status.workerPid}`, "ok");
+      } else {
+        setChip(chips.worker, "worker stopped", "off");
+      }
+    }
+    setChip(
+      chips.stream,
+      streamState === "live"
+        ? "stream · live"
+        : streamState === "connecting"
+          ? "stream · connecting…"
+          : "stream · reconnecting…",
+      streamState === "live" ? "ok" : "warn",
+    );
+  };
+
+  const renderTimers = (snapshot: TelemetrySnapshot) => {
+    const nowMs = Date.now();
+    const alive = status?.workerAlive ?? false;
+    const startedAtMs = status?.workerStartedAtMs ?? null;
+    slots.runElapsed.textContent =
+      alive && startedAtMs !== null
+        ? formatDuration(nowMs - startedAtMs)
+        : alive
+          ? "running"
+          : "stopped";
+
+    // The log's mtime is the truth of the worker's last write; live event
+    // arrivals only refine it between status polls.
+    const lastActivityMs = Math.max(
+      status?.log.mtimeMs ?? 0,
+      snapshot.lastEventAtMs ?? 0,
+    );
+    slots.lastActivity.textContent =
+      lastActivityMs === 0 ? "—" : agoText(nowMs, lastActivityMs);
+
+    const phase = snapshot.currentPhase;
+    if (phase && phase.startStamped) {
+      // A stopped worker freezes the phase clock at its last write.
+      const endMs = alive ? nowMs : lastActivityMs || nowMs;
+      slots.phaseElapsed.textContent = formatDuration(
+        Math.max(0, endMs - phase.startedAtMs),
+      );
+    } else if (phase && alive) {
+      // The phase began before this page connected; its true start is unknown.
+      slots.phaseElapsed.textContent = `≥ ${formatDuration(
+        Math.max(0, nowMs - phase.startedAtMs),
+      )}`;
+    } else {
+      slots.phaseElapsed.textContent = "—";
+    }
+
+    const inFlight = snapshot.inFlight;
+    if (inFlight && alive) {
+      const streamed =
+        inFlight.outputChars === null
+          ? ""
+          : ` · ${formatTokens(inFlight.outputChars)} chars streamed`;
+      slots.inflight.textContent = `model call in flight · ${inFlight.operation} · ${inFlight.model} · ${formatDuration(nowMs - inFlight.startedAtMs)}${streamed}`;
+      slots.inflight.hidden = false;
+    } else if (alive && snapshot.lastUsageAtMs !== null) {
+      slots.inflight.textContent = `working · last model response ${agoText(nowMs, snapshot.lastUsageAtMs)}`;
+      slots.inflight.hidden = false;
+    } else {
+      slots.inflight.hidden = true;
+    }
+  };
+
+  const renderPhaseCard = (snapshot: TelemetrySnapshot) => {
+    const phase = snapshot.currentPhase;
+    if (!phase) {
+      slots.phaseTitle.textContent = "no phase reported yet";
+      slots.phaseState.textContent = "—";
+      return;
+    }
+    slots.phaseTitle.textContent = [
+      phase.chapter === null ? null : `Chapter ${phase.chapter}`,
+      phase.stage,
+      phase.pass,
+      phase.window === null
+        ? null
+        : `window ${phase.window}${phase.windows === null ? "" : ` of ${phase.windows}`}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    slots.phaseState.textContent = phase.state;
+    slots.phaseState.dataset.state = phase.state;
+  };
+
+  const renderStats = (snapshot: TelemetrySnapshot) => {
+    slots.calls.textContent = String(snapshot.totals.calls);
+    slots.tokens.textContent = `${formatTokens(snapshot.totals.inputTokens)} / ${formatTokens(snapshot.totals.outputTokens)}`;
+    slots.cost.textContent = costText(
+      snapshot.totals.estCostUsd,
+      snapshot.totals.unpricedCalls,
+    );
+    slots.retries.textContent = String(snapshot.totals.retries);
+    slots.retries.dataset.tone =
+      snapshot.totals.retries > 0 ? "warn" : "ok";
+    slots.modelTime.textContent = formatDuration(
+      snapshot.totals.durationMs,
+    );
+
+    const pricedChapters = snapshot.chapters.filter(
+      (chapter) => chapter.unpricedCalls === 0,
+    );
+    // The newest chapter is usually mid-flight; project from finished ones.
+    const basis =
+      pricedChapters.length > 1
+        ? pricedChapters.slice(0, -1)
+        : pricedChapters;
+    if (basis.length === 0 || !Number.isFinite(expectedChapters)) {
+      slots.projection.textContent = "—";
+    } else {
+      const average =
+        basis.reduce((sum, chapter) => sum + chapter.estCostUsd, 0) /
+        basis.length;
+      slots.projection.textContent = `≈ ${formatUsd(average * expectedChapters)}`;
+    }
+  };
+
+  const renderPhases = (snapshot: TelemetrySnapshot) => {
+    const body = document.createDocumentFragment();
+    for (const operation of snapshot.operations) {
+      const row = document.createElement("tr");
+      row.append(
+        cell(operation.operation),
+        cell(String(operation.calls)),
+        cell(String(operation.retries)),
+        cell(formatTokens(operation.inputTokens)),
+        cell(formatTokens(operation.outputTokens)),
+        cell(
+          operation.calls === 0
+            ? "—"
+            : formatDuration(operation.durationMs / operation.calls),
+        ),
+        cell(formatDuration(operation.durationMs)),
+        cell(costText(operation.estCostUsd, operation.unpricedCalls)),
+      );
+      if (operation.retries > 0) row.dataset.tone = "warn";
+      body.append(row);
+    }
+    slots.phases.replaceChildren(body);
+  };
+
+  const renderChapters = (snapshot: TelemetrySnapshot) => {
+    const body = document.createDocumentFragment();
+    for (const chapter of snapshot.chapters) {
+      const row = document.createElement("tr");
+      row.append(
+        cell(String(chapter.chapter)),
+        cell(String(chapter.calls)),
+        cell(String(chapter.retries)),
+        cell(formatTokens(chapter.inputTokens)),
+        cell(formatTokens(chapter.outputTokens)),
+        cell(formatDuration(chapter.durationMs)),
+        cell(costText(chapter.estCostUsd, chapter.unpricedCalls)),
+      );
+      body.append(row);
+    }
+    slots.chapters.replaceChildren(body);
+  };
+
+  const renderRetries = (snapshot: TelemetrySnapshot) => {
+    const codes = document.createDocumentFragment();
+    if (snapshot.retriesByCode.length === 0) {
+      const item = document.createElement("li");
+      item.textContent = "No retries this run.";
+      item.dataset.tone = "ok";
+      codes.append(item);
+    }
+    for (const { failureCode, count } of snapshot.retriesByCode) {
+      const item = document.createElement("li");
+      const label = document.createElement("code");
+      label.textContent = failureCode;
+      const badge = document.createElement("b");
+      badge.textContent = `×${count}`;
+      item.append(badge, label);
+      codes.append(item);
+    }
+    slots.retryCodes.replaceChildren(codes);
+
+    const recent = document.createDocumentFragment();
+    for (const retry of snapshot.recentRetries) {
+      const item = document.createElement("li");
+      item.dataset.tone =
+        retry.retry >= retry.maxRetries ? "fail" : "warn";
+      item.textContent = `${retry.stamped ? clockText(retry.atMs) : "backlog"} · retry ${retry.retry}/${retry.maxRetries} · ${retry.failureCode} · ${retry.operation}`;
+      recent.append(item);
+    }
+    slots.retryRecent.replaceChildren(recent);
+
+    const controls = document.createDocumentFragment();
+    if (snapshot.controls.length === 0) {
+      const item = document.createElement("li");
+      item.textContent = "No agent-loop interventions this run.";
+      item.dataset.tone = "ok";
+      controls.append(item);
+    }
+    for (const control of snapshot.controls) {
+      const item = document.createElement("li");
+      item.dataset.tone = "warn";
+      item.textContent = `${control.stamped ? clockText(control.atMs) : "backlog"} · ${control.action} · ${control.reason}${control.turn === null ? "" : ` · turn ${control.turn}`}`;
+      controls.append(item);
+    }
+    slots.controls.replaceChildren(controls);
+  };
+
+  const renderFeed = (snapshot: TelemetrySnapshot) => {
+    if (snapshot.feedVersion === renderedFeedVersion) return;
+    renderedFeedVersion = snapshot.feedVersion;
+    const entries = document.createDocumentFragment();
+    for (const entry of snapshot.feed) {
+      const item = document.createElement("li");
+      item.dataset.tone = entry.tone;
+      const time = document.createElement("time");
+      time.textContent = entry.stamped ? clockText(entry.atMs) : "backlog";
+      const kind = document.createElement("span");
+      kind.className = "audit-feed__kind";
+      kind.textContent = entry.kind;
+      const text = document.createElement("span");
+      text.className = "audit-feed__text";
+      text.textContent = entry.text;
+      item.append(time, kind, text);
+      entries.append(item);
+    }
+    slots.feed.replaceChildren(entries);
+  };
+
+  const renderSummaryNote = (snapshot: TelemetrySnapshot) => {
+    if (!snapshot.runSummary) {
+      slots.summaryNote.hidden = true;
+      return;
+    }
+    slots.summaryNote.hidden = false;
+    slots.summaryNote.textContent = `The worker reported a final run summary: ${String(snapshot.runSummary.calls ?? "?")} calls, ${formatTokens(Number(snapshot.runSummary.inputTokens ?? 0))} in / ${formatTokens(Number(snapshot.runSummary.outputTokens ?? 0))} out.`;
+  };
+
+  const render = () => {
+    renderQueued = false;
+    const snapshot = aggregator.snapshot();
+    renderChips();
+    renderTimers(snapshot);
+    renderPhaseCard(snapshot);
+    renderStats(snapshot);
+    renderPhases(snapshot);
+    renderChapters(snapshot);
+    renderRetries(snapshot);
+    renderFeed(snapshot);
+    renderSummaryNote(snapshot);
+  };
+
+  const queueRender = () => {
+    if (renderQueued) return;
+    renderQueued = true;
+    requestAnimationFrame(render);
+  };
+
+  // Recent-runs rows still in flight get a live duration; when the worker is
+  // gone their clocks freeze at its last write instead of counting forever.
+  const tickRunDurations = () => {
+    const alive = status?.workerAlive ?? false;
+    const endMs = alive
+      ? Date.now()
+      : (status?.log.mtimeMs ?? Date.now());
+    for (const element of document.querySelectorAll<HTMLElement>(
+      "[data-run-started]",
+    )) {
+      const startedAtMs = Number(element.dataset.runStarted);
+      if (!Number.isFinite(startedAtMs)) continue;
+      element.textContent =
+        endMs > startedAtMs
+          ? `${formatDuration(endMs - startedAtMs)}${alive ? "" : " (stale)"}`
+          : "…";
+    }
+  };
+
+  const source = new EventSource("/api/maintenance/stream");
+  source.addEventListener("status", (event) => {
+    status = JSON.parse((event as MessageEvent<string>).data);
+    queueRender();
+  });
+  source.addEventListener("lines", (event) => {
+    const payload = JSON.parse((event as MessageEvent<string>).data) as {
+      backlog: boolean;
+      atMs: number;
+      lines: string[];
+    };
+    for (const line of payload.lines) {
+      aggregator.applyLine(line, payload.atMs, !payload.backlog);
+    }
+    queueRender();
+  });
+  source.addEventListener("reset", () => {
+    aggregator.reset();
+    renderedFeedVersion = -1;
+    queueRender();
+  });
+  source.addEventListener("ready", () => {
+    streamState = "live";
+    queueRender();
+  });
+  source.addEventListener("error", () => {
+    streamState = "reconnecting";
+    queueRender();
+  });
+  source.addEventListener("open", () => {
+    if (streamState === "reconnecting") streamState = "live";
+    queueRender();
+  });
+
+  setInterval(() => {
+    renderTimers(aggregator.snapshot());
+    renderChips();
+    tickRunDurations();
+  }, 1_000);
+  tickRunDurations();
+  render();
+}

@@ -1,0 +1,2476 @@
+/* ==========================================================================
+   Lord of the Mysteries Knowledge Guide — a chapter-gated reader's wiki.
+
+   Structure is conventional and readable: article pages behave like wiki
+   pages, with a linked lead, ruled section headings, and an infobox. The
+   arcane character comes from materials — aged parchment or a gaslit night
+   ground, engraved display type, hairline rules — never from ornament that
+   competes with reading.
+   ========================================================================== */
+
+/* Amiri for display: a classical bookish serif, static with 400/700 only.
+   Literata carries the reading text and exposes an `opsz` axis, so the
+   `standard` build is imported and optical sizing is enabled globally. */
+@import "@fontsource/amiri/400.css";
+@import "@fontsource/amiri/400-italic.css";
+@import "@fontsource/amiri/700.css";
+@import "@fontsource-variable/literata/standard.css";
+@import "@fontsource-variable/literata/standard-italic.css";
+
+/* --------------------------------------------------------------------------
+   Tokens
+   -------------------------------------------------------------------------- */
+
+:root {
+  color-scheme: light dark;
+
+  --font-display: "Amiri", Georgia, serif;
+  --font-reading: "Literata Variable", Georgia, serif;
+  /* Labels share the reading face. A small-caps family was dropped here: with
+     all-caps removed, its lowercase still rendered as caps. */
+  --font-label: "Literata Variable", Georgia, serif;
+
+  /* Day folio: bone paper, warm near-black ink, vermilion seal, brass.
+     Night folio: a gaslit study — cool indigo ground, warm lamplight text.
+     The dark theme is a different room, not an inverted sheet of paper. */
+  /* Light is aged parchment, not near-white: the page has to sit clearly
+     behind raised surfaces rather than dissolving into them. */
+  --paper: light-dark(oklch(89.5% 0.026 84), oklch(15.5% 0.026 264));
+  --paper-raised: light-dark(oklch(96.5% 0.014 85), oklch(20% 0.03 264));
+  --paper-sunk: light-dark(oklch(85% 0.03 82), oklch(11.5% 0.022 264));
+  --paper-plate: light-dark(oklch(81% 0.034 80), oklch(24% 0.034 264));
+
+  --ink: light-dark(oklch(18% 0.02 60), oklch(95% 0.014 78));
+  --ink-soft: light-dark(oklch(40% 0.022 60), oklch(78% 0.018 76));
+  --ink-faint: light-dark(oklch(50% 0.022 62), oklch(66% 0.02 74));
+
+  --rule: light-dark(oklch(70% 0.03 78), oklch(33% 0.03 264));
+  --rule-strong: light-dark(oklch(50% 0.045 70), oklch(50% 0.042 260));
+
+  --seal: light-dark(oklch(48% 0.16 32), oklch(68% 0.14 33));
+  --seal-wash: light-dark(oklch(93% 0.035 34), oklch(27% 0.05 30));
+  --brass: light-dark(oklch(56% 0.1 78), oklch(78% 0.1 80));
+  --verdigris: light-dark(oklch(46% 0.07 178), oklch(72% 0.08 180));
+
+  --focus: light-dark(oklch(45% 0.15 250), oklch(78% 0.12 240));
+  --warning: light-dark(oklch(48% 0.11 68), oklch(78% 0.09 70));
+
+  /* A 1.5-ish scale, fluid where size genuinely matters. */
+  --text-2xs: 0.688rem;
+  --text-xs: 0.766rem;
+  --text-sm: 0.875rem;
+  --text-base: 1.0625rem;
+  --text-md: 1.1875rem;
+  --text-lg: clamp(1.25rem, 0.55vw + 1.11rem, 1.45rem);
+  --text-xl: clamp(1.6rem, 1.2vw + 1.3rem, 2.1rem);
+  /* Top of the scale. Every page title uses this step — a reference work wants
+     one recognisable title size, not a different one per template. */
+  --text-2xl: clamp(2.1rem, 2.4vw + 1.5rem, 3.1rem);
+
+  --space-3xs: 0.125rem;
+  --space-2xs: 0.25rem;
+  --space-xs: 0.5rem;
+  --space-sm: 0.75rem;
+  --space-md: 1rem;
+  --space-lg: 1.5rem;
+  --space-xl: 2rem;
+  --space-2xl: 3rem;
+  --space-3xl: 4.5rem;
+  --space-4xl: 7rem;
+
+  --measure: 66ch;
+  --folio: 78rem;
+  --gutter: clamp(1.15rem, 4vw, 3.5rem);
+  --plate-col: 19rem;
+
+  --radius-sm: 0.15rem;
+  --radius-md: 0.35rem;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --z-overlay: 5;
+  --z-sticky: 20;
+}
+
+/* --------------------------------------------------------------------------
+   Base
+   -------------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 20rem;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-reading);
+  font-optical-sizing: auto;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  font-size: var(--text-base);
+  line-height: 1.62;
+  font-synthesis-weight: none;
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+  /* macOS renders these serifs heavier than drawn, which thickens the whole
+     reading surface. Applied once at the root. */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Plate grain. A fixed, non-interactive turbulence wash that gives the page
+   the tooth of paper under light and of ink under dark. Cheap: one composited
+   layer, no repaint on scroll. */
+body::after {
+  position: fixed;
+  z-index: var(--z-overlay);
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.86' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23g)' opacity='0.5'/%3E%3C/svg%3E");
+  /* `overlay` against a dark ground lifts it toward mid-grey and destroys the
+     night palette, so dark uses `soft-light`, which only textures it. */
+  opacity: light-dark(0.1, 0.14);
+  mix-blend-mode: light-dark(multiply, soft-light);
+  pointer-events: none;
+  content: "";
+}
+
+a {
+  color: inherit;
+  text-decoration-color: color-mix(in oklch, var(--seal) 70%, transparent);
+  text-decoration-thickness: 0.08em;
+  text-underline-offset: 0.16em;
+  transition: color 120ms var(--ease), text-decoration-color 120ms var(--ease);
+}
+
+a:hover {
+  color: var(--seal);
+  text-decoration-color: var(--seal);
+}
+
+/* Links inside running prose are the reader's main navigation, so they carry
+   full link colour and a solid underline without needing hover to be found. */
+.article-lead a,
+.article-prose a,
+.ledger__facts a,
+.key-points a,
+.connection-list dt a,
+.empty-state p a {
+  color: var(--seal);
+  text-decoration-line: underline;
+  text-decoration-color: currentColor;
+  text-decoration-thickness: 0.075em;
+}
+
+.article-lead a:hover,
+.article-prose a:hover,
+.ledger__facts a:hover,
+.key-points a:hover,
+.connection-list dt a:hover {
+  background: var(--seal-wash);
+  text-decoration-thickness: 0.12em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+
+::selection {
+  background: var(--seal);
+  color: var(--paper-raised);
+}
+
+p {
+  margin: 0;
+}
+
+/* Amiri ships 400 and 700 only, so headings take 700 rather than a synthesized
+   mid-weight. Its Latin is a classical bookish serif, not a Didone: it wants
+   normal tracking and a little more leading than the previous face did. */
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: var(--text-2xl);
+  letter-spacing: -0.012em;
+  line-height: 1.15;
+}
+
+h2 {
+  font-size: var(--text-xl);
+  letter-spacing: -0.006em;
+}
+
+h3 {
+  font-size: var(--text-lg);
+  letter-spacing: 0;
+}
+
+img {
+  max-width: 100%;
+}
+
+/* --------------------------------------------------------------------------
+   Typographic primitives
+   -------------------------------------------------------------------------- */
+
+/* The quiet voice the interface uses when annotating rather than narrating. */
+.label,
+.eyebrow,
+.index-label,
+.chapter-stamp,
+.status-label {
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  line-height: 1.25;
+}
+
+.eyebrow {
+  color: var(--seal);
+}
+
+.lede {
+  max-width: 52ch;
+  color: var(--ink-soft);
+  font-size: var(--text-md);
+  line-height: 1.68;
+  text-wrap: pretty;
+}
+
+.muted {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+/* Tabular chapter numerals, always. Chapter numbers are read as a scale. */
+.tabular,
+.chapter-stamp,
+.aperture__value,
+.ledger__chapter {
+  font-variant-numeric: tabular-nums;
+}
+
+
+/* Section headings sit on a full-width rule with any count pushed to the end.
+   No decorative trailing dashes. */
+.rule-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-md);
+  border-bottom: 1px solid var(--rule-strong);
+  padding-bottom: var(--space-2xs);
+}
+
+/* --------------------------------------------------------------------------
+   Shell and header
+   -------------------------------------------------------------------------- */
+
+.skip-link {
+  position: fixed;
+  top: var(--space-md);
+  left: var(--space-md);
+  z-index: 100;
+  transform: translateY(-200%);
+  border: 1px solid var(--rule-strong);
+  background: var(--ink);
+  color: var(--paper);
+  padding: var(--space-sm) var(--space-md);
+  font-family: var(--font-label);
+  letter-spacing: 0.1em;
+  text-decoration: none;
+}
+
+.skip-link:focus-visible {
+  transform: translateY(0);
+}
+
+.site-shell {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  min-height: 100svh;
+}
+
+/* Dismissal is a data attribute on <html> so the pre-paint script in the head
+   can apply it before the banner ever renders. */
+html[data-ai-notice="dismissed"] .site-shell {
+  grid-template-rows: auto 1fr auto;
+}
+
+html[data-ai-notice="dismissed"] .ai-notice {
+  display: none;
+}
+
+.ai-notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  border-bottom: 1px solid var(--rule);
+  background: var(--seal-wash);
+  padding: var(--space-xs) var(--gutter);
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  letter-spacing: 0.015em;
+}
+
+.ai-notice p {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  margin: 0;
+}
+
+.ai-notice svg {
+  flex-shrink: 0;
+  /* Anchored to the first text line so it stays put when the text wraps. */
+  margin-top: 0.2em;
+  color: var(--seal);
+}
+
+.ai-notice button {
+  min-height: 0;
+  border: none;
+  background: transparent;
+  padding: var(--space-2xs);
+  color: var(--ink-faint);
+}
+
+.ai-notice button:hover {
+  color: var(--ink);
+  background: transparent;
+}
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  border-bottom: 1px solid var(--rule);
+  background: color-mix(in oklch, var(--paper) 88%, transparent);
+  backdrop-filter: blur(14px) saturate(1.2);
+}
+
+.site-header__inner {
+  width: min(100% - (var(--gutter) * 2), var(--folio));
+  margin-inline: auto;
+  display: grid;
+  grid-template-areas:
+    "brand aperture"
+    "search search"
+    "nav nav";
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-sm) var(--space-lg);
+  padding-block: var(--space-sm);
+}
+
+.brand {
+  grid-area: brand;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: fit-content;
+  min-height: 2.75rem;
+  text-decoration: none;
+}
+
+/* The mark is a self-contained emblem with its own frame and palette, so it
+   gets no box and no tint — only a size and a little lift on hover. */
+.brand__mark {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+}
+
+.brand__mark img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transition: opacity 200ms var(--ease);
+}
+
+.brand:hover .brand__mark img {
+  opacity: 0.78;
+}
+
+.brand__text {
+  display: grid;
+  gap: 0.32rem;
+  line-height: 1;
+}
+
+.brand__title {
+  font-family: var(--font-display);
+  font-size: 1.16rem;
+  font-weight: 700;
+  letter-spacing: -0.012em;
+}
+
+.brand__edition {
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  letter-spacing: 0.01em;
+}
+
+.search {
+  grid-area: search;
+  position: relative;
+}
+
+/* Search reads as a command field: a hairline slot with a leading icon, not a
+   rounded web input. */
+.global-search {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-xs);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  /* No right padding: the submit button sits flush against the field edge. */
+  padding-inline: var(--space-sm) 0;
+  overflow: hidden;
+  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+
+/* The input clears its own outline, so the wrapper has to carry a focus
+   indicator strong enough to find by keyboard. */
+.global-search:focus-within {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+.global-search__sigil {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--ink-faint);
+}
+
+.global-search label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.global-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.6rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  padding: 0;
+  font-family: var(--font-reading);
+  font-size: var(--text-base);
+}
+
+.global-search input:focus {
+  outline: none;
+}
+
+.global-search input::placeholder {
+  color: var(--ink-faint);
+  opacity: 1;
+}
+
+.global-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.global-search button {
+  flex: none;
+  border-radius: 0;
+  border-block: 0;
+  border-right: 0;
+}
+
+.global-search__sigil {
+  align-self: center;
+}
+
+/* Live suggestions. Anchored to the field, above page content. */
+.suggestions {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  left: 0;
+  z-index: 2;
+  display: grid;
+  margin: 0;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  padding: 0;
+  list-style: none;
+  box-shadow: 0 12px 28px -14px light-dark(oklch(20% 0.03 60 / 0.4), oklch(0% 0 0 / 0.7));
+  transition: opacity 160ms var(--ease), translate 160ms var(--ease);
+}
+
+@starting-style {
+  .suggestions {
+    opacity: 0;
+    translate: 0 -0.35rem;
+  }
+}
+
+.suggestions[hidden] {
+  display: none;
+}
+
+.suggestions li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.suggestions a {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-xs) var(--space-sm);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.suggestions small {
+  flex: none;
+  color: var(--ink-faint);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.suggestions li:hover a,
+.suggestions li.is-active a {
+  background: var(--seal-wash);
+  color: var(--seal);
+}
+
+/* Header readout for the current reading position. */
+.progress-readout {
+  grid-area: aperture;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 2.75rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  padding: 0.3rem 0.7rem;
+  text-decoration: none;
+  transition: border-color 140ms var(--ease);
+}
+
+.progress-readout:hover {
+  border-color: var(--seal);
+}
+
+.progress-readout__text {
+  display: grid;
+  gap: 0.34rem;
+  line-height: 1;
+}
+
+.progress-readout__label {
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.015em;
+}
+
+.progress-readout__value {
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.progress-readout__short {
+  display: none;
+}
+
+.progress-readout:hover .progress-readout__value {
+  color: var(--seal);
+}
+
+/* Nav and theme control share the header's lower bar. */
+.site-bar {
+  grid-area: nav;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.site-nav {
+  display: flex;
+  gap: var(--space-lg);
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* A switch, not a button: the knob's position is the state. */
+.theme-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 3.3rem;
+  min-height: 0;
+  height: 1.8rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 100vw;
+  background: var(--paper-sunk);
+  padding: 0;
+  transition: background-color 250ms var(--ease), border-color 200ms var(--ease);
+}
+
+.theme-toggle:hover {
+  border-color: var(--seal);
+  background: var(--paper-sunk);
+}
+
+.theme-toggle__knob {
+  position: absolute;
+  top: 50%;
+  left: 0.16rem;
+  display: grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  translate: 0 -50%;
+  overflow: hidden;
+  border: 1px solid var(--rule-strong);
+  border-radius: 50%;
+  background: var(--paper-raised);
+  color: var(--seal);
+  transition: translate 320ms var(--ease), background-color 250ms var(--ease),
+    width 180ms var(--ease), border-color 200ms var(--ease);
+}
+
+.theme-toggle:hover .theme-toggle__knob {
+  border-color: var(--seal);
+}
+
+.theme-toggle:active {
+  transform: none;
+}
+
+.theme-toggle svg {
+  display: block;
+}
+
+/* The two icons share one cell and trade places on an arc, like a body moving
+   across the sky. Whichever is showing is the theme the button switches to. */
+.theme-toggle__icons {
+  position: relative;
+  display: block;
+  width: 1rem;
+  height: 1rem;
+}
+
+/* The knob carries the icon for the *current* theme; one rises as the other
+   sets inside the masked knob. Default (and light) is sun on the left. */
+.theme-toggle__moon,
+.theme-toggle__sun {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  inset: 0;
+  transition: opacity 180ms var(--ease), translate 300ms var(--ease);
+}
+
+.theme-toggle__sun {
+  opacity: 1;
+  translate: 0 0;
+}
+
+.theme-toggle__moon {
+  opacity: 0;
+  translate: 0 80%;
+}
+
+/* Dark: knob slides right, moon takes the knob. */
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme]) .theme-toggle__knob {
+    translate: 1.48rem -50%;
+  }
+
+  html:not([data-theme]) .theme-toggle__sun {
+    opacity: 0;
+    translate: 0 -80%;
+  }
+
+  html:not([data-theme]) .theme-toggle__moon {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+html[data-theme="dark"] .theme-toggle__knob {
+  translate: 1.48rem -50%;
+}
+
+html[data-theme="dark"] .theme-toggle__sun {
+  opacity: 0;
+  translate: 0 -80%;
+}
+
+html[data-theme="dark"] .theme-toggle__moon {
+  opacity: 1;
+  translate: 0 0;
+}
+
+html[data-theme="light"] .theme-toggle__knob {
+  translate: 0 -50%;
+}
+
+html[data-theme="light"] .theme-toggle__sun {
+  opacity: 1;
+  translate: 0 0;
+}
+
+html[data-theme="light"] .theme-toggle__moon {
+  opacity: 0;
+  translate: 0 80%;
+}
+
+/* Only while the toggle is switching: dissolve the palette rather than
+   cutting to it. Scoped to a flag so nothing else inherits a slow transition. */
+html[data-theme-transition] *,
+html[data-theme-transition] *::before,
+html[data-theme-transition] *::after {
+  transition: background-color 380ms var(--ease), color 380ms var(--ease),
+    border-color 380ms var(--ease), fill 380ms var(--ease) !important;
+}
+
+/* `transition` is a single property, so the blanket rule above *replaces* the
+   switch's own transitions and the knob would teleport. Restore them for the
+   control that triggers the change — class beats `*` at equal importance. */
+html[data-theme-transition] .theme-toggle__knob {
+  transition: translate 320ms var(--ease), background-color 380ms var(--ease),
+    border-color 380ms var(--ease) !important;
+}
+
+html[data-theme-transition] .theme-toggle__sun,
+html[data-theme-transition] .theme-toggle__moon {
+  transition: opacity 180ms var(--ease), translate 300ms var(--ease) !important;
+}
+
+.site-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.site-nav a {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 2.3rem;
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  text-decoration: none;
+}
+
+.site-nav a:hover {
+  color: var(--ink);
+}
+
+.site-nav a[aria-current="page"] {
+  color: var(--seal);
+}
+
+.site-nav a[aria-current="page"]::after {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  background: var(--seal);
+  content: "";
+}
+
+.site-nav svg {
+  flex: none;
+  opacity: 0.75;
+}
+
+.site-nav a[aria-current="page"] svg {
+  opacity: 1;
+}
+
+/* The boundary meter: the header's bottom edge *is* the reading position.
+   Full-bleed, one pixel, always present, never labelled — it is felt. */
+.boundary-meter {
+  height: 2px;
+  background: var(--rule);
+}
+
+.boundary-meter__fill {
+  height: 100%;
+  background: linear-gradient(
+    to right,
+    color-mix(in oklch, var(--seal) 45%, transparent),
+    var(--seal)
+  );
+}
+
+/* --------------------------------------------------------------------------
+   Page frames
+   -------------------------------------------------------------------------- */
+
+/* Each page settles in rather than snapping. One short movement on the whole
+   content block — no per-element stagger, which would read as a page building
+   itself every time you follow a link. */
+@keyframes page-settle {
+  from {
+    opacity: 0;
+    translate: 0 0.5rem;
+  }
+}
+
+.page {
+  width: min(100% - (var(--gutter) * 2), var(--folio));
+  margin-inline: auto;
+  padding-block: clamp(2.5rem, 6vw, 5rem) var(--space-4xl);
+  animation: page-settle 340ms var(--ease) both;
+}
+
+.page--reading {
+  width: min(100% - (var(--gutter) * 2), 72rem);
+}
+
+/* Same shape as `.article-header` so every page opens on the same rhythm. */
+.folio-heading {
+  display: grid;
+  gap: var(--space-md);
+  max-width: 46rem;
+  padding-bottom: var(--space-xl);
+}
+
+.section-stack {
+  display: grid;
+  gap: var(--space-lg);
+  padding-block: var(--space-2xl);
+}
+
+
+/* Support page: prose beside the Ko-fi panel, stacking on narrow screens. */
+.support-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 26rem);
+  gap: var(--space-xl) var(--space-3xl);
+  align-items: start;
+  padding-block: var(--space-md) var(--space-2xl);
+}
+
+.support-copy {
+  display: grid;
+  gap: var(--space-md);
+  max-width: 58ch;
+}
+
+.support-copy p {
+  margin: 0;
+}
+
+/* Section breaks inside the copy column need more air than the paragraph
+   rhythm the grid gap provides. */
+.support-copy .rule-heading:not(:first-child) {
+  margin-top: var(--space-xl);
+}
+
+.support-panel {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.kofi-fallback {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.kofi-embed {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--rule);
+  background: var(--paper-raised);
+}
+
+@media (max-width: 56rem) {
+  .support-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .support-panel {
+    max-width: 26rem;
+  }
+}
+
+.footer {
+  display: grid;
+  gap: var(--space-2xs);
+  border-top: 1px solid var(--rule);
+  padding: var(--space-xl) var(--gutter)
+    max(var(--space-xl), env(safe-area-inset-bottom));
+  color: var(--ink-faint);
+  text-align: center;
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  letter-spacing: 0.015em;
+}
+
+.footer p {
+  margin: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Buttons and forms
+   -------------------------------------------------------------------------- */
+
+button,
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  min-height: 2.6rem;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: var(--paper);
+  padding: 0.5rem 0.95rem;
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease),
+    color 140ms var(--ease), transform 140ms var(--ease);
+}
+
+button:hover,
+.button:hover {
+  border-color: var(--seal);
+  background: var(--seal);
+  color: var(--paper-raised);
+}
+
+button:active,
+.button:active {
+  transform: translateY(1px);
+}
+
+.button--quiet {
+  border-color: var(--rule-strong);
+  background: transparent;
+  color: var(--ink);
+}
+
+.button--quiet:hover {
+  border-color: var(--seal);
+  background: var(--seal-wash);
+  color: var(--seal);
+}
+
+input,
+select {
+  font: inherit;
+}
+
+.field {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.field > span {
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.field input {
+  min-height: 2.75rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  color: var(--ink);
+  padding: 0.55rem 0.7rem;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.field input:focus-visible {
+  border-color: var(--rule-strong);
+}
+
+/* --------------------------------------------------------------------------
+   The aperture — the chapter boundary as an instrument
+   -------------------------------------------------------------------------- */
+
+.aperture {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  width: 100%;
+  max-width: 21rem;
+}
+
+.aperture canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.aperture__center {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  gap: 0.15rem;
+  text-align: center;
+  pointer-events: none;
+}
+
+.aperture__label {
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.015em;
+}
+
+.aperture__value {
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: clamp(2.6rem, 7vw, 3.8rem);
+  font-weight: 400;
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+}
+
+.aperture__of {
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  letter-spacing: 0.015em;
+}
+
+/* Home hero: the instrument sits beside the masthead, not above the fold as
+   decoration. It is the first thing that explains what this site does. */
+.masthead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3xl);
+  padding-bottom: var(--space-xl);
+}
+
+.masthead__text {
+  display: grid;
+  gap: var(--space-md);
+  max-width: 34rem;
+}
+
+
+.masthead__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  padding-top: var(--space-xs);
+}
+
+/* --------------------------------------------------------------------------
+   Letterpress index (home)
+   -------------------------------------------------------------------------- */
+
+/* Column gap alone separates the columns; a rule between them was one more
+   line doing work that 4.5rem of space already does. */
+.encyclopedia-index {
+  columns: 3;
+  column-gap: var(--space-3xl);
+}
+
+.index-group {
+  break-inside: avoid;
+  margin-bottom: var(--space-2xl);
+}
+
+.index-group h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-xs);
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.index-group h3 span {
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.015em;
+}
+
+.index-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Dot leaders, as in a printed book index. The filler is a background image
+   on a flexible middle element so it stays crisp at any width. */
+.index-entry {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding-block: 0.3rem;
+  text-decoration: none;
+}
+
+.index-entry__name {
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 0.18em;
+  transition: text-decoration-color 120ms var(--ease);
+}
+
+.index-entry:hover .index-entry__name {
+  text-decoration-color: var(--seal);
+}
+
+.index-entry__leader {
+  flex: 1;
+  min-width: 1.5rem;
+  height: 1px;
+  transform: translateY(-0.2em);
+  background-image: radial-gradient(
+    circle,
+    var(--rule-strong) 0.5px,
+    transparent 0.5px
+  );
+  background-position: bottom;
+  background-size: 5px 1px;
+  background-repeat: repeat-x;
+  opacity: 0.75;
+}
+
+.index-entry__chapter {
+  flex: none;
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.015em;
+}
+
+/* --------------------------------------------------------------------------
+   Article (entity page)
+   -------------------------------------------------------------------------- */
+
+.article-header {
+  display: grid;
+  gap: var(--space-md);
+  max-width: 50rem;
+  padding-bottom: var(--space-xl);
+}
+
+.article-lead {
+  max-width: 62ch;
+  font-size: var(--text-md);
+  line-height: 1.7;
+  text-wrap: pretty;
+}
+
+.article-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--plate-col);
+  align-items: start;
+  gap: clamp(2rem, 5vw, 4.5rem);
+  border-top: 1px solid var(--rule);
+  padding-top: var(--space-2xl);
+}
+
+.article-body {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2xl);
+}
+
+/* Conventional article sections: a ruled heading above its own prose, in one
+   column. Reading comes first — no hanging labels, no typographic set pieces. */
+.article-section,
+.article-block {
+  display: grid;
+  gap: var(--space-lg);
+  min-width: 0;
+  max-width: var(--measure);
+}
+
+.article-section > h2,
+.article-block > h2 {
+  border-bottom: 1px solid var(--rule-strong);
+  padding-bottom: var(--space-2xs);
+  font-size: var(--text-xl);
+}
+
+.article-section__content {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+/* The connection table earns more width than running prose. */
+.article-block--wide {
+  max-width: none;
+}
+
+.article-prose {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.article-prose p {
+  line-height: 1.72;
+  text-wrap: pretty;
+}
+
+.epistemic-label {
+  display: inline-block;
+  margin-left: var(--space-xs);
+  border: 1px solid var(--rule);
+  border-radius: 100vw;
+  color: var(--ink-faint);
+  padding: 0.05rem 0.45rem;
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.1em;
+  vertical-align: 0.1em;
+}
+
+.key-points {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.key-points li {
+  display: grid;
+  grid-template-columns: 1.1rem minmax(0, 1fr);
+  gap: var(--space-sm);
+}
+
+.key-points li::before {
+  color: var(--brass);
+  font-size: 0.7em;
+  line-height: 2.4;
+  content: "◆";
+}
+
+/* The chapter log reads as a dated changelog: a chapter subheading, then what
+   that chapter established. Plain stacked structure, nothing to decode. */
+/* Rhythm here is deliberate: a chapter heading sits close to the observations
+   it introduces, and the space between chapters is what separates them. */
+.ledger {
+  display: grid;
+  gap: var(--space-xl);
+}
+
+.ledger__entry {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.ledger__facts {
+  padding-left: 0;
+}
+
+/* No rule here: the section heading above already carries one, and a second
+   directly beneath it read as a doubled divider. */
+/* Looser leading than the display default so this heading carries roughly the
+   same half-leading as body copy, and sits the same optical distance below the
+   section rule as prose does. */
+.ledger__chapter {
+  color: var(--seal);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.ledger__body {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.ledger__facts {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ledger__facts li {
+  display: grid;
+  grid-template-columns: 0.9rem minmax(0, 1fr);
+  gap: var(--space-sm);
+  line-height: 1.6;
+}
+
+.ledger__facts li::before {
+  color: var(--rule-strong);
+  font-size: 0.62em;
+  line-height: 2.7;
+  content: "—";
+}
+
+/* Wiki-style source marker: a superscript number that reveals its quotations
+   on hover, focus, or tap without pushing the surrounding text around. */
+.citation {
+  position: relative;
+  display: inline;
+  white-space: nowrap;
+}
+
+.citation__marker {
+  /* The shared button rule is `inline-flex` with a gap, which turned the
+     brackets and the number into three spaced flex items: "[ 1 ]". */
+  display: inline;
+  gap: 0;
+  min-height: 0;
+  margin-left: 0.1em;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--seal);
+  padding: 0;
+  font-family: var(--font-label);
+  font-size: 0.72em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  line-height: 1;
+  vertical-align: super;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease);
+}
+
+.citation__marker::before {
+  content: "[";
+}
+
+.citation__marker::after {
+  content: "]";
+}
+
+.citation__marker:hover,
+.citation__marker[aria-expanded="true"] {
+  background: var(--seal-wash);
+  color: var(--seal);
+}
+
+.citation__panel {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  left: 0;
+  z-index: 3;
+  display: none;
+  width: max-content;
+  max-width: min(34rem, 80vw);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  padding: var(--space-sm) var(--space-md);
+  white-space: normal;
+  opacity: 0;
+  translate: 0 -0.35rem;
+  box-shadow: 0 14px 30px -16px
+    light-dark(oklch(20% 0.03 60 / 0.45), oklch(0% 0 0 / 0.75));
+  transition: opacity 180ms var(--ease), translate 180ms var(--ease),
+    display 180ms allow-discrete;
+}
+
+.citation:hover .citation__panel,
+.citation:focus-within .citation__panel,
+.citation__marker[aria-expanded="true"] + .citation__panel {
+  display: grid;
+  gap: var(--space-sm);
+  opacity: 1;
+  translate: 0 0;
+}
+
+/* `allow-discrete` + `@starting-style` let the panel animate in even though it
+   is entering from `display: none`. */
+@starting-style {
+  .citation:hover .citation__panel,
+  .citation:focus-within .citation__panel,
+  .citation__marker[aria-expanded="true"] + .citation__panel {
+    opacity: 0;
+    translate: 0 -0.35rem;
+  }
+}
+
+/* Flip to the right edge near the end of a line so the panel stays on screen. */
+.citation--flip .citation__panel {
+  right: 0;
+  left: auto;
+}
+
+.citation__source {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.citation__location {
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  font-style: normal;
+  letter-spacing: 0.02em;
+}
+
+.citation__quote {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  font-style: italic;
+  line-height: 1.6;
+}
+
+.citation__quote::before {
+  content: "“";
+}
+
+.citation__quote::after {
+  content: "”";
+}
+
+/* Connections are article navigation, not a raw edge dump: one linked topic in
+   the margin and its strongest reader-facing relationship sentence beside it. */
+.connection-list {
+  display: grid;
+  margin: 0;
+}
+
+.connection-list {
+  gap: var(--space-lg);
+}
+
+.connection-list > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.45fr) minmax(0, 1fr);
+  gap: var(--space-md);
+}
+
+/* Both cells are content, so they share one size. The term is distinguished by
+   weight and link colour, not by being smaller than its own description —
+   these were 12px against 14px, which read as a mismatch. */
+.connection-list dt {
+  color: var(--seal);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.connection-list dd {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: 0;
+}
+
+.connection-list dd span {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.secondary-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  width: fit-content;
+  color: var(--seal);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  text-decoration: none;
+}
+
+.secondary-link::after {
+  transition: transform 160ms var(--ease);
+  content: "→";
+}
+
+.secondary-link:hover::after {
+  transform: translateX(3px);
+}
+
+/* --------------------------------------------------------------------------
+   Plates (sidebar, images)
+   -------------------------------------------------------------------------- */
+
+/* Static, like a wiki infobox. Sticky would strand the lower half of a tall
+   sidebar out of reach. */
+.article-sidebar {
+  display: grid;
+  align-content: start;
+  gap: var(--space-lg);
+}
+
+/* An engraved plate: double-ruled frame over a raised ground. The one place a
+   frame earns its keep — these are mounted specimens, not list rows. */
+.plate {
+  border: 1px solid var(--rule-strong);
+  background: var(--paper-raised);
+  padding: var(--space-md);
+  box-shadow: 0 0 0 1px var(--paper-raised), 0 0 0 2px var(--rule);
+}
+
+.plate__title {
+  margin-bottom: var(--space-sm);
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.infobox {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+}
+
+.infobox > div {
+  display: grid;
+  grid-template-columns: 5.6rem minmax(0, 1fr);
+  gap: var(--space-sm);
+}
+
+.infobox dt {
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.1em;
+}
+
+.infobox dd {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.name-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.name-list li {
+  border: 1px solid var(--rule);
+  border-radius: 100vw;
+  padding: 0.15rem 0.6rem;
+  font-size: var(--text-sm);
+}
+
+.sidebar-image {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+}
+
+.sidebar-image img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--rule);
+  background: var(--paper-sunk);
+}
+
+.sidebar-image figcaption {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+/* Image folio: mounted plates in a masonry column flow. */
+.plate-grid {
+  columns: 3;
+  column-gap: var(--space-xl);
+}
+
+.image-figure {
+  break-inside: avoid;
+  margin: 0 0 var(--space-xl);
+  border: 1px solid var(--rule-strong);
+  background: var(--paper-raised);
+  padding: var(--space-sm);
+}
+
+.image-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 34rem;
+  border: 1px solid var(--rule);
+  background: var(--paper-sunk);
+  object-fit: contain;
+}
+
+.image-figure figcaption {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-sm) var(--space-2xs) var(--space-2xs);
+}
+
+.image-figure p {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+
+/* --------------------------------------------------------------------------
+   Search
+   -------------------------------------------------------------------------- */
+
+.search-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-md);
+  border-bottom: 1px solid var(--rule-strong);
+  padding-bottom: var(--space-sm);
+}
+
+/* Results are separated by space rather than a rule per row: the gap between
+   results is far larger than the gap inside one, so the grouping is legible
+   without a line for every entry. */
+.search-results {
+  display: grid;
+  gap: var(--space-xl);
+  padding-top: var(--space-lg);
+}
+
+/* A traditional wiki search result: linked title, snippet, then a plain
+   metadata line in the same reading face as the rest of the page. */
+.search-result {
+  display: grid;
+  gap: var(--space-2xs);
+  text-decoration: none;
+}
+
+.search-result h2 {
+  color: var(--seal);
+  font-size: var(--text-lg);
+}
+
+.search-result:hover h2 {
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
+.search-result p {
+  max-width: 72ch;
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.search-result__meta {
+  color: var(--ink-faint);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty-state {
+  display: grid;
+  gap: var(--space-md);
+  max-width: 42rem;
+  border-top: 1px solid var(--rule-strong);
+  padding-block: var(--space-2xl);
+}
+
+.empty-state p {
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
+/* --------------------------------------------------------------------------
+   Constellation (graph)
+   -------------------------------------------------------------------------- */
+
+.constellation {
+  position: relative;
+  border: 1px solid var(--rule-strong);
+  background: radial-gradient(
+      ellipse at 50% 45%,
+      color-mix(in oklch, var(--paper-raised) 92%, transparent),
+      transparent 70%
+    ),
+    var(--paper-sunk);
+  /* No `min-height` alongside `aspect-ratio`: on a narrow screen the minimum
+     height drives the width back up and the stage overflows the viewport. */
+  aspect-ratio: 16 / 10;
+  max-height: 80svh;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+.constellation canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.constellation canvas:active {
+  cursor: grabbing;
+}
+
+/* Scope switch for the map. */
+.map-modes {
+  display: inline-flex;
+  gap: var(--space-2xs);
+  padding: var(--space-3xs);
+  border-radius: var(--radius-md);
+  background: var(--paper-sunk);
+  width: fit-content;
+}
+
+.map-modes__option {
+  border-radius: var(--radius-sm);
+  padding: 0.3rem 0.7rem;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.map-modes__option:hover {
+  color: var(--seal);
+}
+
+.map-modes__option[aria-current] {
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Zoom controls, for readers who never discover the modifier shortcut. */
+.map-zoom {
+  position: absolute;
+  top: var(--space-sm);
+  right: var(--space-sm);
+  display: grid;
+  gap: var(--space-3xs);
+}
+
+.map-zoom button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  min-height: 0;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  color: var(--ink-soft);
+  padding: 0;
+}
+
+.map-zoom button:hover {
+  border-color: var(--seal);
+  background: var(--seal-wash);
+  color: var(--seal);
+}
+
+.constellation__hint {
+  position: absolute;
+  right: var(--space-sm);
+  bottom: var(--space-sm);
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.015em;
+  pointer-events: none;
+}
+
+/* Cards are separated by a gap and defined by their own surface, rather than a
+   lattice of borders. Space first, background shapes second, lines last. */
+.relationships {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-sm);
+}
+
+.relationship {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2xs);
+  border-radius: var(--radius-md);
+  background: var(--paper-raised);
+  padding: var(--space-md);
+  text-decoration: none;
+  transition: background-color 140ms var(--ease);
+}
+
+.relationship:hover {
+  background: var(--seal-wash);
+}
+
+.relationship__predicate {
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.015em;
+}
+
+.relationship h3 {
+  font-size: var(--text-base);
+}
+
+.relationship:hover h3 {
+  color: var(--seal);
+}
+
+.relationship p {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+/* --------------------------------------------------------------------------
+   Progress / maintenance
+   -------------------------------------------------------------------------- */
+
+.aperture-panel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3xl);
+}
+
+.aperture-controls {
+  display: grid;
+  gap: var(--space-lg);
+  max-width: 34rem;
+}
+
+.chapter-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-sm);
+}
+
+.chapter-form .field input {
+  width: 7.5rem;
+}
+
+.chapter-form small {
+  flex-basis: 100%;
+  color: var(--ink-faint);
+  font-size: var(--text-sm);
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  max-width: 58ch;
+  border-left: 2px solid var(--seal);
+  background: var(--seal-wash);
+  padding: var(--space-sm) var(--space-md);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+
+.notice--inset {
+  margin-top: var(--space-xl);
+}
+
+.notice[hidden] {
+  display: none;
+}
+
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-sm);
+}
+
+.stat {
+  display: grid;
+  gap: var(--space-2xs);
+  border-radius: var(--radius-md);
+  background: var(--paper-raised);
+  padding: var(--space-md);
+}
+
+.stat b {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat p {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.maintenance-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.maintenance-table th,
+.maintenance-table td {
+  border-bottom: 1px solid var(--rule);
+  padding: var(--space-sm) var(--space-md) var(--space-sm) 0;
+  text-align: left;
+  vertical-align: top;
+}
+
+.maintenance-table th {
+  border-bottom-color: var(--rule-strong);
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.maintenance-table td[data-state="published"] {
+  color: var(--verdigris);
+}
+
+.maintenance-table td[data-state="failed"] {
+  color: var(--seal);
+}
+
+.scroll-x {
+  overflow-x: auto;
+}
+
+/* --------------------------------------------------------------------------
+   Live agentic telemetry (maintenance)
+   -------------------------------------------------------------------------- */
+
+.live-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.chip {
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  padding: var(--space-3xs) var(--space-xs);
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+}
+
+.chip[data-state="ok"] {
+  border-color: var(--verdigris);
+  color: var(--verdigris);
+}
+
+.chip[data-state="warn"] {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+
+.chip[data-state="off"] {
+  color: var(--ink-faint);
+}
+
+.live-strip__timer {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2xs);
+  margin-inline-start: auto;
+}
+
+.live-strip__timer + .live-strip__timer {
+  margin-inline-start: 0;
+}
+
+.live-strip__timer b {
+  font-variant-numeric: tabular-nums;
+}
+
+.phase-card {
+  display: grid;
+  gap: var(--space-2xs);
+  border-radius: var(--radius-md);
+  background: var(--paper-raised);
+  padding: var(--space-md);
+}
+
+.phase-card__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-sm);
+}
+
+.phase-card__row > b {
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+  font-weight: 400;
+}
+
+.phase-card__state {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.phase-card__state[data-state="failed"] {
+  color: var(--seal);
+}
+
+.phase-card__state[data-state="validated"],
+.phase-card__state[data-state="published"] {
+  color: var(--verdigris);
+}
+
+.phase-card__elapsed {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2xs);
+  margin-inline-start: auto;
+}
+
+.phase-card__elapsed b {
+  font-variant-numeric: tabular-nums;
+}
+
+.phase-card__inflight {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat b[data-tone="warn"] {
+  color: var(--seal);
+}
+
+.live-subhead {
+  margin-block-start: var(--space-md);
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.live-grid {
+  display: grid;
+  gap: var(--space-md);
+}
+
+@media (min-width: 48rem) {
+  .live-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.live-list {
+  display: grid;
+  gap: var(--space-2xs);
+  list-style: none;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+
+.live-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2xs);
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.live-list li[data-tone="warn"] {
+  color: var(--warning);
+}
+
+.live-list li[data-tone="fail"] {
+  color: var(--seal);
+}
+
+.live-list li[data-tone="ok"] {
+  color: var(--ink-faint);
+}
+
+.live-list code {
+  font-size: var(--text-xs);
+}
+
+.maintenance-table tr[data-tone="warn"] td:first-child {
+  color: var(--warning);
+}
+
+.audit-feed {
+  display: grid;
+  gap: var(--space-3xs);
+  max-height: 24rem;
+  overflow-y: auto;
+  list-style: none;
+  border-radius: var(--radius-md);
+  background: var(--paper-sunk);
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--text-xs);
+}
+
+.audit-feed li {
+  display: grid;
+  grid-template-columns: 4.5rem 9rem 1fr;
+  gap: var(--space-xs);
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-feed time {
+  color: var(--ink-faint);
+}
+
+.audit-feed__kind {
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-feed__text {
+  overflow-wrap: anywhere;
+}
+
+.audit-feed li[data-tone="ok"] .audit-feed__text {
+  color: var(--ink);
+}
+
+.audit-feed li[data-tone="dim"] .audit-feed__text {
+  color: var(--ink-faint);
+}
+
+.audit-feed li[data-tone="warn"] .audit-feed__text {
+  color: var(--warning);
+}
+
+.audit-feed li[data-tone="fail"] .audit-feed__text {
+  color: var(--seal);
+}
+
+@media (max-width: 40rem) {
+  .audit-feed li {
+    grid-template-columns: 4.5rem 1fr;
+  }
+
+  .audit-feed__kind {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Responsive
+   -------------------------------------------------------------------------- */
+
+@media (min-width: 48rem) {
+  .site-header__inner {
+    grid-template-areas:
+      "brand search aperture"
+      "nav nav nav";
+    grid-template-columns: auto minmax(12rem, 1fr) auto;
+  }
+}
+
+/* Phone header: the theme switch moves up beside the brand so the nav gets the
+   full width, and the chapter readout drops to its short form. Without this
+   the nav overflowed and hid its last item. */
+/* Phone header. Each row does one job: identity, search, then navigation with
+   the chapter boundary at its end. Three competing controls in the top row was
+   the problem, not the row count. */
+@media (max-width: 48rem) {
+  .site-header__inner {
+    grid-template-areas:
+      "brand toggle"
+      "search search"
+      "nav aperture";
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-xs) var(--space-sm);
+    padding-block: var(--space-xs);
+  }
+
+  /* Let the nav and switch land in their own grid areas. */
+  .site-bar {
+    display: contents;
+  }
+
+  .site-nav {
+    grid-area: nav;
+    gap: var(--space-md);
+    overflow-x: visible;
+  }
+
+  /* Four labelled items plus the boundary chip share one phone-width row;
+     the labels alone fit, the icons alongside them do not. */
+  .site-nav a svg {
+    display: none;
+  }
+
+  .theme-toggle {
+    grid-area: toggle;
+    align-self: center;
+  }
+
+  .brand {
+    min-width: 0;
+  }
+
+  .brand__title {
+    font-size: 1.02rem;
+    white-space: nowrap;
+  }
+
+  /* The strapline is redundant next to the title on a phone. */
+  .brand__edition {
+    display: none;
+  }
+
+  .brand__mark {
+    width: 1.9rem;
+    height: 1.9rem;
+  }
+
+  /* The boundary sits at the end of the nav row in its own cell, where it
+     reads as navigation rather than a second badge beside the brand. */
+  .progress-readout {
+    justify-self: end;
+    align-self: center;
+    gap: var(--space-2xs);
+    min-height: 0;
+    padding: 0.2rem 0.5rem;
+  }
+
+  .progress-readout__label {
+    display: none;
+  }
+
+  .progress-readout__value {
+    font-size: 0.95rem;
+  }
+
+  .progress-readout__long {
+    display: none;
+  }
+
+  .progress-readout__short {
+    display: inline;
+  }
+
+  .site-nav a {
+    font-size: var(--text-2xs);
+  }
+}
+
+/* The narrowest phones: four labels and the boundary chip only coexist with
+   the tightest workable nav rhythm. */
+@media (max-width: 24rem) {
+  .site-nav {
+    gap: var(--space-xs);
+  }
+}
+
+@media (max-width: 74rem) {
+  .encyclopedia-index {
+    columns: 2;
+  }
+
+  .plate-grid {
+    columns: 2;
+  }
+}
+
+@media (max-width: 62rem) {
+  .article-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .article-sidebar {
+    position: static;
+    grid-row: 1;
+  }
+
+  .masthead,
+  .aperture-panel {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-xl);
+  }
+
+  .masthead .aperture,
+  .aperture-panel .aperture {
+    justify-self: start;
+    max-width: 15rem;
+  }
+}
+
+@media (max-width: 48rem) {
+  /* Predicate and target stack rather than sharing a cramped two-column row. */
+  .connection-list > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2xs);
+  }
+
+  /* Tighten the article's vertical rhythm. The desktop spacing assumes a wide
+     measure; on a phone it turns the page into mostly scrolling. */
+  .page {
+    padding-block: var(--space-xl) var(--space-3xl);
+  }
+
+  .article-header {
+    gap: var(--space-sm);
+    padding-bottom: var(--space-md);
+  }
+
+  .article-layout {
+    gap: var(--space-xl);
+    padding-top: var(--space-lg);
+  }
+
+  .article-body {
+    gap: var(--space-xl);
+  }
+
+  .article-section,
+  .article-block {
+    gap: var(--space-sm);
+  }
+
+  .ledger {
+    gap: var(--space-lg);
+  }
+
+  .article-sidebar {
+    gap: var(--space-sm);
+  }
+
+  .plate {
+    padding: var(--space-sm) var(--space-md);
+  }
+
+  .infobox > div {
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+  }
+
+  .folio-heading {
+    gap: var(--space-sm);
+    padding-bottom: var(--space-lg);
+  }
+
+  .section-stack {
+    padding-block: var(--space-lg);
+  }
+
+  /* Keep the quote panel inside the viewport on a narrow screen. */
+  .citation__panel {
+    max-width: 78vw;
+  }
+}
+
+@media (max-width: 40rem) {
+  .encyclopedia-index,
+  .plate-grid {
+    columns: 1;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Motion and forced colors
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  body::after {
+    display: none;
+  }
+
+  .plate,
+  .image-figure,
+  .constellation {
+    border: 1px solid CanvasText;
+  }
+}

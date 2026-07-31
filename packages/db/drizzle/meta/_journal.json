@@ -1,0 +1,195 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1785033039492,
+      "tag": "20260726023039_extensions",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1785033048628,
+      "tag": "20260726023048_initial_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1785033089729,
+      "tag": "20260726023129_spoiler_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1785033225733,
+      "tag": "20260726023345_normalize_asset_sources",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1785034211444,
+      "tag": "20260726025011_petite_warbound",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1785037124086,
+      "tag": "20260726033844_steady_chameleon",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1785037158155,
+      "tag": "20260726033918_evidence_dependency_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1785037828592,
+      "tag": "20260726035028_absurd_miek",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1785037930000,
+      "tag": "20260726035210_backfill_claim_publications",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1785038105301,
+      "tag": "20260726035505_blushing_sabretooth",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1785040033276,
+      "tag": "20260726042713_odd_the_fury",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1785041708831,
+      "tag": "20260726045508_complex_sersi",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1785041810409,
+      "tag": "20260726045650_boring_silver_surfer",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1785044914728,
+      "tag": "20260726054834_black_zuras",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1785074738851,
+      "tag": "20260726140538_common_ultimates",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1785077037564,
+      "tag": "20260726144357_abandoned_fixer",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1785080658429,
+      "tag": "20260726154418_watery_monster_badoon",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1785081831162,
+      "tag": "20260726160351_mixed_stature",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1785106803308,
+      "tag": "20260726230003_natural_violations",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1785121986834,
+      "tag": "20260727031306_foamy_enchantress",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1785143623050,
+      "tag": "20260727091343_lyrical_human_robot",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1785144615424,
+      "tag": "20260727093015_aromatic_clint_barton",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1785174712750,
+      "tag": "20260727175152_amusing_taskmaster",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1785198828690,
+      "tag": "20260728003348_melodic_franklin_storm",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1785248841683,
+      "tag": "20260728142721_far_millenium_guard",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1785280899002,
+      "tag": "20260728232139_hesitant_gabe_jones",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1785383246602,
+      "tag": "20260730034726_true_umar",
+      "breakpoints": true
+    }
+  ]
+}

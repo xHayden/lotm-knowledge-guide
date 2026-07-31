@@ -1,0 +1,27 @@
+---
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import { readerScope } from "@/lib/database";
+
+const scope = await readerScope(Astro.locals.reader.chapter);
+Astro.response.status = 404;
+---
+
+<BaseLayout
+  title="Entry unavailable"
+  chapter={scope.chapter}
+  published={scope.publishedThroughChapter}
+  noindex
+  reading
+>
+  <section class="empty-state">
+    <h1>Nothing is recorded here</h1>
+    <p>
+      This address is not part of the known index at Chapter {scope.chapter}.
+      Unknown and not-yet-introduced entries deliberately return the same
+      response, so a URL can never be used to probe ahead.
+    </p>
+    <p>
+      <a class="secondary-link" href="/">Return to the index</a>
+    </p>
+  </section>
+</BaseLayout>

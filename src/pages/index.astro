@@ -1,0 +1,142 @@
+---
+import { getAllReaderTopics } from "@lotm/db";
+import Aperture from "@/components/Aperture.astro";
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import { db, readerScope } from "@/lib/database";
+
+const scope = await readerScope(Astro.locals.reader.chapter);
+// The home view is a real index, not a teaser: every published article visible
+// at this reader boundary belongs here. Relevance affects ranking elsewhere,
+// never whether a safe article can be discovered.
+const topics = await getAllReaderTopics(db, scope);
+
+const kindLabels: Record<string, string> = {
+  person: "People",
+  identity: "Identities",
+  place: "Places",
+  organization: "Organizations",
+  event: "Events",
+  item: "Items",
+  artifact: "Artifacts",
+  deity: "Deities",
+  pathway: "Pathways",
+  sequence: "Sequences",
+  potion: "Potions",
+  recipe: "Recipes",
+  ritual: "Rituals",
+  ability: "Abilities",
+  document: "Documents",
+  currency: "Currencies",
+  term: "Terms",
+};
+
+const topicGroups = Object.entries(
+  topics.reduce<Record<string, typeof topics>>((groups, topic) => {
+    const label = kindLabels[topic.kind ?? ""] ?? "Other topics";
+    (groups[label] ??= []).push(topic);
+    return groups;
+  }, {}),
+)
+  .map(
+    ([label, entries]) =>
+      [
+        label,
+        [...entries].sort((left, right) => left.name.localeCompare(right.name)),
+      ] as const,
+  )
+  // Largest sections first so the column flow fills evenly, with the
+  // catch-all always last.
+  .sort(([leftLabel, left], [rightLabel, right]) => {
+    if (leftLabel === "Other topics") return 1;
+    if (rightLabel === "Other topics") return -1;
+    return right.length - left.length || leftLabel.localeCompare(rightLabel);
+  });
+---
+
+<BaseLayout
+  title="Home"
+  chapter={scope.chapter}
+  published={scope.publishedThroughChapter}
+  description={`A spoiler-safe knowledge index through Chapter ${scope.chapter}.`}
+>
+  <header class="masthead">
+    <div class="masthead__text">
+      <h1>Lord of the Mysteries Knowledge Guide</h1>
+      <p class="lede">
+        Look up any person, place, object, term, or connection from the series
+        without being spoiled. This guide only shows what you have read
+        through <a
+          href="/progress"
+          title="Change your reading progress">Chapter {scope.chapter}</a
+        >.
+      </p>
+      <div class="masthead__actions">
+        <a class="button" href="/search">Search the guide</a>
+        <a class="button button--quiet" href="/progress">
+          Set reading progress
+        </a>
+      </div>
+    </div>
+    <Aperture
+      chapter={scope.chapter}
+      published={scope.publishedThroughChapter}
+    />
+  </header>
+
+  {
+    Astro.locals.reader.isFirstVisit && (
+      <aside class="notice notice--inset">
+        <span>
+          You are starting at Chapter 1. Every article, search result,
+          connection, and image is limited to that point until you change your
+          reading progress.
+        </span>
+      </aside>
+    )
+  }
+
+  <section class="section-stack" aria-labelledby="browse-heading">
+    <div class="rule-heading">
+      <h2 id="browse-heading">All articles</h2>
+      <span class="status-label">
+        {topics.length} {topics.length === 1 ? "article" : "articles"}
+      </span>
+    </div>
+
+    {
+      topicGroups.length > 0 ? (
+        <div class="encyclopedia-index">
+          {topicGroups.map(([label, entries]) => (
+            <section class="index-group">
+              <h3>
+                {label}
+                <span>{entries.length}</span>
+              </h3>
+              <ul>
+                {entries.map((topic) => (
+                  <li>
+                    <a class="index-entry" href={`/entity/${topic.slug}`}>
+                      <span class="index-entry__name">{topic.name}</span>
+                      <span class="index-entry__leader" aria-hidden="true" />
+                      <span class="index-entry__chapter">
+                        {topic.firstKnownChapter}
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <div class="empty-state">
+          <h3>No articles yet</h3>
+          <p>
+            Search still finds every validated mention. A topic appears here
+            once there is enough confirmed detail to make an article useful.
+          </p>
+        </div>
+      )
+    }
+  </section>
+</BaseLayout>

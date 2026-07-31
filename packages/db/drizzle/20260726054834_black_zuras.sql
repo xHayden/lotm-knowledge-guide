@@ -1,0 +1,3 @@
+ALTER TABLE "source"."books" ADD COLUMN "reader_through_chapter" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "source"."books" ADD CONSTRAINT "books_reader_through_nonnegative" CHECK ("source"."books"."reader_through_chapter" >= 0);--> statement-breakpoint
+ALTER TABLE "source"."books" ADD CONSTRAINT "books_reader_not_ahead_of_publication" CHECK ("source"."books"."reader_through_chapter" <= "source"."books"."published_through_chapter");

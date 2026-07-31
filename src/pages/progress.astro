@@ -1,0 +1,79 @@
+---
+import Aperture from "@/components/Aperture.astro";
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import { readerScope } from "@/lib/database";
+
+const scope = await readerScope(Astro.locals.reader.chapter);
+const changed = Astro.url.searchParams.get("changed") === "1";
+---
+
+<BaseLayout
+  title="Reading progress"
+  chapter={scope.chapter}
+  published={scope.publishedThroughChapter}
+  description="Set your last completed chapter so every article, search result, and image stays spoiler-safe."
+  reading
+>
+  <header class="folio-heading">
+    <h1>Reading progress</h1>
+    <p class="lede">
+      The whole guide re-forms around this number. Raising it can reveal new
+      information; lowering it hides later material straight away.
+    </p>
+  </header>
+
+  {
+    changed && (
+      <p class="notice" role="status">
+        Your progress is now set to Chapter {scope.chapter}.
+      </p>
+    )
+  }
+
+  <section class="section-stack" aria-labelledby="set-boundary-heading">
+    <div class="aperture-panel">
+      <Aperture
+        chapter={scope.chapter}
+        published={scope.publishedThroughChapter}
+      />
+      <div class="aperture-controls">
+        <div class="rule-heading">
+          <h2 id="set-boundary-heading">Set your last completed chapter</h2>
+        </div>
+        <form class="chapter-form" action="/api/progress" method="post">
+          <label class="field" for="chapter">
+            <span>Chapter</span>
+            <input
+              id="chapter"
+              name="chapter"
+              type="number"
+              inputmode="numeric"
+              min="1"
+              max={scope.publishedThroughChapter}
+              value={scope.chapter}
+              required
+            />
+          </label>
+          <button type="submit">Save progress</button>
+          <input type="hidden" name="returnTo" value="/progress?changed=1" />
+          <small>
+            Chapters 1–{scope.publishedThroughChapter} are ready to read. Every
+            new browser starts at Chapter 1.
+          </small>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <section class="section-stack" aria-labelledby="meaning-heading">
+    <div class="rule-heading">
+      <h2 id="meaning-heading">What changes when you update this</h2>
+    </div>
+    <ul class="key-points">
+      <li>Search only looks at chapters you have already read.</li>
+      <li>Article names, aliases, history, and connections are filtered again.</li>
+      <li>Images and their captions pass through the same check.</li>
+      <li>Your progress stays in this browser and is never cached or shared.</li>
+    </ul>
+  </section>
+</BaseLayout>

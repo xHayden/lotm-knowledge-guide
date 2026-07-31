@@ -1,0 +1,74 @@
+---
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import { readerScope } from "@/lib/database";
+
+const scope = await readerScope(Astro.locals.reader.chapter);
+---
+
+<BaseLayout
+  title="Support this guide"
+  chapter={scope.chapter}
+  published={scope.publishedThroughChapter}
+  description="Help fund the AI model runs that compile this spoiler-safe Lord of the Mysteries knowledge guide."
+  reading
+>
+  <header class="folio-heading">
+    <h1>Support this guide</h1>
+    <p class="lede">
+      This guide is free to use and carries no ads. What it does cost is model
+      time: every article is compiled by AI models reading the novel chapter by
+      chapter.
+    </p>
+  </header>
+
+  <section class="support-grid" aria-labelledby="costs-heading">
+    <div class="support-copy">
+      <div class="rule-heading">
+        <h2 id="costs-heading">Where donations go</h2>
+      </div>
+      <p>
+        A high-quality run over the full novel — extraction, review passes, and
+        the audits that keep every article spoiler-safe — costs
+        about <strong>$400–800</strong> in model usage.
+      </p>
+      <p>
+        Donations pay for those runs: stronger models, more review passes, and
+        keeping the records current as new chapters are processed.
+      </p>
+      <div class="rule-heading">
+        <h2 id="about-heading">About</h2>
+      </div>
+      <p>
+        Hi — I'm Hayden, a software engineer in New York City. I mostly read
+        Lord of the Mysteries on the subway, and the book loves to reference
+        things I'd long forgotten about. I couldn't google any of it without
+        spoiling myself, so I built this instead.
+      </p>
+      <p>
+        The <a
+          href="https://github.com/xHayden/lotm-knowledge-guide"
+          target="_blank"
+          rel="noopener external">source is on GitHub</a
+        >.
+      </p>
+    </div>
+    <div class="support-panel">
+      {/* Ko-fi's embedded donation panel. External by necessity, so it is
+          confined to this page: the middleware only allows the ko-fi.com frame
+          in the CSP here. */}
+      <iframe
+        class="kofi-embed"
+        src="https://ko-fi.com/haydenc/?hidefeed=true&widget=true&embed=true"
+        height="712"
+        title="Donate to the guide on Ko-fi"
+        loading="lazy"></iframe>
+      <p class="kofi-fallback">
+        If the panel does not load, <a
+          href="https://ko-fi.com/haydenc"
+          target="_blank"
+          rel="noopener external">open Ko-fi directly</a
+        >.
+      </p>
+    </div>
+  </section>
+</BaseLayout>

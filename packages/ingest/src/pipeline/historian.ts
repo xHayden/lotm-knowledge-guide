@@ -1,0 +1,1166 @@
+import {
+  activeClaimSql,
+  books,
+  createReaderScope,
+  entities,
+  entityResolutionDecisions,
+  entityNames,
+  loadVisiblePreferredNameRows,
+  loadVisibleReaderTopics,
+  historianResolutionReceipts,
+  historianToolInvocations,
+  observations,
+  relationshipObservations,
+  searchDocuments,
+  structuredObservations,
+  resolveReaderIdentityIndex,
+  type Database,
+  type EntityResolutionDecision as PersistedResolutionDecision,
+  type EntityResolutionReason,
+  historianToolNameValues,
+  resolutionDesignationKindValues,
+  type HistorianToolName,
+  type ReaderScope,
+  type ResolutionDesignationKind,
+} from "@lotm/db";
+import { and, asc, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
+import { z } from "zod";
+import type { IngestionConfig } from "../config";
+import { sha256 } from "../lib/hash";
+import { locateExactEvidenceSpan } from "./evidence";
+import { embedText } from "./ollama";
+
+interface InvocationProvenance {
+  invocationId: string;
+  argumentsHash: string;
+  resultHash: string;
+}
+
+export interface ResolutionCandidateCard {
+  candidateHandle: string;
+  name: string;
+  nameKind: ResolutionDesignationKind;
+  matchedDesignation: string | null;
+  kind: string;
+  firstKnownChapter: number;
+  exactMatch: boolean;
+  lexicalMatch: boolean;
+  semanticDistance: number | null;
+  excerpt: string;
+}
+
+export interface ResolutionCandidateSet {
+  candidateSetId: string;
+  candidates: ResolutionCandidateCard[];
+}
+
+export function selectMatchedPriorDesignation(
+  rows: readonly {
+    entityId: string;
+    name: string;
+    normalizedName: string;
+  }[],
+  sourceEntityId: string,
+  normalizedMention: string,
+) {
+  const sourceRows = rows.filter(
+    (row) => row.entityId === sourceEntityId,
+  );
+  const exact = sourceRows.find(
+    (row) => row.normalizedName === normalizedMention,
+  );
+  return {
+    exactMatch: exact !== undefined,
+    matchedDesignation: (exact ?? sourceRows[0])?.name ?? null,
+  };
+}
+
+export type HistorianInvocationOrigin = "model" | "orchestrator";
+
+export interface HistorianReadOnlyInvocation {
+  sequence: number;
+  boundaryChapter: number;
+  toolName: HistorianToolName;
+  origin: HistorianInvocationOrigin;
+  arguments: unknown;
+  result: unknown;
+  resultCount: number;
+  cacheHit: boolean;
+  argumentsHash: string;
+  resultHash: string;
+}
+
+export interface ResolutionDecisionAuditInput {
+  candidateSetId: string;
+  blockId: string;
+  referentCandidateId: string;
+  proposedName: string;
+  proposedKind: string;
+  evidenceQuote: string;
+  candidateSet: unknown[];
+  decision: PersistedResolutionDecision;
+  designationKind:
+    | "name"
+    | "alias"
+    | "title"
+    | "translation"
+    | "provisional"
+    | null;
+  reasonCode: EntityResolutionReason;
+  selectedCandidateHandle: string | null;
+  selectedRef: string | null;
+  selectedEntityId: string | null;
+  resolverCacheHit: boolean;
+}
+
+const identityCandidateArgumentsSchema = z.object({
+  mention: z.string().trim().min(1).max(200),
+  context: z.string().trim().min(1).max(2_000),
+  kind: z.string().trim().min(1).max(80).optional(),
+  limit: z.number().int().min(1).max(8).default(8),
+});
+const entityFactsArgumentsSchema = z.object({
+  entityRef: z.uuid(),
+  query: z.string().trim().min(1).max(200).optional(),
+  limit: z.number().int().min(1).max(12).default(8),
+});
+const neighborArgumentsSchema = z.object({
+  entityRef: z.uuid(),
+  direction: z
+    .enum(["incoming", "outgoing", "both"])
+    .default("both"),
+  predicates: z
+    .array(z.string().trim().min(1).max(100))
+    .max(8)
+    .default([]),
+  otherHint: z.string().trim().min(1).max(200).optional(),
+  limit: z.number().int().min(1).max(12).default(8),
+});
+
+export const historianToolArgumentSchemas = {
+  search_prior_entities: identityCandidateArgumentsSchema,
+  get_prior_entity_facts: entityFactsArgumentsSchema,
+  get_prior_neighbors: neighborArgumentsSchema,
+} as const satisfies Record<HistorianToolName, z.ZodType>;
+const historianToolNameSchema = z.enum(historianToolNameValues);
+type HistorianToolArguments<Name extends HistorianToolName> =
+  z.input<(typeof historianToolArgumentSchemas)[Name]>;
+
+const historianToolDescriptions = {
+  search_prior_entities:
+    "Find possible earlier entities for one current mention and its local context using chapter-scoped exact-alias, lexical, and vector search. Candidates are not proof of identity.",
+  get_prior_entity_facts:
+    "Read compact typed facts published before the current chapter for an entity returned by exact resolution or entity search. Prior facts are context, never evidence for a new claim.",
+  get_prior_neighbors:
+    "Read compact directed relationships published before the current chapter for an entity returned by exact resolution or entity search.",
+} as const satisfies Record<HistorianToolName, string>;
+
+export const historianToolDefinitions = historianToolNameValues.map((name) => {
+  const { $schema: _schema, ...parameters } = z.toJSONSchema(
+    historianToolArgumentSchemas[name],
+  );
+  return {
+    type: "function" as const,
+    function: {
+      name,
+      description: historianToolDescriptions[name],
+      parameters,
+    },
+  };
+});
+
+export class Historian {
+  private readonly exposedEntities = new Map<string, InvocationProvenance>();
+  private readonly identityMembers = new Map<string, readonly string[]>();
+  private readonly receiptEntities = new Map<string, string>();
+  private readonly resultCache = new Map<string, unknown>();
+  private readonly resolutionCandidateSets = new Map<
+    string,
+    {
+      provenance: InvocationProvenance;
+      candidates: Map<
+        string,
+        { entityId: string; name: string }
+      >;
+    }
+  >();
+  private readOnlyInvocationSequence = 0;
+
+  private constructor(
+    private readonly db: Database,
+    private readonly scope: ReaderScope | null,
+    private readonly config: IngestionConfig,
+    private readonly bookId: string,
+    private readonly runId: string | null,
+    private readonly sourceDocumentId: string | null,
+    private readonly boundaryChapter: number,
+    private readonly readOnlyInvocationSink:
+      | ((invocation: HistorianReadOnlyInvocation) => void)
+      | null = null,
+  ) {}
+
+  static async create(
+    db: Database,
+    config: IngestionConfig,
+    chapter: number,
+    runId: string,
+    bookId: string,
+    sourceDocumentId: string,
+  ) {
+    // Chapter 1 deliberately has no prior-story knowledge.
+    let scope: ReaderScope | null = null;
+    if (chapter > 1) {
+      const [book] = await db
+        .select({
+          id: books.id,
+          slug: books.slug,
+          publishedThroughChapter: books.publishedThroughChapter,
+        })
+        .from(books)
+        .where(
+          and(
+            eq(books.id, bookId),
+            eq(books.slug, config.BOOK_SLUG),
+          ),
+        )
+        .limit(1);
+      if (
+        !book ||
+        book.publishedThroughChapter < chapter - 1
+      ) {
+        throw new Error("HISTORIAN_PRIOR_BOUNDARY_UNAVAILABLE");
+      }
+      scope = createReaderScope({
+        bookId: book.id,
+        bookSlug: book.slug,
+        requestedChapter: chapter - 1,
+        publishedThroughChapter: book.publishedThroughChapter,
+      });
+    }
+    return new Historian(
+      db,
+      scope,
+      config,
+      bookId,
+      runId,
+      sourceDocumentId,
+      Math.max(0, chapter - 1),
+    );
+  }
+
+  static async createReadOnly(
+    db: Database,
+    config: IngestionConfig,
+    boundaryChapter: number,
+    bookId: string,
+    onInvocation?: (invocation: HistorianReadOnlyInvocation) => void,
+  ) {
+    const [book] = await db
+      .select({
+        id: books.id,
+        slug: books.slug,
+        publishedThroughChapter: books.publishedThroughChapter,
+      })
+      .from(books)
+      .where(
+        and(
+          eq(books.id, bookId),
+          eq(books.slug, config.BOOK_SLUG),
+        ),
+      )
+      .limit(1);
+    if (
+      !book ||
+      boundaryChapter < 0 ||
+      book.publishedThroughChapter < boundaryChapter
+    ) {
+      throw new Error("HISTORIAN_READ_ONLY_BOUNDARY_UNAVAILABLE");
+    }
+    const scope =
+      boundaryChapter === 0
+        ? null
+        : createReaderScope({
+            bookId: book.id,
+            bookSlug: book.slug,
+            requestedChapter: boundaryChapter,
+            publishedThroughChapter: book.publishedThroughChapter,
+          });
+    return new Historian(
+      db,
+      scope,
+      config,
+      bookId,
+      null,
+      null,
+      boundaryChapter,
+      onInvocation ?? null,
+    );
+  }
+
+  mayReference(receiptId: string) {
+    return this.receiptEntities.has(receiptId);
+  }
+
+  resolveReference(receiptId: string) {
+    return this.receiptEntities.get(receiptId);
+  }
+
+  wasExposed(entityId: string) {
+    return this.exposedEntities.has(entityId);
+  }
+
+  bindReferenceAlias(alias: string, receiptId: string) {
+    const entityId = this.receiptEntities.get(receiptId);
+    if (!entityId || !/^prior:\d+$/.test(alias)) {
+      throw new Error("HISTORIAN_REFERENCE_ALIAS_INVALID");
+    }
+    this.receiptEntities.set(alias, entityId);
+  }
+
+  hasPriorKnowledge() {
+    return this.scope !== null;
+  }
+
+  private async identityMemberEntityIds(entityId: string) {
+    const cached = this.identityMembers.get(entityId);
+    if (cached) return cached;
+    if (!this.scope) return [entityId];
+    const [seed] = await loadVisiblePreferredNameRows(
+      this.db,
+      this.scope,
+      { entityIds: [entityId], limit: 1 },
+    );
+    if (!seed) return [entityId];
+    const identity = await resolveReaderIdentityIndex(
+      this.db,
+      this.scope,
+      [{
+        entityId: seed.entityId,
+        name: seed.name,
+        kind: seed.kind ?? "unknown",
+      }],
+    );
+    const members = identity.resolve(entityId).memberEntityIds;
+    for (const member of members) {
+      this.identityMembers.set(member, members);
+    }
+    this.identityMembers.set(
+      identity.canonicalEntityId(entityId),
+      members,
+    );
+    return members;
+  }
+
+  async call<Name extends HistorianToolName>(
+    name: Name,
+    rawArguments: HistorianToolArguments<Name>,
+    origin: HistorianInvocationOrigin = "orchestrator",
+  ) {
+    return this.callUntrusted(name, rawArguments, origin);
+  }
+
+  async findResolutionCandidates(
+    rawArguments: HistorianToolArguments<"search_prior_entities">,
+  ): Promise<ResolutionCandidateSet> {
+    const { result, provenance } = await this.callAudited(
+      "search_prior_entities",
+      rawArguments,
+      "orchestrator",
+    );
+    const parsed = z.object({
+      status: z.literal("ok"),
+      candidates: z.array(
+        z.object({
+          entityRef: z.uuid(),
+          name: z.string().min(1),
+          nameKind: z.enum(resolutionDesignationKindValues),
+          matchedDesignation: z.string().min(1).nullable(),
+          kind: z.string().min(1),
+          firstKnownChapter: z.number().int().nonnegative(),
+          exactMatch: z.boolean(),
+          lexicalMatch: z.boolean(),
+          semanticDistance: z.number().nullable(),
+          excerpt: z.string(),
+        }),
+      ),
+    }).parse(result);
+    const candidateSetId = `resolution-set:${provenance.invocationId}`;
+    const candidateMap = new Map<
+      string,
+      { entityId: string; name: string }
+    >();
+    const candidates = parsed.candidates.map((candidate, index) => {
+      const candidateHandle = `candidate:${index}`;
+      candidateMap.set(candidateHandle, {
+        entityId: candidate.entityRef,
+        name: candidate.name,
+      });
+      return {
+        candidateHandle,
+        name: candidate.name,
+        nameKind: candidate.nameKind,
+        matchedDesignation: candidate.matchedDesignation,
+        kind: candidate.kind,
+        firstKnownChapter: candidate.firstKnownChapter,
+        exactMatch: candidate.exactMatch,
+        lexicalMatch: candidate.lexicalMatch,
+        semanticDistance: candidate.semanticDistance,
+        excerpt: candidate.excerpt,
+      };
+    });
+    this.resolutionCandidateSets.set(candidateSetId, {
+      provenance,
+      candidates: candidateMap,
+    });
+    return { candidateSetId, candidates };
+  }
+
+  resolutionCandidateEntityId(
+    candidateSetId: string,
+    candidateHandle: string,
+  ) {
+    return this.resolutionCandidateSets
+      .get(candidateSetId)
+      ?.candidates.get(candidateHandle)?.entityId;
+  }
+
+  resolutionCandidateName(
+    candidateSetId: string,
+    candidateHandle: string,
+  ) {
+    return this.resolutionCandidateSets
+      .get(candidateSetId)
+      ?.candidates.get(candidateHandle)?.name;
+  }
+
+  resolutionCandidateProvenance(candidateSetId: string) {
+    const candidateSet =
+      this.resolutionCandidateSets.get(candidateSetId);
+    if (!candidateSet) return null;
+    return {
+      toolInvocationId: candidateSet.provenance.invocationId,
+      argumentsHash: candidateSet.provenance.argumentsHash,
+      resultHash: candidateSet.provenance.resultHash,
+    };
+  }
+
+  async recordResolutionDecisions(
+    inputs: readonly ResolutionDecisionAuditInput[],
+  ) {
+    if (inputs.length === 0) return;
+    const runId = this.runId;
+    const sourceDocumentId = this.sourceDocumentId;
+    if (!runId || !sourceDocumentId) {
+      throw new Error("HISTORIAN_READ_ONLY_MUTATION_FORBIDDEN");
+    }
+    const rows = inputs.map((input) => {
+      const provenance = this.resolutionCandidateProvenance(
+        input.candidateSetId,
+      );
+      if (!provenance) {
+        throw new Error(
+          "HISTORIAN_RESOLUTION_CANDIDATE_SET_UNAVAILABLE",
+        );
+      }
+      return {
+        ingestionRunId: runId,
+        candidateToolInvocationId: provenance.toolInvocationId,
+        bookId: this.bookId,
+        sourceDocumentId,
+        boundaryChapter: this.boundaryChapter,
+        currentChapter: this.boundaryChapter + 1,
+        blockId: input.blockId,
+        referentCandidateId: input.referentCandidateId,
+        proposedName: input.proposedName,
+        proposedKind: input.proposedKind,
+        evidenceQuote: input.evidenceQuote,
+        evidenceTextHash: sha256(input.evidenceQuote),
+        candidateSet: input.candidateSet,
+        candidateSetHash: sha256(JSON.stringify(input.candidateSet)),
+        candidateCount: input.candidateSet.length,
+        decision: input.decision,
+        designationKind: input.designationKind,
+        reasonCode: input.reasonCode,
+        selectedCandidateHandle: input.selectedCandidateHandle,
+        selectedRef: input.selectedRef,
+        selectedEntityId: input.selectedEntityId,
+        resolverCacheHit: input.resolverCacheHit,
+      };
+    });
+    await this.db.insert(entityResolutionDecisions).values(rows);
+  }
+
+  private async callUntrusted(
+    name: string,
+    rawArguments: unknown,
+    origin: HistorianInvocationOrigin,
+  ) {
+    return (await this.callAudited(name, rawArguments, origin)).result;
+  }
+
+  private async callAudited(
+    name: string,
+    rawArguments: unknown,
+    origin: HistorianInvocationOrigin,
+  ) {
+    const toolName = historianToolNameSchema.parse(name);
+
+    const normalizedArguments = JSON.stringify(rawArguments);
+    const cacheKey = `${this.bookId}:${this.boundaryChapter}:${toolName}:${normalizedArguments}`;
+    const cached = this.resultCache.get(cacheKey);
+    if (cached !== undefined) {
+      const provenance = await this.recordInvocation(
+        toolName,
+        normalizedArguments,
+        cached,
+        true,
+        origin,
+      );
+      this.rememberExposedEntities(cached, provenance);
+      return { result: cached, provenance };
+    }
+
+    let result: unknown;
+    if (!this.scope) {
+      result = toolName === "search_prior_entities"
+        ? { status: "ok" as const, candidates: [] }
+        : { status: "not_found" as const };
+    } else {
+      result = await this.execute(toolName, rawArguments);
+    }
+    this.resultCache.set(cacheKey, result);
+    const provenance = await this.recordInvocation(
+      toolName,
+      normalizedArguments,
+      result,
+      false,
+      origin,
+    );
+    this.rememberExposedEntities(result, provenance);
+    return { result, provenance };
+  }
+
+  async issueResolutionReceipt(input: {
+    candidateSetId: string;
+    candidateHandle: string;
+    blockId: string;
+    blockStartCodePoint: number;
+    blockText: string;
+    currentMention: string;
+  }) {
+    const runId = this.runId;
+    const sourceDocumentId = this.sourceDocumentId;
+    if (!runId || !sourceDocumentId) {
+      throw new Error("HISTORIAN_READ_ONLY_MUTATION_FORBIDDEN");
+    }
+    const candidateSet = this.resolutionCandidateSets.get(
+      input.candidateSetId,
+    );
+    const candidate = candidateSet?.candidates.get(
+      input.candidateHandle,
+    );
+    if (!candidateSet || !candidate) return null;
+    const provenance = candidateSet.provenance;
+    const location = locateExactEvidenceSpan(
+      {
+        text: input.blockText,
+        startCodePoint: input.blockStartCodePoint,
+      },
+      input.currentMention,
+    );
+    if (!location) return null;
+    const {
+      startCodePoint: mentionStartCodePoint,
+      endCodePoint: mentionEndCodePoint,
+    } = location;
+    const [receipt] = await this.db
+      .insert(historianResolutionReceipts)
+      .values({
+        ingestionRunId: runId,
+        toolInvocationId: provenance.invocationId,
+        bookId: this.bookId,
+        sourceDocumentId,
+        entityId: candidate.entityId,
+        boundaryChapter: this.boundaryChapter,
+        currentChapter: this.boundaryChapter + 1,
+        blockId: input.blockId,
+        mentionStartCodePoint,
+        mentionEndCodePoint,
+        mentionTextHash: sha256(input.currentMention),
+        argumentsHash: provenance.argumentsHash,
+        resultHash: provenance.resultHash,
+      })
+      .onConflictDoNothing()
+      .returning({ id: historianResolutionReceipts.id });
+    if (!receipt) {
+      const [existing] = await this.db
+        .select({ id: historianResolutionReceipts.id })
+        .from(historianResolutionReceipts)
+        .where(
+          and(
+            eq(historianResolutionReceipts.ingestionRunId, runId),
+            eq(historianResolutionReceipts.blockId, input.blockId),
+            eq(
+              historianResolutionReceipts.mentionStartCodePoint,
+              mentionStartCodePoint,
+            ),
+            eq(
+              historianResolutionReceipts.mentionEndCodePoint,
+              mentionEndCodePoint,
+            ),
+            eq(
+              historianResolutionReceipts.entityId,
+              candidate.entityId,
+            ),
+          ),
+        )
+        .limit(1);
+      if (!existing) return null;
+      this.receiptEntities.set(existing.id, candidate.entityId);
+      return existing.id;
+    }
+    this.receiptEntities.set(receipt.id, candidate.entityId);
+    return receipt.id;
+  }
+
+  private async execute(
+    name: HistorianToolName,
+    rawArguments: unknown,
+  ) {
+    if (!this.scope) return { status: "not_found" as const };
+    switch (name) {
+      case "search_prior_entities": {
+        const input = identityCandidateArgumentsSchema.parse(rawArguments);
+        const embedding = await embedText(
+          this.config,
+          `${input.mention}\n${input.context}`,
+          { operation: "historian_candidate_embedding" },
+        );
+        const candidateLimit = Math.max(input.limit * 4, 16);
+        const semanticRows = await this.db.execute<{
+          entityId: string;
+          body: string;
+          distance: number;
+        }>(sql`
+          with eligible as materialized (
+            select
+              ${searchDocuments.entityId} as entity_id,
+              ${searchDocuments.body} as body,
+              ${searchDocuments.embedding} as embedding
+            from ${searchDocuments}
+            where ${searchDocuments.bookId} = ${this.scope.bookId}
+              and ${searchDocuments.publicationState} = 'published'
+              and ${searchDocuments.visibleFromChapter} <= ${this.scope.chapter}
+              and ${searchDocuments.entityId} is not null
+              and ${searchDocuments.embedding} is not null
+              and ${searchDocuments.documentKind} <> 'entity_name'
+              and ${activeClaimSql(
+                sql`${searchDocuments.sourceClaimKind}`,
+                searchDocuments.sourceClaimId,
+              )}
+          ),
+          ranked as (
+            select
+              entity_id,
+              body,
+              embedding <=> ${JSON.stringify(embedding)}::vector as distance,
+              row_number() over (
+                partition by entity_id
+                order by embedding <=> ${JSON.stringify(embedding)}::vector
+              ) as entity_rank
+            from eligible
+          )
+          select
+            entity_id as "entityId",
+            body,
+            distance
+          from ranked
+          where entity_rank = 1
+          order by distance asc, entity_id asc
+          limit ${candidateLimit}
+        `);
+        const semantic = Array.from(semanticRows);
+        const mentionTokens = input.mention
+          .normalize("NFKC")
+          .toLocaleLowerCase()
+          .match(/[\p{L}\p{N}]+/gu) ?? [];
+        const usefulMentionTokens = [
+          ...new Set(
+            mentionTokens.filter((token) => [...token].length >= 3),
+          ),
+        ];
+        const normalizedMention = mentionTokens.join(" ");
+        const lexicalNames = await this.db
+          .select({
+            entityId: entityNames.entityId,
+            name: entityNames.displayName,
+            normalizedName: entityNames.normalizedName,
+            slug: entityNames.slug,
+            firstKnownChapter: entityNames.visibleFromChapter,
+            kind: entities.internalKindHint,
+          })
+          .from(entityNames)
+          .innerJoin(entities, eq(entities.id, entityNames.entityId))
+          .where(
+            and(
+              eq(entityNames.bookId, this.scope.bookId),
+              eq(entityNames.publicationState, "published"),
+              lte(entityNames.visibleFromChapter, this.scope.chapter),
+              activeClaimSql("entity_name", entityNames.id),
+              usefulMentionTokens.length > 0
+                ? or(
+                    ...usefulMentionTokens.map(
+                      (token) =>
+                        sql`${entityNames.normalizedName} like ${`%${token}%`}`,
+                    ),
+                  )
+                : sql`false`,
+            ),
+          )
+          .orderBy(asc(entityNames.visibleFromChapter))
+          .limit(candidateLimit);
+        const candidateIds = [
+          ...new Set([
+            ...lexicalNames.map((row) => row.entityId),
+            ...semantic.map((row) => row.entityId),
+          ]),
+        ];
+        if (candidateIds.length === 0) {
+          return { status: "ok" as const, candidates: [] };
+        }
+        const presented = await loadVisibleReaderTopics(
+          this.db,
+          this.scope,
+          { entityIds: candidateIds },
+        );
+        const semanticByEntity = new Map(
+          semantic.map((row) => [row.entityId, row]),
+        );
+        const lexicalEntityIds = new Set(
+          lexicalNames.map((row) => row.entityId),
+        );
+        const canonicalCandidates = new Map<
+          string,
+          {
+            entityRef: string;
+            name: string;
+            nameKind: ResolutionDesignationKind;
+            matchedDesignation: string | null;
+            kind: string;
+            firstKnownChapter: number;
+            exactMatch: boolean;
+            lexicalMatch: boolean;
+            semanticDistance: number | null;
+            excerpt: string;
+          }
+        >();
+        for (const sourceEntityId of candidateIds) {
+          const topic =
+            presented.bySourceEntityId.get(sourceEntityId);
+          if (!topic) continue;
+          const semanticRow = semanticByEntity.get(sourceEntityId);
+          const lexicalDesignation =
+            selectMatchedPriorDesignation(
+              lexicalNames,
+              sourceEntityId,
+              normalizedMention,
+            );
+          const candidate = {
+            entityRef: topic.entityId,
+            name: topic.sourceName ?? topic.name,
+            nameKind: topic.nameKind ?? "provisional",
+            matchedDesignation:
+              lexicalDesignation.matchedDesignation,
+            kind: topic.kind ?? "unknown",
+            firstKnownChapter: topic.firstKnownChapter,
+            exactMatch: lexicalDesignation.exactMatch,
+            lexicalMatch: lexicalEntityIds.has(sourceEntityId),
+            semanticDistance: semanticRow?.distance ?? null,
+            excerpt: semanticRow?.body.slice(0, 320) ?? "",
+          };
+          const existing = canonicalCandidates.get(topic.entityId);
+          if (!existing) {
+            canonicalCandidates.set(topic.entityId, candidate);
+            continue;
+          }
+          canonicalCandidates.set(topic.entityId, {
+            ...existing,
+            exactMatch: existing.exactMatch || candidate.exactMatch,
+            matchedDesignation:
+              candidate.exactMatch && !existing.exactMatch
+                ? candidate.matchedDesignation
+                : existing.matchedDesignation ??
+                  candidate.matchedDesignation,
+            lexicalMatch:
+              existing.lexicalMatch || candidate.lexicalMatch,
+            semanticDistance:
+              existing.semanticDistance === null
+                ? candidate.semanticDistance
+                : candidate.semanticDistance === null
+                  ? existing.semanticDistance
+                  : Math.min(
+                      existing.semanticDistance,
+                      candidate.semanticDistance,
+                    ),
+            excerpt:
+              existing.semanticDistance !== null &&
+              (candidate.semanticDistance === null ||
+                existing.semanticDistance <=
+                  candidate.semanticDistance)
+                ? existing.excerpt
+                : candidate.excerpt,
+          });
+        }
+        const candidates = [...canonicalCandidates.values()]
+          .sort(
+            (left, right) =>
+              Number(right.exactMatch) - Number(left.exactMatch) ||
+              Number(right.lexicalMatch) - Number(left.lexicalMatch) ||
+              (left.semanticDistance ?? 2) -
+                (right.semanticDistance ?? 2) ||
+              left.firstKnownChapter - right.firstKnownChapter,
+          )
+          .slice(0, input.limit);
+        return { status: "ok" as const, candidates };
+      }
+      case "get_prior_entity_facts": {
+        const input = entityFactsArgumentsSchema.parse(rawArguments);
+        if (!this.wasExposed(input.entityRef)) {
+          return { status: "entity_not_exposed" as const };
+        }
+        const memberEntityIds =
+          await this.identityMemberEntityIds(input.entityRef);
+        const [plainFacts, structuredFacts] = await Promise.all([
+          this.db
+            .select({
+              factRef: observations.id,
+              chapter: observations.visibleFromChapter,
+              text: observations.readerText,
+              status: observations.epistemicStatus,
+            })
+            .from(observations)
+            .where(
+              and(
+                eq(observations.bookId, this.scope.bookId),
+                inArray(observations.entityId, [...memberEntityIds]),
+                eq(observations.publicationState, "published"),
+                lte(observations.visibleFromChapter, this.scope.chapter),
+                activeClaimSql("observation", observations.id),
+              ),
+            )
+            .orderBy(
+              desc(observations.visibleFromChapter),
+              desc(observations.sequenceInChapter),
+            )
+            .limit(32),
+          this.db
+            .select({
+              factRef: structuredObservations.id,
+              chapter: structuredObservations.visibleFromChapter,
+              text: structuredObservations.readerText,
+              status: structuredObservations.epistemicStatus,
+              detailKind: structuredObservations.detailKind,
+            })
+            .from(structuredObservations)
+            .where(
+              and(
+                eq(structuredObservations.bookId, this.scope.bookId),
+                inArray(
+                  structuredObservations.subjectEntityId,
+                  [...memberEntityIds],
+                ),
+                eq(
+                  structuredObservations.publicationState,
+                  "published",
+                ),
+                lte(
+                  structuredObservations.visibleFromChapter,
+                  this.scope.chapter,
+                ),
+                activeClaimSql(
+                  "structured_detail",
+                  structuredObservations.id,
+                ),
+              ),
+            )
+            .orderBy(
+              desc(structuredObservations.visibleFromChapter),
+              desc(structuredObservations.sequenceInChapter),
+            )
+            .limit(32),
+        ]);
+        const queryTokens =
+          input.query
+            ?.normalize("NFKC")
+            .toLocaleLowerCase()
+            .match(/[\p{L}\p{N}]+/gu) ?? [];
+        const matchesQuery = (text: string) => {
+          if (queryTokens.length === 0) return true;
+          const normalized = text.normalize("NFKC").toLocaleLowerCase();
+          return queryTokens.some((token) => normalized.includes(token));
+        };
+        const facts = [
+          ...plainFacts.map((fact) => ({
+            ...fact,
+            factKind: "observation" as const,
+          })),
+          ...structuredFacts.map((fact) => ({
+            ...fact,
+            factKind: "structured" as const,
+          })),
+        ]
+          .filter((fact) => matchesQuery(fact.text))
+          .sort(
+            (left, right) =>
+              right.chapter - left.chapter ||
+              left.factRef.localeCompare(right.factRef),
+          )
+          .slice(0, input.limit);
+        return {
+          status: "ok" as const,
+          entityRef: input.entityRef,
+          facts,
+        };
+      }
+      case "get_prior_neighbors": {
+        const input = neighborArgumentsSchema.parse(rawArguments);
+        if (!this.wasExposed(input.entityRef)) {
+          return { status: "entity_not_exposed" as const };
+        }
+        const memberEntityIds =
+          await this.identityMemberEntityIds(input.entityRef);
+        const endpointCondition =
+          input.direction === "outgoing"
+            ? inArray(
+                relationshipObservations.subjectEntityId,
+                [...memberEntityIds],
+              )
+            : input.direction === "incoming"
+              ? inArray(
+                  relationshipObservations.objectEntityId,
+                  [...memberEntityIds],
+                )
+              : or(
+                  inArray(
+                    relationshipObservations.subjectEntityId,
+                    [...memberEntityIds],
+                  ),
+                  inArray(
+                    relationshipObservations.objectEntityId,
+                    [...memberEntityIds],
+                  ),
+                );
+        const relationships = await this.db
+          .select({
+            relationshipRef: relationshipObservations.id,
+            subjectEntityId: relationshipObservations.subjectEntityId,
+            objectEntityId: relationshipObservations.objectEntityId,
+            predicate: relationshipObservations.predicate,
+            text: relationshipObservations.readerText,
+            status: relationshipObservations.epistemicStatus,
+            chapter: relationshipObservations.visibleFromChapter,
+          })
+          .from(relationshipObservations)
+          .where(
+            and(
+              eq(relationshipObservations.bookId, this.scope.bookId),
+              eq(relationshipObservations.publicationState, "published"),
+              lte(
+                relationshipObservations.visibleFromChapter,
+                this.scope.chapter,
+              ),
+              activeClaimSql(
+                "relationship",
+                relationshipObservations.id,
+              ),
+              endpointCondition,
+              input.predicates.length > 0
+                ? inArray(
+                    relationshipObservations.predicate,
+                    input.predicates,
+                  )
+                : undefined,
+            ),
+          )
+          .orderBy(
+            desc(relationshipObservations.visibleFromChapter),
+            desc(relationshipObservations.sequenceInChapter),
+          )
+          .limit(Math.max(input.limit * 4, 24));
+
+        const relatedIds = [
+          ...new Set(
+            relationships.flatMap((relationship) => [
+              relationship.subjectEntityId,
+              relationship.objectEntityId,
+            ]),
+          ),
+        ];
+        const presented = await loadVisibleReaderTopics(
+          this.db,
+          this.scope,
+          { entityIds: relatedIds },
+        );
+        return {
+          status: "ok" as const,
+          entityRef: input.entityRef,
+          neighbors: relationships.flatMap((relationship) => {
+            const subject = presented.bySourceEntityId.get(
+              relationship.subjectEntityId,
+            );
+            const object = presented.bySourceEntityId.get(
+              relationship.objectEntityId,
+            );
+            if (!subject || !object) return [];
+            if (subject.entityId === object.entityId) return [];
+            const other =
+              memberEntityIds.includes(
+                relationship.subjectEntityId,
+              )
+                ? object
+                : subject;
+            if (
+              input.otherHint &&
+              !other.name
+                .toLocaleLowerCase()
+                .includes(input.otherHint.toLocaleLowerCase())
+            ) {
+              return [];
+            }
+            return [
+              {
+                relationshipRef: relationship.relationshipRef,
+                subject: {
+                  entityRef: subject.entityId,
+                  name: subject.sourceName ?? subject.name,
+                  kind: subject.kind ?? "unknown",
+                },
+                predicate: relationship.predicate,
+                object: {
+                  entityRef: object.entityId,
+                  name: object.sourceName ?? object.name,
+                  kind: object.kind ?? "unknown",
+                },
+                text: relationship.text,
+                status: relationship.status,
+                chapter: relationship.chapter,
+              },
+            ];
+          }).slice(0, input.limit),
+        };
+      }
+    }
+  }
+
+  private rememberExposedEntities(
+    result: unknown,
+    provenance: InvocationProvenance,
+  ) {
+    if (!result || typeof result !== "object") return;
+    const record = result as Record<string, unknown>;
+    const remember = (value: unknown) => {
+      if (
+        value &&
+        typeof value === "object" &&
+        "entityRef" in value &&
+        typeof value.entityRef === "string"
+      ) {
+        this.exposedEntities.set(value.entityRef, provenance);
+      }
+    };
+    if (Array.isArray(record.candidates)) record.candidates.forEach(remember);
+    if (Array.isArray(record.matches)) record.matches.forEach(remember);
+    if (Array.isArray(record.neighbors)) {
+      for (const neighbor of record.neighbors) {
+        if (!neighbor || typeof neighbor !== "object") continue;
+        remember((neighbor as Record<string, unknown>).subject);
+        remember((neighbor as Record<string, unknown>).object);
+      }
+    }
+  }
+
+  private async recordInvocation(
+    name: HistorianToolName,
+    normalizedArguments: string,
+    result: unknown,
+    cacheHit: boolean,
+    origin: HistorianInvocationOrigin,
+  ) {
+    const serializedResult = JSON.stringify(result);
+    const resultCount =
+      result &&
+      typeof result === "object" &&
+      ("matches" in result ||
+        "neighbors" in result ||
+        "facts" in result ||
+        "candidates" in result)
+        ? (
+            ("matches" in result
+                ? result.matches
+                : "neighbors" in result
+                  ? result.neighbors
+                  : "facts" in result
+                    ? result.facts
+                  : result.candidates) as unknown[]
+          ).length
+        : result &&
+            typeof result === "object" &&
+            "status" in result &&
+            result.status === "ok"
+          ? 1
+          : 0;
+    const argumentsHash = sha256(normalizedArguments);
+    const resultHash = sha256(serializedResult);
+    if (!this.runId) {
+      this.readOnlyInvocationSequence += 1;
+      const invocationId =
+        `read-only:${this.boundaryChapter}:${this.readOnlyInvocationSequence}`;
+      this.readOnlyInvocationSink?.({
+        sequence: this.readOnlyInvocationSequence,
+        boundaryChapter: this.boundaryChapter,
+        toolName: name,
+        origin,
+        arguments: JSON.parse(normalizedArguments) as unknown,
+        result: result ?? null,
+        resultCount,
+        cacheHit,
+        argumentsHash,
+        resultHash,
+      });
+      return { invocationId, argumentsHash, resultHash };
+    }
+    const [invocation] = await this.db
+      .insert(historianToolInvocations)
+      .values({
+        ingestionRunId: this.runId,
+        bookId: this.bookId,
+        boundaryChapter: this.boundaryChapter,
+        toolName: name,
+        origin,
+        arguments: JSON.parse(normalizedArguments) as unknown,
+        result: result ?? null,
+        argumentsHash,
+        resultHash,
+        resultCount,
+        cacheHit,
+      })
+      .returning({ id: historianToolInvocations.id });
+    if (!invocation) throw new Error("HISTORIAN_INVOCATION_AUDIT_FAILED");
+    process.stdout.write(
+      `${JSON.stringify({
+        stage: "historian_tool",
+        origin,
+        boundaryChapter: this.boundaryChapter,
+        tool: name,
+        resultCount,
+        resultCharacters: serializedResult.length,
+        cacheHit,
+      })}\n`,
+    );
+    return {
+      invocationId: invocation.id,
+      argumentsHash,
+      resultHash,
+    };
+  }
+}

@@ -1,0 +1,189 @@
+# LOTM Knowledge Tracker
+
+A local, spoiler-safe knowledge graph for *Lord of the Mysteries*. Ingestion
+turns chapter source into chapter-gated objects, names, facts, connections,
+search rows, and reader pages. Reader requests never call a language model;
+they read validated PostgreSQL projections at the reader's selected chapter.
+
+## Status: experimental and not production-ready
+
+This project is an early research prototype. It is nowhere near ready for a
+production release or dependable public reader use. V1 is a recoverable
+engineering checkpoint, not a claim that the product or corpus is good enough.
+
+Broad-run reliability, identity continuity, name handling, connection
+completeness, article quality, model consistency, and inference cost all still
+need substantial work. Generated pages may be incomplete, noisy, duplicated,
+misconfigured, or wrong even when a pipeline run finishes successfully. Do not
+treat the current corpus as a completeness guarantee or rely on it as the sole
+protection against spoilers.
+
+## Current documentation
+
+- [Development principles](./docs/development-principles.md) defines the
+  engineering rules and investigation workflow.
+- [Current pipeline](./docs/pipeline.md) is the sole executable state map for
+  ingestion, identity review, retries, publication, and reader projections.
+- [Architecture](./docs/architecture.md) describes stable data boundaries.
+- [Decisions](./docs/decisions.md) contains only active architectural
+  decisions. Git preserves superseded experiments.
+- [Post-V1 roadmap](./docs/roadmap.md) records deferred product directions
+  without turning them into current pipeline requirements.
+
+Read the development principles and current pipeline before changing
+ingestion, identity, graph, article, search, or audit behavior.
+
+## Local book source
+
+The novel text is not redistributed with this repository. Supply an EPUB you
+are authorized to use at:
+
+```text
+source/Lord.of.the.Mysteries.-.Webnovel.Default.epub
+```
+
+The current development corpus was sourced from the
+[LOTM-Reader Offline Archives](https://beyonders.pages.dev/download/), where it
+is listed as “Webnovel Official,” translated by CKTalon, with community edits.
+
+## Common operations
+
+```bash
+# Set up services, models, migrations, and local environment.
+pnpm setup
+
+# Start the local application.
+pnpm dev
+
+# Diagnose dependencies without changing corpus state.
+pnpm doctor
+
+# Run schema-history checks, tests, types, and the production build.
+pnpm validate
+
+# Generate a migration after changing packages/db/src/schema.
+pnpm db:generate
+
+# Destructively rebuild all derived local data through a bounded chapter.
+pnpm rebuild -- --to 30
+
+# Start or stop a resumable bounded ingestion in the background.
+pnpm ingest:start -- --to 30
+pnpm ingest:status
+pnpm ingest:stop
+```
+
+`pnpm db:reset` and `pnpm rebuild` delete local derived data. Use them only
+when a clean corpus is intentional. A background start imports the EPUB
+idempotently but resumes the current database; it does not reset an existing
+corpus.
+
+Semantic text chat uses local Ollama/Gemma by default. To test the opt-in
+Vercel AI Gateway transport, keep the key only in ignored `.env.local`:
+
+```dotenv
+LLM_CHAT_PROVIDER=vercel-ai-gateway
+AI_GATEWAY_API_KEY=replace-with-a-vercel-ai-gateway-key
+AI_GATEWAY_MODEL=openai/gpt-5.6-luna
+# Optional global override; otherwise each operation keeps its own effort.
+AI_GATEWAY_REASONING_EFFORT=max
+```
+
+Gateway mode changes all non-vision semantic chat, including extraction,
+identity/component review, read-only semantic audits, image-context titles,
+and editorial synthesis. Vision and embeddings remain local. It sends the
+semantic prompts, source excerpts, accumulated tool history, and tool results
+to Vercel and its selected upstream provider. The compiler does not
+automatically fall back between local and remote transports; Gateway may
+perform its own provider routing for the selected model. Gateway requests opt
+out of prompt training. They do not require zero-data-retention; configure
+that separately in the Vercel team if the corpus requires it.
+
+## Pipeline in one view
+
+```text
+EPUB blocks
+  → independent source-local designation/referent proposals
+  → per-referent source-context identity proposals
+  → complete tool-bound Chapter N assignment review
+  → one frozen object registry with every designation
+  → strict fact and typed-connection proposals
+  → tool-bound semantic component review
+  → trusted structural checks
+  → atomic ledger publication
+  → shared article/search/graph projections
+```
+
+An object owns every source-attested designation in source order. Inventory
+first represents a vague introduction, later proper name, short name, alias,
+title, or persona independently; it cannot attach one to another object. The
+private identity reviewer joins them only when the story establishes
+continuity, before claims are authored or database IDs are allocated. The
+latest visible primary `name`, or otherwise the latest visible designation,
+supplies the reader heading; all designations remain searchable.
+
+Lexical similarity, containment, retrieval distance, and co-occurrence may
+rank evidence but never decide identity. Semantic identity and connection
+validity belong to tool-using model review. Trusted code owns exact source
+evidence, handle validity, complete tool coverage, provenance, chapter
+visibility, transactions, and database invariants.
+
+The full graph and its audit consume one shared typed edge ledger. Article
+Connections read the same relationship/detail stores. Both group endpoints by
+canonical entity ID, not display text, so homonyms remain distinct.
+
+## Investigation and audits
+
+Prefer typed, read-only audits over ad hoc SQL:
+
+```bash
+# Resolver decisions, candidates, and complete private tool traces.
+pnpm audit:resolutions -- --chapter 2 --suspects --tools
+
+# Reader entities, duplicate titles, identity review records, and graph edges.
+pnpm audit:db -- --chapter 2 --entity <slug> --details
+
+# Protocol and terminal component-review coverage.
+pnpm audit:coverage -- --to 5
+
+# Experimental semantic probe of the final private chapter corpus.
+pnpm audit:review -- --chapter 2 --tools
+
+# Search and spoiler-boundary diagnostics.
+pnpm audit:search -- --chapter 2 --strict
+pnpm audit:boundary -- --chapter 2
+
+# Measured tokens per stage, plus a metered-API projection in dollars per
+# million tokens across a chapter target.
+pnpm audit:usage
+pnpm audit:usage -- --input-price 2 --output-price 12 --chapters 1430
+```
+
+`audit:review` records diagnostic leads; it is not a completeness certificate
+and never repairs or publishes data. Extend the nearest typed audit command
+when an investigation repeatedly needs information it cannot expose.
+
+`audit:usage` reads the `model_usage` lines in `.data/logs/ingest.log`. Only
+cold cache misses reach a model, so measure a chapter range that actually ran
+cold before trusting a projection.
+
+After a meaningful run, group visible symptoms by their earliest shared cause.
+Inspect stored model outputs, complete tool arguments/results, receipts,
+claims, identity decisions, typed edges, and reader projections before
+changing the pipeline.
+
+## Failure and retry policy
+
+Blocking model transport, empty-response, output-budget, and structured-output
+failures receive one initial attempt plus three whole-operation retries.
+Malformed tool arguments get one in-context repair opportunity within an
+attempt. Each whole retry resets invocation-local state and repeats schema,
+handle, cardinality, and required-tool checks.
+
+Deterministic evidence, provenance, spoiler, migration, transaction, and
+database-invariant failures stop immediately. A semantic reviewer may return
+an explicit local `defer`; exhausted protocol failures are never converted
+into fabricated semantic decisions.
+
+The latest background worker log is `.data/logs/ingest.log`. Do not start
+overlapping ingestion workers.

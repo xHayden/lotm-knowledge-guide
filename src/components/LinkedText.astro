@@ -1,0 +1,38 @@
+---
+import type { ReaderTopic } from "@lotm/db";
+
+interface Props {
+  text: string;
+  topics: ReaderTopic[];
+}
+
+const { text, topics } = Astro.props;
+const safeTopics = topics
+  .filter((topic) => topic.name.trim().length > 1)
+  .sort((left, right) => right.name.length - left.name.length);
+const pattern = safeTopics
+  .map((topic) => topic.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+  .join("|");
+const matcher = pattern
+  ? new RegExp(
+      `(?<![\\p{Letter}\\p{Number}])(${pattern})(?![\\p{Letter}\\p{Number}])`,
+      "giu",
+    )
+  : null;
+const topicsByName = new Map(
+  safeTopics.map((topic) => [topic.name.toLocaleLowerCase(), topic]),
+);
+const segments = matcher
+  ? text.split(matcher).filter((segment) => segment.length > 0)
+  : [text];
+const linkedEntityIds = new Set<string>();
+---
+
+{
+  segments.map((segment) => {
+    const topic = topicsByName.get(segment.toLocaleLowerCase());
+    if (!topic || linkedEntityIds.has(topic.entityId)) return segment;
+    linkedEntityIds.add(topic.entityId);
+    return <a href={`/entity/${topic.slug}`}>{segment}</a>;
+  })
+}

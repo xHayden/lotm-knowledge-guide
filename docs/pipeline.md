@@ -1,0 +1,459 @@
+# Current ingestion pipeline
+
+This is the sole executable state map for the active pipeline. It describes
+what the code does now. [Development principles](./development-principles.md)
+defines the engineering rules; [Architecture](./architecture.md) defines the
+stable data boundaries.
+
+## Semantic unit
+
+One durable story/world object owns:
+
+- one persistent identity;
+- every source-attested designation in source order;
+- chapter-stamped facts and typed connections;
+- exact source evidence and model/tool provenance; and
+- a reader heading selected from its designation history.
+
+A mention, extraction candidate, article, search row, and graph node are not
+independent identity authorities.
+
+## State flow
+
+```mermaid
+flowchart TD
+    S["Chapter N source blocks"] --> I["Strict source-local referent inventory"]
+    I --> R["Per-referent proposal<br/>existing | new | unresolved"]
+    R --> IR["Full paged identity inspection<br/>controller-owned working partition<br/>focused component revision + acceptance"]
+    IR --> F["Freeze one object partition<br/>all designations on each object"]
+    F --> C["Strict fact and typed-edge proposals"]
+    C --> CR["Tool-bound object/edge component review<br/>accept | reject | defer"]
+    CR --> T["Trusted structural checks"]
+    T --> P["Atomic ledger publication + C=N"]
+    P --> E["Visible typed edge stores"]
+    E --> A["Article/focused connections"]
+    E --> G["Shared graph edge ledger → full graph + graph audit"]
+    P --> Q["Search and article projections"]
+```
+
+Database entity IDs are allocated only during publication. `new:`, `prior:`,
+`referent:`, and `current:` values are private invocation-local handles.
+
+## Stages
+
+### 1. Source import
+
+Normalized EPUB blocks carry stable IDs, source order, code-point boundaries,
+and content hashes. Every published candidate must cite a unique contiguous
+substring of one Chapter N block.
+
+Source, evidence, and chapter-boundary failures are trusted failures and stop
+immediately.
+
+### 2. Strict source-local referent inventory
+
+Primary inventory, bounded recall, and typed designation census propose
+durable designation-bearing referents. Every source designation initially
+receives its own source-local `new:` ref—even an appositive name, short form,
+title, persona, or vague description that appears to name the same object.
+Inventory never attaches an alias to an object or decides identity.
+
+The legacy `aliases` response field remains only for model compatibility. Its
+target must be an entity emitted in the same packet, and trusted code promotes
+it to another independent referent with `unknown` ontology before any
+filtering or resolution. Thus a bad early proposal such as “Benson is an alias
+of Klein” cannot alter Klein or inherit Klein's classification; both
+designations must pass the same semantic identity review.
+
+The active wire schema is also the generation schema. It requires semantic
+enums, references, evidence, and nullable fields. It does not ask the model for
+publication confidence because reviewed candidates receive confidence 1.
+Narrow lossless numeric spellings are normalized for structured quantities.
+No arbitrary record may be accepted and silently dropped.
+
+Trusted code checks:
+
+- strict shape and complete gap disposition sets;
+- unique candidate IDs;
+- source-local refs;
+- exact block/evidence membership; and
+- lossless active-path normalization.
+
+Deterministic mention detectors may create recall work. They cannot decide
+whether a referent exists or whether two referents are identical.
+
+### 3. Per-referent identity proposal
+
+One tool-using model call reviews one referent at a time. It receives exact
+evidence, bounded adjacent story context, plausible earlier Chapter N
+referents, and up to eight Chapter N−1 candidates returned by the Historian's
+lexical/vector lookup. It may inspect prior facts and neighbors.
+
+The wire request and response are scalar, not one-item batches. Candidate
+tools are bound to that sole referent, and trusted code attaches its opaque
+referent ID after generation. The model proposes:
+
+- `existing`: extend one supplied current/prior target;
+- `new`: begin a private object; or
+- `unresolved`: keep the referent private.
+
+This is deliberately provisional. Local candidate routing improves focus but
+has no final identity authority.
+
+### 4. Complete pre-claim assignment review
+
+One chapter-level tool-bound semantic reviewer receives every original source
+referent, including every independently inventoried designation and any
+referents the local resolver joined, split, or deferred. The reviewer does not
+return the substantive assignments in its final response. It pages through the
+chapter and reviews the controller-owned working partition. It accepts a
+correct draft directly or revises only the complete components affected by a
+semantic correction. The paged catalog lists each Chapter N referent exactly
+once with a short invocation-local handle. Every listed handle can be grouped
+with every other referent.
+Only mention-bound prior targets live on an individual catalog item. For each
+referent, the reviewer can compare and group:
+
+- every other Chapter N referent, in either source direction and without a
+  lexical filter;
+- that referent's own bounded prior-corpus candidate set, preserving the exact
+  Historian search and mention provenance; and
+- prior facts and typed neighbors through scoped tools.
+
+An earlier vague referent and a later named referent can therefore be placed
+directly in one object group, and that complete group can continue a
+prior-corpus target supplied on its anchor. Prior candidates are not copied
+across mention-bound candidate sets. When separate candidate-set handles
+resolve to the same persistent prior object, the controller groups them under
+one opaque root in the review projection—the same grouping materialization
+will use—without exposing a database ID to the model.
+
+The exact workflow is:
+
+1. `inspect_chapter_referents` pages through every compact manifest, exact
+   draft assignment, evidence span, and bounded source context.
+2. `review_identity_draft({})` exposes the exact current object components,
+   selected targets, designations, and evidence spans. If they are correct,
+   the reviewer calls `accept_identity_partition({})` on the next turn; it does not
+   copy the draft back to trusted code.
+3. For a false join, false split, or unresolved referent,
+   `revise_identity_components` selects at least one short handle from every
+   affected current component and supplies replacement `newObjects`,
+   `priorObjects`, and `unresolved` only for that component union.
+4. The controller expands the selection to complete current components,
+   requires exact replacement coverage with no outsiders, preserves every
+   unselected decision byte-for-byte, applies the revision atomically, and
+   returns the normalized changed components for semantic review.
+5. The reviewer calls `accept_identity_partition({})` by itself on a later turn. Any
+   revision attempt, including malformed or rejected arguments, revokes stale
+   acceptance. Recoverable affected-component scopes accumulate until one valid
+   atomic revision covers them; an unrelated no-op cannot clear the gate. A
+   valid no-op over the pending scope is the explicit way to withdraw a
+   mistaken correction.
+6. Only after acceptance may the reviewer return the tiny exact final response
+   `{"status":"complete"}`. The controller constructs the typed assignment set
+   from its accepted working partition.
+
+Controller readiness keeps tools enabled when the model attempts a premature
+final answer. The final response is completion acknowledgement, not a second
+copy of the object partition.
+
+This working-partition review is the only normal Chapter N identity
+freeze. It can:
+
+- extend a vague description with a later proper name;
+- keep short/full names, aliases, titles, cards, roles, and personas on one
+  continuing object when the story establishes continuity;
+- reverse an earlier false split such as two names for one consciousness; and
+- reverse an earlier false join such as relational apposition naming another
+  person.
+
+It must not collapse relatives, owners and possessions, organizations and
+members, successors, class/instance pairs, or homonyms.
+
+Trusted code checks only protocol:
+
+- every referent page was inspected before draft review;
+- the exact current partition was projected before revision or acceptance;
+- selected handles expand to complete current components;
+- replacement handles cover that affected union exactly once with no outsiders;
+- each object anchor is one of its members;
+- every prior target belongs to its anchor referent;
+- a prior-object revision cannot implicitly absorb an unselected current
+  component rooted at that persistent object;
+- designation kinds and unresolved nullability are exact;
+- semantic state-changing tools are isolated across assistant turns;
+- completion refers to the latest explicitly accepted revision, never an older
+  partition superseded by a rejected correction; and
+- the completion final matches its tiny exact schema.
+
+Trusted code normalizes every revised group to one direct object root before it
+emits objects or designations. Within each already-reviewed new-object
+component, one specific kind refines `unknown`/`other`; conflicting specific
+kinds remain `unknown`. Root direction therefore cannot alter object
+classification. The final assignments are materialized before claims exist.
+There is therefore no downstream merge cleanup or second identity authority.
+
+### 5. Freeze one claim registry
+
+Only the reviewed `existing` assignments materialize designations on another
+object. The resulting partition becomes one registry record per object:
+
+```text
+opaque claim handle
+├── final local or prior reference
+├── latest eligible primary name as preferredName
+├── every known designation in source order
+└── root-order-independent kind hint
+```
+
+Reviewed designations that extend prior objects are included. A later proper
+name never lives in a detached entry while claims still see only the earlier
+vague heading, and an unreviewed alias can never change claim ownership.
+Claims receive only the opaque registry handle. Prior receipts remain
+provenance context keyed by that handle and are not a second selectable
+reference namespace.
+
+### 6. Strict fact and typed-edge proposals
+
+Observation, relationship/detail, claim-recall, and targeted-gleaning calls
+propose atomic knowledge only against the frozen registry.
+
+Identity uncertainty remains a typed relationship using the canonical
+`same_identity_as` predicate and its source epistemic status. It does not
+silently repartition objects. A later source-confirmed identity between two
+already published objects may join their reader identity component from that
+chapter onward.
+
+Trusted checks enforce strict refs, exact evidence, unique candidate IDs,
+complete gap responses, and typed nullable fields. They do not judge semantic
+support or ownership.
+
+### 7. Tool-bound component review
+
+Each object owns its entity/designation/observation/detail component. Each
+relationship is an edge component. The complete compact manifest is supplied
+directly; the reviewer must inspect source for every candidate and may inspect
+prior facts or neighbors.
+
+The semantic outcomes are `accept`, `reject`, and `defer`. The reviewer owns:
+
+- complete source support;
+- claim ownership;
+- relationship endpoints;
+- epistemic fit.
+
+Trusted code checks exact candidate coverage and supplied indexes. If a new
+entity is not accepted, its dependent component candidates cannot publish.
+Component review cannot repartition identity or reclassify a designation.
+Identity review has already frozen every designation kind before claim
+extraction, and accepted component candidates preserve that classification
+unchanged. If the reviewer returns decisions before inspecting every candidate's
+source, controller readiness continues the same agent invocation with the
+exact missing indexes; the post-run coverage check is only a defensive
+invariant, not the normal retry path.
+
+### 8. Trusted cleanup and atomic publication
+
+Final cleanup removes exact duplicate realizations, resolved self-edges, and
+orphaned new entities. These are structural operations, not semantic identity
+heuristics.
+
+One transaction resolves every private/prior ref and writes evidence,
+designations, facts, typed edges, search inputs, adjudication events, and the
+published cursor `C=N`. The chapter publishes completely or not at all.
+
+### 9. Reader projections
+
+Reader headings use one pure hierarchy:
+
+1. latest chapter-visible source-attested `name`;
+2. otherwise latest visible designation.
+
+All other aliases, titles/personas, translations, and provisional headings
+remain searchable.
+
+The two edge stores are relationship observations and structured details with
+a related endpoint. `getVisibleReaderEdgeLedger` combines them for the full
+graph and graph audit. Article/focused connections read the same endpoint
+families and group by canonical entity ID. Equal display names never merge
+homonyms, and generated article prose never creates an edge.
+
+## Model transport boundary
+
+Semantic text chat defaults to local Ollama/Gemma. Setting
+`LLM_CHAT_PROVIDER=vercel-ai-gateway` routes the same extraction, identity,
+component-review, audit-review, and editorial controller calls
+through Vercel's fixed OpenAI-compatible endpoint. The current test model is
+`openai/gpt-5.6-luna`. Vision and embeddings remain on their local Ollama
+models.
+
+`pnpm ingest:images` is model-free. It publishes every stored asset with a
+canonical chapter placement through the parsed corpus boundary, records that
+chapter as its visibility boundary, and waits on the compiler writer lock when
+text ingestion is already running.
+
+The adapter translates the shared structured schema, tool declarations,
+assistant tool-call IDs, correlated tool results, finish reasons, output
+ceilings, reasoning effort, and usage counters at this one boundary. Cache
+keys, compiler fingerprints, and model provenance use the same active
+provider/model/reasoning identity. The API key is transport-only and never
+enters those records, traces, or request bodies.
+
+The compiler selects one transport and does not silently fail over between
+local and remote models. Vercel may route a Gateway model among its own
+available upstream providers. Gateway mode sends prompts, source excerpts,
+accumulated conversation history, and tool results to Vercel and that upstream
+provider.
+Every Gateway request opts out of prompt training. This is distinct from
+zero-data-retention, which remains a Vercel team policy rather than a hidden
+compiler assumption.
+
+## Structured model contract
+
+The configured semantic chat model owns extraction and review. The controller
+narrows and verifies its work; it does not replace semantic judgment with
+string matching or a second model.
+
+Every structured call receives the exact final JSON Schema in the system prompt
+and through the model transport's structured-format field. Trusted code parses
+the same schema. The shared structured-output protocol has an explicit version
+in every semantic model cache key, so changing this boundary cannot silently
+reuse artifacts generated under an older contract. Ordinary calls return their
+typed payload directly. Packet-specific closed sets such as opaque claim
+references are encoded as enums in that visible schema, not introduced only as
+a post-generation custom rejection. The
+chapter identity reviewer instead writes substantive decisions through bounded
+tools and uses the deliberately tiny final schema
+`{"status":"complete"}`. Its completion is accepted only when controller
+readiness proves that full inspection, draft review, and one exact-coverage
+replacement partition have occurred. Readiness never disables revision tools:
+The reviewer receives the normalized partition result and unrestricted turns to
+replace it again before voluntarily acknowledging completion.
+
+## Retry state
+
+```mermaid
+stateDiagram-v2
+    [*] --> Attempt
+    Attempt --> ArgumentRepair: first malformed model tool call
+    ArgumentRepair --> Attempt: corrected call
+    ArgumentRepair --> WholeRetry: another malformed call
+    Attempt --> WholeRetry: transport / empty / budget / generated-schema failure
+    WholeRetry --> Attempt: retries remain
+    WholeRetry --> FailedProtocol: initial + 3 retries exhausted
+    Attempt --> FailedTrusted: evidence / provenance / source / DB invariant
+    Attempt --> SemanticTerminal: accept / reject / defer
+    SemanticTerminal --> [*]
+    FailedProtocol --> [*]
+    FailedTrusted --> [*]
+```
+
+One malformed-argument repair is available per agent attempt, not per tool
+signature. An initial attempt plus at most three whole retries applies only to
+transient model failures and invalid generated protocol. Every whole retry
+resets tool coverage and identity working-partition state. Ollama retries use a
+different deterministic seed; Gateway exposes no seed, so those retries reset
+state without claiming deterministic seed variation. Trusted source, evidence,
+provenance, visibility, migration, and database-invariant failures bypass this
+retry group and stop immediately. Failed private agent traces include complete
+tool arguments/results plus controller feedback and progress keys. A protocol
+failure is never converted to semantic `defer`.
+Identical-call suppression applies only to read-only fixed-boundary lookups.
+Identity actions that review, revise, or accept controller state always
+execute; readiness and the turn ceiling bound that workflow.
+Structured agent calls request a named 131,072-token context window, and that
+contract participates in semantic cache keys. Review manifests stay linear in
+the number of referents instead of repaying context for a quadratic target
+matrix.
+
+## Token accounting
+
+The model transport reports the prompt and generation counts the selected
+provider returned for every request it actually made. The compiler ledger
+attributes each one to the chapter scope and stage operation that asked for
+the work and writes a content-free `model_usage` line per call, plus one
+`model_usage_run` summary when the command ends—including a command that
+failed, because its calls were already paid for.
+
+| Property | Value |
+|---|---|
+| Counted | Every request that returned a readable response, including responses later rejected by schema, whole-operation retries, and in-context repairs |
+| Not counted | Cache hits, because no request is made, and transport failures, which return no counts; a warm re-run therefore undercounts what the corpus cost |
+| Attribution | `operation` labels the stage (`extract:<phase>`, `entity_resolution`, `identity_review`, `component_review`, `editorial:<namespace>`, `*_embedding`); an unlabeled call reports `unattributed` rather than joining another stage |
+| Authority | None. Accounting observes the transport and never changes control flow, cache keys, retries, or corpus state; a failing observer cannot fail a model operation |
+
+`pnpm audit:usage` recomputes any grouping from those lines. Without price
+flags it prices each model from `config/model-pricing.json`; with
+`--input-price`/`--output-price` in dollars per million tokens and
+`--chapters`, it projects a metered-API cost from the measured chapters.
+
+### Live telemetry on `/maintenance`
+
+The maintenance page tails `.data/logs/ingest.log` through
+`/api/maintenance/stream` (server-sent events) and aggregates in the browser:
+per-phase calls, tokens, model time, retry counters by failure code,
+agent-loop interventions, per-chapter cost, and a raw audit feed. Cost
+estimates price each `model_usage` line per model via
+`/api/maintenance/pricing`, which refreshes Vercel AI Gateway catalog rates
+hourly and falls back to `config/model-pricing.json`; local Ollama models
+price at zero. The view reads the log and PID file only — it holds no
+authority over the worker.
+
+Alongside `model_usage`, the ledger emits `model_call_start` lines and — when
+`AI_GATEWAY_STREAM=1` streams Gateway chat responses — throttled
+`model_stream` progress lines, all carrying `at` timestamps. Streaming
+reassembles the exact non-streaming payload before validation, so contracts,
+retries, and cache keys are unchanged; only observability improves. A worker
+started before these lines existed still feeds the page: every aggregate
+degrades gracefully to what its log contains.
+
+## Restart boundaries
+
+| Interruption | Durable reader state | Resume |
+|---|---|---|
+| Before Chapter N | `C=N-1`, `R≤C` | Start N |
+| During proposal/review | `C=N-1` | Mark stale run failed; reuse only fully validated artifacts |
+| During publication | `C=N-1` or complete `C=N` | Transaction rollback or projection completion |
+| After ledger, before projections | `C=N`, `R=N-1` | Finish projections before N+1 |
+| After reader activation | `C=N`, `R=N` | Start N+1 |
+
+The writer lock prevents overlapping compilers. PID files are operator state;
+database cursors and run rows are durable truth.
+
+## Sensitive boundaries
+
+| Boundary | Failure risk | Containment |
+|---|---|---|
+| Inventory designation ownership | An appositive or alternate name is attached to the wrong object before review | Every designation is an independent referent; legacy aliases are promoted before resolution |
+| Local resolver candidates | Nonlexical identities can be absent | Broader bounded Historian lookup; complete reviewer sees every other Chapter N referent, while each mention retains its own prior candidate set |
+| Identity review ordering | A false join/split contaminates every claim | Review original assignments and freeze before claims |
+| Designation hierarchy | A title or vague label replaces a proper name | One typed designation history and one pure selector |
+| Tool arguments | A model omits required fields | One in-context repair, then whole-operation retry |
+| Wire parsing | Tolerant drops look like missing knowledge | Active schema equals generation schema; normalization is lossless |
+| Snapshot diagnostics | A library wrapper collapses a specific publication failure into `unclassified` | Traverse the complete cause chain for the bounded run code and emit the structured private trace to the compiler log |
+| Edge projection | Separate loaders drift | Shared graph ledger; article paths use the same typed stores and canonical IDs |
+| Cache evidence | A stale semantic verdict repeats | Full assignment/source inputs and run-bound Historian candidate sets in the review key |
+| Audit | Aggregate parity hides semantic errors | Typed audits expose decisions, traces, claims, endpoints, and reader projections |
+
+## Audit route
+
+Use typed read-only commands:
+
+1. `pnpm ingest:status`
+2. `pnpm audit:coverage -- --chapter N`
+3. `pnpm audit:resolutions -- --chapter N --suspects --tools`
+4. `pnpm audit:db -- --chapter N --details`
+5. `pnpm audit:db -- --chapter N --entity <slug> --details`
+6. `pnpm audit:search -- --chapter N --query='<designation>'`
+7. `pnpm audit:boundary -- --chapter N`
+8. optional `pnpm audit:review -- --chapter N --tools`
+
+`audit:db` reports relationship edges, related structured-detail edges, the
+combined visible edge count, graph edges, parity, and the latest chapter
+assignment decisions. The experimental semantic review is a diagnostic probe,
+never publication or completeness authority.
+
+After a meaningful run, Hayden's visual reader pass is the semantic quality
+gate. Trace symptom clusters to their earliest shared state before adding
+another rule.

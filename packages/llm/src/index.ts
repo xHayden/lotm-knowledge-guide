@@ -1,0 +1,1843 @@
+import { z } from "zod";
+import { jsonrepair } from "jsonrepair";
+
+export type ChatModelProvider =
+  | "ollama"
+  | "vercel-ai-gateway";
+
+export type AIGatewayReasoningEffort =
+  | "none"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max";
+
+export interface ChatRuntimeConfig {
+  LLM_CHAT_PROVIDER?: ChatModelProvider;
+  AI_GATEWAY_API_KEY?: string;
+  AI_GATEWAY_MODEL?: string;
+  AI_GATEWAY_REASONING_EFFORT?: AIGatewayReasoningEffort;
+  /**
+   * "1" streams Gateway chat responses so observers can watch generation
+   * progress. The assembled response is byte-identical in meaning to the
+   * non-streaming payload; this changes observability, never outcomes.
+   */
+  AI_GATEWAY_STREAM?: string;
+}
+
+export interface OllamaRuntimeConfig extends ChatRuntimeConfig {
+  OLLAMA_BASE_URL: string;
+  OLLAMA_EXTRACTION_MODEL: string;
+  OLLAMA_VISION_MODEL: string;
+  OLLAMA_EMBEDDING_MODEL: string;
+  OLLAMA_EMBEDDING_DIMENSIONS: number;
+}
+
+export interface ChatModelIdentity {
+  provider: ChatModelProvider;
+  model: string;
+  reasoningPolicy: AIGatewayReasoningEffort | "per-call";
+  /**
+   * Cache identity stays backward-compatible for local Ollama artifacts while
+   * keeping Gateway artifacts isolated from local results.
+   */
+  cacheTag: string;
+}
+
+export const defaultAIGatewayBaseUrl =
+  "https://ai-gateway.vercel.sh/v1";
+export const defaultAIGatewayModel = "openai/gpt-5.6-luna";
+
+export function chatModelIdentity(
+  config: Pick<OllamaRuntimeConfig, "OLLAMA_EXTRACTION_MODEL"> &
+    ChatRuntimeConfig,
+): ChatModelIdentity {
+  const provider = config.LLM_CHAT_PROVIDER ?? "ollama";
+  const model =
+    provider === "vercel-ai-gateway"
+      ? config.AI_GATEWAY_MODEL ?? defaultAIGatewayModel
+      : config.OLLAMA_EXTRACTION_MODEL;
+  const reasoningPolicy =
+    provider === "vercel-ai-gateway"
+      ? config.AI_GATEWAY_REASONING_EFFORT ?? "per-call"
+      : "per-call";
+  return {
+    provider,
+    model,
+    reasoningPolicy,
+    cacheTag:
+      provider === "ollama"
+        ? model
+        : `${provider}:${model}:reasoning-${reasoningPolicy}`,
+  };
+}
+
+export type OllamaEmbeddingConfig = Pick<
+  OllamaRuntimeConfig,
+  | "OLLAMA_BASE_URL"
+  | "OLLAMA_EMBEDDING_MODEL"
+  | "OLLAMA_EMBEDDING_DIMENSIONS"
+>;
+
+interface ToolCall {
+  id?: string;
+  type?: "function";
+  function: {
+    index?: number;
+    name: string;
+    arguments: unknown;
+  };
+}
+
+interface ChatMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content?: string;
+  images?: string[];
+  tool_name?: string;
+  tool_call_id?: string;
+  tool_calls?: ToolCall[];
+}
+
+interface ChatResponse {
+  message?: ChatMessage;
+  done_reason?: string;
+}
+
+export type StructuredAgentTraceEvent =
+  | {
+      phase: "assistant";
+      turn: number;
+      toolsEnabled: boolean;
+      doneReason: string | null;
+      content: string | null;
+      toolCalls: ToolCall[];
+    }
+  | {
+      phase: "tool_result";
+      turn: number;
+      toolName: string;
+      arguments: unknown;
+      result: unknown;
+    }
+  | {
+      phase: "tool_error";
+      turn: number;
+      toolName: string;
+      arguments: unknown;
+      error: string;
+    }
+  | {
+      phase: "final_parse_error";
+      turn: number;
+      error: string;
+    }
+  | {
+      phase: "control";
+      turn: number;
+      action: "force_final" | "continue_required_work";
+      reason:
+        | "turn_ceiling"
+        | "repeated_fixed_boundary_call"
+        | "model_ended_lookup"
+        | "application_incomplete";
+      feedback?: string;
+      progressKey?: string;
+    };
+
+export const modelOperationMaxRetries = 3;
+export const structuredAgentContextWindow = 131_072;
+export const structuredOutputProtocolVersion =
+  "prompt-grounded-json-schema-v1";
+
+export interface ModelUsageEvent {
+  /** Caller-supplied stage label. Unlabeled calls report `unattributed`. */
+  operation: string;
+  endpoint: "chat" | "embed";
+  model: string;
+  /** Prompt tokens the model actually ingested for this single request. */
+  inputTokens: number;
+  /** Tokens the model actually generated for this single request. */
+  outputTokens: number;
+  durationMs: number;
+}
+
+export type ModelUsageObserver = (event: ModelUsageEvent) => void;
+
+const unattributedModelOperation = "unattributed";
+
+let modelUsageObserver: ModelUsageObserver | null = null;
+
+/**
+ * Token accounting observes the transport. Every request reports the counts
+ * the model returned, including requests that later fail validation, because
+ * a rejected response still cost prompt ingestion and generation. Observation
+ * never changes control flow, cache keys, retries, or corpus state.
+ */
+export function setModelUsageObserver(
+  observer: ModelUsageObserver | null,
+) {
+  modelUsageObserver = observer;
+}
+
+function tokenCount(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.trunc(value)
+    : 0;
+}
+
+function reportModelUsage(event: ModelUsageEvent) {
+  const observer = modelUsageObserver;
+  if (!observer) return;
+  try {
+    observer(event);
+  } catch {
+    // Telemetry is not an authority. A broken observer must not fail or
+    // retry a model operation that already succeeded.
+  }
+}
+
+export type ModelActivityEvent =
+  | {
+      type: "call_start";
+      operation: string;
+      endpoint: "chat" | "embed";
+      model: string;
+    }
+  | {
+      type: "stream_progress";
+      operation: string;
+      model: string;
+      /** Characters generated so far, content and tool arguments combined. */
+      outputChars: number;
+      elapsedMs: number;
+    };
+
+export type ModelActivityObserver = (event: ModelActivityEvent) => void;
+
+let modelActivityObserver: ModelActivityObserver | null = null;
+
+/**
+ * Activity observation marks the start of each transport request and, when
+ * Gateway streaming is enabled, generation progress. Like usage accounting it
+ * never changes control flow, retries, or corpus state.
+ */
+export function setModelActivityObserver(
+  observer: ModelActivityObserver | null,
+) {
+  modelActivityObserver = observer;
+}
+
+function reportModelActivity(event: ModelActivityEvent) {
+  const observer = modelActivityObserver;
+  if (!observer) return;
+  try {
+    observer(event);
+  } catch {
+    // Same stance as usage accounting: a broken observer must not fail the
+    // model operation it is watching.
+  }
+}
+
+function withResponseSchemaContract(
+  messages: readonly ChatMessage[],
+  responseSchema: unknown,
+) {
+  const contract = [
+    "FINAL RESPONSE CONTRACT:",
+    "When no more tools are needed, return only one JSON object that exactly matches this JSON Schema. Do not rename keys, omit required fields, add prose, or use Markdown fences.",
+    JSON.stringify(responseSchema),
+  ].join("\n");
+  const systemIndex = messages.findIndex(
+    (message) => message.role === "system",
+  );
+  if (systemIndex < 0) {
+    return [
+      { role: "system" as const, content: contract },
+      ...messages,
+    ];
+  }
+  return messages.map((message, index) =>
+    index === systemIndex
+      ? {
+          ...message,
+          content: [message.content, contract]
+            .filter(Boolean)
+            .join("\n\n"),
+        }
+      : message,
+  );
+}
+
+export function isRetryableModelFailure(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  return (
+    /_NETWORK_FAILURE$/u.test(error.message) ||
+    /_REQUEST_FAILED$/u.test(error.message) ||
+    /_(?:OUTPUT|TURN)_BUDGET_EXHAUSTED$/u.test(error.message) ||
+    /_RESPONSE_EMPTY$/u.test(error.message) ||
+    /_RESPONSE_INVALID$/u.test(error.message) ||
+    /_FINAL_RESPONSE_EMPTY$/u.test(error.message) ||
+    error.message === "OLLAMA_AGENT_REQUIRED_WORK_STALLED" ||
+    error.message === "OLLAMA_STRUCTURED_JSON_INVALID" ||
+    error.message.startsWith("OLLAMA_STRUCTURED_SCHEMA_INVALID:") ||
+    error.message === "OLLAMA_STRUCTURED_REPAIR_EXHAUSTED" ||
+    error.message === "OLLAMA_TOOL_ARGUMENTS_JSON_INVALID" ||
+    error.message === "OLLAMA_TOOL_ARGUMENTS_SCHEMA_INVALID" ||
+    error.message === "OLLAMA_TOOL_NAME_INVALID" ||
+    error.message === "OLLAMA_EMBEDDING_COUNT_MISMATCH" ||
+    error.message === "OLLAMA_EMBEDDING_DIMENSION_MISMATCH" ||
+    error.message === "OLLAMA_EMBEDDING_VALUE_INVALID"
+  );
+}
+
+export async function retryTransientModelOperation<Output>(
+  operation: (retryIndex: number) => Promise<Output>,
+  options: {
+    operation: string;
+    maxRetries?: number;
+  },
+) {
+  const maxRetries = options.maxRetries ?? modelOperationMaxRetries;
+  for (let retryIndex = 0; ; retryIndex += 1) {
+    try {
+      return await operation(retryIndex);
+    } catch (error) {
+      if (
+        retryIndex >= maxRetries ||
+        !isRetryableModelFailure(error)
+      ) {
+        throw error;
+      }
+      process.stdout.write(
+        `${JSON.stringify({
+          stage: "model_retry",
+          operation: options.operation,
+          failureCode:
+            error instanceof Error ? error.message : "UNKNOWN",
+          retry: retryIndex + 1,
+          maxRetries,
+          at: new Date().toISOString(),
+        })}\n`,
+      );
+    }
+  }
+}
+
+async function postOllamaJson<T>(
+  config: Pick<OllamaRuntimeConfig, "OLLAMA_BASE_URL">,
+  path: "/api/chat" | "/api/embed",
+  body: unknown,
+  errorNamespace: string,
+  timeoutMs: number,
+): Promise<T> {
+  const response = await fetch(`${config.OLLAMA_BASE_URL}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  }).catch(() => {
+    throw new Error(`${errorNamespace}_NETWORK_FAILURE`);
+  });
+  if (!response.ok) {
+    throw new Error(`${errorNamespace}_REQUEST_FAILED`);
+  }
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+}
+
+interface ChatRequestInput {
+  model: string;
+  messages: ChatMessage[];
+  format?: unknown;
+  tools?: readonly unknown[];
+  think: false | "low" | "medium" | "high";
+  numPredict: number;
+  numContext?: number;
+  seed?: number;
+  timeoutMs?: number;
+  errorNamespace: string;
+  operation?: string;
+  transport?: "configured" | "ollama";
+}
+
+function parseOllamaChatResponse(
+  payload: unknown,
+  errorNamespace: string,
+): ChatResponse {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const record = payload as Record<string, unknown>;
+  const doneReason = record.done_reason;
+  if (
+    doneReason !== undefined &&
+    doneReason !== null &&
+    typeof doneReason !== "string"
+  ) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const rawMessage = record.message;
+  if (rawMessage === undefined || rawMessage === null) {
+    return {
+      ...(typeof doneReason === "string"
+        ? { done_reason: doneReason }
+        : {}),
+    } satisfies ChatResponse;
+  }
+  if (
+    typeof rawMessage !== "object" ||
+    Array.isArray(rawMessage)
+  ) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const messageRecord = rawMessage as Record<string, unknown>;
+  const content = messageRecord.content;
+  if (
+    content !== undefined &&
+    content !== null &&
+    typeof content !== "string"
+  ) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const rawToolCalls = messageRecord.tool_calls;
+  if (
+    rawToolCalls !== undefined &&
+    rawToolCalls !== null &&
+    !Array.isArray(rawToolCalls)
+  ) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const toolCalls = (rawToolCalls ?? []).map((rawToolCall) => {
+    if (
+      !rawToolCall ||
+      typeof rawToolCall !== "object" ||
+      Array.isArray(rawToolCall)
+    ) {
+      throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+    }
+    const toolCallRecord = rawToolCall as Record<string, unknown>;
+    const rawFunction = toolCallRecord.function;
+    if (
+      !rawFunction ||
+      typeof rawFunction !== "object" ||
+      Array.isArray(rawFunction)
+    ) {
+      throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+    }
+    const functionRecord = rawFunction as Record<string, unknown>;
+    if (typeof functionRecord.name !== "string") {
+      throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+    }
+    return {
+      type: "function" as const,
+      function: {
+        ...(typeof functionRecord.index === "number"
+          ? { index: functionRecord.index }
+          : {}),
+        name: functionRecord.name,
+        arguments: functionRecord.arguments,
+      },
+    };
+  });
+  return {
+    message: {
+      role: "assistant",
+      ...(typeof content === "string" ? { content } : {}),
+      ...(Array.isArray(rawToolCalls)
+        ? { tool_calls: toolCalls }
+        : {}),
+    },
+    ...(typeof doneReason === "string"
+      ? { done_reason: doneReason }
+      : {}),
+  } satisfies ChatResponse;
+}
+
+async function ollamaChatRequest(
+  config: OllamaRuntimeConfig,
+  input: ChatRequestInput,
+): Promise<ChatResponse> {
+  const startedAt = Date.now();
+  reportModelActivity({
+    type: "call_start",
+    operation: input.operation ?? unattributedModelOperation,
+    endpoint: "chat",
+    model: input.model,
+  });
+  const payload = await postOllamaJson<unknown>(
+    config,
+    "/api/chat",
+    {
+      model: input.model,
+      messages: input.messages,
+      ...(input.tools ? { tools: input.tools } : {}),
+      ...(input.format ? { format: input.format } : {}),
+      stream: false,
+      think: input.think,
+      options: {
+        temperature: 0,
+        seed: input.seed ?? 42,
+        num_predict: input.numPredict,
+        ...(input.numContext
+          ? { num_ctx: input.numContext }
+          : {}),
+      },
+    },
+    input.errorNamespace,
+    input.timeoutMs ?? 15 * 60_000,
+  );
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error(`${input.errorNamespace}_RESPONSE_INVALID`);
+  }
+  const record = payload as Record<string, unknown>;
+  reportModelUsage({
+    operation: input.operation ?? unattributedModelOperation,
+    endpoint: "chat",
+    model: input.model,
+    inputTokens: tokenCount(record.prompt_eval_count),
+    outputTokens: tokenCount(record.eval_count),
+    durationMs: Date.now() - startedAt,
+  });
+  return parseOllamaChatResponse(payload, input.errorNamespace);
+}
+
+function gatewayErrorNamespace(errorNamespace: string) {
+  return errorNamespace.replace(/^OLLAMA_/u, "AI_GATEWAY_");
+}
+
+function gatewayMessages(messages: readonly ChatMessage[]) {
+  return messages.map((message) => {
+    if (message.role === "tool") {
+      if (!message.tool_call_id) {
+        throw new Error("AI_GATEWAY_TOOL_CALL_ID_REQUIRED");
+      }
+      return {
+        role: "tool" as const,
+        content: message.content ?? "",
+        tool_call_id: message.tool_call_id,
+      };
+    }
+    if (message.images?.length) {
+      throw new Error("AI_GATEWAY_TEXT_IMAGE_UNSUPPORTED");
+    }
+    if (message.role !== "assistant") {
+      return {
+        role: message.role,
+        content: message.content ?? "",
+      };
+    }
+    const toolCalls = message.tool_calls?.map((call) => {
+      if (!call.id) {
+        throw new Error("AI_GATEWAY_TOOL_CALL_ID_REQUIRED");
+      }
+      return {
+        id: call.id,
+        type: "function" as const,
+        function: {
+          name: call.function.name,
+          arguments:
+            typeof call.function.arguments === "string"
+              ? call.function.arguments
+              : JSON.stringify(call.function.arguments),
+        },
+      };
+    });
+    return {
+      role: "assistant" as const,
+      content: message.content ?? null,
+      ...(toolCalls ? { tool_calls: toolCalls } : {}),
+    };
+  });
+}
+
+function parseGatewayChatResponse(
+  payload: unknown,
+  errorNamespace: string,
+): ChatResponse {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const record = payload as Record<string, unknown>;
+  if (!Array.isArray(record.choices) || record.choices.length === 0) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const rawChoice = record.choices[0];
+  if (
+    !rawChoice ||
+    typeof rawChoice !== "object" ||
+    Array.isArray(rawChoice)
+  ) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const choice = rawChoice as Record<string, unknown>;
+  const finishReason = choice.finish_reason;
+  if (
+    finishReason !== undefined &&
+    finishReason !== null &&
+    typeof finishReason !== "string"
+  ) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const rawMessage = choice.message;
+  if (
+    !rawMessage ||
+    typeof rawMessage !== "object" ||
+    Array.isArray(rawMessage)
+  ) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const messageRecord = rawMessage as Record<string, unknown>;
+  const content = messageRecord.content;
+  if (
+    content !== undefined &&
+    content !== null &&
+    typeof content !== "string"
+  ) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const rawToolCalls = messageRecord.tool_calls;
+  if (
+    rawToolCalls !== undefined &&
+    rawToolCalls !== null &&
+    !Array.isArray(rawToolCalls)
+  ) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const toolCalls = (rawToolCalls ?? []).map((rawToolCall) => {
+    if (
+      !rawToolCall ||
+      typeof rawToolCall !== "object" ||
+      Array.isArray(rawToolCall)
+    ) {
+      throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+    }
+    const toolCallRecord = rawToolCall as Record<string, unknown>;
+    const id = toolCallRecord.id;
+    const rawFunction = toolCallRecord.function;
+    if (
+      typeof id !== "string" ||
+      id.length === 0 ||
+      !rawFunction ||
+      typeof rawFunction !== "object" ||
+      Array.isArray(rawFunction)
+    ) {
+      throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+    }
+    const functionRecord = rawFunction as Record<string, unknown>;
+    if (
+      typeof functionRecord.name !== "string" ||
+      typeof functionRecord.arguments !== "string"
+    ) {
+      throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+    }
+    return {
+      id,
+      type: "function" as const,
+      function: {
+        name: functionRecord.name,
+        arguments: functionRecord.arguments,
+      },
+    };
+  });
+  return {
+    message: {
+      role: "assistant",
+      ...(typeof content === "string" ? { content } : {}),
+      ...(Array.isArray(rawToolCalls)
+        ? { tool_calls: toolCalls }
+        : {}),
+    },
+    ...(typeof finishReason === "string"
+      ? { done_reason: finishReason }
+      : {}),
+  } satisfies ChatResponse;
+}
+
+/**
+ * Reassembles an OpenAI-compatible chat-completions SSE stream into the same
+ * payload shape the non-streaming endpoint returns, so one validation path
+ * serves both transports. Exported for tests.
+ */
+export function createGatewayStreamAssembler(options: {
+  errorNamespace: string;
+  onProgress?: (outputChars: number) => void;
+}) {
+  let buffer = "";
+  let content = "";
+  let sawContent = false;
+  let finishReason: string | null = null;
+  let usage: unknown = null;
+  let done = false;
+  const toolCalls = new Map<
+    number,
+    { id: string | null; name: string; argumentsText: string }
+  >();
+
+  const outputChars = () => {
+    let total = content.length;
+    for (const call of toolCalls.values()) {
+      total += call.argumentsText.length;
+    }
+    return total;
+  };
+
+  const applyData = (data: string) => {
+    if (data === "[DONE]") {
+      done = true;
+      return;
+    }
+    let chunk: unknown;
+    try {
+      chunk = JSON.parse(data);
+    } catch {
+      throw new Error(`${options.errorNamespace}_RESPONSE_INVALID`);
+    }
+    if (!chunk || typeof chunk !== "object" || Array.isArray(chunk)) {
+      throw new Error(`${options.errorNamespace}_RESPONSE_INVALID`);
+    }
+    const record = chunk as Record<string, unknown>;
+    if (record.usage && typeof record.usage === "object") {
+      usage = record.usage;
+    }
+    const choice = Array.isArray(record.choices)
+      ? (record.choices[0] as Record<string, unknown> | undefined)
+      : undefined;
+    if (!choice || typeof choice !== "object") return;
+    if (typeof choice.finish_reason === "string") {
+      finishReason = choice.finish_reason;
+    }
+    const delta = choice.delta as Record<string, unknown> | undefined;
+    if (!delta || typeof delta !== "object") return;
+    if (typeof delta.content === "string") {
+      content += delta.content;
+      sawContent = true;
+    }
+    if (Array.isArray(delta.tool_calls)) {
+      for (const rawDelta of delta.tool_calls) {
+        if (!rawDelta || typeof rawDelta !== "object") continue;
+        const callDelta = rawDelta as Record<string, unknown>;
+        const index =
+          typeof callDelta.index === "number" ? callDelta.index : 0;
+        let call = toolCalls.get(index);
+        if (!call) {
+          call = { id: null, name: "", argumentsText: "" };
+          toolCalls.set(index, call);
+        }
+        if (typeof callDelta.id === "string" && callDelta.id) {
+          call.id = callDelta.id;
+        }
+        const functionDelta = callDelta.function as
+          | Record<string, unknown>
+          | undefined;
+        if (functionDelta && typeof functionDelta === "object") {
+          if (typeof functionDelta.name === "string") {
+            call.name += functionDelta.name;
+          }
+          if (typeof functionDelta.arguments === "string") {
+            call.argumentsText += functionDelta.arguments;
+          }
+        }
+      }
+    }
+    options.onProgress?.(outputChars());
+  };
+
+  return {
+    push(text: string) {
+      buffer += text;
+      let boundary = buffer.indexOf("\n");
+      while (boundary >= 0) {
+        const line = buffer.slice(0, boundary).trim();
+        buffer = buffer.slice(boundary + 1);
+        if (line.startsWith("data:")) {
+          applyData(line.slice(5).trim());
+        }
+        boundary = buffer.indexOf("\n");
+      }
+    },
+    /** Whether the provider signalled the end of the stream. */
+    done: () => done,
+    finish(): Record<string, unknown> {
+      const trailing = buffer.trim();
+      if (trailing.startsWith("data:")) {
+        applyData(trailing.slice(5).trim());
+      }
+      return {
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              ...(sawContent ? { content } : {}),
+              ...(toolCalls.size > 0
+                ? {
+                    tool_calls: [...toolCalls.entries()]
+                      .sort(([left], [right]) => left - right)
+                      .map(([, call]) => ({
+                        id: call.id,
+                        type: "function",
+                        function: {
+                          name: call.name,
+                          arguments: call.argumentsText,
+                        },
+                      })),
+                  }
+                : {}),
+            },
+            ...(finishReason === null
+              ? {}
+              : { finish_reason: finishReason }),
+          },
+        ],
+        ...(usage === null ? {} : { usage }),
+      };
+    },
+  };
+}
+
+async function gatewayChatRequest(
+  config: OllamaRuntimeConfig,
+  input: ChatRequestInput,
+): Promise<ChatResponse> {
+  const errorNamespace = gatewayErrorNamespace(input.errorNamespace);
+  const apiKey = config.AI_GATEWAY_API_KEY?.trim();
+  if (!apiKey) throw new Error("AI_GATEWAY_API_KEY_REQUIRED");
+  const streaming = config.AI_GATEWAY_STREAM === "1";
+  const startedAt = Date.now();
+  reportModelActivity({
+    type: "call_start",
+    operation: input.operation ?? unattributedModelOperation,
+    endpoint: "chat",
+    model: input.model,
+  });
+  const response = await fetch(
+    `${defaultAIGatewayBaseUrl}/chat/completions`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: input.model,
+        messages: gatewayMessages(input.messages),
+        ...(input.tools
+          ? { tools: input.tools, tool_choice: "auto" }
+          : {}),
+        ...(input.format
+          ? {
+              response_format: {
+                type: "json_schema",
+                json_schema: {
+                  name: "lotm_structured_response",
+                  schema: input.format,
+                },
+              },
+            }
+          : {}),
+        stream: streaming,
+        ...(streaming
+          ? { stream_options: { include_usage: true } }
+          : {}),
+        temperature: 0,
+        max_tokens: input.numPredict,
+        providerOptions: {
+          gateway: {
+            disallowPromptTraining: true,
+          },
+        },
+        reasoning: {
+          effort:
+            config.AI_GATEWAY_REASONING_EFFORT ??
+            (input.think === false ? "none" : input.think),
+        },
+      }),
+      signal: AbortSignal.timeout(
+        input.timeoutMs ?? 15 * 60_000,
+      ),
+    },
+  ).catch(() => {
+    throw new Error(`${errorNamespace}_NETWORK_FAILURE`);
+  });
+  if (!response.ok) {
+    throw new Error(`${errorNamespace}_REQUEST_FAILED`);
+  }
+  let payload: unknown;
+  if (streaming) {
+    if (!response.body) {
+      throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+    }
+    let lastProgressAt = startedAt;
+    const assembler = createGatewayStreamAssembler({
+      errorNamespace,
+      onProgress: (outputChars) => {
+        const now = Date.now();
+        if (now - lastProgressAt < 1_000) return;
+        lastProgressAt = now;
+        reportModelActivity({
+          type: "stream_progress",
+          operation: input.operation ?? unattributedModelOperation,
+          model: input.model,
+          outputChars,
+          elapsedMs: now - startedAt,
+        });
+      },
+    });
+    const decoder = new TextDecoder();
+    const reader = response.body.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        assembler.push(decoder.decode(value, { stream: true }));
+      }
+      assembler.push(decoder.decode());
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.endsWith("_RESPONSE_INVALID")
+      ) {
+        throw error;
+      }
+      throw new Error(`${errorNamespace}_NETWORK_FAILURE`);
+    }
+    payload = assembler.finish();
+  } else {
+    try {
+      payload = await response.json();
+    } catch {
+      throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+    }
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  }
+  const record = payload as Record<string, unknown>;
+  const usage =
+    record.usage &&
+    typeof record.usage === "object" &&
+    !Array.isArray(record.usage)
+      ? (record.usage as Record<string, unknown>)
+      : null;
+  reportModelUsage({
+    operation: input.operation ?? unattributedModelOperation,
+    endpoint: "chat",
+    model: input.model,
+    inputTokens: tokenCount(usage?.prompt_tokens),
+    outputTokens: tokenCount(usage?.completion_tokens),
+    durationMs: Date.now() - startedAt,
+  });
+  return parseGatewayChatResponse(payload, errorNamespace);
+}
+
+async function chatRequest(
+  config: OllamaRuntimeConfig,
+  input: ChatRequestInput,
+): Promise<ChatResponse> {
+  if (input.transport === "ollama") {
+    return ollamaChatRequest(config, input);
+  }
+  const identity = chatModelIdentity(config);
+  if (identity.provider === "vercel-ai-gateway") {
+    return gatewayChatRequest(config, {
+      ...input,
+      model: identity.model,
+    });
+  }
+  return ollamaChatRequest(config, {
+    ...input,
+    model: identity.model,
+  });
+}
+
+export async function visionStructuredChat<Output>(
+  config: OllamaRuntimeConfig,
+  schema: z.ZodType<Output>,
+  input: {
+    system: string;
+    prompt: string;
+    imageBase64: string;
+    numPredict?: number;
+    operation?: string;
+  },
+): Promise<Output> {
+  const payload = await chatRequest(config, {
+    model: config.OLLAMA_VISION_MODEL,
+    messages: [
+        { role: "system", content: input.system },
+        {
+          role: "user",
+          content: input.prompt,
+          images: [input.imageBase64],
+        },
+      ],
+    format: z.toJSONSchema(schema),
+    think: false,
+    numPredict: input.numPredict ?? 2_048,
+    errorNamespace: "OLLAMA_VISION",
+    operation: input.operation,
+    transport: "ollama",
+  });
+  if (!payload.message?.content) {
+    throw new Error(
+      payload.done_reason === "length"
+        ? "OLLAMA_VISION_OUTPUT_BUDGET_EXHAUSTED"
+        : "OLLAMA_VISION_RESPONSE_EMPTY",
+    );
+  }
+  if (payload.done_reason === "length") {
+    throw new Error("OLLAMA_VISION_OUTPUT_BUDGET_EXHAUSTED");
+  }
+  try {
+    return parseStructuredContent(schema, payload.message.content);
+  } catch {
+    throw new Error("OLLAMA_VISION_STRUCTURED_OUTPUT_INVALID");
+  }
+}
+
+export async function visionText(
+  config: OllamaRuntimeConfig,
+  input: {
+    system: string;
+    prompt: string;
+    imageBase64: string;
+    numPredict?: number;
+    operation?: string;
+  },
+) {
+  const payload = await chatRequest(config, {
+    model: config.OLLAMA_VISION_MODEL,
+    messages: [
+        { role: "system", content: input.system },
+        {
+          role: "user",
+          content: input.prompt,
+          images: [input.imageBase64],
+        },
+      ],
+    think: false,
+    numPredict: input.numPredict ?? 1_024,
+    errorNamespace: "OLLAMA_VISION",
+    operation: input.operation,
+    transport: "ollama",
+  });
+  const content = payload.message?.content?.trim();
+  if (!content) throw new Error("OLLAMA_VISION_RESPONSE_EMPTY");
+  if (payload.done_reason === "length") {
+    throw new Error("OLLAMA_VISION_OUTPUT_BUDGET_EXHAUSTED");
+  }
+  return content;
+}
+
+export function parseStructuredContent<Output>(
+  schema: z.ZodType<Output>,
+  content: string,
+  envelopeSchema: z.ZodType = schema,
+): Output {
+  let decoded: unknown;
+  const trimmed = content.trim();
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  const jsonCandidates = [
+    trimmed,
+    ...(firstBrace >= 0 && lastBrace > firstBrace
+      ? [trimmed.slice(firstBrace, lastBrace + 1)]
+      : []),
+  ].filter((candidate, index, values) => values.indexOf(candidate) === index);
+  let decodeError = true;
+  for (const jsonCandidate of jsonCandidates) {
+    try {
+      decoded = JSON.parse(jsonCandidate);
+      decodeError = false;
+      break;
+    } catch {
+      try {
+        decoded = JSON.parse(jsonrepair(jsonCandidate));
+        decodeError = false;
+        break;
+      } catch {
+        // Try the next bounded candidate.
+      }
+    }
+  }
+  if (decodeError) throw new Error("OLLAMA_STRUCTURED_JSON_INVALID");
+  let parsed = schema.safeParse(decoded);
+  if (!parsed.success) {
+    const recovered = recoverArrayEnvelope(envelopeSchema, decoded);
+    if (recovered !== null) parsed = schema.safeParse(recovered);
+  }
+  if (!parsed.success) {
+    const valueShape = (value: unknown) => {
+      if (value === null) return "NULL";
+      if (Array.isArray(value)) return "ARRAY";
+      if (typeof value !== "object") return typeof value;
+      const keys = Object.keys(value as Record<string, unknown>)
+        .sort()
+        .slice(0, 8);
+      return keys.length > 0 ? `OBJECT_${keys.join("_")}` : "OBJECT_EMPTY";
+    };
+    const typeAtPath = (path: PropertyKey[]) => {
+      let value: unknown = decoded;
+      for (const segment of path) {
+        if (value === null || typeof value !== "object") return typeof value;
+        value = (value as Record<PropertyKey, unknown>)[segment];
+      }
+      if (value === null) return "null";
+      if (Array.isArray(value)) return "array";
+      return typeof value;
+    };
+    const keysAtParent = (path: PropertyKey[]) => {
+      let value: unknown = decoded;
+      for (const segment of path.slice(0, -1)) {
+        if (value === null || typeof value !== "object") return "NONE";
+        value = (value as Record<PropertyKey, unknown>)[segment];
+      }
+      if (value === null || typeof value !== "object") return "NONE";
+      return Object.keys(value).sort().join(",");
+    };
+    const issueSummary = parsed.error.issues
+      .slice(0, 3)
+      .map(
+        (issue) =>
+          `${issue.path.join(".") || "ROOT"}:${issue.code}:${typeAtPath(issue.path)}:KEYS_${keysAtParent(issue.path)}`,
+      )
+      .join("__")
+      .toLocaleUpperCase()
+      .replace(/[^A-Z0-9_:.-]/g, "_");
+    const rootShape = Array.isArray(decoded)
+      ? `ARRAY_${decoded.slice(0, 8).map(valueShape).join("__")}`
+      : decoded && typeof decoded === "object"
+        ? Object.entries(decoded as Record<string, unknown>)
+            .sort(([left], [right]) => left.localeCompare(right))
+            .slice(0, 8)
+            .map(([key, value]) => `${key}:${valueShape(value)}`)
+            .join("__")
+        : valueShape(decoded);
+    throw new Error(
+      `OLLAMA_STRUCTURED_SCHEMA_INVALID:${issueSummary}:ROOT_${rootShape}`
+        .toLocaleUpperCase()
+        .replace(/[^A-Z0-9_:.-]/g, "_"),
+    );
+  }
+  return parsed.data;
+}
+
+type JsonSchemaNode = {
+  type?: string;
+  properties?: Record<string, JsonSchemaNode>;
+  required?: string[];
+  items?: JsonSchemaNode;
+};
+
+/**
+ * Ollama occasionally obeys every item contract but drops the outer object,
+ * returning one root array. Recover that envelope without another generative
+ * call. For multi-array contracts, partition items by the required fields in
+ * the response-format schema; reject ambiguous items rather than guessing.
+ */
+function recoverArrayEnvelope(
+  envelopeSchema: z.ZodType,
+  decoded: unknown,
+): Record<string, unknown> | null {
+  const values = Array.isArray(decoded)
+    ? decoded
+    : decoded &&
+        typeof decoded === "object" &&
+        Object.keys(decoded).length > 0 &&
+        Object.keys(decoded).every((key) => /^\d+$/u.test(key))
+      ? Object.entries(decoded)
+          .sort(([left], [right]) => Number(left) - Number(right))
+          .map(([, value]) => value)
+      : null;
+  if (!values) return null;
+
+  const jsonSchema = z.toJSONSchema(envelopeSchema) as JsonSchemaNode;
+  const arrayProperties = Object.entries(jsonSchema.properties ?? {}).filter(
+    ([, property]) => property.type === "array",
+  );
+  if (arrayProperties.length === 0) return null;
+
+  const envelope = Object.fromEntries(
+    arrayProperties.map(([name]) => [name, [] as unknown[]]),
+  );
+  if (values.length === 0) return envelope;
+  const arrayPropertyNames = new Set(
+    arrayProperties.map(([name]) => name),
+  );
+  const fragmentedEnvelopes = values.every((value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return false;
+    }
+    const entries = Object.entries(value);
+    return (
+      entries.length > 0 &&
+      entries.every(
+        ([name, items]) =>
+          arrayPropertyNames.has(name) && Array.isArray(items),
+      )
+    );
+  });
+  if (fragmentedEnvelopes) {
+    for (const value of values as Array<Record<string, unknown[]>>) {
+      for (const [name, items] of Object.entries(value)) {
+        (envelope[name] as unknown[]).push(...items);
+      }
+    }
+    return envelope;
+  }
+  if (arrayProperties.length === 1) {
+    envelope[arrayProperties[0]![0]] = values;
+    return envelope;
+  }
+
+  for (const value of values) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return null;
+    }
+    const valueKeys = new Set(Object.keys(value));
+    const ranked = arrayProperties
+      .map(([name, property]) => {
+        const required =
+          property.items?.required ??
+          Object.keys(property.items?.properties ?? {});
+        const matched = required.filter((key) => valueKeys.has(key)).length;
+        return {
+          name,
+          matched,
+          score: required.length > 0 ? matched / required.length : 0,
+        };
+      })
+      .filter((candidate) => candidate.matched > 0)
+      .sort(
+        (left, right) =>
+          right.score - left.score || right.matched - left.matched,
+      );
+    const winner = ranked[0];
+    const runnerUp = ranked[1];
+    if (
+      !winner ||
+      (runnerUp &&
+        winner.score === runnerUp.score &&
+        winner.matched === runnerUp.matched)
+    ) {
+      return null;
+    }
+    (envelope[winner.name] as unknown[]).push(value);
+  }
+  return envelope;
+}
+
+interface StructuredChatOptions {
+  think?: false | "low" | "medium" | "high";
+  numPredict?: number;
+  maxRepairs?: number;
+  maxRetries?: number;
+  formatSchema?: z.ZodType;
+  timeoutMs?: number;
+  operation?: string;
+}
+
+async function structuredChatAttempt<Output>(
+  config: OllamaRuntimeConfig,
+  schema: z.ZodType<Output>,
+  messages: ChatMessage[],
+  options: StructuredChatOptions,
+  retryIndex: number,
+): Promise<Output> {
+  const responseSchema = z.toJSONSchema(
+    options.formatSchema ?? schema,
+  );
+  const history = withResponseSchemaContract(
+    messages,
+    responseSchema,
+  );
+  const maxAttempts = (options.maxRepairs ?? 1) + 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const payload = await chatRequest(config, {
+      model: chatModelIdentity(config).model,
+      messages: history,
+      format: responseSchema,
+      think: options.think ?? "low",
+      numPredict: options.numPredict ?? 8_192,
+      // Temperature remains zero for stable structured output, while each
+      // whole-operation retry gets a distinct deterministic path instead of
+      // reproducing the same exhausted response.
+      seed: 42 + retryIndex,
+      timeoutMs: options.timeoutMs,
+      errorNamespace: "OLLAMA_STRUCTURED",
+      operation: options.operation,
+    });
+    if (!payload.message?.content) {
+      throw new Error(
+        payload.done_reason === "length"
+          ? "OLLAMA_STRUCTURED_OUTPUT_BUDGET_EXHAUSTED"
+        : "OLLAMA_STRUCTURED_RESPONSE_EMPTY",
+      );
+    }
+    if (payload.done_reason === "length") {
+      throw new Error("OLLAMA_STRUCTURED_OUTPUT_BUDGET_EXHAUSTED");
+    }
+    try {
+      return parseStructuredContent(
+        schema,
+        payload.message.content,
+        options.formatSchema ?? schema,
+      );
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !error.message.startsWith("OLLAMA_STRUCTURED_") ||
+        attempt === maxAttempts - 1
+      ) {
+        throw error;
+      }
+      history.push(payload.message, {
+        role: "user",
+        content:
+          "Repair the preceding answer. Return only one JSON object that exactly satisfies the supplied response schema. Do not add prose or fences.",
+      });
+    }
+  }
+  throw new Error("OLLAMA_STRUCTURED_REPAIR_EXHAUSTED");
+}
+
+export async function structuredChat<Output>(
+  config: OllamaRuntimeConfig,
+  schema: z.ZodType<Output>,
+  messages: ChatMessage[],
+  options: StructuredChatOptions = {},
+): Promise<Output> {
+  return retryTransientModelOperation(
+    (retryIndex) =>
+      structuredChatAttempt(
+        config,
+        schema,
+        messages,
+        options,
+        retryIndex,
+      ),
+    {
+      operation: options.operation ?? "structured_chat",
+      maxRetries: options.maxRetries,
+    },
+  );
+}
+
+export async function structuredAgentChat<Output>(
+  config: OllamaRuntimeConfig,
+  schema: z.ZodType<Output>,
+  messages: ChatMessage[],
+  tools: readonly unknown[],
+  executeTool: (name: string, argumentsValue: unknown) => Promise<unknown>,
+  options: {
+    maxTurns?: number;
+    maxCallsPerToolSignature?: number;
+    statefulToolNames?: readonly string[];
+    numContext?: number;
+    seed?: number;
+    operation?: string;
+    onTrace?: (event: StructuredAgentTraceEvent) => void;
+    finalReadiness?: () =>
+      | { ready: true }
+      | {
+          ready: false;
+          feedback: string;
+          progressKey?: string;
+        };
+  } = {},
+): Promise<Output> {
+  const responseSchema = z.toJSONSchema(schema);
+  const history = withResponseSchemaContract(
+    messages,
+    responseSchema,
+  );
+  let repairAttempts = 0;
+  let toolArgumentRepairUsed = false;
+  let toolsEnabled = true;
+  let usedTools = false;
+  const toolCallCounts = new Map<string, number>();
+  const declaredToolNames = new Set(
+    tools.flatMap((tool) => {
+      if (!tool || typeof tool !== "object") return [];
+      const candidate = tool as {
+        function?: { name?: unknown };
+      };
+      return typeof candidate.function?.name === "string"
+        ? [candidate.function.name]
+        : [];
+    }),
+  );
+  const statefulToolNames = new Set(
+    options.statefulToolNames ?? [],
+  );
+  for (const name of statefulToolNames) {
+    if (!declaredToolNames.has(name)) {
+      throw new Error("OLLAMA_AGENT_STATEFUL_TOOL_INVALID");
+    }
+  }
+  const maxTurns = options.maxTurns ?? 64;
+  const maxCallsPerToolSignature =
+    options.maxCallsPerToolSignature ?? 2;
+  const maxIncompleteTerminalsPerProgressState = 2;
+  const forceFinalFeedback =
+    "The lookup phase is complete. Do not call more tools. Return the best supported final JSON now; omit anything unresolved.";
+  const repeatedCallFeedback =
+    "You repeated an identical fixed-boundary lookup. Its result cannot change. Do not call more tools; return the best supported final JSON now and omit unresolved mappings.";
+  let incompleteProgressKey: string | null = null;
+  let incompleteTerminalCount = 0;
+  if (maxTurns < 4) {
+    throw new Error("OLLAMA_AGENT_MAX_TURNS_INVALID");
+  }
+  if (maxCallsPerToolSignature < 1) {
+    throw new Error("OLLAMA_AGENT_REPEAT_LIMIT_INVALID");
+  }
+  const incompleteReadiness = () => {
+    const readiness = options.finalReadiness?.();
+    return readiness && !readiness.ready
+      ? readiness
+      : null;
+  };
+  const recordIncompleteTerminal = (
+    readiness: {
+      ready: false;
+      feedback: string;
+      progressKey?: string;
+    },
+  ) => {
+    const progressKey =
+      readiness.progressKey ?? readiness.feedback;
+    if (progressKey === incompleteProgressKey) {
+      incompleteTerminalCount += 1;
+    } else {
+      incompleteProgressKey = progressKey;
+      incompleteTerminalCount = 1;
+    }
+    if (
+      incompleteTerminalCount >
+      maxIncompleteTerminalsPerProgressState
+    ) {
+      throw new Error("OLLAMA_AGENT_REQUIRED_WORK_STALLED");
+    }
+  };
+
+  for (let turn = 0; turn < maxTurns; turn += 1) {
+    if (
+      toolsEnabled &&
+      !options.finalReadiness &&
+      turn >= maxTurns - 2
+    ) {
+      options.onTrace?.({
+        phase: "control",
+        turn: turn + 1,
+        action: "force_final",
+        reason: "turn_ceiling",
+        feedback: forceFinalFeedback,
+      });
+      process.stdout.write(
+        `${JSON.stringify({
+          stage: "structured_agent_control",
+          action: "force_final",
+          reason: "turn_ceiling",
+          turn: turn + 1,
+          maxTurns,
+          at: new Date().toISOString(),
+        })}\n`,
+      );
+      history.push({
+        role: "user",
+        content: forceFinalFeedback,
+      });
+      toolsEnabled = false;
+    }
+    const payload = await chatRequest(config, {
+      model: chatModelIdentity(config).model,
+      messages: history,
+      tools: toolsEnabled ? tools : undefined,
+      format: responseSchema,
+      think: false,
+      numPredict: 12_288,
+      numContext:
+        options.numContext ?? structuredAgentContextWindow,
+      seed: options.seed,
+      errorNamespace: "OLLAMA_AGENT",
+      operation: options.operation,
+    });
+    if (!payload.message) {
+      throw new Error(
+        payload.done_reason === "length"
+          ? "OLLAMA_AGENT_OUTPUT_BUDGET_EXHAUSTED"
+          : "OLLAMA_AGENT_RESPONSE_EMPTY",
+      );
+    }
+    options.onTrace?.({
+      phase: "assistant",
+      turn: turn + 1,
+      toolsEnabled,
+      doneReason: payload.done_reason ?? null,
+      content: payload.message.content ?? null,
+      toolCalls: payload.message.tool_calls ?? [],
+    });
+    if (payload.done_reason === "length") {
+      throw new Error("OLLAMA_AGENT_OUTPUT_BUDGET_EXHAUSTED");
+    }
+
+    const toolCalls = payload.message.tool_calls ?? [];
+    if (toolCalls.length === 0) {
+      const readiness = incompleteReadiness();
+      if (readiness) {
+        recordIncompleteTerminal(readiness);
+        options.onTrace?.({
+          phase: "control",
+          turn: turn + 1,
+          action: "continue_required_work",
+          reason: "application_incomplete",
+          feedback: readiness.feedback,
+          progressKey: readiness.progressKey,
+        });
+        history.push(payload.message, {
+          role: "user",
+          content: readiness.feedback,
+        });
+        toolsEnabled = true;
+        continue;
+      }
+      if (!payload.message.content) {
+        if (toolsEnabled && usedTools) {
+          options.onTrace?.({
+            phase: "control",
+            turn: turn + 1,
+            action: "force_final",
+            reason: "model_ended_lookup",
+            feedback: forceFinalFeedback,
+          });
+          history.push(payload.message, {
+            role: "user",
+            content: forceFinalFeedback,
+          });
+          toolsEnabled = false;
+          continue;
+        }
+        throw new Error(
+          payload.done_reason === "length"
+            ? "OLLAMA_AGENT_OUTPUT_BUDGET_EXHAUSTED"
+          : "OLLAMA_AGENT_FINAL_RESPONSE_EMPTY",
+        );
+      }
+      try {
+        return parseStructuredContent(schema, payload.message.content);
+      } catch (error) {
+        options.onTrace?.({
+          phase: "final_parse_error",
+          turn: turn + 1,
+          error: error instanceof Error ? error.message : "UNKNOWN",
+        });
+        if (
+          !(error instanceof Error) ||
+          !error.message.startsWith("OLLAMA_STRUCTURED_") ||
+          repairAttempts >= 1
+        ) {
+          throw error;
+        }
+        repairAttempts += 1;
+        history.push(payload.message, {
+          role: "user",
+          content:
+            "Repair the preceding answer. Return only one JSON object that exactly satisfies the supplied response schema. Preserve supported content but add no prose or fences.",
+        });
+        continue;
+      }
+    }
+
+    history.push(payload.message);
+    usedTools = true;
+    let forceFinalResponse = false;
+    for (const call of toolCalls) {
+      if (!declaredToolNames.has(call.function.name)) {
+        throw new Error("OLLAMA_TOOL_NAME_INVALID");
+      }
+      let argumentsValue: unknown;
+      try {
+        argumentsValue =
+          typeof call.function.arguments === "string"
+            ? JSON.parse(call.function.arguments)
+            : call.function.arguments;
+      } catch {
+        options.onTrace?.({
+          phase: "tool_error",
+          turn: turn + 1,
+          toolName: call.function.name,
+          arguments: call.function.arguments,
+          error: "OLLAMA_TOOL_ARGUMENTS_JSON_INVALID",
+        });
+        if (toolArgumentRepairUsed) {
+          throw new Error("OLLAMA_TOOL_ARGUMENTS_JSON_INVALID");
+        }
+        toolArgumentRepairUsed = true;
+        const result = {
+          status: "invalid_arguments",
+          issues: [{
+            path: [],
+            code: "invalid_json",
+            message: "Tool arguments were not valid JSON.",
+          }],
+          instruction:
+            "Repair the arguments and call this tool once more. Use one valid JSON object with only the declared parameter names and values.",
+        };
+        options.onTrace?.({
+          phase: "tool_result",
+          turn: turn + 1,
+          toolName: call.function.name,
+          arguments: call.function.arguments,
+          result,
+        });
+        history.push({
+          role: "tool",
+          tool_name: call.function.name,
+          ...(call.id ? { tool_call_id: call.id } : {}),
+          content: JSON.stringify(result),
+        });
+        continue;
+      }
+      const repeatGuarded = !statefulToolNames.has(
+        call.function.name,
+      );
+      let callCount = 1;
+      if (repeatGuarded) {
+        const signature = structuredAgentToolCallSignature(
+          call.function.name,
+          argumentsValue,
+        );
+        callCount = (toolCallCounts.get(signature) ?? 0) + 1;
+        toolCallCounts.set(signature, callCount);
+      }
+      let result: unknown;
+      try {
+        result = await executeTool(
+          call.function.name,
+          argumentsValue,
+        );
+      } catch (error) {
+        options.onTrace?.({
+          phase: "tool_error",
+          turn: turn + 1,
+          toolName: call.function.name,
+          arguments: argumentsValue,
+          error: error instanceof Error ? error.message : "UNKNOWN",
+        });
+        if (error instanceof z.ZodError) {
+          // Invalid model-generated arguments are not a trusted tool failure.
+          // Give the agent one in-context repair opportunity before escalating
+          // to the whole-operation retry boundary. Restarting immediately
+          // discards useful inspected state and tends to reproduce the same
+          // malformed call on every retry.
+          if (toolArgumentRepairUsed) {
+            throw new Error("OLLAMA_TOOL_ARGUMENTS_SCHEMA_INVALID", {
+              cause: error,
+            });
+          }
+          toolArgumentRepairUsed = true;
+          result = {
+            status: "invalid_arguments",
+            issues: error.issues.map((issue) => ({
+              path: issue.path,
+              code: issue.code,
+              message: issue.message,
+            })),
+            instruction:
+              "Repair the arguments and call this tool once more. Use only the declared parameter names and values.",
+          };
+        } else {
+          // Tool execution is trusted orchestration. Preserve its original
+          // classification so deterministic source, provenance, visibility,
+          // and database failures are not mistaken for transient model errors.
+          throw error;
+        }
+      }
+      options.onTrace?.({
+        phase: "tool_result",
+        turn: turn + 1,
+        toolName: call.function.name,
+        arguments: argumentsValue,
+        result,
+      });
+      history.push({
+        role: "tool",
+        tool_name: call.function.name,
+        ...(call.id ? { tool_call_id: call.id } : {}),
+        content: JSON.stringify(
+          repeatGuarded && callCount > 1
+            ? repeatedToolResult(result, callCount)
+            : result,
+        ),
+      });
+      if (
+        repeatGuarded &&
+        callCount >= maxCallsPerToolSignature
+      ) {
+        forceFinalResponse = true;
+      }
+    }
+    if (forceFinalResponse) {
+      const readiness = incompleteReadiness();
+      if (readiness) {
+        recordIncompleteTerminal(readiness);
+        options.onTrace?.({
+          phase: "control",
+          turn: turn + 1,
+          action: "continue_required_work",
+          reason: "repeated_fixed_boundary_call",
+          feedback: readiness.feedback,
+          progressKey: readiness.progressKey,
+        });
+        history.push({
+          role: "user",
+          content: readiness.feedback,
+        });
+        toolsEnabled = true;
+      } else if (!options.finalReadiness) {
+        options.onTrace?.({
+          phase: "control",
+          turn: turn + 1,
+          action: "force_final",
+          reason: "repeated_fixed_boundary_call",
+          feedback: repeatedCallFeedback,
+        });
+        process.stdout.write(
+          `${JSON.stringify({
+            stage: "structured_agent_control",
+            action: "force_final",
+            reason: "repeated_fixed_boundary_call",
+            at: new Date().toISOString(),
+          })}\n`,
+        );
+        history.push({
+          role: "user",
+          content: repeatedCallFeedback,
+        });
+        toolsEnabled = false;
+      }
+    }
+  }
+
+  throw new Error("OLLAMA_AGENT_TURN_BUDGET_EXHAUSTED");
+}
+
+function canonicalToolArguments(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalToolArguments);
+  }
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, child]) => [key, canonicalToolArguments(child)]),
+  );
+}
+
+export function structuredAgentToolCallSignature(
+  name: string,
+  argumentsValue: unknown,
+) {
+  return `${name}:${JSON.stringify(
+    canonicalToolArguments(argumentsValue),
+  )}`;
+}
+
+function repeatedToolResult(result: unknown, callCount: number) {
+  const notice = {
+    repeatedCall: true,
+    callCount,
+    instruction:
+      "This exact fixed-boundary call already returned the same result. Use it and do not repeat the call.",
+  };
+  if (result && typeof result === "object" && !Array.isArray(result)) {
+    return {
+      ...(result as Record<string, unknown>),
+      toolNotice: notice,
+    };
+  }
+  return { result, toolNotice: notice };
+}
+
+export async function embedText(
+  config: OllamaEmbeddingConfig,
+  input: string,
+  options: { operation?: string } = {},
+): Promise<number[]> {
+  const [embedding] = await embedTexts(config, [input], options);
+  if (!embedding) throw new Error("OLLAMA_EMBEDDING_RESPONSE_EMPTY");
+  return embedding;
+}
+
+export async function embedTexts(
+  config: OllamaEmbeddingConfig,
+  inputs: string[],
+  options: { operation?: string } = {},
+): Promise<number[][]> {
+  if (inputs.length === 0) return [];
+  return retryTransientModelOperation(
+    async () => {
+      const startedAt = Date.now();
+      reportModelActivity({
+        type: "call_start",
+        operation: options.operation ?? unattributedModelOperation,
+        endpoint: "embed",
+        model: config.OLLAMA_EMBEDDING_MODEL,
+      });
+      const payload = await postOllamaJson<{
+        embeddings?: number[][];
+        prompt_eval_count?: unknown;
+      }>(
+        config,
+        "/api/embed",
+        {
+          model: config.OLLAMA_EMBEDDING_MODEL,
+          input: inputs,
+          dimensions: config.OLLAMA_EMBEDDING_DIMENSIONS,
+        },
+        "OLLAMA_EMBEDDING",
+        5 * 60_000,
+      );
+      reportModelUsage({
+        operation: options.operation ?? unattributedModelOperation,
+        endpoint: "embed",
+        model: config.OLLAMA_EMBEDDING_MODEL,
+        inputTokens: tokenCount(payload?.prompt_eval_count),
+        outputTokens: 0,
+        durationMs: Date.now() - startedAt,
+      });
+      const embeddings = payload.embeddings;
+      if (
+        !Array.isArray(embeddings) ||
+        embeddings.length !== inputs.length
+      ) {
+        throw new Error("OLLAMA_EMBEDDING_COUNT_MISMATCH");
+      }
+      if (
+        embeddings.some(
+          (embedding) =>
+            !Array.isArray(embedding) ||
+            embedding.length !==
+            config.OLLAMA_EMBEDDING_DIMENSIONS,
+        )
+      ) {
+        throw new Error("OLLAMA_EMBEDDING_DIMENSION_MISMATCH");
+      }
+      if (
+        embeddings.some((embedding) =>
+          embedding.some(
+            (value) =>
+              typeof value !== "number" || !Number.isFinite(value),
+          ),
+        )
+      ) {
+        throw new Error("OLLAMA_EMBEDDING_VALUE_INVALID");
+      }
+      return embeddings;
+    },
+    { operation: options.operation ?? "embedding" },
+  );
+}
