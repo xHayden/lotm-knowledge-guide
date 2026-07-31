@@ -40,10 +40,7 @@ import { searchInputSchema } from "./contracts";
 import { createReaderScope, type ReaderScope } from "./scope";
 import { activeClaimSql } from "./eligibility";
 import {
-  canonicalizeKnownIdentityReferences,
-  canonicalizeIdentityReferenceText,
   presentReaderTopics,
-  readerIdentityReferenceReplacements,
   resolveReaderIdentityIndex,
 } from "./identity";
 import {
@@ -947,8 +944,6 @@ export async function getEntityPage(
         : relationship.subjectEntityId;
       const relatedTopic = relatedById.get(relatedId);
       if (!relatedTopic) return [];
-      const relatedIdentity =
-        presentedRelatedNames.identity.resolve(relatedId);
       const relationshipText =
         relationship.text ?? relationship.predicate;
       const identityKindValue =
@@ -964,13 +959,7 @@ export async function getEntityPage(
           id: relationship.id,
           chapter: relationship.chapter,
           sequence: relationship.sequence,
-          text: relatedIdentity.canonicalizeReaderReferences
-            ? canonicalizeIdentityReferenceText(
-                relationshipText,
-                relatedTopic.name,
-                relatedIdentity.secondaryNames,
-              )
-            : relationshipText,
+          text: relationshipText,
           quote: relationship.quote,
           sourceParagraph: relationship.sourceParagraph,
           importance: relationship.importance,
@@ -1010,19 +999,11 @@ export async function getEntityPage(
       ) {
         return [];
       }
-      const relatedIdentity =
-        presentedRelatedNames.identity.resolve(relatedId);
       return [{
         id: detail.id,
         chapter: detail.chapter,
         sequence: detail.sequence,
-        text: relatedIdentity.canonicalizeReaderReferences
-          ? canonicalizeIdentityReferenceText(
-              detail.text,
-              relatedTopic.name,
-              relatedIdentity.secondaryNames,
-            )
-          : detail.text,
+        text: detail.text,
         quote: detail.quote,
         sourceParagraph: detail.sourceParagraph,
         importance: detail.importance,
@@ -1064,21 +1045,13 @@ export async function getEntityPage(
     });
   }
 
-  const rewriteIdentityReference = (text: string) =>
-    identityResolution.canonicalizeReaderReferences
-      ? canonicalizeIdentityReferenceText(
-          text,
-          stableDisplayTopic.name,
-          aliasRows.map((alias) => alias.name),
-        )
-      : text;
-  const knownIdentityReplacements =
-    await readerIdentityReferenceReplacements(db, scope);
-  const rewriteKnownIdentityReferences = (text: string) =>
-    canonicalizeKnownIdentityReferences(
-      rewriteIdentityReference(text),
-      knownIdentityReplacements,
-    );
+  // V2 keeps the source-attested designation in historical prose. Navigation to
+  // the canonical object is the linking layer's job (entity-ID-keyed
+  // `LinkedText`), not a case-insensitive string rewrite of the prose. The
+  // former per-article and cross-entity name replacements corrupted reader text
+  // (mid-sentence capitalization, "was X … was X" tautologies, and homonym
+  // merges such as "Feysac language Empire") and could inject a later canonical
+  // name into earlier prose; both are removed here.
   return {
     topic: stableDisplayTopic,
     chapter: scope.chapter,
@@ -1086,34 +1059,19 @@ export async function getEntityPage(
       snapshot[0]?.summary
         ? "generated"
         : "evidence_fallback",
-    summary: snapshot[0]?.summary
-      ? rewriteKnownIdentityReferences(snapshot[0].summary)
-      : null,
+    summary: snapshot[0]?.summary ?? null,
     summaryChapter: snapshot[0]?.chapter ?? null,
-    keyPoints:
-      snapshot[0]?.keyPoints.map(rewriteKnownIdentityReferences) ?? [],
+    keyPoints: snapshot[0]?.keyPoints ?? [],
     aliases: aliasRows,
-    observations: observationRows.map((row) => ({
-      ...row,
-      text: rewriteKnownIdentityReferences(row.text),
-    })),
-    structuredDetails: structuredRows.map((row) => ({
-      ...row,
-      text: rewriteKnownIdentityReferences(row.text),
-    })),
-    structuredConnections: structuredConnections.map((connection) => ({
-      ...connection,
-      text: rewriteKnownIdentityReferences(connection.text),
-    })).sort(
+    observations: observationRows,
+    structuredDetails: structuredRows,
+    structuredConnections: structuredConnections.slice().sort(
       (left, right) =>
         right.relevance - left.relevance ||
         right.chapter - left.chapter ||
         left.relatedTopic.name.localeCompare(right.relatedTopic.name),
     ),
-    relationships: relationships.map((relationship) => ({
-      ...relationship,
-      text: rewriteKnownIdentityReferences(relationship.text),
-    })).sort(
+    relationships: relationships.slice().sort(
       (left, right) =>
         right.relevance - left.relevance ||
         right.chapter - left.chapter ||
@@ -1122,31 +1080,13 @@ export async function getEntityPage(
     contextualMentions: contextualRows.flatMap((row) => {
       const sourceTopic = contextNamesById.get(row.sourceEntityId);
       if (!sourceTopic) return [];
-      const sourceIdentity =
-        presentedContextNames.identity.resolve(row.sourceEntityId);
       return [{
         ...row,
-        text: rewriteKnownIdentityReferences(
-          sourceIdentity.canonicalizeReaderReferences
-          ? canonicalizeIdentityReferenceText(
-              row.text,
-              sourceTopic.name,
-              sourceIdentity.secondaryNames,
-            )
-          : row.text,
-        ),
+        text: row.text,
         sourceTopic,
       }];
     }),
-    chapterUpdates: [...chapterUpdatesByChapter.values()].map(
-      (update) => ({
-        ...update,
-        items: update.items.map((item) => ({
-          ...item,
-          text: rewriteKnownIdentityReferences(item.text),
-        })),
-      }),
-    ),
+    chapterUpdates: [...chapterUpdatesByChapter.values()],
   };
 }
 

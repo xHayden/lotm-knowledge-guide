@@ -36,77 +36,11 @@ export function readerTitleFallback(value: string) {
   return `${first.toLocaleUpperCase()}${rest.join("")}`;
 }
 
-function escapeRegularExpression(value: string) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-export function canonicalizeIdentityReferenceText(
-  text: string,
-  canonicalName: string,
-  secondaryNames: readonly string[],
-) {
-  const protectedCanonical = "\uE100CANONICAL\uE101";
-  let output = text.replace(
-    new RegExp(
-      `(?<![\\p{Letter}\\p{Number}])${escapeRegularExpression(canonicalName)}(?![\\p{Letter}\\p{Number}])`,
-      "giu",
-    ),
-    protectedCanonical,
-  );
-  for (
-    const name of [...new Set(secondaryNames)]
-      .filter(
-        (candidate) =>
-          candidate.trim() &&
-          candidate.toLocaleLowerCase() !==
-            canonicalName.toLocaleLowerCase(),
-      )
-      .sort((left, right) => right.length - left.length)
-  ) {
-    output = output.replace(
-      new RegExp(
-        `(?<![\\p{Letter}\\p{Number}])${escapeRegularExpression(name)}(?![\\p{Letter}\\p{Number}])`,
-        "giu",
-      ),
-      (match, offset: number, source: string) => {
-        const before = source
-          .slice(Math.max(0, offset - 100), offset)
-          .toLocaleLowerCase();
-        const introducesDesignation =
-          /\b(?:became|become|called|known as|identity of|named|self-proclaimed|style(?:d)? as|title(?:d)? as)\b[^.!?]{0,80}$/iu.test(
-            before,
-          );
-        return introducesDesignation ? match : protectedCanonical;
-      },
-    );
-  }
-  return output.replaceAll(protectedCanonical, canonicalName);
-}
-
-export function canonicalizeKnownIdentityReferences(
-  text: string,
-  replacements: ReadonlyMap<string, string>,
-) {
-  const secondaryNamesByCanonical = new Map<string, string[]>();
-  for (const [secondaryName, canonicalName] of replacements) {
-    const names = secondaryNamesByCanonical.get(canonicalName) ?? [];
-    names.push(secondaryName);
-    secondaryNamesByCanonical.set(canonicalName, names);
-  }
-  let output = text;
-  for (const [canonicalName, secondaryNames] of [
-    ...secondaryNamesByCanonical,
-  ].sort(
-    ([left], [right]) => right.length - left.length,
-  )) {
-    output = canonicalizeIdentityReferenceText(
-      output,
-      canonicalName,
-      secondaryNames,
-    );
-  }
-  return output;
-}
+// V2 removed the identity prose rewriters (canonicalizeIdentityReferenceText,
+// canonicalizeKnownIdentityReferences, readerIdentityReferenceReplacements).
+// Reader prose keeps its source-attested designations; navigation to the
+// canonical object is handled by the entity-ID-keyed linking layer, not by
+// case-insensitive string replacement, which corrupted article text.
 
 export interface ReaderIdentitySeed {
   entityId: string;
@@ -506,27 +440,3 @@ export async function presentReaderTopics(
   return { topics, bySourceEntityId, identity };
 }
 
-export async function readerIdentityReferenceReplacements(
-  db: Database,
-  scope: ReaderScope,
-) {
-  const names = await loadEligibleDesignations(db, scope);
-  const presented = await presentReaderTopics(
-    db,
-    scope,
-    names.map((name) => ({
-      entityId: name.entityId,
-      slug: name.slug,
-      name: name.displayName,
-      firstKnownChapter: name.firstKnownChapter,
-    })),
-  );
-  const replacements = new Map<string, string>();
-  names.forEach((name) => {
-    const topic = presented.bySourceEntityId.get(name.entityId);
-    if (topic && topic.name !== name.displayName) {
-      replacements.set(name.displayName, topic.name);
-    }
-  });
-  return replacements;
-}

@@ -6,8 +6,6 @@ import {
   readerSearchExcerpt,
 } from "./repository";
 import {
-  canonicalizeKnownIdentityReferences,
-  canonicalizeIdentityReferenceText,
   readerTitleFallback,
 } from "./identity";
 import {
@@ -17,67 +15,6 @@ import {
 } from "./text";
 
 describe("contextual topic mention matching", () => {
-  it("uses Roselle's stable name except when introducing the title itself", () => {
-    expect(
-      canonicalizeIdentityReferenceText(
-        "Emperor Caesar was assassinated. Roselle also invented tarot divination.",
-        "Roselle Gustav",
-        ["Emperor Caesar", "Roselle"],
-      ),
-    ).toBe(
-      "Roselle Gustav was assassinated. Roselle Gustav also invented tarot divination.",
-    );
-    expect(
-      canonicalizeIdentityReferenceText(
-        "Roselle Gustav became the self-proclaimed Emperor Caesar.",
-        "Roselle Gustav",
-        ["Emperor Caesar", "Roselle"],
-      ),
-    ).toBe(
-      "Roselle Gustav became the self-proclaimed Emperor Caesar.",
-    );
-  });
-
-  it("uses Klein for cross-article references while preserving identity introductions", () => {
-    expect(
-      canonicalizeIdentityReferenceText(
-        "Zhou Mingrui has a sister named Melissa.",
-        "Klein Moretti",
-        ["Zhou Mingrui"],
-      ),
-    ).toBe("Klein Moretti has a sister named Melissa.");
-    expect(
-      canonicalizeIdentityReferenceText(
-        "Klein Moretti is the identity of Zhou Mingrui.",
-        "Klein Moretti",
-        ["Zhou Mingrui"],
-      ),
-    ).toBe("Klein Moretti is the identity of Zhou Mingrui.");
-  });
-
-  it("canonicalizes foreign identity references across an article", () => {
-    const replacements = new Map([
-      ["Zhou Mingrui", "Klein Moretti"],
-      ["Emperor Caesar", "Roselle Gustav"],
-    ]);
-    expect(
-      canonicalizeKnownIdentityReferences(
-        "Melissa is Zhou Mingrui's sister, while Emperor Caesar ruled Intis.",
-        replacements,
-      ),
-    ).toBe(
-      "Melissa is Klein Moretti's sister, while Roselle Gustav ruled Intis.",
-    );
-    expect(
-      canonicalizeKnownIdentityReferences(
-        "Klein Moretti is the identity of Zhou Mingrui.",
-        replacements,
-      ),
-    ).toBe(
-      "Klein Moretti is the identity of Zhou Mingrui.",
-    );
-  });
-
   it("uses whole-token boundaries and escapes regex punctuation", () => {
     const javascriptPattern = (name: string) =>
       new RegExp(
