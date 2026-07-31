@@ -156,8 +156,13 @@ pnpm audit:boundary -- --chapter 2
 # Measured tokens per stage, plus a metered-API projection in dollars per
 # million tokens across a chapter target.
 pnpm audit:usage
-pnpm audit:usage -- --input-price 2 --output-price 12 --chapters 1430
+pnpm audit:usage -- --input-price 0.2 --output-price 1.2 --chapters 1430
 ```
+
+Explicit `--input-price` and `--output-price` values apply to every logged
+model, including local embeddings, and the projection divides across every
+attempted chapter number, including a partial terminal chapter. Treat that
+projection as a rough accounting view rather than a full-run forecast.
 
 `audit:review` records diagnostic leads; it is not a completeness certificate
 and never repairs or publishes data. Extend the nearest typed audit command

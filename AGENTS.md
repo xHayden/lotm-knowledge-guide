@@ -40,6 +40,11 @@ Use Git for recoverable checkpoints. Commit a validated structural change
 before starting a fresh ingestion run. Do not rewrite or discard Hayden's
 changes.
 
+After implementing meaningful work, run the relevant parts of the advisory
+[code-quality audit](./docs/code-quality-audit.md). It is a review checklist,
+not a blocking ruleset: mark irrelevant items `N/A`, document accepted risks,
+and do not add code or validators merely to satisfy the checklist.
+
 Blocking model transport, empty-response, output-budget, and schema-generation
 failures receive three whole-operation retries before stopping the pipeline.
 Do not retry deterministic evidence, provenance, schema-history, spoiler, or
