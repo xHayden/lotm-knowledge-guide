@@ -547,6 +547,19 @@ async function reviewOneComponent(input: {
           const toolTrace: Array<z.infer<typeof componentReviewTraceSchema>> =
             [];
           const agentTrace: unknown[] = [];
+          // Bound the optional prior-context research. The per-signature repeat
+          // guard is evadable by varying the query, so a model can call
+          // get_prior_component_facts indefinitely instead of doing the
+          // required source inspection and returning decisions (observed: 305
+          // fact calls, 7 source inspections, then turn-budget exhaustion). Cap
+          // the total across both prior-lookup tools; once exhausted the tool
+          // returns an instruction to do the required work rather than more
+          // facts. This bounds the loop without fabricating any decision.
+          let priorLookupCalls = 0;
+          const priorLookupBudget = Math.max(
+            input.component.candidates.length * 2,
+            12,
+          );
           const finalReadiness = ():
             | { ready: true }
             | {
@@ -652,6 +665,7 @@ async function reviewOneComponent(input: {
                 } else {
                   const parsed =
                     priorArgumentsSchema.parse(rawArguments);
+                  priorLookupCalls += 1;
                   const reference =
                     parsed.endpoint === "primary"
                       ? input.component.primaryRef
@@ -659,7 +673,13 @@ async function reviewOneComponent(input: {
                   const entityId = reference
                     ? input.historian.resolveReference(reference)
                     : undefined;
-                  if (!entityId) {
+                  if (priorLookupCalls > priorLookupBudget) {
+                    result = {
+                      status: "lookup_budget_exhausted",
+                      instruction:
+                        "Enough prior context has been gathered. Inspect the required source with get_component_source for any candidate index not yet inspected, then return your accept/reject/defer decisions. Do not request more prior facts or neighbors.",
+                    };
+                  } else if (!entityId) {
                     result = { status: "no_prior_entity" };
                   } else if (
                     name === "get_prior_component_facts"
