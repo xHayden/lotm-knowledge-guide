@@ -1867,6 +1867,34 @@ export function deterministicEditorialFallbackIsSafe(
   return deterministicEditorialFallbackFailure(input, article) === null;
 }
 
+// Editorial quality failures split into two tiers. Integrity and safety
+// failures (missing/invalid/unknown citations, an omitted required claim, an
+// internal citation marker, a verbatim quotation, an entity mismatch, or a
+// broken deterministic fallback) block publication. Pure style, lead, and
+// completeness failures (a weak or non-definitional lead, an episodic lead,
+// omitted sparse context, meta-prose, or the subject name not being repeated)
+// do NOT block: a grounded, cited article that covers its core plan publishes
+// with a recorded quality warning rather than falling back to no summary at
+// all. This was leaving notable, accurate entities (Smyrin Bakery, Lord of
+// Storms) with no article. Grounding is verified separately and always blocks.
+const blockingEditorialQualityCodes = new Set([
+  "NO_CITATIONS",
+  "INVALID_CITATION",
+  "UNKNOWN_CITATION",
+  "CORE_PLAN_OMITTED",
+  "INTERNAL_CITATION_MARKERS",
+  "DIRECT_QUOTATION",
+  "ENTITY_MISMATCH",
+  "SUMMARY_NOT_EXACT",
+  "NO_CHAPTER_UPDATE",
+  "UPDATE_NOT_EXACT",
+  "SUMMARY_TOO_LONG",
+]);
+
+function isBlockingEditorialQualityFailure(code: string): boolean {
+  return blockingEditorialQualityCodes.has(code);
+}
+
 export function deterministicChapterUpdatesAreSafe(
   input: EditorialInput,
   updates: Array<{ text: string; claimIds: string[] }>,
@@ -2418,8 +2446,20 @@ async function generateEditorialBatch(
       input,
       fallback,
     );
-    if (fallbackFailure) {
+    if (
+      fallbackFailure &&
+      isBlockingEditorialQualityFailure(fallbackFailure)
+    ) {
       throw new Error(`${failureCode}:${fallbackFailure}`);
+    }
+    if (fallbackFailure) {
+      reportSnapshotProgress({
+        chapter: input.chapter,
+        entityId: input.entityId,
+        stage: "summary_quality",
+        state: "warn",
+        diagnosticCode: fallbackFailure,
+      });
     }
     return [{ input, article: fallback }];
   };
@@ -2433,10 +2473,22 @@ async function generateEditorialBatch(
       input,
       article,
     );
-    if (fallbackFailure) {
+    if (
+      fallbackFailure &&
+      isBlockingEditorialQualityFailure(fallbackFailure)
+    ) {
       throw new Error(
         `SNAPSHOT_EDITORIAL_FALLBACK_INVALID:${fallbackFailure}`,
       );
+    }
+    if (fallbackFailure) {
+      reportSnapshotProgress({
+        chapter: input.chapter,
+        entityId: input.entityId,
+        stage: "summary_quality",
+        state: "warn",
+        diagnosticCode: fallbackFailure,
+      });
     }
     return [{ input, article }];
   }
@@ -2580,10 +2632,24 @@ async function generateEditorialBatch(
                           )
                         ? "DEFINITION_NOT_FIRST"
                         : null;
-  if (qualityFailure) {
+  if (
+    qualityFailure &&
+    isBlockingEditorialQualityFailure(qualityFailure)
+  ) {
     return safeFallback(
       `SNAPSHOT_EDITORIAL_QUALITY_FAILED:${qualityFailure}`,
     );
+  }
+  if (qualityFailure) {
+    // Style/lead/completeness issue only: the grounded, cited, core-plan
+    // article publishes as-is with a warning instead of failing to no summary.
+    reportSnapshotProgress({
+      chapter: input.chapter,
+      entityId: input.entityId,
+      stage: "summary_quality",
+      state: "warn",
+      diagnosticCode: qualityFailure,
+    });
   }
   if (
     !deterministicChapterUpdatesAreSafe(
