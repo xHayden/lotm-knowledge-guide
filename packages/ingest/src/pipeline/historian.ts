@@ -637,16 +637,33 @@ export class Historian {
           { operation: "historian_candidate_embedding" },
         );
         const candidateLimit = Math.max(input.limit * 4, 16);
+        // Index-routable ANN probe. The previous shape computed the distance
+        // inside a `row_number() OVER (... ORDER BY embedding <=> q)` window over
+        // a MATERIALIZED CTE, which forces Postgres to seq-scan every eligible
+        // published document and compute a cosine distance per row — O(corpus)
+        // per referent, so extract grows strictly costlier every chapter. A
+        // top-level `ORDER BY embedding <=> $const LIMIT` lets pgvector serve the
+        // probe from the HNSW index (search_documents_embedding_idx), turning
+        // per-search cost from O(corpus) into ~O(log corpus + N). The inner
+        // probe over-fetches (annProbeLimit >> candidateLimit) so the
+        // per-entity dedup and any post-filter attrition still yield enough
+        // distinct candidates; recall is verified identical to the full scan at
+        // the current corpus. At large corpus, restrictive post-filters can make
+        // HNSW under-return — raise hnsw.ef_search or enable pgvector>=0.8
+        // iterative index scan if candidate recall drops. This candidate set is
+        // non-authoritative (the chapter identity reviewer adjudicates it) and
+        // the lexical name path below is a recall backstop.
+        const annProbeLimit = Math.max(candidateLimit * 6, 200);
         const semanticRows = await this.db.execute<{
           entityId: string;
           body: string;
           distance: number;
         }>(sql`
-          with eligible as materialized (
+          with ann as (
             select
               ${searchDocuments.entityId} as entity_id,
               ${searchDocuments.body} as body,
-              ${searchDocuments.embedding} as embedding
+              ${searchDocuments.embedding} <=> ${JSON.stringify(embedding)}::vector as distance
             from ${searchDocuments}
             where ${searchDocuments.bookId} = ${this.scope.bookId}
               and ${searchDocuments.publicationState} = 'published'
@@ -658,24 +675,22 @@ export class Historian {
                 sql`${searchDocuments.sourceClaimKind}`,
                 searchDocuments.sourceClaimId,
               )}
+            order by ${searchDocuments.embedding} <=> ${JSON.stringify(embedding)}::vector
+            limit ${annProbeLimit}
           ),
-          ranked as (
-            select
+          deduped as (
+            select distinct on (entity_id)
               entity_id,
               body,
-              embedding <=> ${JSON.stringify(embedding)}::vector as distance,
-              row_number() over (
-                partition by entity_id
-                order by embedding <=> ${JSON.stringify(embedding)}::vector
-              ) as entity_rank
-            from eligible
+              distance
+            from ann
+            order by entity_id, distance
           )
           select
             entity_id as "entityId",
             body,
             distance
-          from ranked
-          where entity_rank = 1
+          from deduped
           order by distance asc, entity_id asc
           limit ${candidateLimit}
         `);
