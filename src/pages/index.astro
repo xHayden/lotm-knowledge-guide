@@ -1,14 +1,54 @@
 ---
-import { getAllReaderTopics } from "@lotm/db";
+import {
+  getAllReaderTopics,
+  getVisibleReaderEdgeLedger,
+  normalizeReaderTopicKey,
+  readerImportanceScore,
+} from "@lotm/db";
 import Aperture from "@/components/Aperture.astro";
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import { db, readerScope } from "@/lib/database";
+import wikiImportance from "../../config/wiki-importance.json";
 
 const scope = await readerScope(Astro.locals.reader.chapter);
 // The home view is a real index, not a teaser: every published article visible
-// at this reader boundary belongs here. Relevance affects ranking elsewhere,
-// never whether a safe article can be discovered.
+// at this reader boundary belongs here. Importance only orders articles within a
+// category so relevant ones lead — it never hides a safe article.
 const topics = await getAllReaderTopics(db, scope);
+
+// Deterministic importance: rank real, connected entities above incidental
+// one-scene noise. Connection degree at this reader boundary is spoiler-safe and
+// dominant; the external wiki prior (config/wiki-importance.json) lifts entities
+// that have a wiki page. See packages/db/src/reader/importance.ts.
+const edgeLedger = await getVisibleReaderEdgeLedger(db, scope);
+const degreeByEntity = new Map<string, number>();
+for (const edge of edgeLedger.rows) {
+  degreeByEntity.set(
+    edge.sourceEntityId,
+    (degreeByEntity.get(edge.sourceEntityId) ?? 0) + 1,
+  );
+  if (edge.targetEntityId) {
+    degreeByEntity.set(
+      edge.targetEntityId,
+      (degreeByEntity.get(edge.targetEntityId) ?? 0) + 1,
+    );
+  }
+}
+const wikiByName = (wikiImportance as { byName: Record<string, number> })
+  .byName;
+const importanceByEntity = new Map(
+  topics.map((topic) => {
+    const wikiDensity = wikiByName[normalizeReaderTopicKey(topic.name)];
+    return [
+      topic.entityId,
+      readerImportanceScore({
+        connectionCount: degreeByEntity.get(topic.entityId) ?? 0,
+        wikiPresent: wikiDensity !== undefined,
+        wikiDensity: wikiDensity ?? 0,
+      }),
+    ];
+  }),
+);
 
 const kindLabels: Record<string, string> = {
   person: "People",
@@ -41,7 +81,13 @@ const topicGroups = Object.entries(
     ([label, entries]) =>
       [
         label,
-        [...entries].sort((left, right) => left.name.localeCompare(right.name)),
+        // Relevant articles first: importance desc, then name for a stable tie.
+        [...entries].sort(
+          (left, right) =>
+            (importanceByEntity.get(right.entityId) ?? 0) -
+              (importanceByEntity.get(left.entityId) ?? 0) ||
+            left.name.localeCompare(right.name),
+        ),
       ] as const,
   )
   // Largest sections first so the column flow fills evenly, with the

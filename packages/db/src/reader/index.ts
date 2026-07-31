@@ -2,6 +2,7 @@ export * from "./contracts";
 export * from "./embedding";
 export * from "./eligibility";
 export * from "./identity";
+export * from "./importance";
 export * from "./policies";
 export * from "./repository";
 export * from "./scope";
