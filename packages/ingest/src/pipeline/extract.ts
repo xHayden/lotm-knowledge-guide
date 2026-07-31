@@ -1769,7 +1769,19 @@ export function pruneOrphanEntities(output: ExtractionOutput) {
       .filter(
         (entity) =>
           directlyUsedRefs.has(entity.ref) ||
-          relatedOnlyRefs.has(entity.ref),
+          relatedOnlyRefs.has(entity.ref) ||
+          // Retain a component-review-accepted entity that carries a proper
+          // source-attested designation (a real name/alias/title/translation,
+          // not a bare provisional relational heading) even when all its
+          // supporting observations and edges were rejected. Component review
+          // owns claim acceptance; this structural guard must not silently
+          // override it and delete a named, attested entity — that is what
+          // dropped named gods, organizations, and people (e.g. the Church of
+          // the Eternal Blazing Sun, whose only edge was rejected). Such an
+          // entity publishes as a searchable, mention-only page rather than
+          // vanishing. Bare provisional referents with no surviving fact are
+          // still pruned.
+          (entity.nameKind != null && entity.nameKind !== "provisional"),
       )
       .map((entity) => entity.ref),
   );
@@ -2912,6 +2924,24 @@ export async function extractChapter(input: {
   const validated = pruneOrphanEntities(
     deduplicated,
   );
+  // Observability: the orphan guard used to delete entities with no reporting,
+  // hiding component-review-accepted names that lost their claims. Surface
+  // every dropped entity ref so the audit pass can see what the structural
+  // cleanup removed after review.
+  const prunedEntityRefs = deduplicated.entities
+    .filter(
+      (entity) =>
+        !validated.entities.some((kept) => kept.ref === entity.ref),
+    )
+    .map((entity) => entity.ref);
+  if (prunedEntityRefs.length > 0) {
+    reportProgress({
+      chapter: input.chapter,
+      stage: "validate",
+      gate: "orphan_prune",
+      removedCandidateIds: JSON.stringify(prunedEntityRefs),
+    });
+  }
   coverageWorkItems.push(
     completedCoverageWorkItem({
       windowIndex: 0,

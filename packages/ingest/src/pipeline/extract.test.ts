@@ -1835,4 +1835,39 @@ describe("reader-topic publication", () => {
       "new:language-related-only",
     );
   });
+
+  it("retains a properly-named entity with no surviving claims but prunes a bare provisional one", () => {
+    const output = {
+      entities: [
+        {
+          candidateId: "entity:named-god",
+          ref: "new:named-god",
+          preferredName: "Eternal Blazing Sun",
+          kind: "deity" as const,
+          nameKind: "name" as const,
+          ...evidence,
+        },
+        {
+          candidateId: "entity:provisional",
+          ref: "new:provisional",
+          preferredName: "the figure in the doorway",
+          kind: "person" as const,
+          nameKind: "provisional" as const,
+          ...evidence,
+        },
+      ],
+      aliases: [],
+      observations: [],
+      relationships: [],
+      details: [],
+    };
+
+    const pruned = pruneOrphanEntities(output);
+
+    // The named deity survives even with zero supporting claims (component
+    // review accepted the name); the bare provisional referent is still pruned.
+    expect(pruned.entities.map((item) => item.ref)).toEqual([
+      "new:named-god",
+    ]);
+  });
 });

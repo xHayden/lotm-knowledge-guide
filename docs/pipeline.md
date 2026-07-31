@@ -269,6 +269,15 @@ Final cleanup removes exact duplicate realizations, resolved self-edges, and
 orphaned new entities. These are structural operations, not semantic identity
 heuristics.
 
+Orphan pruning must not override component review. An entity whose designation
+was accepted by component review and is a proper source-attested name (a
+`name`/`alias`/`title`/`translation`, not a bare `provisional` relational
+heading) is retained even when all of its supporting observations and edges were
+rejected; it publishes as a searchable mention-only page rather than being
+silently deleted. Only bare provisional referents with no surviving fact are
+pruned. Every removed entity ref is reported on the `orphan_prune` gate so the
+drop is observable to the audit pass instead of vanishing without a record.
+
 One transaction resolves every private/prior ref and writes evidence,
 designations, facts, typed edges, search inputs, adjudication events, and the
 published cursor `C=N`. The chapter publishes completely or not at all.
