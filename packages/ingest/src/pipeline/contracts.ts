@@ -94,6 +94,16 @@ const wireDesignationKind = z.enum([
   "translation",
   "provisional",
 ]);
+
+// Model-facing entity kind. The JSON schema still advertises the full enum to
+// the model (z.toJSONSchema keeps the enum through .catch and adds it as the
+// default), so generation is guided as before — but a stray, out-of-enum value
+// coerces to "unknown" instead of throwing OLLAMA_STRUCTURED_SCHEMA_INVALID and
+// hard-failing the whole chapter's extract. "unknown" is a real EntityKind the
+// pipeline already handles (extract.ts also falls back to it), and the entity
+// phases route both the wire and tolerant attempts through this same schema, so
+// without this a single bad kind aborts the chapter with no lenient retry.
+const wireEntityKind = z.enum(entityKindValues).catch("unknown");
 const wireAnnotation = annotation.omit({ confidence: true });
 
 /**
@@ -106,6 +116,7 @@ const wireAnnotation = annotation.omit({ confidence: true });
 export const wireExtractionOutputSchema = z.object({
   entities: z.array(
     extractionOutputSchema.shape.entities.element.extend({
+      kind: wireEntityKind,
       nameKind: wireDesignationKind,
     }),
   ),
