@@ -3,7 +3,7 @@ import { readerImportanceSearchBoost, searchReaderKnowledge } from "@lotm/db";
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import { db, readerScope } from "@/lib/database";
 import { embedSearchQuery } from "@/lib/embedding";
-import { readerImportanceByEntity } from "@/lib/importance";
+import { readerTopicSignals } from "@/lib/importance";
 
 const scope = await readerScope(Astro.locals.reader.chapter);
 const query = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 300);
@@ -19,20 +19,32 @@ const matches = query
 // Relevance leads; importance only settles the order among comparably-relevant
 // matches so a real, central subject sits above an incidental one that hit the
 // same words. The boost is deliberately far smaller than a name match, so an
-// exact-name search is never displaced. See packages/db/src/reader/importance.ts.
-const importanceByEntity = matches.length
-  ? await readerImportanceByEntity(
+// exact-name search is never displaced. Visibility drops the delete-class
+// (calendar/currency words) from results entirely; "hide"-tier incidental
+// referents stay searchable. See packages/db/src/reader/article-eligibility.ts.
+const { importance: importanceByEntity, visibility } = matches.length
+  ? await readerTopicSignals(
       scope,
-      matches.map((match) => ({ entityId: match.entityId, name: match.name })),
+      matches.map((match) => ({
+        entityId: match.entityId,
+        name: match.name,
+        kind: match.kind,
+        nameKind: match.nameKind,
+      })),
     )
-  : new Map<string, number>();
+  : {
+      importance: new Map<string, number>(),
+      visibility: new Map<string, "article" | "hide" | "suppress">(),
+    };
 const rankScore = (result: (typeof matches)[number]) =>
   result.score +
   readerImportanceSearchBoost(importanceByEntity.get(result.entityId) ?? 0);
-const results = [...matches].sort(
-  (left, right) =>
-    rankScore(right) - rankScore(left) || left.name.localeCompare(right.name),
-);
+const results = [...matches]
+  .filter((match) => visibility.get(match.entityId) !== "suppress")
+  .sort(
+    (left, right) =>
+      rankScore(right) - rankScore(left) || left.name.localeCompare(right.name),
+  );
 ---
 
 <BaseLayout

@@ -3,18 +3,24 @@ import { getAllReaderTopics } from "@lotm/db";
 import Aperture from "@/components/Aperture.astro";
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import { db, readerScope } from "@/lib/database";
-import { readerImportanceByEntity } from "@/lib/importance";
+import { readerTopicSignals } from "@/lib/importance";
 
 const scope = await readerScope(Astro.locals.reader.chapter);
-// The home view is a real index, not a teaser: every published article visible
-// at this reader boundary belongs here. Importance only orders articles within a
-// category so relevant ones lead — it never hides a safe article.
-const topics = await getAllReaderTopics(db, scope);
+const allTopics = await getAllReaderTopics(db, scope);
 
-// Deterministic importance: rank real, connected entities above incidental
-// one-scene noise. See src/lib/importance.ts and
-// packages/db/src/reader/importance.ts.
-const importanceByEntity = await readerImportanceByEntity(scope, topics);
+// Two deterministic signals from one ledger query: importance orders articles
+// within a category so relevant ones lead; visibility drops incidental noise
+// (calendar/currency words, anaphora-only referents like "the couple") from the
+// index. Suppressed/hidden entities stay searchable and prose-linkable and are
+// auto-promoted the moment they connect or match the wiki. See
+// src/lib/importance.ts and packages/db/src/reader/article-eligibility.ts.
+const { importance: importanceByEntity, visibility } = await readerTopicSignals(
+  scope,
+  allTopics,
+);
+const topics = allTopics.filter(
+  (topic) => visibility.get(topic.entityId) === "article",
+);
 
 const kindLabels: Record<string, string> = {
   person: "People",

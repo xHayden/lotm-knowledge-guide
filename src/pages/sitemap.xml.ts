@@ -1,6 +1,7 @@
 import { getAllReaderTopics } from "@lotm/db";
 import type { APIRoute } from "astro";
 import { db, tryReaderScope } from "@/lib/database";
+import { readerTopicSignals } from "@/lib/importance";
 
 const escapeXml = (value: string) =>
   value
@@ -19,7 +20,15 @@ const escapeXml = (value: string) =>
 export const GET: APIRoute = async ({ locals, site, url }) => {
   const origin = site ?? url.origin;
   const scope = await tryReaderScope(locals.reader.chapter);
-  const topics = scope ? await getAllReaderTopics(db, scope) : [];
+  const allTopics = scope ? await getAllReaderTopics(db, scope) : [];
+  // Only list real articles: hidden/suppressed incidental entities are reachable
+  // by search or a link but are not part of the crawlable index.
+  const { visibility } = scope
+    ? await readerTopicSignals(scope, allTopics)
+    : { visibility: new Map<string, "article" | "hide" | "suppress">() };
+  const topics = allTopics.filter(
+    (topic) => visibility.get(topic.entityId) === "article",
+  );
 
   const paths = [
     "/",

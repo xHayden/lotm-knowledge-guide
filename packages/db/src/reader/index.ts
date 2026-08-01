@@ -1,3 +1,4 @@
+export * from "./article-eligibility";
 export * from "./contracts";
 export * from "./embedding";
 export * from "./eligibility";

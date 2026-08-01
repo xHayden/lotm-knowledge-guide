@@ -3,6 +3,7 @@ import {
   getEntityPage,
   getMentionedReaderTopics,
   getReaderImages,
+  isDescriptorDesignation,
   isIdentityPredicate,
   loadEntityDesignationNames,
   normalizeReaderTopicKey,
@@ -62,11 +63,19 @@ const mentionedTopics = entity
       entity.topic.entityId,
     )
   : [];
+// Self-links are suppressed against the article's FULL designation set (not the
+// reader-visible `entity.aliases`, which now excludes descriptors): the page
+// must still recognise its own anaphora like "the mysterious man" so that prose
+// never links a page to itself.
+const selfDesignationRows = entity
+  ? await loadEntityDesignationNames(db, scope, [entity.topic.entityId])
+  : [];
 const selfNames = new Set(
   entity
-    ? [entity.topic.name, ...entity.aliases.map((alias) => alias.name)].map(
-        normalizeReaderTopicKey,
-      )
+    ? [
+        entity.topic.name,
+        ...selfDesignationRows.map((row) => row.name),
+      ].map(normalizeReaderTopicKey)
     : [],
 );
 const articleRelationships = entity
@@ -121,6 +130,10 @@ const linkedTopics = [
   ...linkedDesignationRows.flatMap((row) => {
     const base = canonicalByEntity.get(row.entityId);
     if (!base) return [];
+    // Never link another entity by a descriptive/anaphoric name: hyperlinking
+    // "the mysterious man" to a page titled with the revealed identity unmasks
+    // an in-scene concealment regardless of chapter gating.
+    if (isDescriptorDesignation(row.name, row.nameKind)) return [];
     const key = normalizeReaderTopicKey(row.name);
     // Skip the canonical name (already present) and any of this article's own
     // designations (never link a page to itself).

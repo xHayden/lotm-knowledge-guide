@@ -39,6 +39,7 @@ import type {
 import { searchInputSchema } from "./contracts";
 import { createReaderScope, type ReaderScope } from "./scope";
 import { activeClaimSql } from "./eligibility";
+import { isDescriptorDesignation } from "../designations";
 import {
   presentReaderTopics,
   resolveReaderIdentityIndex,
@@ -781,8 +782,20 @@ export async function getEntityPage(
   const stableDisplayTopic = displayedTopic.topics[0];
   if (!stableDisplayTopic) return null;
 
+  // Descriptive/anaphoric designations ("the mysterious man", "Sir", "the
+  // couple") stay in entity_names for coreference but are not reader-facing
+  // names: drop them from the "also known as" list, the search name boost, and
+  // the contextual-mention keys. The heading itself is chosen separately by
+  // presentReaderTopics, so a descriptor can still be a last-resort heading.
+  const readerVisibleAliases = aliasRows.filter(
+    (alias) => !isDescriptorDesignation(alias.name, alias.kind),
+  );
+
   const contextualMentionNames = [
-    ...new Set([topic[0].name, ...aliasRows.map((alias) => alias.name)]),
+    ...new Set([
+      topic[0].name,
+      ...readerVisibleAliases.map((alias) => alias.name),
+    ]),
   ];
   const [structuredContextualRows, observationContextualRows] =
     await Promise.all([
@@ -1062,7 +1075,7 @@ export async function getEntityPage(
     summary: snapshot[0]?.summary ?? null,
     summaryChapter: snapshot[0]?.chapter ?? null,
     keyPoints: snapshot[0]?.keyPoints ?? [],
-    aliases: aliasRows,
+    aliases: readerVisibleAliases,
     observations: observationRows,
     structuredDetails: structuredRows,
     structuredConnections: structuredConnections.slice().sort(
