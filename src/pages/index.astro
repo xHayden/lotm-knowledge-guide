@@ -57,11 +57,23 @@ const NATION_PATTERN =
   /\b(?:kingdoms?|empires?|republics?|principalit(?:y|ies)|federations?|dominions?|realms?|nations?)\b/iu;
 const NATION_KINDS = new Set(["place", "organization", "unknown", "term", "other"]);
 
+// Named historical periods ("Fifth Epoch", a dynasty, an era) — distinct from
+// the calendar-word noise (July/week), which the eligibility gate already hides.
+// Word-boundaried so "age" does not match "language"; kind-scoped so a book
+// titled "…of the Qin and Han Dynasty" (a document) is not miscategorised.
+const PERIOD_PATTERN =
+  /\b(?:epochs?|eras?|dynast(?:y|ies)|ages?|periods?|reigns?|antiquity|millenni(?:um|a))\b/iu;
+const PERIOD_KINDS = new Set(["unknown", "term", "measurement", "event", "other"]);
+
 const categoryFor = (topic: (typeof topics)[number]): string => {
-  if (NATION_KINDS.has(topic.kind ?? "") && NATION_PATTERN.test(topic.name)) {
+  const kind = topic.kind ?? "";
+  if (PERIOD_KINDS.has(kind) && PERIOD_PATTERN.test(topic.name)) {
+    return "Time periods";
+  }
+  if (NATION_KINDS.has(kind) && NATION_PATTERN.test(topic.name)) {
     return "Nations";
   }
-  return kindLabels[topic.kind ?? ""] ?? "Other topics";
+  return kindLabels[kind] ?? "Other topics";
 };
 
 const topicGroups = Object.entries(
