@@ -1,19 +1,38 @@
 ---
-import { searchReaderKnowledge } from "@lotm/db";
+import { readerImportanceSearchBoost, searchReaderKnowledge } from "@lotm/db";
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import { db, readerScope } from "@/lib/database";
 import { embedSearchQuery } from "@/lib/embedding";
+import { readerImportanceByEntity } from "@/lib/importance";
 
 const scope = await readerScope(Astro.locals.reader.chapter);
 const query = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 300);
 const embedding = query ? await embedSearchQuery(query) : null;
-const results = query
+const matches = query
   ? await searchReaderKnowledge(db, scope, {
       query,
       embedding,
       limit: 15,
     })
   : [];
+
+// Relevance leads; importance only settles the order among comparably-relevant
+// matches so a real, central subject sits above an incidental one that hit the
+// same words. The boost is deliberately far smaller than a name match, so an
+// exact-name search is never displaced. See packages/db/src/reader/importance.ts.
+const importanceByEntity = matches.length
+  ? await readerImportanceByEntity(
+      scope,
+      matches.map((match) => ({ entityId: match.entityId, name: match.name })),
+    )
+  : new Map<string, number>();
+const rankScore = (result: (typeof matches)[number]) =>
+  result.score +
+  readerImportanceSearchBoost(importanceByEntity.get(result.entityId) ?? 0);
+const results = [...matches].sort(
+  (left, right) =>
+    rankScore(right) - rankScore(left) || left.name.localeCompare(right.name),
+);
 ---
 
 <BaseLayout

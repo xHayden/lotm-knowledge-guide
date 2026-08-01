@@ -6,9 +6,15 @@
  * and the full graph of every relationship visible at the reader's chapter.
  *
  * `d3-force` solves the layout; the canvas, camera and interaction are ours.
- * The simulation is run to convergence *before* the first paint, so node
- * positions are final and the camera never has to chase a moving layout —
- * which is what made a self-framing graph library misbehave here.
+ * The simulation is solved to convergence *before* the first paint, so the
+ * opening layout is stable and correctly framed — the camera never has to chase
+ * a moving graph, which is what made a self-framing graph library misbehave
+ * here. The simulation stays live, though: grabbing a node re-heats it and the
+ * whole web springs and settles around your hand, then cools back to rest.
+ *
+ * Node size is `importance` — the same deterministic score (chapter-gated edge
+ * degree + wiki prior) that orders the article index — so a central subject
+ * reads as a hub here too, and its stronger charge pushes it toward open space.
  *
  * The readable ledger rendered beneath this component is the accessible
  * equivalent, so the canvas is hidden from assistive technology.
@@ -18,6 +24,8 @@ interface GraphNodeInput {
   name: string;
   slug: string;
   chapter: number;
+  /** Deterministic reader importance; scales node size and repulsion. */
+  importance: number;
 }
 
 interface GraphEdgeInput {
@@ -65,6 +73,7 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
     forceSimulation,
     forceX,
     forceY,
+    type Simulation,
     type SimulationLinkDatum,
     type SimulationNodeDatum,
   } from "d3-force";
@@ -75,6 +84,9 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
     name: string;
     slug: string;
     chapter: number;
+    importance: number;
+    /** Prominence multiplier in ~[0.9, 1.8], from importance; sizes the plate. */
+    prom: number;
     w: number;
     h: number;
     lines: string[];
@@ -146,7 +158,13 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
     const ctx: CanvasRenderingContext2D = context;
 
     const graph = JSON.parse(host.dataset.graph ?? "{}") as {
-      nodes: Array<{ id: string; name: string; slug: string; chapter: number }>;
+      nodes: Array<{
+        id: string;
+        name: string;
+        slug: string;
+        chapter: number;
+        importance: number;
+      }>;
       edges: Array<{ source: string; target: string; predicate: string }>;
       focusId: string | null;
     };
@@ -154,17 +172,51 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
 
     let palette = resolvePalette(host, TOKENS);
 
-    const NAME = '13px "Literata Variable", Georgia, serif';
-    const FOCUS_NAME = '700 16px "Amiri", Georgia, serif';
     const LABEL = '600 11px "Literata Variable", Georgia, serif';
 
     // Past a certain size the stage fills with text before it fills with
-    // structure, so labels tighten and chapter stamps drop away.
+    // structure, so labels tighten, prominence is reined in, and chapter stamps
+    // drop away.
     const dense = graph.nodes.length > 40;
     const isFocus = (node: Node) => node.id === graph.focusId;
 
+    // Prominence: map importance to a size multiplier. The reference is a high
+    // percentile of *this* graph's own importances, not the single busiest node,
+    // so one runaway hub cannot flatten everyone else against the floor — the
+    // notable nodes reach full size and the incidental long tail stays small.
+    // Percentile-relative means it also adapts as degrees grow across chapters.
+    // The ceiling is gentler in dense views where space is scarce.
+    const sortedImportance = graph.nodes
+      .map((node) => node.importance ?? 0)
+      .sort((left, right) => left - right);
+    const percentile = (p: number) =>
+      sortedImportance[
+        Math.min(
+          sortedImportance.length - 1,
+          Math.max(0, Math.round(p * (sortedImportance.length - 1))),
+        )
+      ] ?? 0;
+    const referenceImportance = Math.max(1, percentile(0.7));
+    const promFloor = 0.85;
+    const promCeiling = dense ? 1.5 : 2;
+    const prominence = (importance: number) =>
+      promFloor +
+      Math.min(1, (importance || 0) / referenceImportance) *
+        (promCeiling - promFloor);
+
+    // Per-node fonts scale with prominence so an important node is physically
+    // larger, not just differently coloured. The focused subject keeps its
+    // display face.
+    const nameFont = (node: Node) =>
+      isFocus(node)
+        ? `700 ${Math.round(15 * node.prom)}px "Amiri", Georgia, serif`
+        : `${Math.round(12.5 * node.prom)}px "Literata Variable", Georgia, serif`;
+    const lineHeight = (node: Node) =>
+      Math.round((isFocus(node) ? 20 : 16) * node.prom);
+
     const nodes: Node[] = graph.nodes.map((node) => ({
       ...node,
+      prom: prominence(node.importance),
       w: 0,
       h: 0,
       lines: [],
@@ -189,23 +241,31 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
     let dragging: Node | null = null;
     let panning = false;
     let pressed: { x: number; y: number } | null = null;
+    let simulation: Simulation<Node, Link>;
 
     function measure() {
       for (const node of nodes) {
-        ctx.font = isFocus(node) ? FOCUS_NAME : NAME;
-        node.lines = wrap(ctx, node.name, dense ? 108 : 140);
+        ctx.font = nameFont(node);
+        // Prominent nodes get proportionally wider plates before they wrap.
+        node.lines = wrap(ctx, node.name, (dense ? 108 : 140) * node.prom);
         node.w =
           Math.max(...node.lines.map((line) => ctx.measureText(line).width)) +
-          (isFocus(node) ? 30 : 20);
+          (isFocus(node) ? 30 : 20) * node.prom;
         node.h =
-          node.lines.length * (isFocus(node) ? 20 : 16) +
+          node.lines.length * lineHeight(node) +
           (dense && !isFocus(node) ? 12 : 22);
       }
     }
 
-    /** Solve the layout completely, with no animation and no ticking. */
-    function solve() {
-      const simulation = forceSimulation(nodes)
+    /**
+     * Build the force system over the current node sizes and park it, stopped.
+     * Charge and collision read `node.w`/`node.h`, which already carry the
+     * prominence scaling, so an important node repels harder and claims more
+     * space — it drifts toward the open edges and reads as a hub. Rebuilt after
+     * a re-measure so those per-node forces pick up the new sizes.
+     */
+    function build() {
+      simulation = forceSimulation(nodes)
         .force(
           "link",
           forceLink<Node, Link>(links)
@@ -221,8 +281,8 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
         )
         // Pull toward the origin rather than a viewport centre, so the layout
         // does not depend on the stage size. The camera handles framing.
-        .force("x", forceX(0).strength(0.05))
-        .force("y", forceY(0).strength(0.05))
+        .force("x", forceX<Node>(0).strength(0.05))
+        .force("y", forceY<Node>(0).strength(0.05))
         // Rectangular plates need a collision radius from the half-diagonal;
         // a uniform radius lets wide labels overlap.
         .force(
@@ -231,9 +291,39 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
             .radius((node) => Math.hypot(node.w, node.h) / 2 + 8)
             .strength(0.9),
         )
+        // A live drag re-heats the sim; damp its motion so the web settles
+        // rather than jitters. Each timer tick repaints.
+        .velocityDecay(0.42)
+        .on("tick", draw)
         .stop();
-      // Run to convergence up front. ~400 ticks settles these sizes well.
+    }
+
+    /**
+     * Solve to convergence without animating, then park at alpha 0. Manual
+     * `tick()` calls advance the layout but do *not* dispatch the "tick" event,
+     * so nothing paints until the first real `draw()` — the opening frame is
+     * final and correctly framed.
+     */
+    function settle() {
+      simulation.alpha(1).alphaDecay(0.0228);
       for (let i = 0; i < 400; i += 1) simulation.tick();
+      simulation.alpha(0);
+    }
+
+    /** Pin a node under the pointer and warm the sim so neighbours react. */
+    function grab(node: Node) {
+      node.fx = node.x;
+      node.fy = node.y;
+      // Kick alpha above the sustain target so the web responds at once instead
+      // of ramping up from rest.
+      simulation.alphaTarget(0.3).alpha(0.5).restart();
+    }
+
+    /** Release the pinned node and let the web spring back and cool to rest. */
+    function release(node: Node) {
+      node.fx = null;
+      node.fy = null;
+      simulation.alphaTarget(0);
     }
 
     /** Centre on the subject (or the graph's middle) at a readable scale. */
@@ -373,24 +463,27 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
         ctx.fillStyle = palette["--paper-raised"];
         plate(x, y, node.w, node.h);
         ctx.fill();
+        // A prominent node carries a heavier rule, so its weight reads even
+        // where two plates happen to be the same width.
         ctx.strokeStyle =
           focus || active ? palette["--seal"] : palette["--rule-strong"];
-        ctx.lineWidth = (focus || active ? 1.8 : 0.9) / scale;
+        ctx.lineWidth =
+          (focus || active ? 1.8 : 0.7 + (node.prom - 0.9) * 1.2) / scale;
         plate(x, y, node.w, node.h);
         ctx.stroke();
 
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.font = focus ? FOCUS_NAME : NAME;
+        ctx.font = nameFont(node);
         ctx.fillStyle =
           focus || active ? palette["--seal"] : palette["--ink"];
-        const lineHeight = focus ? 20 : 16;
+        const lh = lineHeight(node);
         const top =
           y -
-          ((node.lines.length - 1) * lineHeight) / 2 -
+          ((node.lines.length - 1) * lh) / 2 -
           (dense && !focus ? 0 : 4);
         node.lines.forEach((line, index) => {
-          ctx.fillText(line, x, top + index * lineHeight);
+          ctx.fillText(line, x, top + index * lh);
         });
 
         if (!dense || focus) {
@@ -425,9 +518,10 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
 
     canvas.addEventListener("pointermove", (event) => {
       if (dragging) {
+        // Pin the node to the cursor; the warm sim drags its neighbours along.
         const point = toWorld(event.clientX, event.clientY);
-        dragging.x = point.x;
-        dragging.y = point.y;
+        dragging.fx = point.x;
+        dragging.fy = point.y;
         draw();
         return;
       }
@@ -451,8 +545,10 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
       pressed = { x: event.clientX, y: event.clientY };
       canvas.setPointerCapture(event.pointerId);
       const node = hit(point.x, point.y);
-      if (node) dragging = node;
-      else panning = true;
+      if (node) {
+        dragging = node;
+        grab(node);
+      } else panning = true;
     });
 
     canvas.addEventListener("pointerup", (event) => {
@@ -464,6 +560,8 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
       dragging = null;
       panning = false;
       pressed = null;
+      // Unpin so the released node springs back into the web and the sim cools.
+      if (wasDragging) release(wasDragging);
       if (moved) return;
       // A press without movement is navigation.
       const node = wasDragging ?? hit(point.x, point.y);
@@ -534,7 +632,8 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
     }
 
     measure();
-    solve();
+    build();
+    settle();
     resize(true);
 
     new ResizeObserver(() => resize()).observe(canvas);
@@ -549,11 +648,13 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
       .addEventListener("change", repaint);
     window.addEventListener("themechange", repaint);
 
-    // Fonts land after first paint. Re-measure and re-solve once, then re-frame
-    // — this is the only layout change, and it happens before any interaction.
+    // Fonts land after first paint. Re-measure and rebuild once (the per-node
+    // charge/collision must pick up the new sizes), re-solve, then re-frame —
+    // the only layout change, and it happens before any interaction.
     document.fonts?.ready.then(() => {
       measure();
-      solve();
+      build();
+      settle();
       frame();
       draw();
     });

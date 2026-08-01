@@ -10,6 +10,7 @@ import {
   buildReaderConnections,
 } from "@/lib/connections";
 import { db, readerScope } from "@/lib/database";
+import { readerImportanceByEntity } from "@/lib/importance";
 
 const scope = await readerScope(Astro.locals.reader.chapter);
 const entity = await getEntityPage(db, scope, Astro.params.slug ?? "");
@@ -62,7 +63,7 @@ const focusEdges = entity
     )
   : [];
 
-const graphNodes = fullGraph
+const baseNodes = fullGraph
   ? fullGraph.nodes.map((topic) => ({
       id: topic.entityId,
       name: topic.name,
@@ -77,6 +78,22 @@ const graphEdges = fullGraph
       predicate: edge.predicate,
     }))
   : focusEdges;
+
+// Node prominence mirrors the home index: the same deterministic importance
+// (chapter-gated edge degree + wiki prior) that orders the article list sizes
+// the nodes, so a central subject reads as central here too. Degree comes from
+// the full visible ledger, so a node's weight is consistent whether it is shown
+// in the focused view or the whole-graph view.
+const importanceByEntity = entity
+  ? await readerImportanceByEntity(
+      scope,
+      baseNodes.map((node) => ({ entityId: node.id, name: node.name })),
+    )
+  : new Map<string, number>();
+const graphNodes = baseNodes.map((node) => ({
+  ...node,
+  importance: importanceByEntity.get(node.id) ?? 0,
+}));
 ---
 
 <BaseLayout

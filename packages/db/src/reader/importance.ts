@@ -31,3 +31,15 @@ export function readerImportanceScore(
     Math.min(signals.wikiDensity, 15)
   );
 }
+
+// Search folds importance in as a gentle nudge, not a re-rank. Relevance leads;
+// importance only settles ties among comparably-relevant results, lifting a real
+// central entity above an incidental one that matched the same words. The boost
+// is added to the search score, whose scale is a small fused relevance term
+// (~0.01–0.04) plus a name-match boost (0.2 substring … 2 exact). The ceiling
+// sits far below the name boost, so an exact-name hit is never displaced, and it
+// saturates so no single hub can dominate the ordering.
+export function readerImportanceSearchBoost(importance: number): number {
+  const ceiling = 0.02;
+  return importance > 0 ? ceiling * (importance / (importance + 12)) : 0;
+}
