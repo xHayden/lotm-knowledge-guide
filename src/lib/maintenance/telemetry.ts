@@ -72,6 +72,8 @@ export interface CurrentPhase {
   pass: string | null;
   window: number | null;
   windows: number | null;
+  item: number | null;
+  items: number | null;
   state: string;
   startedAtMs: number;
   /** False when the phase began in the backlog, so its true start is unknown. */
@@ -88,10 +90,20 @@ export interface InFlightCall {
   streamedAtMs: number | null;
 }
 
+export interface PaceSnapshot {
+  /** Highest chapter seen (usually mid-flight). */
+  currentChapter: number | null;
+  /** Recent wall-clock per finished chapter, or null until two are measured. */
+  msPerChapter: number | null;
+  /** How many finished chapters fed the average. */
+  chaptersMeasured: number;
+}
+
 export interface TelemetrySnapshot {
   totals: UsageTotals;
   operations: OperationTotals[];
   chapters: ChapterTotals[];
+  pace: PaceSnapshot;
   retriesByCode: Array<{ failureCode: string; count: number }>;
   recentRetries: RetryRecord[];
   controls: ControlRecord[];
@@ -178,6 +190,16 @@ export function formatDuration(ms: number): string {
   return `${hours}h ${(minutes % 60).toString().padStart(2, "0")}m`;
 }
 
+/** Coarser than formatDuration: for multi-hour/day ETAs, not sub-minute work. */
+export function formatEta(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  const minutes = ms / 60_000;
+  if (minutes < 90) return `${Math.round(minutes)} min`;
+  const hours = ms / 3_600_000;
+  if (hours < 48) return `${hours.toFixed(1)} h`;
+  return `${(hours / 24).toFixed(1)} days`;
+}
+
 /**
  * A bare stderr diagnostic such as `INGEST_UNEXPECTED_FAILURE`, or a process
  * epilogue such as pnpm's `Command failed with signal "SIGTERM"`.
@@ -196,6 +218,9 @@ export function createTelemetryAggregator(pricing: PricingMap) {
     UsageTotals & { models: Set<string>; lastAtMs: number | null }
   >();
   const chapters = new Map<number, UsageTotals>();
+  // Earliest stamped timestamp seen per chapter — its wall-clock start. The gap
+  // between consecutive chapters' starts is a finished chapter's real duration.
+  const chapterFirstAtMs = new Map<number, number>();
   const retriesByCode = new Map<string, number>();
   const recentRetries: RetryRecord[] = [];
   const controls: ControlRecord[] = [];
@@ -243,6 +268,12 @@ export function createTelemetryAggregator(pricing: PricingMap) {
     const chapter = asChapter(line.chapter);
     const cost = estimateCostUsd(pricing, model, inputTokens, outputTokens);
 
+    if (chapter !== null) {
+      const existing = chapterFirstAtMs.get(chapter);
+      if (existing === undefined || atMs < existing) {
+        chapterFirstAtMs.set(chapter, atMs);
+      }
+    }
     const buckets = [
       totals,
       operationBucket(operation),
@@ -371,12 +402,15 @@ export function createTelemetryAggregator(pricing: PricingMap) {
     const pass = asString(line.pass);
     const window = asChapter(line.window);
     const windows = asChapter(line.windows);
+    const item = asChapter(line.item);
+    const items = asChapter(line.items);
     const state = asString(line.state) ?? "running";
     const samePhase =
       currentPhase &&
       currentPhase.stage === stage &&
       currentPhase.pass === pass &&
       currentPhase.window === window &&
+      currentPhase.item === item &&
       currentPhase.chapter === chapter;
     currentPhase = {
       chapter,
@@ -384,6 +418,8 @@ export function createTelemetryAggregator(pricing: PricingMap) {
       pass,
       window,
       windows,
+      item,
+      items,
       state,
       startedAtMs: samePhase ? currentPhase!.startedAtMs : atMs,
       startStamped: samePhase ? currentPhase!.startStamped : stamped,
@@ -394,6 +430,7 @@ export function createTelemetryAggregator(pricing: PricingMap) {
       stage,
       pass,
       window === null ? null : `window ${window}${windows === null ? "" : `/${windows}`}`,
+      item === null ? null : `item ${item}${items === null ? "" : `/${items}`}`,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -406,6 +443,8 @@ export function createTelemetryAggregator(pricing: PricingMap) {
             "pass",
             "window",
             "windows",
+            "item",
+            "items",
             "state",
             "at",
           ].includes(key),
@@ -535,6 +574,7 @@ export function createTelemetryAggregator(pricing: PricingMap) {
       Object.assign(totals, emptyTotals());
       operations.clear();
       chapters.clear();
+      chapterFirstAtMs.clear();
       retriesByCode.clear();
       recentRetries.length = 0;
       controls.length = 0;
@@ -550,7 +590,32 @@ export function createTelemetryAggregator(pricing: PricingMap) {
     },
 
     snapshot(): TelemetrySnapshot {
+      // Pace from consecutive chapter starts; only count adjacent chapters so a
+      // resume gap or a skipped chapter never inflates the average. The current
+      // (highest) chapter is mid-flight, so its own duration is not yet counted.
+      const paceEntries = [...chapterFirstAtMs.entries()].sort(
+        (left, right) => left[0] - right[0],
+      );
+      const finishedDurations: number[] = [];
+      for (let index = 1; index < paceEntries.length; index += 1) {
+        const [chapter, atMs] = paceEntries[index];
+        const [prevChapter, prevAtMs] = paceEntries[index - 1];
+        if (chapter === prevChapter + 1 && atMs > prevAtMs) {
+          finishedDurations.push(atMs - prevAtMs);
+        }
+      }
+      const recent = finishedDurations.slice(-5);
+      const pace: PaceSnapshot = {
+        currentChapter: paceEntries.length
+          ? paceEntries[paceEntries.length - 1][0]
+          : null,
+        msPerChapter: recent.length
+          ? recent.reduce((sum, value) => sum + value, 0) / recent.length
+          : null,
+        chaptersMeasured: finishedDurations.length,
+      };
       return {
+        pace,
         totals: { ...totals },
         operations: [...operations.entries()]
           .map(([operation, bucket]) => ({

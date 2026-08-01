@@ -172,6 +172,25 @@ function formatRunDuration(ms: number) {
           <b data-live="phase-elapsed">—</b>
         </span>
       </div>
+      <div
+        class="phase-card__progress"
+        data-live="snapshot-progress"
+        hidden
+      >
+        <div class="phase-card__progress-row">
+          <span class="index-label" id="snapshot-progress-label"
+            >Snapshots</span
+          >
+          <b data-live="snapshot-count" id="snapshot-progress-count">—</b>
+        </div>
+        <progress
+          class="snapshot-progress"
+          data-live="snapshot-bar"
+          max="1"
+          value="0"
+          aria-labelledby="snapshot-progress-label snapshot-progress-count"
+        ></progress>
+      </div>
       <p class="phase-card__inflight" data-live="inflight" hidden></p>
     </div>
 
@@ -200,6 +219,16 @@ function formatRunDuration(ms: number) {
         <span class="index-label">Model time</span>
         <b data-live="model-time">0s</b>
         <p>Cumulative wall time spent inside model requests.</p>
+      </div>
+      <div class="stat">
+        <span class="index-label">Pace</span>
+        <b data-live="pace">—</b>
+        <p>Recent wall-clock per finished chapter, and where it is now.</p>
+      </div>
+      <div class="stat">
+        <span class="index-label">ETA to full corpus</span>
+        <b data-live="eta">—</b>
+        <p>Chapters remaining to the expected corpus at the recent pace.</p>
       </div>
       <div class="stat">
         <span class="index-label">Full-corpus projection</span>

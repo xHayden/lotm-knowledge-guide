@@ -56,6 +56,29 @@ describe("createTelemetryAggregator", () => {
     expect(snapshot.lastUsageAtMs).toBe(2_000);
   });
 
+  it("computes pace from consecutive chapter starts", () => {
+    const aggregator = createTelemetryAggregator(pricing);
+    const chapterLine = (chapter: number) =>
+      JSON.stringify({
+        stage: "model_usage",
+        chapter,
+        operation: "extract:observations",
+        model: "qwen3-embedding:8b",
+        inputTokens: 1,
+        outputTokens: 1,
+        durationMs: 1,
+      });
+    aggregator.applyLine(chapterLine(1), 0);
+    aggregator.applyLine(chapterLine(2), 60_000); // ch1 spanned 60s
+    aggregator.applyLine(chapterLine(4), 180_000); // gap: ch3 skipped, not counted
+
+    const pace = aggregator.snapshot().pace;
+    expect(pace.currentChapter).toBe(4);
+    // Only the adjacent 1->2 pair counts; the 2->4 jump is ignored.
+    expect(pace.chaptersMeasured).toBe(1);
+    expect(pace.msPerChapter).toBe(60_000);
+  });
+
   it("estimates cost from per-Mtok pricing and flags unpriced models", () => {
     const aggregator = createTelemetryAggregator(pricing);
     aggregator.applyLine(usageLine, 1_000);
@@ -155,6 +178,60 @@ describe("createTelemetryAggregator", () => {
     );
     phase = aggregator.snapshot().currentPhase;
     expect(phase).toMatchObject({ pass: "claims", startedAtMs: 6_000 });
+  });
+
+  it("tracks snapshot item progress and starts a new timer for each item", () => {
+    const aggregator = createTelemetryAggregator(pricing);
+    aggregator.applyLine(
+      JSON.stringify({
+        chapter: 4,
+        entityId: "entity-1",
+        stage: "snapshot",
+        item: 1,
+        items: 20,
+        state: "running",
+      }),
+      1_000,
+    );
+    aggregator.applyLine(
+      JSON.stringify({
+        chapter: 4,
+        entityId: "entity-1",
+        stage: "snapshot",
+        item: 1,
+        items: 20,
+        state: "published",
+      }),
+      5_000,
+    );
+
+    let phase = aggregator.snapshot().currentPhase;
+    expect(phase).toMatchObject({
+      chapter: 4,
+      stage: "snapshot",
+      item: 1,
+      items: 20,
+      state: "published",
+      startedAtMs: 1_000,
+    });
+
+    aggregator.applyLine(
+      JSON.stringify({
+        chapter: 4,
+        entityId: "entity-2",
+        stage: "snapshot",
+        item: 2,
+        items: 20,
+        state: "running",
+      }),
+      6_000,
+    );
+    phase = aggregator.snapshot().currentPhase;
+    expect(phase).toMatchObject({
+      item: 2,
+      items: 20,
+      startedAtMs: 6_000,
+    });
   });
 
   it("records agent control interventions", () => {

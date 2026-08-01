@@ -1,6 +1,7 @@
 import {
   createTelemetryAggregator,
   formatDuration,
+  formatEta,
   formatTokens,
   formatUsd,
   type PricingMap,
@@ -31,6 +32,14 @@ type StreamState = "connecting" | "live" | "reconnecting";
 function slot(root: HTMLElement, name: string): HTMLElement {
   const element = root.querySelector<HTMLElement>(`[data-live="${name}"]`);
   if (!element) throw new Error(`MAINTENANCE_LIVE_SLOT_MISSING:${name}`);
+  return element;
+}
+
+function progressSlot(root: HTMLElement, name: string): HTMLProgressElement {
+  const element = slot(root, name);
+  if (!(element instanceof HTMLProgressElement)) {
+    throw new Error(`MAINTENANCE_LIVE_PROGRESS_SLOT_INVALID:${name}`);
+  }
   return element;
 }
 
@@ -98,12 +107,17 @@ export async function mountMaintenanceLive(root: HTMLElement) {
     phaseTitle: slot(root, "phase-title"),
     phaseState: slot(root, "phase-state"),
     phaseElapsed: slot(root, "phase-elapsed"),
+    snapshotProgress: slot(root, "snapshot-progress"),
+    snapshotCount: slot(root, "snapshot-count"),
+    snapshotBar: progressSlot(root, "snapshot-bar"),
     inflight: slot(root, "inflight"),
     calls: slot(root, "calls"),
     tokens: slot(root, "tokens"),
     cost: slot(root, "cost"),
     retries: slot(root, "retries"),
     modelTime: slot(root, "model-time"),
+    pace: slot(root, "pace"),
+    eta: slot(root, "eta"),
     projection: slot(root, "projection"),
     phases: slot(root, "phases"),
     chapters: slot(root, "chapters"),
@@ -227,6 +241,27 @@ export async function mountMaintenanceLive(root: HTMLElement) {
     slots.phaseState.dataset.state = phase.state;
   };
 
+  const renderSnapshotProgress = (snapshot: TelemetrySnapshot) => {
+    const phase = snapshot.currentPhase;
+    const item = phase?.item ?? null;
+    const items = phase?.items ?? null;
+    const visible =
+      phase?.stage === "snapshot" &&
+      item !== null &&
+      items !== null &&
+      item <= items;
+    slots.snapshotProgress.hidden = !visible;
+    if (!visible || !phase || item === null || items === null) return;
+
+    slots.snapshotCount.textContent = `${item}/${items}`;
+    slots.snapshotBar.max = items;
+    slots.snapshotBar.value = item;
+    slots.snapshotBar.setAttribute(
+      "aria-valuetext",
+      `${phase.chapter === null ? "Chapter" : `Chapter ${phase.chapter}`} snapshot ${item} of ${items}, ${phase.state}`,
+    );
+  };
+
   const renderStats = (snapshot: TelemetrySnapshot) => {
     slots.calls.textContent = String(snapshot.totals.calls);
     slots.tokens.textContent = `${formatTokens(snapshot.totals.inputTokens)} / ${formatTokens(snapshot.totals.outputTokens)}`;
@@ -256,6 +291,23 @@ export async function mountMaintenanceLive(root: HTMLElement) {
         basis.reduce((sum, chapter) => sum + chapter.estCostUsd, 0) /
         basis.length;
       slots.projection.textContent = `≈ ${formatUsd(average * expectedChapters)}`;
+    }
+
+    const pace = snapshot.pace;
+    if (pace.currentChapter === null) {
+      slots.pace.textContent = "—";
+      slots.eta.textContent = "—";
+    } else {
+      slots.pace.textContent =
+        pace.msPerChapter === null
+          ? `ch ${pace.currentChapter} · measuring…`
+          : `ch ${pace.currentChapter} · ≈ ${formatDuration(pace.msPerChapter)}/ch`;
+      slots.eta.textContent =
+        pace.msPerChapter !== null &&
+        Number.isFinite(expectedChapters) &&
+        expectedChapters > pace.currentChapter
+          ? `≈ ${formatEta((expectedChapters - pace.currentChapter) * pace.msPerChapter)}`
+          : "—";
     }
   };
 
@@ -382,6 +434,7 @@ export async function mountMaintenanceLive(root: HTMLElement) {
     renderChips();
     renderTimers(snapshot);
     renderPhaseCard(snapshot);
+    renderSnapshotProgress(snapshot);
     renderStats(snapshot);
     renderPhases(snapshot);
     renderChapters(snapshot);
