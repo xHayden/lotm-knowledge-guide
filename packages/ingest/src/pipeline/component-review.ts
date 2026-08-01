@@ -436,17 +436,32 @@ async function reviewOneComponent(input: {
   const wireOutputSchema = componentReviewWireOutputSchema(
     input.component.candidates.length,
   );
+  const candidateCount = input.component.candidates.length;
   const sourceArgumentsSchema = z.object({
-    candidateIndexes: z
-      .array(
-        z
-          .number()
-          .int()
-          .min(0)
-          .max(input.component.candidates.length - 1),
-      )
-      .min(1)
-      .max(12),
+    // Tolerant of a weak model: dedup, drop out-of-range indexes, and clamp to
+    // the component size, so an over-count request (e.g. all 28 candidates when
+    // an earlier limit was 12) is repaired in-place instead of hard-failing the
+    // chapter. The whole component fits in one call.
+    candidateIndexes: z.preprocess(
+      (value) =>
+        Array.isArray(value)
+          ? [
+              ...new Set(
+                value.filter(
+                  (index): index is number =>
+                    typeof index === "number" &&
+                    Number.isInteger(index) &&
+                    index >= 0 &&
+                    index < candidateCount,
+                ),
+              ),
+            ].slice(0, candidateCount)
+          : value,
+      z
+        .array(z.number().int().min(0).max(Math.max(0, candidateCount - 1)))
+        .min(1)
+        .max(Math.max(1, candidateCount)),
+    ),
   });
   const priorArgumentsSchema = z.object({
     endpoint: z.enum(["primary", "secondary"]).default("primary"),

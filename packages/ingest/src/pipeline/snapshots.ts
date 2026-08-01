@@ -1062,14 +1062,16 @@ export function buildDeterministicEntityPresentation(
 ): GeneratedEntityPresentation {
   const sourceNameIndex = Math.max(
     0,
-    input.names.findIndex((name) => name.text === input.name),
+    input.names.findIndex((name) => name?.text === input.name),
   );
   const sourceName = input.names[sourceNameIndex];
+  const sourceText = sourceName?.text ?? input.name;
   return {
-    title: readerTitleFallback(sourceName?.text ?? input.name),
+    title: readerTitleFallback(sourceText),
     shortDescription: null,
     titleKind:
-      sourceName?.text === readerTitleFallback(sourceName.text)
+      sourceName?.text != null &&
+      sourceName.text === readerTitleFallback(sourceName.text)
         ? "attested"
         : "normalized",
     sourceNameIds: sourceName ? [sourceName.id] : [],
