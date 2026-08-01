@@ -30,7 +30,9 @@ const kindLabels: Record<string, string> = {
   event: "Events",
   item: "Items",
   artifact: "Artifacts",
+  material: "Materials",
   deity: "Deities",
+  mythical_figure: "Mythical figures",
   pathway: "Pathways",
   sequence: "Sequences",
   potion: "Potions",
@@ -38,13 +40,33 @@ const kindLabels: Record<string, string> = {
   ritual: "Rituals",
   ability: "Abilities",
   document: "Documents",
+  language: "Languages",
   currency: "Currencies",
+  creature: "Creatures",
+  species: "Species",
+  symbol: "Symbols",
   term: "Terms",
+};
+
+// Nations are inconsistently kinded by the extractor — "Loen Kingdom" and
+// "Solomon Empire" land in `unknown`, "Feysac Empire" in `organization`,
+// "Nation of the Evernight" in `place`. Recover one coherent reader category
+// from a deterministic name pattern (grouping only; the stored kind, and thus
+// article structure, is untouched). The real kind fix belongs at extraction.
+const NATION_PATTERN =
+  /\b(?:kingdoms?|empires?|republics?|principalit(?:y|ies)|federations?|dominions?|realms?|nations?)\b/iu;
+const NATION_KINDS = new Set(["place", "organization", "unknown", "term", "other"]);
+
+const categoryFor = (topic: (typeof topics)[number]): string => {
+  if (NATION_KINDS.has(topic.kind ?? "") && NATION_PATTERN.test(topic.name)) {
+    return "Nations";
+  }
+  return kindLabels[topic.kind ?? ""] ?? "Other topics";
 };
 
 const topicGroups = Object.entries(
   topics.reduce<Record<string, typeof topics>>((groups, topic) => {
-    const label = kindLabels[topic.kind ?? ""] ?? "Other topics";
+    const label = categoryFor(topic);
     (groups[label] ??= []).push(topic);
     return groups;
   }, {}),
