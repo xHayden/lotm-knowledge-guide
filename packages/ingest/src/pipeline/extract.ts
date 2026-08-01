@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { correctEntityKind, isDescriptorDesignation } from "@lotm/db";
 import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { cachedJsonArtifact } from "../lib/cache";
@@ -90,9 +91,9 @@ supplied outputContract exactly and omit no required field.
 
 export const extractionPhaseTasks = {
   entities_aliases:
-    "Extract source-local designation candidates from targetBlocks. Do not decide whether two designations identify the same object or whether either is already known; a dedicated tool-grounded identity review owns those decisions. Emit every source-attested designation as its own entity candidate with its own new: ref, including a vague relational description followed by a name, a short form, a title, a persona, or another alternate designation. For example, 'Mara's father, Elias' produces independent candidates for 'Mara's father' and 'Elias'; aliases must remain empty. Use one admission rule: emit a candidate when the passage establishes a distinct, durable story or world referent and at least one useful supported fact can attach to it. This includes people known only through a stable relational designation such as Mara’s father or Mara’s younger sister, and distinctive contextual objects such as the notebook on Mara’s desk or a particular revolver. It also includes every explicitly named member of an enumeration — for example each named god in 'the seven orthodox gods: the A, the B, and the C' — as its own entity candidate with that name, even when the same name also appears as the object of a relationship. It excludes pronouns, non-referential ontology labels, undifferentiated classes, body parts, transient seats or positions, conversational roles, room fragments, and incidental objects with no useful fact. Classify each designation with nameKind: name only for a newly learned proper, personal, or official name; alias for a shortened or alternate name; title for a role, card, persona, honorific, or epithet; translation only for an explicit translation; and provisional for a stable relational or contextual heading used because no proper name is yet known. A descriptive predicate such as recent graduate, wounded man, or person with a headache is knowledge about a referent, never a designation. Suspicion that two people or things may be identical is a relationship, never an identity decision. contextOnlyBlocks are continuity context and cannot be cited. The entity kind is reader-visible knowledge: use unknown unless the local passage explicitly establishes the category or an ordinary form such as a named city or titled book makes it unambiguous. A name recited in a ritual does not by itself establish a deity, mythical figure, authority, or object of worship. Do not reuse currentChapterRegistry or priorReferences. Every candidate has a unique candidateId and an exact contiguous quote from its target block.",
+    "Extract source-local designation candidates from targetBlocks. Do not decide whether two designations identify the same object or whether either is already known; a dedicated tool-grounded identity review owns those decisions. Emit every source-attested designation as its own entity candidate with its own new: ref, including a vague relational description followed by a name, a short form, a title, a persona, or another alternate designation. For example, 'Mara's father, Elias' produces independent candidates for 'Mara's father' and 'Elias'; aliases must remain empty. Use one admission rule: emit a candidate when the passage establishes a distinct, durable story or world referent and at least one useful supported fact can attach to it. This includes people known only through a stable relational designation such as Mara’s father or Mara’s younger sister, and distinctive contextual objects such as the notebook on Mara’s desk or a particular revolver. It also includes every explicitly named member of an enumeration — for example each named god in 'the seven orthodox gods: the A, the B, and the C' — as its own entity candidate with that name, even when the same name also appears as the object of a relationship. It excludes pronouns, non-referential ontology labels, undifferentiated classes and ad-hoc collectives such as 'the couple' or 'the siblings' (emit the individual members instead), body parts, transient seats or positions, conversational roles, room fragments, units or points of time and calendar terms, currency denominations, incidental quantities of a common substance or food, activities games or products named only in passing, references to the viewpoint character's pre-transmigration modern world such as the internet, and incidental objects with no useful fact. Classify each designation with nameKind: name only for a newly learned proper, personal, or official name; alias for a shortened or alternate name; title for a role, card, persona, honorific, or epithet; translation only for an explicit translation; and provisional for a stable relational or contextual heading used because no proper name is yet known. A descriptive predicate such as recent graduate, wounded man, or person with a headache is knowledge about a referent, never a designation. Suspicion that two people or things may be identical is a relationship, never an identity decision. contextOnlyBlocks are continuity context and cannot be cited. The entity kind is reader-visible knowledge: use unknown unless the local passage explicitly establishes the category or an ordinary form such as a named city or titled book makes it unambiguous. A name recited in a ritual does not by itself establish a deity, mythical figure, authority, or object of worship. A nation, kingdom, empire, or republic is a place; a Beyonder pathway or a Sequence persona such as Spectator or Sailor is a sequence or the bearer's identity, never a potion; a language or tongue is a language. Do not reuse currentChapterRegistry or priorReferences. Every candidate has a unique candidateId and an exact contiguous quote from its target block.",
   entities_recall:
-    "Resolve every listed referentGap as bounded source-local recall work. Return exactly one gapResolution per gap: referent_proposed when your entities output contains a durable designation candidate accounting for the occurrence, or no_durable_referent when the occurrence is only sentence framing, a pronoun, an undifferentiated class, an incidental object with no useful fact, a transient position, or another non-topic. The deterministic gap strings are recall cues, never proof that a topic exists. Apply the same admission rule as primary inventory: a distinct durable referent with at least one useful supported fact gets a candidate. Recover named referents, relationally identified people, named places and organizations, documents, rituals, currencies, persistent distinctive objects, and every source-attested designation. Emit each designation as its own entity candidate and leave aliases empty; do not decide whether designations share an identity or are already known because the resolver and chapter review run afterward. Classify each designation: name for a proper, personal, or official name; alias for a shortened or alternate form; title for a role, card, persona, honorific, or epithet; translation for an explicit translation; and provisional for a stable relational or contextual heading used before a proper name is known. A descriptive predicate is not a designation. Suspected identity is a relationship, not an identity decision. contextOnlyBlocks cannot be cited. Use unknown rather than inventing a kind. Every candidate gets its own new: ref, unique candidateId, and exact contiguous target-block quote.",
+    "Resolve every listed referentGap as bounded source-local recall work. Return exactly one gapResolution per gap: referent_proposed when your entities output contains a durable designation candidate accounting for the occurrence, or no_durable_referent when the occurrence is only sentence framing, a pronoun, an undifferentiated class or ad-hoc collective, a currency denomination, a calendar or time term, an incidental food or substance, a pre-transmigration modern-world reference, an incidental object with no useful fact, a transient position, or another non-topic. The deterministic gap strings are recall cues, never proof that a topic exists. Apply the same admission rule as primary inventory: a distinct durable referent with at least one useful supported fact gets a candidate. Recover named referents, relationally identified people, named places and organizations, documents, rituals, currencies, persistent distinctive objects, and every source-attested designation. Emit each designation as its own entity candidate and leave aliases empty; do not decide whether designations share an identity or are already known because the resolver and chapter review run afterward. Classify each designation: name for a proper, personal, or official name; alias for a shortened or alternate form; title for a role, card, persona, honorific, or epithet; translation for an explicit translation; and provisional for a stable relational or contextual heading used before a proper name is known. A descriptive predicate is not a designation. Suspected identity is a relationship, not an identity decision. contextOnlyBlocks cannot be cited. Use unknown rather than inventing a kind, except that a nation or kingdom is a place, a Sequence persona is a sequence, and a language is a language. Every candidate gets its own new: ref, unique candidateId, and exact contiguous target-block quote.",
   observations:
     "Extract only atomic reader-facing observations from targetBlocks. For every registry topic, enumerate each distinct durable source-stated property separately; an adjective inside a named noun phrase can establish form or material, and format, script, appearance, classification, purpose, and stable condition are separate claims. Do not treat an acquisition or other relationship claim as covering those attributes. Prefer durable reader knowledge over transient scene choreography. Do not create entities, aliases, relationships, or structured details. contextOnlyBlocks cannot be cited. Every entityRef must be an exact ref from currentChapterRegistry. priorReferences only annotate which registryRef continues a prior-corpus object; no other priorReferences field is selectable as a claim ref. readerText must be a concise, self-contained natural-language proposition that names its subject, explains the locally established relevance, and preserves uncertainty; never return a dangling quote fragment, pronoun-dependent clause, compound list of unrelated facts, or commentary about what the text establishes, calls, or refers to. Every candidate has a unique candidateId and an exact contiguous quote from its target block.",
   relationships_details:
@@ -664,28 +665,41 @@ export function normalizeWireOutput(
     const repairedRef =
       suppliedRef ||
       `new:auto:${normalizedToken(candidateId || preferredName)}`;
+    const modelNameKind =
+      typeof entity.nameKind === "string"
+        ? enumValue(
+            entity.nameKind,
+            [
+              "name",
+              "alias",
+              "title",
+              "translation",
+              "provisional",
+            ] as const,
+            "provisional",
+          )
+        : "provisional";
+    // A descriptor emitted as a real name ("mysterious person" tagged `name`)
+    // is downgraded to provisional so it is never a reader-facing name. The
+    // designation stays for coreference; only its classification changes.
+    const nameKind =
+      (modelNameKind === "name" || modelNameKind === "alias") &&
+      isDescriptorDesignation(preferredName)
+        ? "provisional"
+        : modelNameKind;
+    // Unknown is intentionally less specific than any invented classification;
+    // then a deterministic, zero-cost correction fixes lexically-clear kinds
+    // (nations -> place, denominations -> currency, "X language" -> language,
+    // "Sequence N" -> sequence). See @lotm/db entity-kind-signals.
+    const modelKind =
+      typeof entity.kind === "string"
+        ? enumValue(entity.kind, entityKindValues, "unknown")
+        : "unknown";
     const parsed = extractionOutputSchema.shape.entities.element.safeParse({
       ...entity,
       ref: repairedRef,
-      nameKind:
-        typeof entity.nameKind === "string"
-          ? enumValue(
-              entity.nameKind,
-              [
-                "name",
-                "alias",
-                "title",
-                "translation",
-                "provisional",
-              ] as const,
-              "provisional",
-            )
-          : "provisional",
-      // Unknown is intentionally less specific than any invented classification.
-      kind:
-        typeof entity.kind === "string"
-          ? enumValue(entity.kind, entityKindValues, "unknown")
-          : "unknown",
+      nameKind,
+      kind: correctEntityKind([preferredName], modelKind),
     });
     if (!parsed.success) return [];
     repairedEntityRefs.set(parsed.data.candidateId, parsed.data.ref);
