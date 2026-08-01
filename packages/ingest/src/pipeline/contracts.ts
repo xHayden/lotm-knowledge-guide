@@ -267,6 +267,20 @@ export const tolerantTargetedGleaningOutputSchema =
     gapResolutions: z.array(z.record(z.string(), z.unknown())),
   });
 
+// Result-PARSE schemas for the recall/gleaning phases. Their entity/claim arrays
+// stay lenient so a single malformed item from a weak model is salvaged by
+// normalizeWireOutput (which per-item validates and drops the invalid) rather
+// than crashing the whole parse — but gapResolutions stays strict, because it is
+// consumed with typed field access and is simple enough to rarely malform.
+export const tolerantEntityRecallParseSchema =
+  tolerantEntityAliasOutputSchema.extend({
+    gapResolutions: z.array(referentGapResolutionSchema),
+  });
+export const tolerantTargetedGleaningParseSchema =
+  tolerantTargetedGleaningOutputSchema.extend({
+    gapResolutions: z.array(targetedGapResolutionSchema),
+  });
+
 export interface RegistryEntity {
   id: string;
   names: string[];

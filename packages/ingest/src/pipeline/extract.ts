@@ -15,7 +15,12 @@ import {
   entityKindValues,
   epistemicValues,
   importanceValues,
+  tolerantClaimOutputSchema,
   tolerantEntityAliasOutputSchema,
+  tolerantEntityRecallParseSchema,
+  tolerantObservationOutputSchema,
+  tolerantRelationshipDetailOutputSchema,
+  tolerantTargetedGleaningParseSchema,
   tolerantWireExtractionOutputSchema,
   wireClaimOutputSchema,
   wireEntityAliasOutputSchema,
@@ -953,12 +958,23 @@ export function promoteInventoryDesignationsToReferents(
   });
 }
 
-function requireLosslessWireNormalization<
+// A weak local model routinely emits a malformed candidate — a relationship with
+// a null objectRef, an out-of-enum value — that carries no valid claim.
+// normalizeWireOutput already validates and drops such items per-item; rather
+// than hard-failing the whole chapter on any drop (which a strong model rarely
+// triggers but a local one triggers constantly), warn and continue with the
+// salvaged valid candidates. This mirrors the editorial warn-not-fail gates.
+function reportWireNormalizationLoss<
   Value extends { rejectedCount: number },
 >(phase: string, value: Value) {
   if (value.rejectedCount > 0) {
-    throw new Error(
-      `EXTRACT_STRICT_WIRE_CANDIDATE_LOST:${phase}:${value.rejectedCount}`,
+    console.error(
+      JSON.stringify({
+        stage: "wire_normalization",
+        state: "warn",
+        phase,
+        droppedCandidates: value.rejectedCount,
+      }),
     );
   }
   return value;
@@ -2099,7 +2115,10 @@ export async function extractChapter(input: {
         const schema = withExactSourceLocalAliasTargets(
           wireEntityAliasOutputSchema,
         );
-        return { tolerantSchema: schema, wireSchema: schema };
+        return {
+          tolerantSchema: tolerantEntityAliasOutputSchema,
+          wireSchema: schema,
+        };
       },
       additionalContext: { priorReferences: [] },
     });
@@ -2123,7 +2142,10 @@ export async function extractChapter(input: {
             packetGapIds(packet, "referentGaps"),
           ),
         );
-        return { tolerantSchema: schema, wireSchema: schema };
+        return {
+          tolerantSchema: tolerantEntityRecallParseSchema,
+          wireSchema: schema,
+        };
       },
       additionalContext: {
         priorReferences: [],
@@ -2198,7 +2220,7 @@ export async function extractChapter(input: {
         ),
       ),
     );
-    const normalizedEntityChunk = requireLosslessWireNormalization(
+    const normalizedEntityChunk = reportWireNormalizationLoss(
       "entities_aliases",
       normalizeEntityAliasWireOutput(combinedEntityPhase),
     );
@@ -2458,7 +2480,10 @@ export async function extractChapter(input: {
           wireObservationOutputSchema,
           packetClaimReferences(packet),
         );
-        return { tolerantSchema: schema, wireSchema: schema };
+        return {
+          tolerantSchema: tolerantObservationOutputSchema,
+          wireSchema: schema,
+        };
       },
     });
     const relationshipPhase = await runPhase(chunk, {
@@ -2477,7 +2502,10 @@ export async function extractChapter(input: {
           wireRelationshipDetailOutputSchema,
           packetClaimReferences(packet),
         );
-        return { tolerantSchema: schema, wireSchema: schema };
+        return {
+          tolerantSchema: tolerantRelationshipDetailOutputSchema,
+          wireSchema: schema,
+        };
       },
     });
     const observationCandidateCount =
@@ -2503,7 +2531,7 @@ export async function extractChapter(input: {
         candidateId: `detail:${String(candidate.candidateId ?? "")}`,
       })),
     };
-    const normalizedChunk = requireLosslessWireNormalization(
+    const normalizedChunk = reportWireNormalizationLoss(
       "claims",
       normalizeWireOutput(wireClaimOutput, claimRegistry),
     );
@@ -2569,11 +2597,14 @@ export async function extractChapter(input: {
       },
       currentRegistry: claimRegistry,
       schemasForPacket: (packet) => {
-        const schema = withExactClaimReferences(
+        const claimSchema = withExactClaimReferences(
           wireClaimOutputSchema,
           packetClaimReferences(packet),
         );
-        return { tolerantSchema: schema, wireSchema: schema };
+        return {
+          tolerantSchema: tolerantClaimOutputSchema,
+          wireSchema: claimSchema,
+        };
       },
       additionalContext: {
         priorReferences: chunkPriorContext,
@@ -2587,7 +2618,7 @@ export async function extractChapter(input: {
       claimRecallPhase.output.observations.length +
       claimRecallPhase.output.relationships.length +
       claimRecallPhase.output.details.length;
-    const normalizedClaimRecall = requireLosslessWireNormalization(
+    const normalizedClaimRecall = reportWireNormalizationLoss(
       "claim_recall",
       normalizeWireOutput(
         {
@@ -2739,7 +2770,10 @@ export async function extractChapter(input: {
             ),
             packetGapIds(packet, "coverageGaps"),
           );
-          return { tolerantSchema: schema, wireSchema: schema };
+          return {
+            tolerantSchema: tolerantTargetedGleaningParseSchema,
+            wireSchema: schema,
+          };
         },
         additionalContext: {
           priorReferences:
@@ -2763,7 +2797,7 @@ export async function extractChapter(input: {
           )
           .map((resolution) => resolution.gapId),
       );
-      const normalizedGleaning = requireLosslessWireNormalization(
+      const normalizedGleaning = reportWireNormalizationLoss(
         "targeted_gleaning",
         normalizeWireOutput(
           {
