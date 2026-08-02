@@ -221,6 +221,11 @@ function formatRunDuration(ms: number) {
         <p>Cumulative wall time spent inside model requests.</p>
       </div>
       <div class="stat">
+        <span class="index-label">Failed-attempt time</span>
+        <b data-live="failed-time">—</b>
+        <p>Wall time on failed model attempts (timeouts, drops) the usage ledger omits.</p>
+      </div>
+      <div class="stat">
         <span class="index-label">Pace</span>
         <b data-live="pace">—</b>
         <p>Recent wall-clock per finished chapter, and where it is now.</p>

@@ -79,6 +79,34 @@ describe("createTelemetryAggregator", () => {
     expect(pace.msPerChapter).toBe(60_000);
   });
 
+  it("accounts failed-attempt time the usage ledger omits", () => {
+    const aggregator = createTelemetryAggregator(pricing);
+    const attempt = (failureClass: string, elapsedMs: number) =>
+      JSON.stringify({
+        stage: "model_attempt",
+        chapter: 3,
+        operation: "editorial:writer-attributed-units",
+        endpoint: "chat",
+        model: "gemma4:26b-mlx",
+        elapsedMs,
+        outcome: "failure",
+        failureCode: `OLLAMA_STRUCTURED_${failureClass === "timeout" ? "TIMEOUT" : "NETWORK_FAILURE"}`,
+        failureClass,
+      });
+    aggregator.applyLine(attempt("timeout", 120_000), 1_000);
+    aggregator.applyLine(attempt("timeout", 120_000), 2_000);
+    aggregator.applyLine(attempt("network", 500), 3_000);
+
+    const failures = aggregator.snapshot().failures;
+    expect(failures.count).toBe(3);
+    expect(failures.totalMs).toBe(240_500);
+    expect(failures.byClass[0]).toEqual({
+      failureClass: "timeout",
+      count: 2,
+      totalMs: 240_000,
+    });
+  });
+
   it("estimates cost from per-Mtok pricing and flags unpriced models", () => {
     const aggregator = createTelemetryAggregator(pricing);
     aggregator.applyLine(usageLine, 1_000);

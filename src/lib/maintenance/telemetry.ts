@@ -90,6 +90,14 @@ export interface InFlightCall {
   streamedAtMs: number | null;
 }
 
+export interface FailuresSnapshot {
+  /** Failed model attempts seen (each cost time even though it produced no usage). */
+  count: number;
+  /** Wall time spent on those failed attempts — the cost the usage ledger omits. */
+  totalMs: number;
+  byClass: Array<{ failureClass: string; count: number; totalMs: number }>;
+}
+
 export interface PaceSnapshot {
   /** Highest chapter seen (usually mid-flight). */
   currentChapter: number | null;
@@ -104,6 +112,7 @@ export interface TelemetrySnapshot {
   operations: OperationTotals[];
   chapters: ChapterTotals[];
   pace: PaceSnapshot;
+  failures: FailuresSnapshot;
   retriesByCode: Array<{ failureCode: string; count: number }>;
   recentRetries: RetryRecord[];
   controls: ControlRecord[];
@@ -222,6 +231,9 @@ export function createTelemetryAggregator(pricing: PricingMap) {
   // between consecutive chapters' starts is a finished chapter's real duration.
   const chapterFirstAtMs = new Map<number, number>();
   const retriesByCode = new Map<string, number>();
+  let failedAttempts = 0;
+  let failedAttemptMs = 0;
+  const failuresByClass = new Map<string, { count: number; totalMs: number }>();
   const recentRetries: RetryRecord[] = [];
   const controls: ControlRecord[] = [];
   let controlCount = 0;
@@ -335,6 +347,26 @@ export function createTelemetryAggregator(pricing: PricingMap) {
       kind: "model_retry",
       tone: record.retry >= record.maxRetries ? "fail" : "warn",
       text: `retry ${record.retry}/${record.maxRetries} · ${failureCode} · ${operation}`,
+    });
+  }
+
+  function applyAttempt(line: Record<string, unknown>, atMs: number) {
+    const elapsedMs = asCount(line.elapsedMs);
+    const failureClass = asString(line.failureClass) ?? "other";
+    const failureCode = asString(line.failureCode) ?? "UNKNOWN";
+    const operation = asString(line.operation) ?? "unattributed";
+    failedAttempts += 1;
+    failedAttemptMs += elapsedMs;
+    const bucket = failuresByClass.get(failureClass) ?? { count: 0, totalMs: 0 };
+    bucket.count += 1;
+    bucket.totalMs += elapsedMs;
+    failuresByClass.set(failureClass, bucket);
+    pushFeed({
+      atMs,
+      stamped: true,
+      kind: "model_attempt",
+      tone: "warn",
+      text: `failed attempt · ${failureClass} · ${failureCode} · ${operation} · ${formatDuration(elapsedMs)}`,
     });
   }
 
@@ -473,6 +505,9 @@ export function createTelemetryAggregator(pricing: PricingMap) {
       case "model_retry":
         applyRetry(line, atMs, stamped);
         return;
+      case "model_attempt":
+        applyAttempt(line, atMs);
+        return;
       case "structured_agent_control":
         applyControl(line, atMs, stamped);
         return;
@@ -576,6 +611,9 @@ export function createTelemetryAggregator(pricing: PricingMap) {
       chapters.clear();
       chapterFirstAtMs.clear();
       retriesByCode.clear();
+      failedAttempts = 0;
+      failedAttemptMs = 0;
+      failuresByClass.clear();
       recentRetries.length = 0;
       controls.length = 0;
       controlCount = 0;
@@ -614,8 +652,16 @@ export function createTelemetryAggregator(pricing: PricingMap) {
           : null,
         chaptersMeasured: finishedDurations.length,
       };
+      const failures: FailuresSnapshot = {
+        count: failedAttempts,
+        totalMs: failedAttemptMs,
+        byClass: [...failuresByClass.entries()]
+          .map(([failureClass, bucket]) => ({ failureClass, ...bucket }))
+          .sort((left, right) => right.totalMs - left.totalMs),
+      };
       return {
         pace,
+        failures,
         totals: { ...totals },
         operations: [...operations.entries()]
           .map(([operation, bucket]) => ({

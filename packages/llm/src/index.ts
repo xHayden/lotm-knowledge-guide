@@ -197,6 +197,14 @@ function reportModelUsage(event: ModelUsageEvent) {
   }
 }
 
+export type ModelFailureClass =
+  | "timeout"
+  | "network"
+  | "budget"
+  | "empty"
+  | "schema"
+  | "other";
+
 export type ModelActivityEvent =
   | {
       type: "call_start";
@@ -211,6 +219,20 @@ export type ModelActivityEvent =
       /** Characters generated so far, content and tool arguments combined. */
       outputChars: number;
       elapsedMs: number;
+    }
+  | {
+      // Terminal record for a FAILED transport attempt. Success is already
+      // covered by the model_usage record's durationMs; this closes the gap
+      // where a failed attempt left no elapsed time or failure class, so
+      // timeout/retry cost was invisible to measurement.
+      type: "attempt_end";
+      operation: string;
+      endpoint: "chat" | "embed";
+      model: string;
+      elapsedMs: number;
+      outcome: "failure";
+      failureCode: string;
+      failureClass: ModelFailureClass;
     };
 
 export type ModelActivityObserver = (event: ModelActivityEvent) => void;
@@ -237,6 +259,63 @@ function reportModelActivity(event: ModelActivityEvent) {
     // Same stance as usage accounting: a broken observer must not fail the
     // model operation it is watching.
   }
+}
+
+/**
+ * A fetch rejection from an AbortSignal.timeout deadline surfaces as a
+ * TimeoutError/AbortError; everything else (DNS, refused, reset) is a genuine
+ * connection failure. Distinguishing them lets a timeout be measured — and
+ * later failed-over — separately from a network drop.
+ */
+function abortSuffix(cause: unknown): "_TIMEOUT" | "_NETWORK_FAILURE" {
+  const name =
+    cause && typeof cause === "object" && "name" in cause
+      ? String((cause as { name?: unknown }).name)
+      : "";
+  return name === "TimeoutError" || name === "AbortError"
+    ? "_TIMEOUT"
+    : "_NETWORK_FAILURE";
+}
+
+/** Bucket a failure code so failed-attempt time can be attributed by cause. */
+export function classifyModelFailure(code: string): ModelFailureClass {
+  if (/_TIMEOUT$/u.test(code)) return "timeout";
+  if (/_NETWORK_FAILURE$|_REQUEST_FAILED$/u.test(code)) return "network";
+  if (/_BUDGET_EXHAUSTED$/u.test(code)) return "budget";
+  if (/_RESPONSE_EMPTY$|_FINAL_RESPONSE_EMPTY$/u.test(code)) return "empty";
+  if (
+    /SCHEMA_INVALID|JSON_INVALID|_RESPONSE_INVALID$|REPAIR_EXHAUSTED|TOOL_|_WORK_STALLED$/u.test(
+      code,
+    )
+  ) {
+    return "schema";
+  }
+  return "other";
+}
+
+/**
+ * Emit the terminal record for a failed attempt: elapsed time + classified
+ * cause, so timeout/retry cost is measurable. Never throws (telemetry is not an
+ * authority); the caller rethrows the original error.
+ */
+function reportAttemptFailure(
+  operation: string | undefined,
+  endpoint: "chat" | "embed",
+  model: string,
+  startedAt: number,
+  error: unknown,
+) {
+  const failureCode = error instanceof Error ? error.message : "UNKNOWN";
+  reportModelActivity({
+    type: "attempt_end",
+    operation: operation ?? unattributedModelOperation,
+    endpoint,
+    model,
+    elapsedMs: Date.now() - startedAt,
+    outcome: "failure",
+    failureCode,
+    failureClass: classifyModelFailure(failureCode),
+  });
 }
 
 function withResponseSchemaContract(
@@ -273,6 +352,7 @@ export function isRetryableModelFailure(error: unknown) {
   if (!(error instanceof Error)) return false;
   return (
     /_NETWORK_FAILURE$/u.test(error.message) ||
+    /_TIMEOUT$/u.test(error.message) ||
     /_REQUEST_FAILED$/u.test(error.message) ||
     /_(?:OUTPUT|TURN)_BUDGET_EXHAUSTED$/u.test(error.message) ||
     /_RESPONSE_EMPTY$/u.test(error.message) ||
@@ -336,8 +416,8 @@ async function postOllamaJson<T>(
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
-  }).catch(() => {
-    throw new Error(`${errorNamespace}_NETWORK_FAILURE`);
+  }).catch((cause) => {
+    throw new Error(`${errorNamespace}${abortSuffix(cause)}`);
   });
   if (!response.ok) {
     throw new Error(`${errorNamespace}_REQUEST_FAILED`);
@@ -859,8 +939,8 @@ async function gatewayChatRequest(
         input.timeoutMs ?? 15 * 60_000,
       ),
     },
-  ).catch(() => {
-    throw new Error(`${errorNamespace}_NETWORK_FAILURE`);
+  ).catch((cause) => {
+    throw new Error(`${errorNamespace}${abortSuffix(cause)}`);
   });
   if (!response.ok) {
     throw new Error(`${errorNamespace}_REQUEST_FAILED`);
@@ -902,7 +982,7 @@ async function gatewayChatRequest(
       ) {
         throw error;
       }
-      throw new Error(`${errorNamespace}_NETWORK_FAILURE`);
+      throw new Error(`${errorNamespace}${abortSuffix(error)}`);
     }
     payload = assembler.finish();
   } else {
@@ -937,20 +1017,29 @@ async function chatRequest(
   config: OllamaRuntimeConfig,
   input: ChatRequestInput,
 ): Promise<ChatResponse> {
-  if (input.transport === "ollama") {
-    return ollamaChatRequest(config, input);
-  }
-  const identity = chatModelIdentity(config);
-  if (identity.provider === "vercel-ai-gateway") {
-    return gatewayChatRequest(config, {
+  // One terminal failure record per chat attempt, at the dispatch boundary, so
+  // every transport is covered once. Elapsed is measured here (≈ the transport
+  // start); success is already recorded by reportModelUsage.
+  const startedAt = Date.now();
+  try {
+    if (input.transport === "ollama") {
+      return await ollamaChatRequest(config, input);
+    }
+    const identity = chatModelIdentity(config);
+    if (identity.provider === "vercel-ai-gateway") {
+      return await gatewayChatRequest(config, {
+        ...input,
+        model: identity.model,
+      });
+    }
+    return await ollamaChatRequest(config, {
       ...input,
       model: identity.model,
     });
+  } catch (error) {
+    reportAttemptFailure(input.operation, "chat", input.model, startedAt, error);
+    throw error;
   }
-  return ollamaChatRequest(config, {
-    ...input,
-    model: identity.model,
-  });
 }
 
 export async function visionStructuredChat<Output>(

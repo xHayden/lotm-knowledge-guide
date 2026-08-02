@@ -109,6 +109,23 @@ export function createModelUsageLedger(
       });
       return;
     }
+    if (event.type === "attempt_end") {
+      // The terminal record a failed attempt used to lack: elapsed time and a
+      // classified cause, so timeout/retry cost is now measurable per chapter.
+      emit({
+        stage: "model_attempt",
+        chapter,
+        operation: event.operation,
+        endpoint: event.endpoint,
+        model: event.model,
+        elapsedMs: event.elapsedMs,
+        outcome: event.outcome,
+        failureCode: event.failureCode,
+        failureClass: event.failureClass,
+        at: new Date().toISOString(),
+      });
+      return;
+    }
     emit({
       stage: "model_stream",
       chapter,

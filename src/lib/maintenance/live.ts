@@ -118,6 +118,7 @@ export async function mountMaintenanceLive(root: HTMLElement) {
     modelTime: slot(root, "model-time"),
     pace: slot(root, "pace"),
     eta: slot(root, "eta"),
+    failedTime: slot(root, "failed-time"),
     projection: slot(root, "projection"),
     phases: slot(root, "phases"),
     chapters: slot(root, "chapters"),
@@ -291,6 +292,16 @@ export async function mountMaintenanceLive(root: HTMLElement) {
         basis.reduce((sum, chapter) => sum + chapter.estCostUsd, 0) /
         basis.length;
       slots.projection.textContent = `≈ ${formatUsd(average * expectedChapters)}`;
+    }
+
+    const failures = snapshot.failures;
+    if (failures.count === 0) {
+      slots.failedTime.textContent = "none";
+      slots.failedTime.dataset.tone = "ok";
+    } else {
+      const top = failures.byClass[0];
+      slots.failedTime.textContent = `${formatDuration(failures.totalMs)} · ${failures.count} attempt${failures.count === 1 ? "" : "s"}${top ? ` · mostly ${top.failureClass}` : ""}`;
+      slots.failedTime.dataset.tone = "warn";
     }
 
     const pace = snapshot.pace;
