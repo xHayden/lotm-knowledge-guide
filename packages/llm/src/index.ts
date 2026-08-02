@@ -146,6 +146,14 @@ export type StructuredAgentTraceEvent =
     };
 
 export const modelOperationMaxRetries = 3;
+
+/**
+ * A request that already burned the full deadline is expensive to replay and
+ * likely to time out again (runaway generation especially), so a timeout gets
+ * one bounded retry rather than three blind full-deadline replays. A genuine
+ * connection drop stays at the full retry budget.
+ */
+export const modelTimeoutMaxRetries = 1;
 export const structuredAgentContextWindow = 131_072;
 export const structuredOutputProtocolVersion =
   "prompt-grounded-json-schema-v1";
@@ -383,20 +391,24 @@ export async function retryTransientModelOperation<Output>(
     try {
       return await operation(retryIndex);
     } catch (error) {
-      if (
-        retryIndex >= maxRetries ||
-        !isRetryableModelFailure(error)
-      ) {
+      const failureCode = error instanceof Error ? error.message : "UNKNOWN";
+      const failureClass = classifyModelFailure(failureCode);
+      // A timeout fails over faster than a genuine transient error.
+      const cap =
+        failureClass === "timeout"
+          ? Math.min(maxRetries, modelTimeoutMaxRetries)
+          : maxRetries;
+      if (retryIndex >= cap || !isRetryableModelFailure(error)) {
         throw error;
       }
       process.stdout.write(
         `${JSON.stringify({
           stage: "model_retry",
           operation: options.operation,
-          failureCode:
-            error instanceof Error ? error.message : "UNKNOWN",
+          failureCode,
+          failureClass,
           retry: retryIndex + 1,
-          maxRetries,
+          maxRetries: cap,
           at: new Date().toISOString(),
         })}\n`,
       );

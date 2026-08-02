@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { classifyModelFailure } from "./index";
+import {
+  classifyModelFailure,
+  retryTransientModelOperation,
+} from "./index";
 
 describe("classifyModelFailure", () => {
   it.each([
@@ -17,5 +20,28 @@ describe("classifyModelFailure", () => {
     ["SOMETHING_UNRELATED", "other"],
   ] as const)("classifies %s as %s", (code, expected) => {
     expect(classifyModelFailure(code)).toBe(expected);
+  });
+});
+
+describe("retryTransientModelOperation failover", () => {
+  const countAttempts = async (code: string) => {
+    let attempts = 0;
+    await expect(
+      retryTransientModelOperation(
+        async () => {
+          attempts += 1;
+          throw new Error(code);
+        },
+        { operation: "test" },
+      ),
+    ).rejects.toThrow(code);
+    return attempts;
+  };
+
+  it("bounds a timeout to one retry but a connection drop to the full budget", async () => {
+    // Timeout: initial + 1 bounded retry.
+    expect(await countAttempts("OLLAMA_STRUCTURED_TIMEOUT")).toBe(2);
+    // Network drop: initial + 3 retries (unchanged).
+    expect(await countAttempts("OLLAMA_STRUCTURED_NETWORK_FAILURE")).toBe(4);
   });
 });
