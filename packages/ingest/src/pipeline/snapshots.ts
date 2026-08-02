@@ -885,9 +885,16 @@ async function editorialStructuredChat<Output>(
     numPredict?: number;
   },
 ) {
+  // Local Ollama "think: low" makes gemma emit runaway reasoning that fills the
+  // entire numPredict budget on every editorial call (measured: writer + planner
+  // p50=p95=max=2048, the ceiling), forcing budget-exhausted retries and
+  // deterministic fallbacks. Reasoning stays on for the gateway, where the
+  // effort is bounded and does not run away.
+  const reasoningEnabled =
+    options.reasoning && config.LLM_CHAT_PROVIDER === "vercel-ai-gateway";
   return structuredChat(config, schema, messages, {
     operation: options.operation,
-    think: options.reasoning ? "low" : false,
+    think: reasoningEnabled ? "low" : false,
     numPredict: options.numPredict ?? 8_192,
     maxRepairs: editorialStructuredRepairAttempts,
     formatSchema: options.formatSchema,
