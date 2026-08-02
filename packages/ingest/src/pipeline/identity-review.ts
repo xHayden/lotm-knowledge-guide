@@ -16,6 +16,7 @@ import {
 } from "./identity-resolution";
 import {
   chatModelIdentity,
+  isRetryableModelFailure,
   retryTransientModelOperation,
   structuredAgentChat,
   structuredAgentContextWindow,
@@ -2256,7 +2257,21 @@ export async function reviewChapterAssignments(input: {
             throw error;
           }
         },
-          { operation: "chapter_identity_review" },
+          {
+            operation: "chapter_identity_review",
+            // A stalled or turn-exhausted review agent has failed to CONVERGE,
+            // not hit a transient fault; retrying with a fresh seed just re-burns
+            // the whole turn budget (every seed oscillated in practice) when a
+            // valid resolver draft is already available. Retry only genuine
+            // transport faults; let non-convergence fall straight through to the
+            // draft degradation below on the first attempt.
+            isRetryable: (error) =>
+              error instanceof Error &&
+              !/^OLLAMA_AGENT_(?:REQUIRED_WORK_STALLED|TURN_BUDGET_EXHAUSTED)$/u.test(
+                error.message,
+              ) &&
+              isRetryableModelFailure(error),
+          },
         );
       } catch (error) {
         // Graceful degradation: the review agent could not converge on a valid

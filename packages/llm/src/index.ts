@@ -384,9 +384,16 @@ export async function retryTransientModelOperation<Output>(
   options: {
     operation: string;
     maxRetries?: number;
+    // Narrow which failures are worth retrying for this specific operation.
+    // Defaults to the global transient-failure classifier. A caller that has a
+    // cheaper fallback than a re-roll (e.g. identity review can accept the
+    // resolver draft) can exclude non-convergence codes so they fall through
+    // immediately instead of re-burning the budget.
+    isRetryable?: (error: unknown) => boolean;
   },
 ) {
   const maxRetries = options.maxRetries ?? modelOperationMaxRetries;
+  const isRetryable = options.isRetryable ?? isRetryableModelFailure;
   for (let retryIndex = 0; ; retryIndex += 1) {
     try {
       return await operation(retryIndex);
@@ -398,7 +405,7 @@ export async function retryTransientModelOperation<Output>(
         failureClass === "timeout"
           ? Math.min(maxRetries, modelTimeoutMaxRetries)
           : maxRetries;
-      if (retryIndex >= cap || !isRetryableModelFailure(error)) {
+      if (retryIndex >= cap || !isRetryable(error)) {
         throw error;
       }
       process.stdout.write(

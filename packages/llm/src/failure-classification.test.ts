@@ -44,4 +44,26 @@ describe("retryTransientModelOperation failover", () => {
     // Network drop: initial + 3 retries (unchanged).
     expect(await countAttempts("OLLAMA_STRUCTURED_NETWORK_FAILURE")).toBe(4);
   });
+
+  it("lets a per-call isRetryable predicate exclude an otherwise-retryable code", async () => {
+    let attempts = 0;
+    await expect(
+      retryTransientModelOperation(
+        async () => {
+          attempts += 1;
+          throw new Error("OLLAMA_AGENT_REQUIRED_WORK_STALLED");
+        },
+        {
+          operation: "test",
+          // Non-convergence: identity review degrades to the draft instead of
+          // re-rolling, so this code must fall through on the first attempt even
+          // though the global classifier treats it as retryable.
+          isRetryable: (error) =>
+            error instanceof Error &&
+            error.message !== "OLLAMA_AGENT_REQUIRED_WORK_STALLED",
+        },
+      ),
+    ).rejects.toThrow("OLLAMA_AGENT_REQUIRED_WORK_STALLED");
+    expect(attempts).toBe(1);
+  });
 });
