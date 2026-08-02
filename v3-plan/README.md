@@ -1,5 +1,13 @@
 # V3 plan — richer narrative capture + a runnable full corpus
 
+> [!IMPORTANT]
+> A follow-up implementation audit found that the performance baseline omits
+> failed-attempt time, several projected savings overlap, and the shared
+> identity/scene digest crosses incompatible trust boundaries. Read
+> [the critique](./critique.md) and
+> [the revised roadmap](./revised-roadmap.md) before implementing this proposal.
+> The original material below is retained as design history.
+
 V2 works and is provably spoiler-safe, but two things surfaced while running it
 to chapter ~7 on a local model:
 
@@ -21,9 +29,16 @@ V3 targets both, and the key realization is that **the same artifact fixes
 both**: a bounded, chapter-gated per-entity/per-scene context digest gives the
 resolver and editorial better grounding *and* caps the token-growth curve.
 
-Companion docs: [`richness.md`](./richness.md) (four directions, full designs +
-adversarial verdicts) and [`performance.md`](./performance.md) (measured
-distribution + the optimization stack).
+Companion docs:
+
+- [`critique.md`](./critique.md) — follow-up evidence-backed implementation
+  review;
+- [`revised-roadmap.md`](./revised-roadmap.md) — recommended replacement
+  sequencing and release gates;
+- [`richness.md`](./richness.md) — four directions, full designs, and
+  adversarial verdicts; and
+- [`performance.md`](./performance.md) — the original measured distribution
+  and optimization stack.
 
 ---
 
@@ -109,6 +124,14 @@ Full table in [`performance.md`](./performance.md). The stack, by leverage:
    verifier only when the deterministic lint suite is unsure.
 
 ### The keystone synergy
+> [!WARNING]
+> **Retracted** — see [triage.md](./triage.md) A5. One artifact cannot ground
+> both identity and editorial: generated prose must never be identity/claim
+> evidence. Use three separate artifacts (raw context envelope + typed
+> deterministic identity card, which may inform identity; and a generated
+> event/editorial projection, which is reader output only). The prior-context
+> growth premise is also unproven (triage S1).
+
 Optimization #4's "fixed-size prior-context digest" and richness #1b's "compact
 per-entity/scene context" are the **same artifact**. Build one bounded,
 chapter-gated per-entity digest and it simultaneously flattens the token curve
@@ -118,6 +141,13 @@ perf plan and the richness plan land on it.**
 ---
 
 ## Expected impact
+
+> [!WARNING]
+> **Not a committed target** — see [triage.md](./triage.md) M1/M3. These figures
+> came from *model-call duration* mislabeled as wall time, omit failed-attempt/
+> timeout time (~178 min of editorial timeouts alone), and sum overlapping
+> editorial savings. Replace with a per-phase waterfall (revised-roadmap forecast
+> policy); treat the multiplier below as directional intuition only.
 
 - **Per-chapter wall time: ~55–65% cut (~2.5–3×).** ~78 min/ch today → a target
   of **~25–30 min/ch**. Derivation in `performance.md`; the irreducible floor is

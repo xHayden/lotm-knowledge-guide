@@ -1,5 +1,15 @@
 # V3 performance & scaling plan
 
+> [!WARNING]
+> **Measurement caveat (see [triage.md](./triage.md) M1).** The "% wall time"
+> column below is actually % of *readable model-call duration* from the ledger,
+> which by contract excludes failed attempts, the 120s writer timeouts (86 of
+> them, ~178 min), and cache hits. True wall time needs Phase-0 stage timers.
+> Editorial's real share of the observed interval is ~68%, with request
+> reliability/runaway generation a larger part than this table shows. The
+> optimization-stack savings must be measured as a sequential waterfall, not
+> summed. Kept as history; superseded by [revised-roadmap.md](./revised-roadmap.md).
+
 ## Measured stage distribution (gemma, ~7 chapters: 6.6h model-time, 2,134 calls, 9.0M input tokens)
 
 | Stage | % wall time | % input tokens | notes |
