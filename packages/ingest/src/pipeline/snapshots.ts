@@ -861,6 +861,19 @@ function needsEditorialReasoning(input: EditorialInput) {
   );
 }
 
+// Output ceilings calibrated per editorial call to its valid response shape,
+// well below the former flat 8192 so a runaway generation is capped near a
+// predictable length-stop instead of running until the request deadline aborts
+// it (measured: writer p95 ~378 tokens over <=6 units, yet 5 calls hit 8192 and
+// timed out). Each is generous headroom over the valid maximum; the length-stop
+// retry that a too-tight ceiling would cause is far cheaper than a 120s abort.
+export const editorialNumPredict = {
+  planner: 2_048,
+  writer: 2_048,
+  presentation: 1_536,
+  verifier: 1_024,
+} as const;
+
 async function editorialStructuredChat<Output>(
   config: IngestionConfig,
   schema: z.ZodType<Output>,
@@ -869,14 +882,13 @@ async function editorialStructuredChat<Output>(
     reasoning: boolean;
     operation: string;
     formatSchema?: z.ZodType<unknown>;
+    numPredict?: number;
   },
 ) {
   return structuredChat(config, schema, messages, {
     operation: options.operation,
     think: options.reasoning ? "low" : false,
-    // A larger ceiling is cheaper than replaying the full editorial prompt
-    // after a predictable length stop. Ollama can still finish early.
-    numPredict: 8_192,
+    numPredict: options.numPredict ?? 8_192,
     maxRepairs: editorialStructuredRepairAttempts,
     formatSchema: options.formatSchema,
     timeoutMs: editorialRequestTimeoutMs,
@@ -1202,6 +1214,7 @@ async function generateEntityPresentation(
             reasoning: false,
             operation: "editorial:writer-entity-presentation",
             formatSchema: editorialPresentationFormatSchema,
+            numPredict: editorialNumPredict.presentation,
           },
         ),
     );
@@ -1279,6 +1292,7 @@ async function generateEntityPresentation(
           {
             reasoning: false,
             operation: "editorial:verifier-entity-presentation",
+            numPredict: editorialNumPredict.verifier,
           },
         ),
     );
@@ -2150,6 +2164,7 @@ async function generateEditorialBatch(
             reasoning: true,
             operation: `editorial:${namespace}`,
             formatSchema: editorialPlanProposalSchema,
+            numPredict: editorialNumPredict.planner,
           },
         ),
     );
@@ -2310,6 +2325,7 @@ async function generateEditorialBatch(
             reasoning: Boolean(reasoning),
             operation: "editorial:writer-attributed-units",
             formatSchema: editorialRealizationBatchSchema,
+            numPredict: editorialNumPredict.writer,
           },
         ),
     );
@@ -2565,6 +2581,7 @@ async function generateEditorialBatch(
               operation: `editorial:${namespace}-summary-sentence`,
               formatSchema:
                 editorialGroundingVerificationFormatSchema,
+              numPredict: editorialNumPredict.verifier,
             },
           ),
       );
