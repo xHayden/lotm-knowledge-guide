@@ -1121,6 +1121,13 @@ export async function reviewChapterAssignments(input: {
     referentHandle: referentHandleSchema,
     rationale: z.string().trim().min(1),
   });
+  // The model omits a partition array whenever it has nothing for that category
+  // (e.g. no unresolved referents). Forcing each to be present made gemma stall:
+  // it dropped `unresolved`, the tool rejected the entire call on a Zod "expected
+  // array, received undefined", and the agent looped on that error until its turn
+  // budget was exhausted. Default every partition list to empty — genuinely
+  // uncovered referents are still caught below by the missingHandles check, so a
+  // "nothing here" omission is now a valid empty partition instead of a hard fail.
   const revisionArgumentsSchema = z.object({
     selectedReferentHandles: z
       .array(referentHandleSchema)
@@ -1128,16 +1135,22 @@ export async function reviewChapterAssignments(input: {
       .max(items.length),
     newObjects: z
       .array(newObjectGroupSchema)
-      .max(items.length),
+      .max(items.length)
+      .default([]),
     priorObjects:
       priorTargetHandles.length > 0
         ? z
             .array(priorObjectGroupSchema)
             .max(items.length)
-        : z.array(priorObjectGroupSchema).length(0),
+            .default([])
+        : z
+            .array(priorObjectGroupSchema)
+            .length(0)
+            .default([]),
     unresolved: z
       .array(unresolvedReferentSchema)
-      .max(items.length),
+      .max(items.length)
+      .default([]),
   });
   type IdentityRevision = z.infer<
     typeof revisionArgumentsSchema
