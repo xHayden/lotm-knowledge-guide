@@ -1434,9 +1434,10 @@ export async function reviewChapterAssignments(input: {
       source: input.blocks,
     },
     schema: cacheSchema,
-    generate: () =>
-      retryTransientModelOperation(
-        async (retryIndex) => {
+    generate: async () => {
+      try {
+        return await retryTransientModelOperation(
+          async (retryIndex) => {
           const inspectedHandles = new Set<string>();
           const inspectedPriorTargets = new Set<string>();
           let draftReviewed = false;
@@ -2255,8 +2256,34 @@ export async function reviewChapterAssignments(input: {
             throw error;
           }
         },
-        { operation: "chapter_identity_review" },
-      ),
+          { operation: "chapter_identity_review" },
+        );
+      } catch (error) {
+        // Graceful degradation: the review agent could not converge on a valid
+        // partition within its retry/turn budget (e.g. it latched into
+        // revisionRepairRequired and oscillated on a self-contradictory revision
+        // until the turn budget was exhausted). Rather than hard-failing the whole
+        // chapter, accept the source-local resolver's draft partition. It is a
+        // complete, valid decision set: it seeds every attempt and the agent can
+        // accept it unchanged, so reviewOutputSchema.parse is guaranteed to pass.
+        // Cross-referent refinements are skipped for this one chapter only; logged
+        // loudly so the degradation rate stays auditable across a run.
+        const review = reviewOutputSchema.parse({
+          decisions: draftDecisions,
+        });
+        process.stdout.write(
+          `${JSON.stringify({
+            stage: "chapter_identity_review_degraded",
+            chapter: input.chapter,
+            reason:
+              error instanceof Error ? error.message : "UNKNOWN",
+            referents: items.length,
+            fallback: "resolver_draft",
+          })}\n`,
+        );
+        return { review, toolTrace: [] };
+      }
+    },
   });
   const materialized = await materializeChapterAssignments({
     items,
