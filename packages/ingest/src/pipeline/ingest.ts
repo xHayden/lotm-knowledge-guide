@@ -81,23 +81,41 @@ function safeFailureCode(error: unknown, depth = 0): string {
         return causeCode;
       }
     }
-    const code =
-      typeof record.code === "string"
-        ? record.code.replace(/[^A-Z0-9]/gi, "").toLocaleUpperCase()
-        : "UNKNOWN";
+    const hasDriverCode = typeof record.code === "string";
     const constraint =
       typeof record.constraint_name === "string"
         ? record.constraint_name
         : typeof record.constraint === "string"
           ? record.constraint
           : "";
-    const safeConstraint = constraint
-      .replace(/[^A-Z0-9_]/gi, "_")
-      .toLocaleUpperCase()
-      .slice(0, 80);
-    return safeConstraint
-      ? `DATABASE_${code}:${safeConstraint}`
-      : `DATABASE_${code}`;
+    // Only attribute to the database when the error actually carries a DB signal
+    // (a driver code or a constraint). A generic JS error — e.g. a Zod/schema
+    // throw whose message has spaces and no code — must NOT be mislabeled
+    // DATABASE_UNKNOWN (that once disguised a z.toJSONSchema failure as a DB
+    // error). Surface a sanitized snippet of its message so the real failure is
+    // visible.
+    if (hasDriverCode || constraint) {
+      const code = hasDriverCode
+        ? (record.code as string)
+            .replace(/[^A-Z0-9]/gi, "")
+            .toLocaleUpperCase()
+        : "UNKNOWN";
+      const safeConstraint = constraint
+        .replace(/[^A-Z0-9_]/gi, "_")
+        .toLocaleUpperCase()
+        .slice(0, 80);
+      return safeConstraint
+        ? `DATABASE_${code}:${safeConstraint}`
+        : `DATABASE_${code}`;
+    }
+    if (error instanceof Error && error.message) {
+      const snippet = error.message
+        .replace(/[^A-Z0-9]+/gi, "_")
+        .replace(/^_+|_+$/g, "")
+        .toLocaleUpperCase()
+        .slice(0, 60);
+      return snippet ? `ERROR:${snippet}` : "UNKNOWN";
+    }
   }
   return "UNKNOWN";
 }
