@@ -422,6 +422,16 @@ function stripPersistentIds(value: unknown): unknown {
   );
 }
 
+// A terminal component-review failure the model could not be coaxed past
+// (unrecoverable JSON / shape-invalid output on this non-grammar-constrained
+// engine, or an agent stall/turn-budget). These degrade to accept-all rather
+// than hard-failing the chapter; a transport fault / bug is not degradable.
+const degradableComponentReviewReasonPattern =
+  /_(?:JSON_INVALID|SCHEMA_INVALID|REPAIR_EXHAUSTED|RESPONSE_EMPTY|RESPONSE_INVALID|OUTPUT_BUDGET_EXHAUSTED|REQUIRED_WORK_STALLED|TURN_BUDGET_EXHAUSTED)(?::|$)/u;
+function isDegradableComponentReviewFailure(code: string): boolean {
+  return degradableComponentReviewReasonPattern.test(code);
+}
+
 async function reviewOneComponent(input: {
   config: IngestionConfig;
   historian: Historian;
@@ -552,8 +562,9 @@ async function reviewOneComponent(input: {
       source: relevantBlocks,
     },
     schema: cacheSchema,
-    generate: () =>
-      retryTransientModelOperation(
+    generate: async () => {
+      try {
+        return await retryTransientModelOperation(
         async (retryIndex) => {
           const sourceInspected = new Set<number>();
           const expectedIndexes = input.component.candidates.map(
@@ -779,7 +790,46 @@ async function reviewOneComponent(input: {
         {
           operation: "component_review",
         },
-      ),
+        );
+      } catch (error) {
+        const failureCode =
+          error instanceof Error ? error.message : "UNKNOWN";
+        // The component reviewer is a precision gate that only REMOVES
+        // over-extractions; its candidates already passed the deterministic
+        // support/evidence filters upstream. When the model cannot return a
+        // valid decision set after retries (unrecoverable JSON on this
+        // non-grammar-constrained engine, or an agent stall), accept every
+        // candidate in the component rather than hard-failing the whole chapter.
+        // This never drops a real entity — it only forgoes the optional
+        // precision trim — and enforceAcceptedEntityDependencies still runs
+        // downstream to keep referential integrity. Mirrors the identity-review
+        // degrade. A transport fault / bug is not degradable and still
+        // propagates.
+        if (!isDegradableComponentReviewFailure(failureCode)) {
+          throw error;
+        }
+        process.stdout.write(
+          `${JSON.stringify({
+            stage: "component_review_degraded",
+            chapter: input.chapter,
+            componentHandle: input.component.handle,
+            candidateCount: input.component.candidates.length,
+            failureCode,
+            fallback: "accept_all",
+          })}\n`,
+        );
+        const review = {
+          decisions: input.component.candidates.map(
+            (_, index): ComponentReviewDecision => [
+              index,
+              "accept",
+              "component-review degraded to accept-all after the reviewer failed to return a valid decision set.",
+            ],
+          ),
+        };
+        return { review, toolTrace: [] };
+      }
+    },
   });
   return {
     ...cached.value,
