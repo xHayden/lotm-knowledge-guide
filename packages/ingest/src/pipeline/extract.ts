@@ -202,7 +202,12 @@ async function cachedPhaseExtraction<Output>(
       structuredOutputProtocolVersion,
       model: chatModelIdentity(config).cacheTag,
       promptContext,
-      responseSchema: z.toJSONSchema(cacheSchema),
+      // cacheSchema is the tolerant PARSE schema, which now carries
+      // preprocess/transform wrappers (schema-tolerance primitives) that Zod
+      // cannot render to JSON Schema. Represent the unrepresentable parts as {}
+      // for the cache key; the surrounding structure and the compiler
+      // fingerprint still invalidate the cache on any real schema change.
+      responseSchema: z.toJSONSchema(cacheSchema, { unrepresentable: "any" }),
       formatSchema: z.toJSONSchema(formatSchema),
       generation: generationContract,
       requestPacket,
@@ -218,7 +223,7 @@ async function cachedPhaseExtraction<Output>(
       staticCharacters: {
         ...extractionPacketComponentCharacters(promptContext),
         responseSchema: serializedCharacters(
-          z.toJSONSchema(cacheSchema),
+          z.toJSONSchema(cacheSchema, { unrepresentable: "any" }),
         ),
         formatSchema: serializedCharacters(
           z.toJSONSchema(formatSchema),
