@@ -19,6 +19,7 @@ import {
   deterministicChapterUpdatesAreSafe,
   deterministicChapterUpdateText,
   editorialGroundingVerificationSchema,
+  editorialGroundingBatchVerificationSchema,
   editorialProjectionInputHash,
   editorialPlanIsStructurallyValid,
   editorialPolicyDependencyFingerprint,
@@ -895,6 +896,24 @@ describe("editorial response normalization", () => {
         "The summary seems supported.",
       ),
     ).toThrow();
+  });
+
+  it("parses batched grounding verdicts and coerces string supported", () => {
+    expect(
+      editorialGroundingBatchVerificationSchema.parse({
+        verdicts: [
+          { sentenceIndex: 0, supported: true },
+          { sentenceIndex: 1, supported: "false" },
+          { sentenceIndex: 2, supported: "supported" },
+        ],
+      }),
+    ).toEqual({
+      verdicts: [
+        { sentenceIndex: 0, supported: true },
+        { sentenceIndex: 1, supported: false },
+        { sentenceIndex: 2, supported: true },
+      ],
+    });
   });
 });
 

@@ -37,6 +37,12 @@ const environmentSchema = z.object({
     .enum(["none", "low", "medium", "high", "xhigh", "max"])
     .optional(),
   AI_GATEWAY_STREAM: z.enum(["0", "1"]).optional(),
+  // Editorial optimization feature flags. Default ON (undefined -> enabled) so the
+  // new implementation is exercised during testing; set to "0" to fall back to
+  // the prior implementation for a head-to-head comparison before we delete the
+  // loser. See snapshots.ts.
+  EDITORIAL_VERIFIER_BATCH: z.enum(["0", "1"]).optional(),
+  EDITORIAL_REUSE_UNCHANGED: z.enum(["0", "1"]).optional(),
   OLLAMA_BASE_URL: z.string().url().default(runtimeDefaults.ollamaBaseUrl),
   OLLAMA_EXTRACTION_MODEL: z
     .string()

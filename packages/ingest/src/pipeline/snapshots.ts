@@ -369,6 +369,48 @@ export const editorialGroundingVerificationSchema = z.preprocess(
   editorialGroundingVerificationFormatSchema,
 );
 
+// Batched form of the per-sentence grounding verifier: one call judges an ordered
+// array of atomic sentences and returns exactly one verdict per input sentence.
+// Same semantic checks as the single-sentence verifier; the caller enforces exact
+// cardinality (fail-closed) so a missing/extra verdict makes the summary
+// unsupported. Gated behind EDITORIAL_VERIFIER_BATCH.
+export const editorialGroundingBatchVerificationFormatSchema = z.object({
+  verdicts: z.array(
+    z.object({
+      sentenceIndex: z.number().int().nonnegative(),
+      supported: z.boolean(),
+    }),
+  ),
+});
+
+export const editorialGroundingBatchVerificationSchema = z.preprocess(
+  (value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return value;
+    }
+    const record = value as Record<string, unknown>;
+    const rawVerdicts = Array.isArray(record.verdicts)
+      ? record.verdicts
+      : [];
+    return {
+      verdicts: rawVerdicts.map((verdict) => {
+        if (!verdict || typeof verdict !== "object") return verdict;
+        const entry = verdict as Record<string, unknown>;
+        if (typeof entry.supported === "string") {
+          const normalized = entry.supported.trim().toLocaleLowerCase();
+          return {
+            ...entry,
+            supported:
+              normalized === "true" || normalized === "supported",
+          };
+        }
+        return entry;
+      }),
+    };
+  },
+  editorialGroundingBatchVerificationFormatSchema,
+);
+
 export const editorialPlanProposalSchema = z.object({
   stableClaimIndexes: z
     .array(z.number().int().nonnegative())
@@ -836,6 +878,9 @@ export const editorialRealizationTask =
 
 export const editorialGroundingVerifierSystemPrompt =
   'You are a fail-closed grounding and attribution verifier for one atomic encyclopedia sentence. proposition is the complete sentence and evidence is its complete compiler-assigned fact set. supported=true only when (1) every proposition follows from the evidence and (2) the proposition materially expresses every evidence item; extra unused evidence is unsupported. subjectName and subjectKind may support only tautological orientation, never ownership, location, affiliation, purpose, importance, or events. A supported paraphrase may combine the supplied evidence and need not copy wording. Do not judge prose style or infer from outside knowledge. Example: proposition "Oren is Mara’s elder brother and an archivist at the Lantern Archive." with evidence "Oren is Mara’s elder brother." and "Oren works as an archivist at the Lantern Archive." => supported. Proposition "Oren is Mara’s elder brother." with those same two evidence statements => unsupported because the workplace fact is omitted. Proposition "Oren owns the Lantern Archive." with evidence "Oren works at the Lantern Archive." => unsupported. Proposition "North Ward is located inside Orvale City." with evidence "Mara is a citizen of Orvale, North Ward, Orvale City." => unsupported because a citizenship description does not establish geographic containment or its direction. Return exactly {supported:boolean}.';
+
+export const editorialGroundingBatchVerifierSystemPrompt =
+  'You are a fail-closed grounding and attribution verifier for an ordered array of atomic encyclopedia sentences about one subject. Input sentences is an array; each has a sentenceIndex, a proposition (the complete sentence), and evidence (its complete compiler-assigned fact set). For EVERY input sentence return exactly one verdict {sentenceIndex, supported}, preserving that sentenceIndex; return one verdict per input sentence and no extras. Judge each sentence independently against its OWN evidence only. supported=true only when (1) the proposition follows from its evidence and (2) the proposition materially expresses every evidence item; extra unused evidence is unsupported. subjectName and subjectKind may support only tautological orientation, never ownership, location, affiliation, purpose, importance, or events. A supported paraphrase may combine the supplied evidence and need not copy wording. Do not judge prose style or infer from outside knowledge. Example: proposition "Oren is Mara’s elder brother and an archivist at the Lantern Archive." with evidence "Oren is Mara’s elder brother." and "Oren works as an archivist at the Lantern Archive." => supported. Proposition "Oren is Mara’s elder brother." with those same two evidence statements => unsupported because the workplace fact is omitted. Proposition "Oren owns the Lantern Archive." with evidence "Oren works at the Lantern Archive." => unsupported. Proposition "North Ward is located inside Orvale City." with evidence "Mara is a citizen of Orvale, North Ward, Orvale City." => unsupported because a citizenship description does not establish geographic containment. Return exactly {verdicts:[{sentenceIndex,supported}]} with one entry per input sentence.';
 
 export const editorialPresentationWriterTask =
   'Choose the reader-facing page title and optional short disambiguation for this subject at the current chapter boundary. Preserve source-attested proper-name capitalization. Otherwise use sentence case: capitalize the first word and proper nouns, not every word. Prefer a distinctive attested name. When the available name is a generic object, room, document, role, or fragment and a selected claim supplies a stable distinguishing attribute, the title MUST add the shortest supported qualifier and titleKind MUST be "contextual"; use "normalized" only when no supplied claim can safely distinguish it. A later source-attested name may replace an earlier contextual title, but do not infer ownership, discovery, identity, location, importance, or purpose. The title must contain one supplied source name. The description must be a concise noun phrase or sentence that helps distinguish the topic without repeating the title. Cite support by zero-based indexes. titleKind MUST be exactly one of "attested", "normalized", or "contextual"; it is never the subject kind. Return exactly {title, shortDescription, titleKind, sourceNameIndexes, claimIndexes}.';
@@ -2563,6 +2608,71 @@ async function generateEditorialBatch(
         };
       },
     );
+    if (config.EDITORIAL_VERIFIER_BATCH !== "0") {
+      const packet = {
+        subjectName: input.name,
+        subjectKind: input.kind,
+        sentences: items.map((item) => ({
+          sentenceIndex: item.sentenceIndex,
+          proposition: item.proposition,
+          evidence: item.evidence,
+        })),
+      };
+      const result = await cachedStructured(
+        config,
+        `${namespace}-summary-batch`,
+        editorialGroundingBatchVerificationSchema,
+        packet,
+        () =>
+          editorialStructuredChat(
+            config,
+            editorialGroundingBatchVerificationSchema,
+            [
+              {
+                role: "system",
+                content: editorialGroundingBatchVerifierSystemPrompt,
+              },
+              {
+                role: "user",
+                content: JSON.stringify(packet),
+              },
+            ],
+            {
+              reasoning: Boolean(reasoning),
+              operation: `editorial:${namespace}-summary-batch`,
+              formatSchema:
+                editorialGroundingBatchVerificationFormatSchema,
+              numPredict: Math.max(
+                editorialNumPredict.verifier,
+                256 + items.length * 48,
+              ),
+            },
+          ),
+      );
+      // Exact-cardinality, fail-closed: every input sentence must receive exactly
+      // one verdict and every verdict must be supported; a missing, duplicate, or
+      // extra verdict makes the whole summary unsupported (it then falls back to
+      // the deterministic article). This preserves the per-sentence grounding
+      // guarantee instead of trusting an incomplete batch response.
+      const supportedByIndex = new Map(
+        result.verdicts.map((verdict) => [
+          verdict.sentenceIndex,
+          verdict.supported,
+        ]),
+      );
+      if (
+        result.verdicts.length !== items.length ||
+        supportedByIndex.size !== items.length
+      ) {
+        return { summarySupported: false };
+      }
+      for (const item of items) {
+        if (supportedByIndex.get(item.sentenceIndex) !== true) {
+          return { summarySupported: false };
+        }
+      }
+      return { summarySupported: true };
+    }
     for (const item of items) {
       const verdict = await cachedStructured(
         config,
