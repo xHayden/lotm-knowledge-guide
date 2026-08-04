@@ -116,6 +116,20 @@ export function isAdaptiveExtractionFailure(error: unknown) {
   );
 }
 
+// A terminal EXTRACT_PHASE_<PHASE>:<reason> whose reason is a structured-output
+// failure the model could not be coaxed past (bad/unrecoverable JSON, residual
+// shape mismatch, repair/budget exhaustion). These are degraded to an empty pass
+// rather than hard-failing the chapter. A transport fault or a programming bug
+// does NOT match, so it still propagates and is not silently masked.
+const degradableExtractionReasonPattern =
+  /_(?:JSON_INVALID|SCHEMA_INVALID|REPAIR_EXHAUSTED|RESPONSE_EMPTY|RESPONSE_INVALID|OUTPUT_BUDGET_EXHAUSTED)(?::|$)/u;
+export function isDegradableExtractionFailure(code: string): boolean {
+  return (
+    code.startsWith("EXTRACT_PHASE_") &&
+    degradableExtractionReasonPattern.test(code)
+  );
+}
+
 export async function getExtractionProposalPipelineFingerprint() {
   return moduleSourceFingerprint(import.meta.url);
 }
@@ -1975,7 +1989,9 @@ export async function extractChapter(input: {
         };
       };
       const initialSchemas = schemasForPacket(requestPacket);
-      const result = await cachedPhaseExtraction(
+      let result: { output: Output; cacheHit: boolean };
+      try {
+        result = await cachedPhaseExtraction(
         inputConfig,
         phaseInput.phase,
         requestPacket,
@@ -2088,6 +2104,34 @@ export async function extractChapter(input: {
           }
         },
       );
+      } catch (error) {
+        const failureCode =
+          error instanceof Error ? error.message : "UNKNOWN";
+        // Part 1 (tolerant parse schemas) makes the shape-deviation SCHEMA_INVALID
+        // cases parse, so what reaches here is genuinely unrecoverable structured
+        // output (e.g. gemma mis-escaping quotes inside a verbatim evidenceQuote,
+        // which this engine does not grammar-constrain). Degrade THIS pass to an
+        // empty result rather than hard-failing the whole chapter: the uncovered
+        // mentions stay open coverage gaps (never falsely closed), so the coverage
+        // audit re-runs them later. Not cached — cachedPhaseExtraction only stores
+        // successful generates — so a re-run retries the model. Mirrors the
+        // identity-review degrade. A transport fault / bug is not degradable and
+        // still propagates.
+        const degraded = initialSchemas.tolerantSchema.safeParse({});
+        if (!isDegradableExtractionFailure(failureCode) || !degraded.success) {
+          throw error;
+        }
+        process.stdout.write(
+          `${JSON.stringify({
+            stage: "extract_phase_degraded",
+            chapter: input.chapter,
+            phase: phaseInput.phase,
+            failureCode,
+            fallback: "empty_pass_output",
+          })}\n`,
+        );
+        result = { output: degraded.data, cacheHit: false };
+      }
       return { ...result, requestPacket };
     };
   for (const [chunkIndex, chunk] of chunks.entries()) {

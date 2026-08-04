@@ -5,6 +5,11 @@ import {
   importanceValues,
   structuredDetailKindValues,
 } from "@lotm/db";
+import {
+  coerceSingleObject,
+  tolerantArray,
+  withKeyAliases,
+} from "./schema-tolerance";
 
 export {
   entityKindValues,
@@ -156,12 +161,19 @@ export type WireExtractionOutput = z.infer<
   typeof wireExtractionOutputSchema
 >;
 
+// Each claim/entity array is forgiving on the PARSE side: an omitted array is
+// [], an object mistakenly wrapped in a one-element array is unwrapped, and a
+// non-object item is dropped rather than failing the whole parse. normalizeWire-
+// Output still per-item validates the survivors against the real field rules.
+const tolerantRecordArray = () =>
+  tolerantArray(coerceSingleObject(z.record(z.string(), z.unknown())));
+
 export const tolerantWireExtractionOutputSchema = z.object({
-  entities: z.array(z.record(z.string(), z.unknown())),
-  aliases: z.array(z.record(z.string(), z.unknown())),
-  observations: z.array(z.record(z.string(), z.unknown())),
-  relationships: z.array(z.record(z.string(), z.unknown())),
-  details: z.array(z.record(z.string(), z.unknown())),
+  entities: tolerantRecordArray(),
+  aliases: tolerantRecordArray(),
+  observations: tolerantRecordArray(),
+  relationships: tolerantRecordArray(),
+  details: tolerantRecordArray(),
 });
 
 export type TolerantWireExtractionOutput = z.infer<
@@ -268,17 +280,47 @@ export const tolerantTargetedGleaningOutputSchema =
   });
 
 // Result-PARSE schemas for the recall/gleaning phases. Their entity/claim arrays
-// stay lenient so a single malformed item from a weak model is salvaged by
-// normalizeWireOutput (which per-item validates and drops the invalid) rather
-// than crashing the whole parse — but gapResolutions stays strict, because it is
-// consumed with typed field access and is simple enough to rarely malform.
+// are lenient so a single malformed item is salvaged by normalizeWireOutput. The
+// gapResolutions parse leniently too: the local model is not grammar-constrained,
+// so it does mistype a key ("RATIONLE" for "rationale") or emit an item shape it
+// shouldn't. withKeyAliases repairs a single key typo (preserving the real
+// rationale), the disposition enum .catch()es to the no-op value, and a
+// resolution missing its gapId is dropped — which just leaves that gap
+// UNRESOLVED (never falsely closed), so coverage reconciliation re-runs it. The
+// wire/format schema below stays strict, so the model is still asked for the
+// exact shape.
+const gapResolutionKeys = ["gapId", "disposition", "rationale"] as const;
+const tolerantReferentGapResolutionSchema = withKeyAliases(
+  coerceSingleObject(
+    z.object({
+      gapId: z.string().min(1),
+      disposition: z
+        .enum(["referent_proposed", "no_durable_referent"])
+        .catch("no_durable_referent"),
+      rationale: z.string().min(1).max(300).catch("(unspecified)"),
+    }),
+  ),
+  gapResolutionKeys,
+);
+const tolerantTargetedGapResolutionSchema = withKeyAliases(
+  coerceSingleObject(
+    z.object({
+      gapId: z.string().min(1),
+      disposition: z
+        .enum(["claim_proposed", "no_material_claim"])
+        .catch("no_material_claim"),
+      rationale: z.string().min(1).max(300).catch("(unspecified)"),
+    }),
+  ),
+  gapResolutionKeys,
+);
 export const tolerantEntityRecallParseSchema =
   tolerantEntityAliasOutputSchema.extend({
-    gapResolutions: z.array(referentGapResolutionSchema),
+    gapResolutions: tolerantArray(tolerantReferentGapResolutionSchema),
   });
 export const tolerantTargetedGleaningParseSchema =
   tolerantTargetedGleaningOutputSchema.extend({
-    gapResolutions: z.array(targetedGapResolutionSchema),
+    gapResolutions: tolerantArray(tolerantTargetedGapResolutionSchema),
   });
 
 export interface RegistryEntity {
