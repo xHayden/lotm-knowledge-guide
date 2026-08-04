@@ -701,6 +701,15 @@ async function publishChapter(input: {
       claimIdsByCandidate,
     });
   } catch (error) {
+    // DELIBERATE hard dependency (do not degrade to empty): these embeddings ARE
+    // the semantic search index, and buildSearchDocuments is the only writer of
+    // searchDocuments with no backfill/rebuild path — so skipping them would ship
+    // a permanent, unrecoverable search gap for the chapter. Throwing BEFORE the
+    // publish transaction correctly refuses to publish an incomplete chapter. A
+    // transient embed blip already retries (retryTransientModelOperation); a
+    // persistent embed outage/misconfig should halt+alert (supervisor), not be
+    // silently papered over. Unlike the non-authoritative historian probe (which
+    // has a lexical backstop), there is no lossless fallback here.
     throw new Error(`INGEST_SEARCH_BUILD_FAILED:${safeFailureCode(error)}`);
   }
   const resolvedEvidence = resolveEvidenceSpans({

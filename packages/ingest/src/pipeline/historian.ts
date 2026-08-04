@@ -169,6 +169,16 @@ export const historianToolDefinitions = historianToolNameValues.map((name) => {
   };
 });
 
+// A terminal embedding-model failure on the non-authoritative semantic
+// candidate probe (or transient transport that exhausted its retries). The probe
+// degrades to lexical-only recall; a programming bug does not match and still
+// propagates.
+function isDegradableEmbeddingFailure(code: string): boolean {
+  return /EMBEDDING|_NETWORK_FAILURE$|_TIMEOUT$|_REQUEST_FAILED$|_RESPONSE_EMPTY$|_RESPONSE_INVALID$/u.test(
+    code,
+  );
+}
+
 export class Historian {
   private readonly exposedEntities = new Map<string, InvocationProvenance>();
   private readonly identityMembers = new Map<string, readonly string[]>();
@@ -631,12 +641,32 @@ export class Historian {
     switch (name) {
       case "search_prior_entities": {
         const input = identityCandidateArgumentsSchema.parse(rawArguments);
-        const embedding = await embedText(
-          this.config,
-          `${input.mention}\n${input.context}`,
-          { operation: "historian_candidate_embedding" },
-        );
         const candidateLimit = Math.max(input.limit * 4, 16);
+        // The semantic probe is a NON-AUTHORITATIVE recall aid (the chapter
+        // identity reviewer adjudicates, and the lexical-name path below is a
+        // backstop). This call runs every chapter >= 2, so if the embedding model
+        // fails terminally, degrade the probe to empty and fall through to
+        // lexical recall rather than hard-failing the whole chapter.
+        let embedding: number[] | null = null;
+        try {
+          embedding = await embedText(
+            this.config,
+            `${input.mention}\n${input.context}`,
+            { operation: "historian_candidate_embedding" },
+          );
+        } catch (error) {
+          const failureCode =
+            error instanceof Error ? error.message : "UNKNOWN";
+          if (!isDegradableEmbeddingFailure(failureCode)) throw error;
+          process.stdout.write(
+            `${JSON.stringify({
+              stage: "historian_semantic_probe_degraded",
+              chapter: this.scope.chapter,
+              failureCode,
+              fallback: "lexical_only",
+            })}\n`,
+          );
+        }
         // Index-routable ANN probe. The previous shape computed the distance
         // inside a `row_number() OVER (... ORDER BY embedding <=> q)` window over
         // a MATERIALIZED CTE, which forces Postgres to seq-scan every eligible
@@ -653,6 +683,12 @@ export class Historian {
         // iterative index scan if candidate recall drops. This candidate set is
         // non-authoritative (the chapter identity reviewer adjudicates it) and
         // the lexical name path below is a recall backstop.
+        let semantic: Array<{
+          entityId: string;
+          body: string;
+          distance: number;
+        }> = [];
+        if (embedding) {
         const annProbeLimit = Math.max(candidateLimit * 6, 200);
         const semanticRows = await this.db.execute<{
           entityId: string;
@@ -694,7 +730,8 @@ export class Historian {
           order by distance asc, entity_id asc
           limit ${candidateLimit}
         `);
-        const semantic = Array.from(semanticRows);
+        semantic = Array.from(semanticRows);
+        }
         const mentionTokens = input.mention
           .normalize("NFKC")
           .toLocaleLowerCase()
