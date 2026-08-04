@@ -20,8 +20,23 @@ const execFileAsync = promisify(execFile);
  * - `reset`   the log was truncated (a new run started); discard state
  */
 
-const logPath = resolve(process.cwd(), ".data/logs/ingest.log");
+// The active run's log path is published in logs/.current-run (a one-line
+// pointer the launcher rewrites on every start/restart). Follow it so a restart
+// to a new log file is picked up live instead of stranding the page on a dead
+// file. Fall back to the fixed mirror path when no pointer exists.
+const currentRunPointer = resolve(process.cwd(), "logs/.current-run");
+const fallbackLogPath = resolve(process.cwd(), ".data/logs/ingest.log");
 const pidPath = resolve(process.cwd(), ".data/ingest.pid");
+
+async function resolveLogPath(): Promise<string> {
+  try {
+    const target = (await readFile(currentRunPointer, "utf8")).trim();
+    if (target) return resolve(process.cwd(), target);
+  } catch {
+    // No pointer file yet -> use the fixed mirror path.
+  }
+  return fallbackLogPath;
+}
 
 const pollIntervalMs = 700;
 const statusIntervalMs = 2_000;
@@ -72,7 +87,7 @@ async function workerStartedAtMs(pid: number): Promise<number | null> {
   return startedAt;
 }
 
-async function logStats() {
+async function logStats(logPath: string) {
   try {
     const stats = await stat(logPath);
     return {
@@ -86,7 +101,11 @@ async function logStats() {
   }
 }
 
-async function readSlice(offset: number, length: number): Promise<string> {
+async function readSlice(
+  logPath: string,
+  offset: number,
+  length: number,
+): Promise<string> {
   if (length <= 0) return "";
   const handle = await open(logPath, "r");
   try {
@@ -109,6 +128,9 @@ export const GET: APIRoute = async ({ request }) => {
       let offset = 0;
       let remainder = "";
       let lastStatusAt = 0;
+      // The log file this connection is currently tailing. Re-resolved each poll
+      // so a mid-connection restart to a new file is followed automatically.
+      let currentLogPath = await resolveLogPath();
 
       const send = (event: string, data: unknown) => {
         if (closed) return;
@@ -131,7 +153,7 @@ export const GET: APIRoute = async ({ request }) => {
           workerPid: pid,
           workerAlive: alive,
           workerStartedAtMs: alive ? await workerStartedAtMs(pid) : null,
-          log: await logStats(),
+          log: await logStats(currentLogPath),
         });
         lastStatusAt = Date.now();
       };
@@ -151,7 +173,16 @@ export const GET: APIRoute = async ({ request }) => {
       };
 
       const poll = async (initial: boolean) => {
-        const stats = await logStats();
+        const resolved = await resolveLogPath();
+        if (resolved !== currentLogPath) {
+          // The active run rotated to a new log file (a restart). Follow it and
+          // replay from the top rather than stranding on the previous file.
+          currentLogPath = resolved;
+          offset = 0;
+          remainder = "";
+          send("reset", { reason: "log_rotated" });
+        }
+        const stats = await logStats(currentLogPath);
         if (!stats.exists) {
           if (offset > 0 || remainder) {
             offset = 0;
@@ -167,7 +198,11 @@ export const GET: APIRoute = async ({ request }) => {
           send("reset", { reason: "log_truncated" });
         }
         if (stats.size > offset) {
-          const chunk = await readSlice(offset, stats.size - offset);
+          const chunk = await readSlice(
+            currentLogPath,
+            offset,
+            stats.size - offset,
+          );
           offset += Buffer.byteLength(chunk, "utf8");
           sendLines(chunk, initial);
         }
