@@ -37,12 +37,14 @@ const environmentSchema = z.object({
     .enum(["none", "low", "medium", "high", "xhigh", "max"])
     .optional(),
   AI_GATEWAY_STREAM: z.enum(["0", "1"]).optional(),
-  // Editorial optimization feature flags. Default ON (undefined -> enabled) so the
+  // Editorial optimization feature flag. Default ON (undefined -> enabled) so the
   // new implementation is exercised during testing; set to "0" to fall back to
-  // the prior implementation for a head-to-head comparison before we delete the
-  // loser. See snapshots.ts.
+  // the prior per-sentence implementation for a head-to-head comparison before we
+  // delete the loser. See snapshots.ts.
+  // (Reuse-when-unchanged was investigated and NOT added: entities with no new
+  // claim are already skipped, and a changed entity needs a fresh chapterUpdate,
+  // so the writer can't be skipped without first splitting it — deferred.)
   EDITORIAL_VERIFIER_BATCH: z.enum(["0", "1"]).optional(),
-  EDITORIAL_REUSE_UNCHANGED: z.enum(["0", "1"]).optional(),
   OLLAMA_BASE_URL: z.string().url().default(runtimeDefaults.ollamaBaseUrl),
   OLLAMA_EXTRACTION_MODEL: z
     .string()
