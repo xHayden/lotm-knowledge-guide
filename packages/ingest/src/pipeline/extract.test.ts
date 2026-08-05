@@ -29,6 +29,7 @@ import {
   promoteInventoryDesignationsToReferents,
   pruneOrphanEntities,
   remapExtractionReferences,
+  stripTerminalNamePunctuation,
   sourceLocalAliasTargetsAreSupplied,
   splitExtractionTargetBlocks,
   withExactClaimReferences,
@@ -1869,5 +1870,27 @@ describe("reader-topic publication", () => {
     expect(pruned.entities.map((item) => item.ref)).toEqual([
       "new:named-god",
     ]);
+  });
+});
+
+describe("stripTerminalNamePunctuation", () => {
+  it.each([
+    // The two real corpus victims: sentence periods captured with the name.
+    ["Sailor.", "Sailor"],
+    ["Spectator.", "Spectator"],
+    ["Sequence Nine.", "Sequence Nine"],
+    ["Where is the ritual?", "Where is the ritual"],
+    ["Klein Moretti,", "Klein Moretti"],
+  ])("strips terminal punctuation: %s -> %s", (input, expected) => {
+    expect(stripTerminalNamePunctuation(input)).toBe(expected);
+  });
+
+  it.each([
+    "D.C.", // dotted initialism stays as captured
+    "J.", // single-letter initial stays
+    "Klein Moretti", // no terminal punctuation
+    "Mr. Fool", // internal abbreviation period untouched
+  ])("keeps %s unchanged", (input) => {
+    expect(stripTerminalNamePunctuation(input)).toBe(input);
   });
 });

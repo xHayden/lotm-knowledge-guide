@@ -130,6 +130,23 @@ export function isDegradableExtractionFailure(code: string): boolean {
   );
 }
 
+// Sentence punctuation captured along with a designation ("Sailor.",
+// "Spectator.") is not part of the name. Strip terminal punctuation, but keep an
+// initialism-final name ("D.C.", "J.") exactly as captured. Display-name hygiene
+// only — evidence quotes are never touched (exact-span invariant).
+export function stripTerminalNamePunctuation(name: string): string {
+  const trimmed = name.trim();
+  const match = /^(.*?)[.!?,;:…]+$/u.exec(trimmed);
+  if (!match) return trimmed;
+  const core = match[1].trimEnd();
+  if (core.length < 2) return trimmed;
+  const lastToken = core.split(/\s+/).pop() ?? "";
+  if (/^\p{Lu}$/u.test(lastToken) || /\p{Lu}\.\p{Lu}?$/u.test(lastToken)) {
+    return trimmed;
+  }
+  return core;
+}
+
 export async function getExtractionProposalPipelineFingerprint() {
   return moduleSourceFingerprint(import.meta.url);
 }
@@ -680,10 +697,11 @@ export function normalizeWireOutput(
       typeof entity.candidateId === "string"
         ? entity.candidateId.trim()
         : "";
-    const preferredName =
+    const preferredName = stripTerminalNamePunctuation(
       typeof entity.preferredName === "string"
-        ? entity.preferredName.trim()
-        : "";
+        ? entity.preferredName
+        : "",
+    );
     const suppliedRef =
       typeof entity.ref === "string" ? entity.ref.trim() : "";
     const repairedRef =
@@ -721,6 +739,7 @@ export function normalizeWireOutput(
         : "unknown";
     const parsed = extractionOutputSchema.shape.entities.element.safeParse({
       ...entity,
+      preferredName,
       ref: repairedRef,
       nameKind,
       kind: correctEntityKind([preferredName], modelKind),
@@ -747,8 +766,9 @@ export function normalizeWireOutput(
       typeof alias.candidateId === "string"
         ? alias.candidateId.trim()
         : "";
-    const aliasName =
-      typeof alias.name === "string" ? alias.name.trim() : "";
+    const aliasName = stripTerminalNamePunctuation(
+      typeof alias.name === "string" ? alias.name : "",
+    );
     const matchingEntityRefs = entities
       .filter(
         (entity) =>
@@ -768,6 +788,7 @@ export function normalizeWireOutput(
         : undefined);
     const parsed = extractionOutputSchema.shape.aliases.element.safeParse({
       ...alias,
+      name: aliasName,
       entityRef: repairedEntityRef,
       nameKind,
     });
