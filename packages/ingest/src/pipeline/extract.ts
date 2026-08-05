@@ -976,6 +976,12 @@ export function normalizeWireOutput(
   return {
     output: normalized,
     rejectedCount: wireCount - candidates(normalized).length,
+    // Relationships rerouted to observations by the edge guards. Work-item
+    // accounting must move these candidates ACROSS protocols with them, or the
+    // observations item's acceptedCount can exceed its candidateCount and
+    // violate the extraction_work_items_counts_valid check constraint
+    // (observed live: ch36 with 6 demotions).
+    demotedRelationshipCount: demotedRelationshipObservations.length,
   };
 }
 
@@ -2705,7 +2711,12 @@ export async function extractChapter(input: {
           observations: chunkOutput.observations,
         },
         cacheHit: observationPhase.cacheHit,
-        candidateCount: observationCandidateCount,
+        // Demoted relationships are genuine observation candidates for this
+        // window — counting them here keeps acceptedCount <= candidateCount
+        // (the DB check constraint) when the edge guards reroute candidates.
+        candidateCount:
+          observationCandidateCount +
+          normalizedChunk.demotedRelationshipCount,
         acceptedCount: chunkOutput.observations.length,
       }),
       completedCoverageWorkItem({

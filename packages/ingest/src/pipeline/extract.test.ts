@@ -1976,4 +1976,15 @@ describe("relationship edge demotion", () => {
     expect(broken.output.observations).toEqual([]);
     expect(broken.rejectedCount).toBe(1);
   });
+
+  it("reports the demoted count for cross-protocol work-item accounting", () => {
+    // The extraction_work_items_counts_valid constraint requires
+    // acceptedCount <= candidateCount per protocol; a rerouted candidate must
+    // move its count with it (live ch36 failure otherwise).
+    expect(normalizeWireOutput(wire(bowEdge)).demotedRelationshipCount).toBe(1);
+    expect(
+      normalizeWireOutput(wire({ ...bowEdge, predicate: "is_brother_of" }))
+        .demotedRelationshipCount,
+    ).toBe(0);
+  });
 });
