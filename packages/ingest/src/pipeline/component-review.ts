@@ -174,7 +174,11 @@ Candidate generation has no publication authority. You own exact source
 support, claim ownership, relationship endpoints, and epistemic fit for the
 supplied component. Identity review has already frozen designation identity
 and kind. You may accept, reject, or defer a designation candidate, but you
-must not reclassify it.
+must not reclassify it. Relationship endpoint correctness is yours: verify the
+subject and object are the actual participants the evidence asserts, not a
+causer, a collective list member, or a merely co-occurring topic. A
+momentary-event predicate (a one-off action, motion, perception, or speech
+act) belongs in an observation rather than a graph relationship.
 
 The complete compact candidate manifest is supplied in the request. You must
 call get_component_source for every candidate index before returning a

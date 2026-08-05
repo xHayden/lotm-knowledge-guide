@@ -56,6 +56,12 @@ const environmentSchema = z.object({
   // Prevents the audited wrong-split (ch13 Klein) and wrong-merge (ch12
   // Melissa) classes. "0" restores the v1 cards/prompt/demos for A/B.
   RESOLVER_CARD_V2: z.enum(["0", "1"]).optional(),
+  // Relationship-edge guards: demote matrix-fused causative predicates
+  // (mechanical regex, zero corpus false positives) and model-labeled episodic
+  // relationships to observations at wire normalization. Demote-never-drop.
+  // "0" disables the respective guard for A/B.
+  RELATIONSHIP_MATRIX_DEMOTION: z.enum(["0", "1"]).optional(),
+  RELATIONSHIP_DURABILITY_DEMOTION: z.enum(["0", "1"]).optional(),
   OLLAMA_BASE_URL: z.string().url().default(runtimeDefaults.ollamaBaseUrl),
   OLLAMA_EXTRACTION_MODEL: z
     .string()

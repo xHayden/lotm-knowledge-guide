@@ -85,6 +85,7 @@ const claimRecallDemonstration = {
         candidateId: "relationship:mara-bought-manual",
         subjectRef: "known:mara",
         predicate: "bought",
+        durability: "durable",
         objectRef: "known:field-manual",
         readerText:
           "Mara bought the Field Manual of Lantern Orientation at the old market.",
@@ -98,6 +99,7 @@ const claimRecallDemonstration = {
         candidateId: "relationship:ritual-in-manual",
         subjectRef: "known:orientation-ritual",
         predicate: "is_described_in",
+        durability: "durable",
         objectRef: "known:field-manual",
         readerText:
           "The Orientation Ritual is described near the beginning of the Field Manual of Lantern Orientation.",
@@ -313,6 +315,7 @@ export const extractionPhaseDemonstrations = {
           candidateId: "relationship:oren-brother-mara",
           subjectRef: "new:oren",
           predicate: "is_brother_of",
+          durability: "durable",
           objectRef: "known:mara",
           readerText: "Oren is Mara's elder brother.",
           importance: "notable",
@@ -324,6 +327,7 @@ export const extractionPhaseDemonstrations = {
           candidateId: "relationship:oren-workplace",
           subjectRef: "new:oren",
           predicate: "works_at",
+          durability: "durable",
           objectRef: "known:lantern-archive",
           readerText: "Oren works at the Lantern Archive.",
           importance: "notable",
@@ -461,6 +465,7 @@ export const extractionPhaseDemonstrations = {
           candidateId: "relationship:mara-bought-manual",
           subjectRef: "known:mara",
           predicate: "bought",
+        durability: "durable",
           objectRef: "known:field-manual",
           readerText:
             "Mara bought the Field Manual of Lantern Orientation at the old market.",
@@ -474,6 +479,7 @@ export const extractionPhaseDemonstrations = {
           candidateId: "relationship:ritual-in-manual",
           subjectRef: "known:orientation-ritual",
           predicate: "is_described_in",
+        durability: "durable",
           objectRef: "known:field-manual",
           readerText:
             "The Orientation Ritual is described near the beginning of the Field Manual of Lantern Orientation.",

@@ -1894,3 +1894,58 @@ describe("stripTerminalNamePunctuation", () => {
     expect(stripTerminalNamePunctuation(input)).toBe(input);
   });
 });
+
+describe("relationship edge demotion", () => {
+  const wire = (relationship: Record<string, unknown>) => ({
+    entities: [],
+    aliases: [],
+    details: [],
+    observations: [],
+    relationships: [relationship],
+  });
+  const bowEdge = {
+    candidateId: "relationship:bow",
+    subjectRef: "new:roselle",
+    predicate: "made_to_bow_to",
+    objectRef: "new:loen",
+    readerText: "Roselle made several nations bow to the Intis Republic.",
+    importance: "notable",
+    epistemicStatus: "confirmed",
+    blockId: "b1",
+    evidenceQuote: "made the Loen Kingdom bow down to the Intis Republic",
+  };
+
+  it("demotes a matrix-fused causative edge to an observation on the subject", () => {
+    // The corpus case: the edge is inverted (subject is the causer) and the
+    // true target is not an endpoint — the fact survives as prose, the wrong
+    // edge is never asserted.
+    const normalized = normalizeWireOutput(wire(bowEdge));
+    expect(normalized.output.relationships).toEqual([]);
+    expect(normalized.output.observations).toHaveLength(1);
+    expect(normalized.output.observations[0]).toMatchObject({
+      entityRef: "new:roselle",
+      readerText:
+        "Roselle made several nations bow to the Intis Republic.",
+    });
+  });
+
+  it("demotes a model-labeled episodic relationship (the model judges, code executes)", () => {
+    const normalized = normalizeWireOutput(
+      wire({ ...bowEdge, predicate: "walked_to", durability: "episodic" }),
+    );
+    expect(normalized.output.relationships).toEqual([]);
+    expect(normalized.output.observations).toHaveLength(1);
+  });
+
+  it("keeps durable edges and honors the A/B flags", () => {
+    expect(
+      normalizeWireOutput(wire({ ...bowEdge, predicate: "is_brother_of" }))
+        .output.relationships,
+    ).toHaveLength(1);
+    expect(
+      normalizeWireOutput(wire(bowEdge), [], {
+        demoteMatrixFusedRelationships: false,
+      }).output.relationships,
+    ).toHaveLength(1);
+  });
+});

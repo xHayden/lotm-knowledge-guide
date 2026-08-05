@@ -75,7 +75,7 @@ const extractionContract = {
   observations:
     "array of {candidateId, entityRef, readerText, importance, epistemicStatus, blockId, evidenceQuote}",
   relationships:
-    "array of {candidateId, subjectRef, predicate, objectRef, readerText, importance, epistemicStatus, blockId, evidenceQuote}",
+    "array of {candidateId, subjectRef, predicate, objectRef, durability, readerText, importance, epistemicStatus, blockId, evidenceQuote}",
   details:
     "array of {candidateId, subjectRef, relatedRef, detailKind, position, amount, unit, readerText, importance, epistemicStatus, blockId, evidenceQuote}",
 } as const;
@@ -108,7 +108,7 @@ export const extractionPhaseTasks = {
   observations:
     "Extract only atomic reader-facing observations from targetBlocks. For every registry topic, enumerate each distinct durable source-stated property separately; an adjective inside a named noun phrase can establish form or material, and format, script, appearance, classification, purpose, and stable condition are separate claims. Do not treat an acquisition or other relationship claim as covering those attributes. Prefer durable reader knowledge over transient scene choreography. Do not create entities, aliases, relationships, or structured details. contextOnlyBlocks cannot be cited. Every entityRef must be an exact ref from currentChapterRegistry. priorReferences only annotate which registryRef continues a prior-corpus object; no other priorReferences field is selectable as a claim ref. readerText must be a concise, self-contained natural-language proposition that names its subject, explains the locally established relevance, and preserves uncertainty; never return a dangling quote fragment, pronoun-dependent clause, compound list of unrelated facts, or commentary about what the text establishes, calls, or refers to. Every candidate has a unique candidateId and an exact contiguous quote from its target block.",
   relationships_details:
-    "Extract only atomic relationships and structured details from targetBlocks. Do not create entities, aliases, or general observations. contextOnlyBlocks cannot be cited. Every subjectRef, objectRef, and relatedRef must be an exact ref from currentChapterRegistry. priorReferences only annotate which registryRef continues a prior-corpus object; no other priorReferences field is selectable as a claim ref. A relationship is valid only when the local passage actually asserts the predicate between those exact two endpoints; co-occurrence or a place name inside a description is not a relationship to the whole place. Explicit kinship, membership, employment, residence, ownership, education, and organizational-role statements are relationships and must not be omitted merely because another phase can express them as observations. Resolve a local pronoun or possessive to a registry entity only when the target passage makes the referent unambiguous; an apposition such as 'his elder brother, Benson' supports a Benson-to-viewpoint-character kinship edge. For example, an apartment being in a city does not mean its landlord owns the city. When the passage says one entity caused another to relate to a third — 'A made/forced/caused/had B <verb> C' — do not fuse the matrix verb (made, forced, caused, had, let) into the predicate; emit the embedded relationship between the two real endpoints (B <verb> C, e.g. an empire that was made to bow to a republic becomes empire bowed_to republic) and name the causer in readerText only. Never fill an endpoint with a registry entity that is not the actual participant: when the true endpoint is an undifferentiated class such as 'several nations' rather than a specific registry topic, omit the edge and leave the fact to an observation. When a character asks, suspects, guesses, or claims that two entities may be identical, use the exact predicate same_identity_as with the matching uncertain epistemicStatus and uncertainty in readerText; never turn it into an alias or confirmed identity. When the current source explicitly confirms that two already separate registry objects are one identity, use same_identity_as with confirmed epistemicStatus. Such topics remain separate but connected until source evidence confirms identity. readerText must be a concise, self-contained natural-language proposition that names the relevant subject and explains its locally established role; never return a dangling quote fragment, pronoun-dependent clause, or commentary about what the text establishes, calls, or refers to. Express a supported same-name relationship naturally, for example 'Technical School is another name for Tingen Technical School.' Every candidate has a unique candidateId and an exact contiguous quote from its target block. All nullable fields must be present.",
+    "Extract only atomic relationships and structured details from targetBlocks. Do not create entities, aliases, or general observations. contextOnlyBlocks cannot be cited. Every subjectRef, objectRef, and relatedRef must be an exact ref from currentChapterRegistry. priorReferences only annotate which registryRef continues a prior-corpus object; no other priorReferences field is selectable as a claim ref. A relationship is valid only when the local passage actually asserts the predicate between those exact two endpoints; co-occurrence or a place name inside a description is not a relationship to the whole place. Explicit kinship, membership, employment, residence, ownership, education, and organizational-role statements are relationships and must not be omitted merely because another phase can express them as observations. Resolve a local pronoun or possessive to a registry entity only when the target passage makes the referent unambiguous; an apposition such as 'his elder brother, Benson' supports a Benson-to-viewpoint-character kinship edge. For example, an apartment being in a city does not mean its landlord owns the city. When the passage says one entity caused another to relate to a third — 'A made/forced/caused/had B <verb> C' — do not fuse the matrix verb (made, forced, caused, had, let) into the predicate; emit the embedded relationship between the two real endpoints (B <verb> C, e.g. an empire that was made to bow to a republic becomes empire bowed_to republic) and name the causer in readerText only. Never fill an endpoint with a registry entity that is not the actual participant: when the true endpoint is an undifferentiated class such as 'several nations' rather than a specific registry topic, omit the edge and leave the fact to an observation. When a character asks, suspects, guesses, or claims that two entities may be identical, use the exact predicate same_identity_as with the matching uncertain epistemicStatus and uncertainty in readerText; never turn it into an alias or confirmed identity. When the current source explicitly confirms that two already separate registry objects are one identity, use same_identity_as with confirmed epistemicStatus. Such topics remain separate but connected until source evidence confirms identity. readerText must be a concise, self-contained natural-language proposition that names the relevant subject and explains its locally established role; never return a dangling quote fragment, pronoun-dependent clause, or commentary about what the text establishes, calls, or refers to. Express a supported same-name relationship naturally, for example 'Technical School is another name for Tingen Technical School.' Every candidate has a unique candidateId and an exact contiguous quote from its target block. All nullable fields must be present. Label every relationship's durability: durable for a state or standing relation that outlasts the scene (kinship, membership, employment, residence, ownership, location, capability, identity); episodic for a one-off action, motion, perception, speech act, or momentary emotion (saw, walked_to, asked_question_to, regretted). An episodic event is better expressed as an observation on the actor; when emitted as a relationship it must still carry durability episodic.",
   claim_recall:
     "Perform one independent, bounded completeness pass over every targetBlock. Compare the source against existingClaims and return only missing durable atomic reader knowledge about registry topics. This is proposition recall, not mention coverage: inspect every sentence even when every name is already covered. Recover stable descriptions, form or appearance, acquisition and ownership context, named relationships, and explicit links between registry topics. A single passage can support several distinct atomic facts; one existing claim never covers other propositions in the same sentence or paragraph. Prefer explicit relationships when the source connects two registry topics. Do not duplicate an existing adequately evidenced claim, create entities or aliases, narrate transient scene choreography, summarize the whole scene, or use outside knowledge. Every reference must be an exact currentChapterRegistry ref. priorReferences is provenance context keyed by registryRef, not an additional reference namespace. Each candidate needs a unique candidateId and one exact contiguous evidenceQuote from its target block. The quote may span adjacent sentences within that block when all are needed, but never splice text with ellipses. The quote itself must support every asserted action, relation, attribute, amount, location, and certainty; neighboring blocks may only resolve a pronoun or shortened designation. All nullable detail fields must be present. Empty arrays are valid only when no durable proposition is missing.",
   targeted_gleaning:
@@ -662,12 +662,27 @@ export function buildChapterObjectRegistry(
   return { registry, referenceMap };
 }
 
+// Matrix-fused causative predicates ("made_to_bow_to"): the subject is the
+// causer, the predicate reads passively, and the true target is usually not an
+// endpoint at all — the edge is WRONG, not merely non-durable. Validated
+// against the full 244-predicate corpus inventory: matches exactly the fused
+// class, zero false positives ("had_mother_who_was_believer_of" and
+// "causes_risk_of" do not match).
+export const matrixFusedPredicatePattern =
+  /^(?:was_|is_|are_|were_)?(?:made|forced|caused|let|had)_to_/u;
+
 export function normalizeWireOutput(
   output: TolerantWireExtractionOutput,
   referenceRegistry: ReadonlyArray<{
     ref: string;
     preferredName: string;
   }> = [],
+  options: {
+    /** Demote matrix-fused causative edges to observations (default on). */
+    demoteMatrixFusedRelationships?: boolean;
+    /** Demote model-labeled episodic edges to observations (default on). */
+    demoteEpisodicRelationships?: boolean;
+  } = {},
 ) {
   const enumValue = <T extends string>(
     value: string,
@@ -804,7 +819,54 @@ export function normalizeWireOutput(
     }
     return supplied;
   };
-  const observations = output.observations.flatMap((observation) => {
+  // Split relationship candidates that must not become graph edges, BEFORE the
+  // branches run, so the demoted fact joins the observations input. Demote,
+  // never drop: the wrong-direction/scene-event edge is not asserted, but the
+  // fact survives as prose on the subject and still passes component review as
+  // an observation candidate. The mechanical regex is the backstop the review
+  // provably needs (the corpus rows postdate the anti-fusion prompt wording);
+  // the episodic branch only executes the model's own durability label.
+  const demotedRelationshipObservations: Array<
+    Record<string, unknown>
+  > = [];
+  const keptWireRelationships = output.relationships.filter(
+    (relationship) => {
+      const predicate =
+        typeof relationship.predicate === "string"
+          ? relationship.predicate.trim()
+          : "";
+      const matrixFused =
+        options.demoteMatrixFusedRelationships !== false &&
+        matrixFusedPredicatePattern.test(predicate);
+      const episodic =
+        options.demoteEpisodicRelationships !== false &&
+        relationship.durability === "episodic";
+      if (!matrixFused && !episodic) return true;
+      demotedRelationshipObservations.push({
+        candidateId: relationship.candidateId,
+        entityRef: relationship.subjectRef,
+        readerText: relationship.readerText,
+        importance: relationship.importance,
+        epistemicStatus: relationship.epistemicStatus,
+        blockId: relationship.blockId,
+        evidenceQuote: relationship.evidenceQuote,
+      });
+      return false;
+    },
+  );
+  if (demotedRelationshipObservations.length > 0) {
+    process.stdout.write(
+      `${JSON.stringify({
+        stage: "relationship_demoted_to_observation",
+        state: "warn",
+        count: demotedRelationshipObservations.length,
+      })}\n`,
+    );
+  }
+  const observations = [
+    ...output.observations,
+    ...demotedRelationshipObservations,
+  ].flatMap((observation) => {
     const importance = enumValue(
       typeof observation.importance === "string"
         ? observation.importance
@@ -828,7 +890,7 @@ export function normalizeWireOutput(
       });
     return parsed.success ? [parsed.data] : [];
   });
-  const relationships = output.relationships.flatMap((relationship) => {
+  const relationships = keptWireRelationships.flatMap((relationship) => {
     const importance = enumValue(
       typeof relationship.importance === "string"
         ? relationship.importance
@@ -1942,6 +2004,12 @@ export async function extractChapter(input: {
       ...chunk.target,
     ]);
   const inputConfig = input.config;
+  const edgeDemotionOptions = {
+    demoteMatrixFusedRelationships:
+      inputConfig.RELATIONSHIP_MATRIX_DEMOTION !== "0",
+    demoteEpisodicRelationships:
+      inputConfig.RELATIONSHIP_DURABILITY_DEMOTION !== "0",
+  };
   const basePacketFor = (chunk: (typeof chunks)[number]) => ({
       currentChapter: input.chapter,
       controlledValues: {
@@ -2593,7 +2661,11 @@ export async function extractChapter(input: {
     };
     const normalizedChunk = reportWireNormalizationLoss(
       "claims",
-      normalizeWireOutput(wireClaimOutput, claimRegistry),
+      normalizeWireOutput(
+        wireClaimOutput,
+        claimRegistry,
+        edgeDemotionOptions,
+      ),
     );
     const rawChunkOutput = remapExtractionReferences(
       normalizedChunk.output,
@@ -2702,6 +2774,7 @@ export async function extractChapter(input: {
           })),
         },
         claimRegistry,
+        edgeDemotionOptions,
       ),
     );
     const remappedClaimRecall = remapExtractionReferences(
@@ -2881,6 +2954,7 @@ export async function extractChapter(input: {
             })),
           },
           claimRegistry,
+          edgeDemotionOptions,
         ),
       );
       const remappedGleaning = remapExtractionReferences(

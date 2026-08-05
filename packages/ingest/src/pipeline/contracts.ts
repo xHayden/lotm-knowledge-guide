@@ -136,6 +136,14 @@ export const wireExtractionOutputSchema = z.object({
       subjectRef: z.string().min(1),
       predicate: z.string().min(1).max(100),
       objectRef: z.string().min(1),
+      // Model-owned durability judgment: a durable state/standing relation vs a
+      // one-off scene event. Tolerant-defaulted to durable so a missing or
+      // invalid label never drops an edge; only an explicit "episodic" label
+      // demotes the candidate to an observation at wire normalization.
+      durability: z
+        .enum(["durable", "episodic"])
+        .catch("durable")
+        .default("durable"),
     }),
   ),
   details: z.array(
