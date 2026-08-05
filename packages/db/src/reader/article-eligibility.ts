@@ -2,6 +2,7 @@ import {
   hasProperNounToken,
   isCollectiveDescriptor,
   isCommonWordNoise,
+  isConjunctionPairDesignation,
   isDescriptorDesignation,
 } from "../designations";
 
@@ -82,9 +83,19 @@ export function classifyArticleVisibility(
   // The mysticism domain and any wiki-matched subject are always real articles.
   if (signals.kind != null && MYSTICAL_KINDS.has(signals.kind)) return "article";
   if (signals.wikiPresent) return "article";
-  // Delete-class and collectives are decided by the heading, ignoring degree.
+  // Delete-class and plural-head collectives are decided by the heading,
+  // ignoring degree — incidental things accrue incidental edges. A two-name
+  // conjunction ("Klein and Benson") is NOT in this unconditional class: whether
+  // "X and Y" is two people or one named thing (a shop, an in-world book, a
+  // god-name shorthand like "Steam and Machinery") is a language judgment, so it
+  // is checked below the connection rescue and any genuine edge keeps it.
   if (isCommonWordNoise(signals.heading)) return "suppress";
-  if (isCollectiveDescriptor(signals.heading)) return "hide";
+  if (
+    isCollectiveDescriptor(signals.heading) &&
+    !isConjunctionPairDesignation(signals.heading)
+  ) {
+    return "hide";
+  }
   // A generic descriptive referent (provisional heading, no proper-noun token)
   // is not a named entity; a couple of incidental edges do not make it one. A
   // truncated ledger makes a low degree untrustworthy, so skip it then.
@@ -99,7 +110,12 @@ export function classifyArticleVisibility(
   // Beyond here a genuine connection rescues the entity; a truncated ledger
   // makes a zero untrustworthy, so treat it as connected (do not hide).
   if (signals.connectionCount > 0 || signals.ledgerTruncated) return "article";
-  if (isDescriptorDesignation(signals.heading)) return "hide";
+  if (
+    isDescriptorDesignation(signals.heading) ||
+    isConjunctionPairDesignation(signals.heading)
+  ) {
+    return "hide";
+  }
   if (signals.kind != null && INCIDENTAL_KINDS.has(signals.kind)) return "hide";
   return "article";
 }

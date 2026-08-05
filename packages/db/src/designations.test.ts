@@ -73,8 +73,25 @@ describe("isDescriptorDesignation", () => {
     // the connective is required).
     "spirit vision",
     "gray fog",
+    // A CAPITALISED modifier word is part of a proper name, not a description of
+    // one — rule 4 requires the modifier itself to be lowercase. "Original
+    // Creator" is a real LOTM deity name that will enter the corpus.
+    "Original Creator",
+    "The Original",
+    "Original Sin",
+    "Elder Modo",
+    "The Elder",
+    "Late Emperor Russell",
   ])("keeps real name: %s", (text) => {
     expect(isDescriptorDesignation(text)).toBe(false);
+  });
+
+  it("canary: a lowercase-cased named artifact with a connective is a KNOWN accepted false positive of rule 5", () => {
+    // Extraction currently preserves title casing for named things (all real
+    // "X of Y" names in the corpus are uppercase-headed). If extraction ever
+    // starts emitting lowercase-cased artifact names, this canary forces a
+    // deliberate decision instead of a silent misclassification.
+    expect(isDescriptorDesignation("axe of hurricane")).toBe(true);
   });
 
   it("ignores the nameKind argument (provisional is the default, not a signal)", () => {

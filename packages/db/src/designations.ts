@@ -312,25 +312,32 @@ function leadGenericHead(text: string): string | null {
  * description, a collective is not a durable entity no matter how connected it
  * is, so callers may hide it regardless of edge degree.
  */
-export function isCollectiveDescriptor(text: string): boolean {
-  const head = leadGenericHead(text);
-  if (head != null && COLLECTIVE_HEADS.has(head)) return true;
-  // Two-name conjunction ("Klein and Benson", "Welch & Naya"): exactly two
-  // capitalised flanks joined by and/&. The exact-three-token shape avoids
-  // false positives on a single named thing that merely contains "and"
-  // ("Wilker Clothing and Hats", "Church of Steam and Machinery").
+/**
+ * Two-name conjunction ("Klein and Benson", "Welch & Naya"): exactly two
+ * capitalised flanks joined by and/&. The exact-three-token shape avoids false
+ * positives on a single named thing that merely contains "and" ("Wilker
+ * Clothing and Hats", "Church of Steam and Machinery"). Exposed separately from
+ * isCollectiveDescriptor because whether an exactly-three-token "X and Y" is two
+ * people or one named thing (a shop, a book, a god-name shorthand) is a language
+ * judgment — article eligibility must let a genuine connection rescue it, unlike
+ * a mechanical plural-head collective.
+ */
+export function isConjunctionPairDesignation(text: string): boolean {
   const rawTokens = collapse(text)
     .split(" ")
     .filter((token) => token.length > 0);
-  if (
+  return (
     rawTokens.length === 3 &&
     (bareToken(rawTokens[1]) === "and" || rawTokens[1] === "&") &&
     startsUppercase(rawTokens[0]) &&
     startsUppercase(rawTokens[2])
-  ) {
-    return true;
-  }
-  return false;
+  );
+}
+
+export function isCollectiveDescriptor(text: string): boolean {
+  const head = leadGenericHead(text);
+  if (head != null && COLLECTIVE_HEADS.has(head)) return true;
+  return isConjunctionPairDesignation(text);
 }
 
 const startsUppercase = (token: string) => /^\p{Uppercase}/u.test(token);
@@ -410,8 +417,16 @@ export function isDescriptorDesignation(
   const firstCoreBare = coreBare[0];
   if (firstCoreRaw && firstCoreBare) {
     // 4. Descriptive modifier reframing a proper name: "the original Klein",
-    //    "the former Emperor". Closed lexicon, so "the Hanged Man" is untouched.
-    if (DESCRIPTIVE_MODIFIERS.has(firstCoreBare)) return true;
+    //    "the former Emperor". The modifier must itself be lowercase in the raw
+    //    text (symmetric with rule 5): a CAPITALISED modifier word is part of a
+    //    proper name ("Original Creator", "Elder Modo", "The Elder", "Late
+    //    Emperor Russell"), not a description of one.
+    if (
+      /^\p{Ll}/u.test(firstCoreRaw) &&
+      DESCRIPTIVE_MODIFIERS.has(firstCoreBare)
+    ) {
+      return true;
+    }
 
     // 5. Lowercase role/occupation head joined by a connective: "graduate of Khoy
     //    University", "believer of the Lord of Storms", "head of the secret

@@ -28,6 +28,30 @@ describe("classifyArticleVisibility", () => {
     ).toBe("hide");
   });
 
+  it("hides an unconnected two-name conjunction but lets a connection rescue it", () => {
+    // Whether "X and Y" is two people or one named thing is a language judgment:
+    // an unconnected pair stays hidden, but a genuine edge keeps it — a real
+    // single entity named "Steam and Machinery" must never be permanently
+    // de-indexed by the mechanical conjunction rule.
+    expect(
+      classifyArticleVisibility({ ...base, heading: "Klein and Benson" }),
+    ).toBe("hide");
+    expect(
+      classifyArticleVisibility({
+        ...base,
+        heading: "Steam and Machinery",
+        connectionCount: 2,
+      }),
+    ).toBe("article");
+    expect(
+      classifyArticleVisibility({
+        ...base,
+        heading: "Steam and Machinery",
+        ledgerTruncated: true,
+      }),
+    ).toBe("article");
+  });
+
   it("hides an unconnected singular anaphor / incidental ingredient only", () => {
     expect(classifyArticleVisibility({ ...base, heading: "the man" })).toBe(
       "hide",
