@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { correctEntityKind, isDescriptorDesignation } from "@lotm/db";
+import {
+  correctEntityKind,
+  isDescriptorDesignation,
+  stripTerminalNamePunctuation,
+} from "@lotm/db";
+
+export { stripTerminalNamePunctuation };
 import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { cachedJsonArtifact } from "../lib/cache";
@@ -130,22 +136,6 @@ export function isDegradableExtractionFailure(code: string): boolean {
   );
 }
 
-// Sentence punctuation captured along with a designation ("Sailor.",
-// "Spectator.") is not part of the name. Strip terminal punctuation, but keep an
-// initialism-final name ("D.C.", "J.") exactly as captured. Display-name hygiene
-// only — evidence quotes are never touched (exact-span invariant).
-export function stripTerminalNamePunctuation(name: string): string {
-  const trimmed = name.trim();
-  const match = /^(.*?)[.!?,;:…]+$/u.exec(trimmed);
-  if (!match) return trimmed;
-  const core = match[1].trimEnd();
-  if (core.length < 2) return trimmed;
-  const lastToken = core.split(/\s+/).pop() ?? "";
-  if (/^\p{Lu}$/u.test(lastToken) || /\p{Lu}\.\p{Lu}?$/u.test(lastToken)) {
-    return trimmed;
-  }
-  return core;
-}
 
 export async function getExtractionProposalPipelineFingerprint() {
   return moduleSourceFingerprint(import.meta.url);

@@ -260,6 +260,25 @@ const DESCRIPTOR_CONNECTIVES = new Set([
 
 const hasUppercase = (token: string) => /\p{Uppercase}/u.test(token);
 
+/**
+ * Sentence punctuation captured along with a designation ("Sailor.",
+ * "Spectator.") is not part of the name. Strip terminal punctuation, keeping an
+ * initialism-final name ("D.C.", "J.") exactly as captured. Display hygiene
+ * only — never applied to evidence quotes (exact-span invariant).
+ */
+export function stripTerminalNamePunctuation(name: string): string {
+  const trimmed = name.trim();
+  const match = /^(.*?)[.!?,;:…]+$/u.exec(trimmed);
+  if (!match) return trimmed;
+  const core = match[1].trimEnd();
+  if (core.length < 2) return trimmed;
+  const lastToken = core.split(/\s+/).pop() ?? "";
+  if (/^\p{Lu}$/u.test(lastToken) || /\p{Lu}\.\p{Lu}?$/u.test(lastToken)) {
+    return trimmed;
+  }
+  return core;
+}
+
 // The head of a determiner/hedge-led phrase with no proper token, or null when
 // the string is not that shape. Shared by the descriptor and collective checks.
 function leadGenericHead(text: string): string | null {

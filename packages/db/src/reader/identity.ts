@@ -7,6 +7,7 @@ import {
   lte,
 } from "drizzle-orm";
 import type { Database } from "../client";
+import { stripTerminalNamePunctuation } from "../designations";
 import type { EntityKind } from "../domain";
 import {
   entities,
@@ -31,7 +32,12 @@ const PUBLISHED = "published" as const;
 export const readerIdentityComponentStatusValues = ["confirmed"] as const;
 
 export function readerTitleFallback(value: string) {
-  const normalized = value.normalize("NFKC").replace(/\s+/g, " ").trim();
+  // Read-side display hygiene: rows persisted before the write-side fix still
+  // carry captured sentence punctuation ("Sailor."); strip it here so existing
+  // corpora render clean without a re-run.
+  const normalized = stripTerminalNamePunctuation(
+    value.normalize("NFKC").replace(/\s+/g, " ").trim(),
+  );
   const [first = "", ...rest] = [...normalized];
   return `${first.toLocaleUpperCase()}${rest.join("")}`;
 }
