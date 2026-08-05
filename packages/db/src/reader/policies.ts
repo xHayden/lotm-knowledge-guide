@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  isCollectiveDescriptor,
+  isDescriptorDesignation,
+} from "../designations";
 import type { ResolutionDesignationKind } from "../domain";
 
 const normalizedDesignationKeySchema = z
@@ -118,9 +122,24 @@ export function selectReaderDesignation<
   const primary = eligible.filter(
     (name) => (name.nameKind ?? "name") === "name",
   );
-  const sourceName = [...(primary.length > 0 ? primary : eligible)].sort(
-    compareByLatestSource,
-  )[0];
+  // A real proper name must outrank a descriptor before recency is consulted, so
+  // "graduate of the history department from Khoy University" (a descriptor that
+  // leaked in as name_kind='name') never wins the heading over "Klein Moretti".
+  // Applied at read time, this also corrects rows persisted before the write-side
+  // descriptor guard, with no re-run. Falls back to the full primary pool only
+  // when every primary name is a descriptor.
+  const properPrimary = primary.filter(
+    (name) =>
+      !isDescriptorDesignation(name.text) &&
+      !isCollectiveDescriptor(name.text),
+  );
+  const pool =
+    properPrimary.length > 0
+      ? properPrimary
+      : primary.length > 0
+        ? primary
+        : eligible;
+  const sourceName = [...pool].sort(compareByLatestSource)[0];
   return sourceName ? { policyId: null, sourceName } : null;
 }
 

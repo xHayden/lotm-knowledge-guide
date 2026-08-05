@@ -133,6 +133,27 @@ describe("reader designation hierarchy", () => {
     expect(selected?.sourceName.id).toBe("name");
   });
 
+  it("prefers a real proper name over a descriptor that leaked in as name_kind='name'", () => {
+    const selected = selectReaderDesignation("lord-of-the-mysteries", 15, [
+      {
+        id: "real",
+        text: "Klein Moretti",
+        nameKind: "name",
+        chapter: 14,
+        sourceOrder: 25,
+      },
+      {
+        id: "descriptor",
+        text: "graduate of the history department from Khoy University",
+        nameKind: "name",
+        chapter: 15,
+        sourceOrder: 20,
+      },
+    ]);
+    // The descriptor has the later source order but must not win the heading.
+    expect(selected?.sourceName.id).toBe("real");
+  });
+
   it("has no book-specific identity or heading policies", () => {
     expect(getReaderIdentityPolicies("lord-of-the-mysteries")).toEqual([]);
     expect(
