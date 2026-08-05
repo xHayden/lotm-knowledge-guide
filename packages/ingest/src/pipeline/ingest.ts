@@ -36,6 +36,11 @@ import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { sha256 } from "../lib/hash";
 import { spoilerNeutralSeriesPrimer } from "../prompts/series-primer";
+import {
+  applyClaimGroundingGate,
+  claimGroundingModuleFingerprint,
+  type ClaimGroundingAudit,
+} from "./claim-grounding";
 import type { ExtractionOutput } from "./contracts";
 import { locateExactEvidenceSpan } from "./evidence";
 import {
@@ -60,6 +65,7 @@ import {
 } from "./provenance";
 import {
   type PublicationEvent,
+  publicationEvent,
   validatedPublication,
 } from "./publication";
 
@@ -244,6 +250,14 @@ export async function ensureProvenanceVersions(
       extractionGenerationContract.structuredOutputBudgets,
     adaptiveTargetSplitDepth:
       extractionGenerationContract.adaptiveTargetSplitDepth,
+    // The claim-grounding gate rewrites or confidence-clamps publishable claim
+    // prose between extraction and publication, so its flag state and module
+    // fingerprint are provenance for what a chapter published. Recorded here in
+    // ingest.ts (which no extraction cache key hashes) rather than in
+    // getExtractionPipelineFingerprint, so the proposal/review caches stay
+    // byte-for-byte valid.
+    claimGroundingGate: config.CLAIM_GROUNDING_GATE !== "0",
+    claimGroundingFingerprint: await claimGroundingModuleFingerprint(),
   };
   const model = await ensureModelConfiguration({
     db,
@@ -516,6 +530,73 @@ function resolveEvidenceSpans(input: {
   return { rows, spansByCandidate };
 }
 
+/**
+ * Prior-chapter attested designations for every prior entity a claim cites,
+ * keyed by the claim's reference string, for the claim-grounding gate.
+ * References resolve through the historian's receipts (the only trusted
+ * prior-reference authority) and the name query enforces the same spoiler-safe
+ * N-1 boundary publishChapter itself uses. An unresolvable reference is
+ * skipped here — the gate has zero authority and must not pre-empt
+ * publishChapter's INGEST_PRIOR_RECEIPT_INVALID.
+ */
+async function loadPriorAttestedNamesByRef(input: {
+  db: ReturnType<typeof createDatabase>["db"];
+  historian: Historian;
+  bookId: string;
+  chapter: number;
+  output: ExtractionOutput;
+}): Promise<Map<string, readonly string[]>> {
+  const entityIdByRef = new Map<string, string>();
+  for (const reference of [
+    ...input.output.observations.map((claim) => claim.entityRef),
+    ...input.output.relationships.flatMap((claim) => [
+      claim.subjectRef,
+      claim.objectRef,
+    ]),
+    ...input.output.details.flatMap((claim) =>
+      claim.relatedRef
+        ? [claim.subjectRef, claim.relatedRef]
+        : [claim.subjectRef],
+    ),
+  ]) {
+    if (reference.startsWith("new:") || entityIdByRef.has(reference)) {
+      continue;
+    }
+    const entityId = input.historian.resolveReference(reference);
+    if (entityId) entityIdByRef.set(reference, entityId);
+  }
+  if (entityIdByRef.size === 0) return new Map();
+  const priorNames = await input.db
+    .select({
+      entityId: entityNames.entityId,
+      text: entityNames.displayName,
+    })
+    .from(entityNames)
+    .where(
+      and(
+        eq(entityNames.bookId, input.bookId),
+        inArray(entityNames.entityId, [
+          ...new Set(entityIdByRef.values()),
+        ]),
+        eq(entityNames.publicationState, "published"),
+        lte(entityNames.visibleFromChapter, input.chapter - 1),
+        activeClaimSql("entity_name", entityNames.id),
+      ),
+    );
+  const namesByEntity = new Map<string, string[]>();
+  for (const name of priorNames) {
+    const names = namesByEntity.get(name.entityId) ?? [];
+    names.push(name.text);
+    namesByEntity.set(name.entityId, names);
+  }
+  return new Map(
+    [...entityIdByRef].map(([reference, entityId]) => [
+      reference,
+      namesByEntity.get(entityId) ?? [],
+    ]),
+  );
+}
+
 async function publishChapter(input: {
   db: ReturnType<typeof createDatabase>["db"];
   config: IngestionConfig;
@@ -528,6 +609,7 @@ async function publishChapter(input: {
   documentContentHash: string;
   blocks: PersistedSourceBlock[];
   output: ExtractionOutput;
+  claimGroundingAudits: readonly ClaimGroundingAudit[];
   historian: Historian;
 }) {
   const refToEntityId = new Map<string, string>();
@@ -950,6 +1032,23 @@ async function publishChapter(input: {
       }));
     }
 
+    // Claim-grounding audit trail: a revised or confidence-clamped claim gets
+    // a second publish adjudication carrying the gate's reason code. The
+    // latest action stays "publish", so claim activeness is unchanged; the
+    // rows exist for the audit/repair passes.
+    for (const audit of input.claimGroundingAudits) {
+      publicationEvents.push(
+        publicationEvent({
+          bookId: input.bookId,
+          claimKind: audit.claimKind,
+          claimId: claimId(audit.candidateId),
+          action: "publish",
+          reasonCode: audit.reasonCode,
+          ingestionRunId: input.runId,
+        }),
+      );
+    }
+
     if (searchable.length > 0) {
       await transaction
         .insert(searchDocuments)
@@ -1153,6 +1252,31 @@ export async function ingestChapterRange(
             acceptedCount: extracted.acceptedCount,
           })
           .where(eq(ingestionRuns.id, run.id));
+        // Claim-grounding gate: between extraction and publication, so it sees
+        // exactly the publishable claim population (post-dedup, post-review)
+        // while every extraction/review cache stays byte-for-byte valid.
+        // Prior names arrive through the historian's receipts at the
+        // spoiler-safe N-1 boundary.
+        const grounded =
+          config.CLAIM_GROUNDING_GATE !== "0"
+            ? await modelUsageLedger.scopeChapter(chapter, async () =>
+                applyClaimGroundingGate({
+                  config,
+                  chapter,
+                  output: extracted.output,
+                  priorNamesByRef: await loadPriorAttestedNamesByRef({
+                    db,
+                    historian,
+                    bookId: book.id,
+                    chapter,
+                    output: extracted.output,
+                  }),
+                }),
+              )
+            : {
+                output: extracted.output,
+                audits: [] as ClaimGroundingAudit[],
+              };
         await modelUsageLedger.scopeChapter(chapter, () =>
           publishChapter({
             db,
@@ -1165,7 +1289,8 @@ export async function ingestChapterRange(
             embeddingModelVersionId: versions.embeddingModelVersionId,
             documentContentHash: document.contentHash,
             blocks: persistedBlocks,
-            output: extracted.output,
+            output: grounded.output,
+            claimGroundingAudits: grounded.audits,
             historian,
           }),
         );

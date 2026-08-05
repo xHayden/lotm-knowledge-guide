@@ -62,6 +62,15 @@ const environmentSchema = z.object({
   // "0" disables the respective guard for A/B.
   RELATIONSHIP_MATRIX_DEMOTION: z.enum(["0", "1"]).optional(),
   RELATIONSHIP_DURABILITY_DEMOTION: z.enum(["0", "1"]).optional(),
+  // Claim-grounding gate: a deterministic capitalized-phrase detector routes
+  // publishable claims whose reader_text carries designations attested neither
+  // by their own evidence quote nor by their cited subjects to a batched model
+  // adjudication + repair pass (claim-grounding.ts). Never drops a claim:
+  // rejected claims take a detector-verified model revision or publish
+  // unchanged with clamped confidence + an audit adjudication. Default ON
+  // (undefined -> enabled) so the gate is exercised during testing; "0"
+  // bypasses it entirely for an old/new A/B.
+  CLAIM_GROUNDING_GATE: z.enum(["0", "1"]).optional(),
   OLLAMA_BASE_URL: z.string().url().default(runtimeDefaults.ollamaBaseUrl),
   OLLAMA_EXTRACTION_MODEL: z
     .string()
