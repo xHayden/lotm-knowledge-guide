@@ -814,3 +814,106 @@ export const entityResolutionDemonstrations =
       };
     },
   );
+
+// Card v2: the mechanical v1 -> v2 candidate transform, kept as one source of
+// truth so demonstrations can never drift from the live card shape. An
+// exact-match prior card leads with the stored designation that matched
+// (readerHeading keeps the entity's current heading as context), and the raw
+// semantic-distance float is replaced with a categorical retrieval label so a
+// context-bled distance can never outshine an exact name arithmetically.
+export function toResolverCardV2Candidate<
+  T extends {
+    source: string;
+    name: string;
+    matchedDesignation: string | null;
+    exactMatch: boolean;
+    lexicalMatch: boolean;
+    semanticDistance: number | null;
+  },
+>(candidate: T) {
+  const { semanticDistance: _distance, ...rest } = candidate;
+  return {
+    ...rest,
+    name:
+      candidate.exactMatch && candidate.matchedDesignation
+        ? candidate.matchedDesignation
+        : candidate.name,
+    readerHeading: candidate.name,
+    retrieval:
+      candidate.source === "prior_chapter"
+        ? candidate.exactMatch
+          ? ("exact-name" as const)
+          : candidate.lexicalMatch
+            ? ("name-overlap" as const)
+            : ("context-similarity" as const)
+        : candidate.exactMatch
+          ? ("exact-name" as const)
+          : candidate.lexicalMatch
+            ? ("name-overlap" as const)
+            : ("same-chapter" as const),
+  };
+}
+
+// The one shape v1 never taught: an exact-match prior candidate whose reader
+// heading diverged from the matched designation (the aftermath of an identity
+// merge). The audited ch13 failure — mention "Klein", true entity shown under a
+// corrupted heading — is exactly this; the local passage continuing the person
+// makes it `existing`, not `new`.
+const resolverCardV2HeadingDivergenceDemonstration = {
+  user: {
+    currentChapter: 8,
+    sourceBlocks: [
+      {
+        blockId: "demo-resolution-6",
+        passages: [
+          "Sela set the ledger down and continued sorting the archive shelves as she had every morning.",
+        ],
+      },
+    ],
+    referent: {
+      proposedName: "Sela",
+      proposedKind: "person",
+      blockId: "demo-resolution-6",
+      evidenceQuote: "Sela set the ledger down",
+      candidates: [
+        {
+          candidateHandle: "candidate:0",
+          source: "prior_chapter",
+          name: "Sela",
+          nameKind: "name",
+          matchedDesignation: "Sela",
+          kind: "person",
+          firstKnownChapter: 5,
+          exactMatch: true,
+          lexicalMatch: true,
+          nameContainment: false,
+          sameEvidence: false,
+          readerHeading: "Oren's assistant",
+          retrieval: "exact-name" as const,
+          excerpt: "Oren's assistant, Sela, sorts the archive shelves.",
+        },
+      ],
+    },
+  },
+  assistant: {
+    decision: "existing",
+    candidateHandle: "candidate:0",
+    designationKind: "name",
+  },
+};
+
+export const entityResolutionDemonstrationsV2 = [
+  ...entityResolutionDemonstrations.map((demonstration) => ({
+    ...demonstration,
+    user: {
+      ...demonstration.user,
+      referent: {
+        ...demonstration.user.referent,
+        candidates: demonstration.user.referent.candidates.map(
+          toResolverCardV2Candidate,
+        ),
+      },
+    },
+  })),
+  resolverCardV2HeadingDivergenceDemonstration,
+];

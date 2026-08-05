@@ -3,7 +3,11 @@ import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { cachedJsonArtifact } from "../lib/cache";
 import { moduleSourceFingerprint, sha256 } from "../lib/hash";
-import { entityResolutionDemonstrations } from "../prompts/demonstrations";
+import {
+  entityResolutionDemonstrations,
+  entityResolutionDemonstrationsV2,
+  toResolverCardV2Candidate as toResolverCardV2,
+} from "../prompts/demonstrations";
 import {
   extractionOutputSchema,
   type ExtractionOutput,
@@ -208,7 +212,7 @@ const resolverToolDefinitions = [
   },
 ] as const;
 
-const entityResolutionSystemPrompt = `
+export const entityResolutionSystemPrompt = `
 You resolve source-local referent candidates before any facts are extracted.
 All prior-corpus candidates were retrieved through a Chapter N-1 scoped tool.
 Never use model memory as corpus state.
@@ -273,6 +277,27 @@ context helps identity resolution but is never evidence for a new Chapter N
 fact. Return JSON only in this shape:
 {"decision":"new","candidateHandle":null,"designationKind":null}
 `.trim();
+
+// Card v2 variant: identical contract, but the candidate-fields paragraph
+// teaches the v2 card shape (matched designation leads on exact cards; the
+// reader heading is demoted to context; categorical retrieval labels replace
+// raw semantic distances). Selected by RESOLVER_CARD_V2; v1 stays for A/B.
+export const entityResolutionSystemPromptV2 = entityResolutionSystemPrompt.replace(
+  /Candidate signal fields explain[^]*?Decide from the\nsupplied source\./,
+  `Candidate signal fields explain why trusted retrieval included a candidate.
+retrieval, exactMatch, lexicalMatch, nameContainment, and sameEvidence are
+retrieval signals only. retrieval says how the candidate was found: exact-name
+means a stored designation of that entity exactly matches this mention;
+name-overlap means partial name overlap; context-similarity means only the
+surrounding prose resembles this mention's context — nearby wording is never by
+itself identity evidence; same-chapter marks a candidate from the current
+chapter. For a prior candidate with retrieval exact-name, name is the stored
+designation that matched this mention, while readerHeading is that entity's
+current reader heading — a heading can lag behind or reflect a different
+designation after an established identity merge, so a divergent readerHeading
+is context, never by itself evidence for or against identity. An exact name can
+still be a homonym. Decide from the supplied source.`,
+);
 
 function normalizeIdentityText(value: string) {
   return value
@@ -626,6 +651,15 @@ async function resolveWithModel(input: {
     resolutionDecisionSetIsValid(expectedReferents, [
       bindDecision(output),
     ]);
+  // Card v2 selects a coherent (card shape, prompt, demonstrations) triple —
+  // mixing shapes is the confusion class weak models fail hardest on.
+  const cardV2 = input.config.RESOLVER_CARD_V2 !== "0";
+  const systemPrompt = cardV2
+    ? entityResolutionSystemPromptV2
+    : entityResolutionSystemPrompt;
+  const demonstrations = cardV2
+    ? entityResolutionDemonstrationsV2
+    : entityResolutionDemonstrations;
   const request = {
     currentChapter: input.chapter,
     sourceBlocks: [
@@ -639,7 +673,9 @@ async function resolveWithModel(input: {
       proposedKind: input.referent.entity.kind,
       blockId: input.referent.entity.blockId,
       evidenceQuote: input.referent.entity.evidenceQuote,
-      candidates: input.referent.cards,
+      candidates: cardV2
+        ? input.referent.cards.map(toResolverCardV2)
+        : input.referent.cards,
     },
   };
   const cached = await cachedJsonArtifact({
@@ -651,8 +687,8 @@ async function resolveWithModel(input: {
       structuredOutputProtocolVersion,
       model: chatModelIdentity(input.config).cacheTag,
       contextWindow: structuredAgentContextWindow,
-      prompt: entityResolutionSystemPrompt,
-      demonstrations: entityResolutionDemonstrations,
+      prompt: systemPrompt,
+      demonstrations,
       schema: z.toJSONSchema(outputSchema),
       request,
     },
@@ -671,9 +707,9 @@ async function resolveWithModel(input: {
                 [
                   {
                     role: "system",
-                    content: entityResolutionSystemPrompt,
+                    content: systemPrompt,
                   },
-                  ...entityResolutionDemonstrations.flatMap(
+                  ...demonstrations.flatMap(
                     (demonstration) => [
                       {
                         role: "user" as const,

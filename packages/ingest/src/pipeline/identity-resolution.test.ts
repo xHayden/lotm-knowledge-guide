@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { SourceBlock } from "../epub/contracts";
-import { entityResolutionDemonstrations } from "../prompts/demonstrations";
+import {
+  entityResolutionDemonstrations,
+  entityResolutionDemonstrationsV2,
+  toResolverCardV2Candidate,
+} from "../prompts/demonstrations";
 import type { ExtractionOutput } from "./contracts";
 import {
   currentCandidateSourceContext,
   entityResolutionOutputSchema,
   entityResolutionOutputSchemaForHandles,
+  entityResolutionSystemPrompt,
+  entityResolutionSystemPromptV2,
   getIdentityResolutionPipelineFingerprint,
   resolutionDecisionSetIsValid,
   selectCurrentResolutionCandidates,
@@ -438,5 +444,77 @@ describe("identity resolver component contract", () => {
         "referentId",
       );
     }
+  });
+});
+
+describe("resolver card v2", () => {
+  it("builds a genuinely different v2 prompt (the regex replace must not no-op)", () => {
+    expect(entityResolutionSystemPromptV2).not.toBe(
+      entityResolutionSystemPrompt,
+    );
+    expect(entityResolutionSystemPromptV2).toContain("readerHeading");
+    expect(entityResolutionSystemPromptV2).toContain("context-similarity");
+    // The shared contract around the replaced paragraph survives.
+    expect(entityResolutionSystemPromptV2).toContain(
+      'Return JSON only in this shape',
+    );
+  });
+
+  it("transforms candidates mechanically: matched designation leads on exact cards", () => {
+    const v2 = toResolverCardV2Candidate({
+      source: "prior_chapter",
+      name: "Klein's sister", // corrupted reader heading
+      matchedDesignation: "Klein",
+      exactMatch: true,
+      lexicalMatch: true,
+      semanticDistance: 0.39,
+    });
+    expect(v2.name).toBe("Klein");
+    expect(v2.readerHeading).toBe("Klein's sister");
+    expect(v2.retrieval).toBe("exact-name");
+    expect(v2).not.toHaveProperty("semanticDistance");
+  });
+
+  it("keeps the heading on non-exact cards and labels context-only retrieval", () => {
+    const v2 = toResolverCardV2Candidate({
+      source: "prior_chapter",
+      name: "Klein",
+      matchedDesignation: null,
+      exactMatch: false,
+      lexicalMatch: false,
+      semanticDistance: 0.34, // the seductive float from the ch12 wrong-merge
+    });
+    expect(v2.name).toBe("Klein");
+    expect(v2.retrieval).toBe("context-similarity");
+    expect(v2).not.toHaveProperty("semanticDistance");
+  });
+
+  it("v2 demonstrations mirror the v2 card shape exactly", () => {
+    expect(entityResolutionDemonstrationsV2.length).toBe(
+      entityResolutionDemonstrations.length + 1,
+    );
+    for (const demonstration of entityResolutionDemonstrationsV2) {
+      for (const candidate of demonstration.user.referent.candidates) {
+        expect(candidate).toHaveProperty("readerHeading");
+        expect(candidate).toHaveProperty("retrieval");
+        expect(candidate).not.toHaveProperty("semanticDistance");
+      }
+    }
+    // The anti-over-merge counterweight survives the transform: an exact-match
+    // homonym is still taught as `new` when the passage separates them.
+    const mara = entityResolutionDemonstrationsV2.find(
+      (demonstration) =>
+        demonstration.user.referent.proposedName === "Mara",
+    );
+    expect(mara?.assistant.decision).toBe("new");
+    // The new demo teaches the heading-divergence shape.
+    const sela = entityResolutionDemonstrationsV2.find(
+      (demonstration) =>
+        demonstration.user.referent.proposedName === "Sela",
+    );
+    expect(sela?.assistant.decision).toBe("existing");
+    const selaCard = sela?.user.referent.candidates[0];
+    expect(selaCard?.name).toBe("Sela");
+    expect(selaCard?.readerHeading).toBe("Oren's assistant");
   });
 });

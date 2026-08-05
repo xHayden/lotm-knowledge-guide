@@ -50,6 +50,12 @@ const environmentSchema = z.object({
   // legacy any-current-claim population for A/B. The summary-CONTENT owned-only
   // rules are unconditional correctness, not gated.
   EDITORIAL_OWNED_ONLY: z.enum(["0", "1"]).optional(),
+  // Resolver candidate-card v2: exact-match prior cards lead with the stored
+  // designation that actually matched (readerHeading demoted to context), and
+  // raw semantic distances are replaced with categorical retrieval labels.
+  // Prevents the audited wrong-split (ch13 Klein) and wrong-merge (ch12
+  // Melissa) classes. "0" restores the v1 cards/prompt/demos for A/B.
+  RESOLVER_CARD_V2: z.enum(["0", "1"]).optional(),
   OLLAMA_BASE_URL: z.string().url().default(runtimeDefaults.ollamaBaseUrl),
   OLLAMA_EXTRACTION_MODEL: z
     .string()
