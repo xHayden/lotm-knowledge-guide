@@ -90,6 +90,52 @@ describe("evidence-bounded identity designation hierarchy", () => {
     ]);
     expect(resolution?.canonicalizeReaderReferences).toBe(true);
   });
+
+  it("restricts a name-union component's heading to the shared key designation", () => {
+    // The Unit Five blocker: a chimera member's late foreign designation must
+    // not win the merged heading by recency. The name that PROVED the union is
+    // the honest heading.
+    const kleinMain = designation(
+      "main-km",
+      "klein-main",
+      "Klein Moretti",
+      1,
+      "name",
+      1,
+    );
+    const dupKm = designation(
+      "dup-km",
+      "klein-dup",
+      "Klein Moretti",
+      14,
+      "name",
+      5,
+    );
+    const unitFive = designation(
+      "dup-unit",
+      "klein-dup",
+      "Unit Five",
+      17,
+      "name",
+      99,
+    );
+    const unguarded = selectReaderIdentityPolicyWithinComponent(
+      "lord-of-the-mysteries",
+      35,
+      ["klein-main", "klein-dup"],
+      [kleinMain, dupKm, unitFive],
+    );
+    // Without the guard, recency picks the foreign designation.
+    expect(unguarded?.canonicalName.displayName).toBe("Unit Five");
+    const guarded = selectReaderIdentityPolicyWithinComponent(
+      "lord-of-the-mysteries",
+      35,
+      ["klein-main", "klein-dup"],
+      [kleinMain, dupKm, unitFive],
+      new Set(["klein moretti"]),
+    );
+    expect(guarded?.canonicalName.displayName).toBe("Klein Moretti");
+  });
 });
 
 describe("reader identity component eligibility", () => {
@@ -133,10 +179,15 @@ describe("computeNameUnionGroups", () => {
     // both entities anchor on it. NO transitive Klein⊕Ince chain.
     expect(groups).toHaveLength(2);
     const memberSets = groups.map((group) =>
-      group.map((member) => member.entityId).sort(),
+      group.members.map((member) => member.entityId).sort(),
     );
     expect(memberSets).toContainEqual(["klein-dup", "klein-main"]);
     expect(memberSets).toContainEqual(["chimera", "ince-real"]);
+    // The shared key that proved each union is carried for the heading guard.
+    expect(groups.map((group) => group.normalizedName).sort()).toEqual([
+      "ince zangwill",
+      "klein moretti",
+    ]);
   });
 
   it("reports per-member chapters so the caller can gate pair visibility", () => {
@@ -145,7 +196,7 @@ describe("computeNameUnionGroups", () => {
       row("klein-dup", "klein moretti", 14),
     ]);
     const byEntity = new Map(
-      group!.map((member) => [member.entityId, member.chapter]),
+      group!.members.map((member) => [member.entityId, member.chapter]),
     );
     // Union becomes visible at max(1, 14) = ch14; a ch13 reader keeps 2 pages.
     expect(byEntity.get("klein-main")).toBe(1);

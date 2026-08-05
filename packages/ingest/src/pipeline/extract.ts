@@ -829,6 +829,7 @@ export function normalizeWireOutput(
   const demotedRelationshipObservations: Array<
     Record<string, unknown>
   > = [];
+  const demotedPredicates: string[] = [];
   const keptWireRelationships = output.relationships.filter(
     (relationship) => {
       const predicate =
@@ -838,10 +839,15 @@ export function normalizeWireOutput(
       const matrixFused =
         options.demoteMatrixFusedRelationships !== false &&
         matrixFusedPredicatePattern.test(predicate);
+      // Trim/case-normalized so a repair-path "Episodic" still demotes; any
+      // other value fails toward KEEPING the edge (tolerant default).
       const episodic =
         options.demoteEpisodicRelationships !== false &&
-        relationship.durability === "episodic";
+        typeof relationship.durability === "string" &&
+        relationship.durability.trim().toLocaleLowerCase() ===
+          "episodic";
       if (!matrixFused && !episodic) return true;
+      demotedPredicates.push(predicate);
       demotedRelationshipObservations.push({
         candidateId: relationship.candidateId,
         entityRef: relationship.subjectRef,
@@ -860,6 +866,9 @@ export function normalizeWireOutput(
         stage: "relationship_demoted_to_observation",
         state: "warn",
         count: demotedRelationshipObservations.length,
+        // The matched predicates keep every demotion auditable — a future
+        // over-matching predicate shows up here instead of vanishing silently.
+        predicates: demotedPredicates,
       })}\n`,
     );
   }

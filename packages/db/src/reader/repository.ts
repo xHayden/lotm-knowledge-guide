@@ -487,6 +487,16 @@ export async function getEntityPage(
   db: Database,
   scope: ReaderScope,
   slug: string,
+  options?: {
+    /**
+     * Whether the guarded name-union may collapse duplicate entities for this
+     * page. Reader callers leave it undefined (the READER_NAME_UNION env flag
+     * decides); WRITE-TIME consumers (editorial projection, audits mirroring
+     * it) must pin `false` so the reader-side flag can never silently change
+     * what the extraction/editorial models see mid-corpus.
+     */
+    nameUnion?: boolean;
+  },
 ): Promise<ReaderEntityPage | null> {
   const [resolved] = await db
     .select({
@@ -516,6 +526,9 @@ export async function getEntityPage(
     db,
     scope,
     [resolved],
+    options?.nameUnion === undefined
+      ? undefined
+      : { nameUnion: options.nameUnion },
   );
   const identityResolution = identityIndex.resolve(resolved.entityId);
   const identityEntityIds = [...identityResolution.memberEntityIds];

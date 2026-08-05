@@ -67,15 +67,32 @@ export function selectReaderIdentityPolicyWithinComponent(
   chapter: number,
   memberEntityIds: readonly string[],
   designations: readonly EligibleReaderDesignation[],
+  preferredNormalizedNames?: ReadonlySet<string>,
 ) {
   const memberSet = new Set(memberEntityIds);
   const componentDesignations = designations.filter((name) =>
     memberSet.has(name.entityId),
   );
+  // For a name-union component, the heading pool is restricted to the SHARED
+  // union-key designation(s) — the name that proved the union is the honest
+  // heading for the merged page. Without this, latest-proper-primary recency
+  // lets a chimera member's foreign designation win the merged heading
+  // ("Unit Five" heading the merged Klein page). Falls back to the full pool
+  // only if no key designation is chapter-visible (cannot happen for a union
+  // that actually fired, but stay safe). Edge-formed components pass no keys
+  // and keep the existing policy byte-identically.
+  const preferredPool =
+    preferredNormalizedNames && preferredNormalizedNames.size > 0
+      ? componentDesignations.filter((designation) =>
+          preferredNormalizedNames.has(designation.normalizedName),
+        )
+      : [];
+  const headingPool =
+    preferredPool.length > 0 ? preferredPool : componentDesignations;
   const selected = selectReaderDesignation(
     bookSlug,
     chapter,
-    componentDesignations.map((designation) => ({
+    headingPool.map((designation) => ({
       ...designation,
       text: designation.displayName,
       chapter: designation.firstKnownChapter,
@@ -269,15 +286,18 @@ export function computeNameUnionGroups(rows: readonly NameUnionRow[]) {
     }
     groups.set(key, members);
   }
-  return [...groups.values()]
-    .filter((members) => members.size > 1)
-    .map((members) =>
-      [...members.entries()]
+  return [...groups.entries()]
+    .filter(([, members]) => members.size > 1)
+    .map(([key, members]) => ({
+      // The shared normalized name that PROVED the union — also the honest
+      // heading for the merged component (see the canonical-selection guard).
+      normalizedName: key.split("\0")[0]!,
+      members: [...members.entries()]
         .map(([entityId, chapter]) => ({ entityId, chapter }))
         .sort((left, right) =>
           left.entityId.localeCompare(right.entityId),
         ),
-    );
+    }));
 }
 
 async function loadNameUnionRows(
@@ -372,12 +392,19 @@ export async function resolveReaderIdentityIndex(
   // is a separately flagged decision).
   const nameUnionEnabled =
     options?.nameUnion ?? process.env.READER_NAME_UNION !== "0";
+  const unionKeysByEntity = new Map<string, Set<string>>();
   if (nameUnionEnabled) {
     const nameRows = await loadNameUnionRows(db, scope);
     for (const group of computeNameUnionGroups(nameRows)) {
-      const visible = group.filter(
+      const visible = group.members.filter(
         (member) => member.chapter <= scope.chapter,
       );
+      if (visible.length < 2) continue;
+      for (const member of visible) {
+        const keys = unionKeysByEntity.get(member.entityId) ?? new Set();
+        keys.add(group.normalizedName);
+        unionKeysByEntity.set(member.entityId, keys);
+      }
       for (let index = 1; index < visible.length; index += 1) {
         union(visible[0]!.entityId, visible[index]!.entityId);
       }
@@ -407,12 +434,19 @@ export async function resolveReaderIdentityIndex(
   );
   for (const members of membersByRoot.values()) {
     const memberSet = new Set(members);
+    const componentUnionKeys = new Set<string>();
+    for (const member of members) {
+      for (const key of unionKeysByEntity.get(member) ?? []) {
+        componentUnionKeys.add(key);
+      }
+    }
     const designationResolution =
       selectReaderIdentityPolicyWithinComponent(
         scope.bookSlug,
         scope.chapter,
         members,
         componentDesignations,
+        componentUnionKeys,
       );
     const edgeCanonical = identityRows.find(
       (row) =>

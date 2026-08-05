@@ -17,7 +17,15 @@ insert into knowledge.claim_adjudications
 select r.book_id, 'relationship', r.id, 'retract', 'MATRIX_FUSED_PREDICATE_CURATION'
 from knowledge.relationship_observations r
 where r.publication_state = 'published'
-  and r.predicate ~ '^(?:was_|is_|are_|were_)?(?:made|forced|caused|let|had)_to_'
+  -- Id-pinned to the four verified rows: a pattern-scoped WHERE would silently
+  -- widen on re-run after future ingests (the prevention guard at wire
+  -- normalization owns the pattern going forward).
+  and r.id in (
+    'a596399f-9aa4-455b-8c36-371bf27579e9'::uuid,
+    'f1b44300-2226-46e2-ac01-1613251b8370'::uuid,
+    '06e0ceac-2f61-461e-8a4d-312bc5c0dc9e'::uuid,
+    '4764dc6b-56cb-4d72-93e7-745e6d8e3446'::uuid
+  )
   and coalesce((
     select a.action from knowledge.claim_adjudications a
     where a.claim_kind = 'relationship' and a.claim_id = r.id

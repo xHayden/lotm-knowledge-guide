@@ -1947,5 +1947,33 @@ describe("relationship edge demotion", () => {
         demoteMatrixFusedRelationships: false,
       }).output.relationships,
     ).toHaveLength(1);
+    expect(
+      normalizeWireOutput(
+        wire({ ...bowEdge, predicate: "walked_to", durability: "episodic" }),
+        [],
+        { demoteEpisodicRelationships: false },
+      ).output.relationships,
+    ).toHaveLength(1);
+  });
+
+  it("normalizes the durability label and accounts for demote-then-drop", () => {
+    // A repair-path "Episodic " still demotes; any other value keeps the edge.
+    expect(
+      normalizeWireOutput(
+        wire({ ...bowEdge, predicate: "walked_to", durability: " Episodic " }),
+      ).output.relationships,
+    ).toEqual([]);
+    expect(
+      normalizeWireOutput(
+        wire({ ...bowEdge, predicate: "walked_to", durability: "weekly" }),
+      ).output.relationships,
+    ).toHaveLength(1);
+    // A demoted record that fails observation validation is dropped and counted.
+    const broken = normalizeWireOutput(
+      wire({ ...bowEdge, readerText: null }),
+    );
+    expect(broken.output.relationships).toEqual([]);
+    expect(broken.output.observations).toEqual([]);
+    expect(broken.rejectedCount).toBe(1);
   });
 });

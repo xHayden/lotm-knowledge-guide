@@ -59,7 +59,11 @@ const environmentSchema = z.object({
   // Relationship-edge guards: demote matrix-fused causative predicates
   // (mechanical regex, zero corpus false positives) and model-labeled episodic
   // relationships to observations at wire normalization. Demote-never-drop.
-  // "0" disables the respective guard for A/B.
+  // "0" disables ONLY the demotion executor - the durability field remains in
+  // the wire/format schema, task wording, and demonstrations regardless (the
+  // model is always asked for the label; only whether the label is acted on is
+  // flagged), so flag-off output differs from pre-guard output by the inert
+  // durability field.
   RELATIONSHIP_MATRIX_DEMOTION: z.enum(["0", "1"]).optional(),
   RELATIONSHIP_DURABILITY_DEMOTION: z.enum(["0", "1"]).optional(),
   // Claim-grounding gate: a deterministic capitalized-phrase detector routes

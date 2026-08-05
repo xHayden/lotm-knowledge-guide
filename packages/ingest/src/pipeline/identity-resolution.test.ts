@@ -458,6 +458,15 @@ describe("resolver card v2", () => {
     expect(entityResolutionSystemPromptV2).toContain(
       'Return JSON only in this shape',
     );
+    // Guard against partial-region drift: v1-only sentences must be GONE, not
+    // merely outnumbered, or a future v1 edit could leak stale semantics into
+    // the matched region's survivors.
+    expect(entityResolutionSystemPromptV2).not.toContain(
+      "canonical reader topic",
+    );
+    expect(entityResolutionSystemPromptV2).not.toContain(
+      "found by lexical retrieval",
+    );
   });
 
   it("transforms candidates mechanically: matched designation leads on exact cards", () => {

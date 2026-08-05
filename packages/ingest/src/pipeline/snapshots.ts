@@ -3243,7 +3243,14 @@ export async function backfillPublishedSnapshots(
       for (const entityId of entityIds) {
         const name = selectedNameByEntity.get(entityId);
         if (!name) continue;
-        const page = await getEntityPage(db, scope, name.slug);
+        // Write-time consumer: the reader-side name union must not silently
+        // change the editorial model's input (names, claims, previousSummary)
+        // or the projection cache keys with the env flag. Promoting the union
+        // into editorial is a separately flagged decision (EDITORIAL_NAME_UNION),
+        // mirroring the historian pin.
+        const page = await getEntityPage(db, scope, name.slug, {
+          nameUnion: false,
+        });
         if (!page) continue;
         if (
           requestedEntitySlugs &&
@@ -3315,7 +3322,9 @@ export async function backfillPublishedSnapshots(
               })
             : null;
         const previousPage = previousScope
-          ? await getEntityPage(db, previousScope, name.slug)
+          ? await getEntityPage(db, previousScope, name.slug, {
+              nameUnion: false,
+            })
           : null;
         const baseInput: EditorialInput = {
           entityId: page.topic.entityId,

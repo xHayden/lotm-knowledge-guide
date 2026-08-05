@@ -582,7 +582,11 @@ async function loadPriorAttestedNamesByRef(input: {
         lte(entityNames.visibleFromChapter, input.chapter - 1),
         activeClaimSql("entity_name", entityNames.id),
       ),
-    );
+    )
+    // Deterministic row order: subjectNames ordering is embedded in both the
+    // model packets and the gate's cache key, so an unordered scan would make
+    // cache hits and weak-model inputs nondeterministic across runs.
+    .orderBy(asc(entityNames.entityId), asc(entityNames.id));
   const namesByEntity = new Map<string, string[]>();
   for (const name of priorNames) {
     const names = namesByEntity.get(name.entityId) ?? [];

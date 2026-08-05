@@ -9,6 +9,7 @@ import {
 import {
   editorialDemonstrationGuide,
   entityResolutionDemonstrations,
+  entityResolutionDemonstrationsV2,
   extractionPhaseDemonstrations,
   identityDemonstrationGuide,
   presentationDemonstrationGuide,
@@ -47,6 +48,7 @@ describe("spoiler-neutral prompt demonstrations", () => {
     const serialized = JSON.stringify({
       extractionPhaseDemonstrations,
       entityResolutionDemonstrations,
+      entityResolutionDemonstrationsV2,
       editorialDemonstrationGuide,
       presentationDemonstrationGuide,
       identityDemonstrationGuide,

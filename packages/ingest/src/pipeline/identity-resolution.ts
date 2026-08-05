@@ -295,8 +295,10 @@ chapter. For a prior candidate with retrieval exact-name, name is the stored
 designation that matched this mention, while readerHeading is that entity's
 current reader heading — a heading can lag behind or reflect a different
 designation after an established identity merge, so a divergent readerHeading
-is context, never by itself evidence for or against identity. An exact name can
-still be a homonym. Decide from the supplied source.`,
+is context, never by itself evidence for or against identity. nameKind
+describes that entity's stored designation record and may correspond to the
+readerHeading rather than the shown name. An exact name can still be a
+homonym. Decide from the supplied source.`,
 );
 
 function normalizeIdentityText(value: string) {
