@@ -803,6 +803,42 @@ interface EditorialClaim {
   status: string;
   importance: string;
   contextual?: boolean;
+  /** For contextual mentions: the source topic's name (fragmentation signal). */
+  mentionSourceName?: string;
+}
+
+function normalizedSubjectName(value: string) {
+  return value
+    .normalize("NFKC")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase();
+}
+
+/**
+ * A claim justifies and may ground THIS entity's overview. Owned claims always
+ * qualify. A contextual claim still qualifies when it is genuinely ABOUT the
+ * subject: a subject-defining statement ("Smyrin Bakery is owned by Wendy
+ * Smyrin", "The Hanged Man is a Beyonder" — entities legitimately known through
+ * incoming relationships), or a mention sourced from a same-named sibling
+ * entity (an identity-fragmentation artifact, e.g. Rozanne's facts surfacing
+ * from her duplicate). Only genuinely foreign claims stay unownable (Masin
+ * listed inside a Grain Act observation), which is the fabrication class the
+ * projection gate exists to kill.
+ */
+export function isOwnableEditorialClaim(
+  claim: EditorialClaim,
+  subjectName: string,
+): boolean {
+  if (!claim.contextual) return true;
+  if (
+    claim.mentionSourceName &&
+    normalizedSubjectName(claim.mentionSourceName) ===
+      normalizedSubjectName(subjectName)
+  ) {
+    return true;
+  }
+  return statementDefinesSubject(claim.statement, subjectName);
 }
 
 export function validatedEditorialClaimForWriter(
@@ -1415,6 +1451,12 @@ function deduplicateClaims(
     const existingWordCount = words(existing?.statement ?? "").size;
     if (
       existing &&
+      // A contextual (foreign-perspective) duplicate must never replace an
+      // owned claim, whatever its length/certainty: the owned variant is what
+      // justifies and grounds the subject's own overview (observed live: a
+      // longer "Emperor Roselle: ..." contextual variant replacing Lady
+      // Florena's only owned fact, erasing her overview entirely).
+      !(claim.contextual && !existing.contextual) &&
       (claimWordCount > existingWordCount + 1 ||
         (!preserveStatus &&
           Math.abs(claimWordCount - existingWordCount) <= 1 &&
@@ -1784,15 +1826,16 @@ export function buildDeterministicEditorialArticle(
   plannedSummaryClaimIds?: readonly string[],
 ) {
   const importance = { critical: 3, notable: 2, context: 1 } as const;
-  // Owned claims only: the deterministic fallback must not summarize an entity
-  // from contextual (foreign-mention / object-role) claims either. Projected
-  // entities are guaranteed >=1 owned current claim by the projection gate, so
-  // summaryClaims/currentClaims stay non-empty.
+  // Ownable claims only: the deterministic fallback must not summarize an
+  // entity from genuinely foreign claims. (Subject-defining contextual claims
+  // and same-named-sibling mentions remain eligible — see
+  // isOwnableEditorialClaim.)
+  const ownableClaims = input.claims.filter((claim) =>
+    isOwnableEditorialClaim(claim, input.name),
+  );
   const uniqueClaims = deduplicateEditorialClaimsForProse([
     ...new Map(
-      input.claims
-        .filter((claim) => !claim.contextual)
-        .map((claim) => [naturalClaimText(claim), claim]),
+      ownableClaims.map((claim) => [naturalClaimText(claim), claim]),
     ).values(),
   ]);
   const inputClaimsById = new Map(
@@ -1823,7 +1866,15 @@ export function buildDeterministicEditorialArticle(
       : orderedClaims,
     input.name,
   );
-  const summaryClaims = selectNonRepetitive(summaryCandidates, 4);
+  let summaryClaims = selectNonRepetitive(summaryCandidates, 4);
+  if (summaryClaims.length === 0 && ownableClaims.length > 0) {
+    // Lead-eligibility/dedup filtered every candidate away; fall back to the
+    // raw ownable set rather than failing an entity the gate admitted.
+    summaryClaims = selectNonRepetitive(
+      deduplicateEditorialClaimsForProse(ownableClaims),
+      4,
+    );
+  }
   const summaryClaimIds = plannedSourceClaims
     ? plannedSourceClaims
         .filter((claim) =>
@@ -1839,12 +1890,26 @@ export function buildDeterministicEditorialArticle(
         )
         .map((claim) => claim.id)
     : summaryClaims.map((claim) => claim.id);
-  const currentClaims = selectNonRepetitive(
+  let currentClaims = selectNonRepetitive(
     orderedClaims.filter((claim) =>
       input.currentClaimIds.includes(claim.id),
     ),
     5,
   );
+  if (currentClaims.length === 0) {
+    // The cross-chapter prose dedup above can collapse the ONLY current claim
+    // into an older near-duplicate (observed live: Ma'am Daly ch22, whose
+    // "Ma'am Daly is a Spirit Medium." merged into ch14's "Daly is the Spirit
+    // Medium."). The projection gate guarantees the raw current set is
+    // non-empty for projected entities, so fall back to it instead of
+    // throwing.
+    currentClaims = selectNonRepetitive(
+      ownableClaims.filter((claim) =>
+        input.currentClaimIds.includes(claim.id),
+      ),
+      5,
+    );
+  }
   if (summaryClaims.length === 0 || currentClaims.length === 0) {
     throw new Error("SNAPSHOT_CURRENT_CLAIMS_MISSING");
   }
@@ -1991,7 +2056,7 @@ export function deterministicChapterUpdatesAreSafe(
   });
 }
 
-function pageClaims(page: ReaderEntityPage): EditorialClaim[] {
+export function pageClaims(page: ReaderEntityPage): EditorialClaim[] {
   return deduplicateEditorialClaims([
     ...page.observations.map((claim) => ({
       id: claim.id,
@@ -2054,6 +2119,7 @@ function pageClaims(page: ReaderEntityPage): EditorialClaim[] {
       status: claim.status,
       importance: claim.importance,
       contextual: true,
+      mentionSourceName: claim.sourceTopic.name,
     })),
   ]);
 }
@@ -2149,16 +2215,19 @@ async function generateEditorialBatch(
   if (!input) throw new Error("SNAPSHOT_INPUT_MISSING");
   const reasoning = needsEditorialReasoning(input) ? "low" : false;
   const directPlanningClaims = deduplicateEditorialClaimsForProse(
-    input.claims.filter(
-      (claim) => !claim.contextual,
+    input.claims.filter((claim) =>
+      isOwnableEditorialClaim(claim, input.name),
     ),
   );
-  // Never pad a thin lead with contextual claims (foreign name-mentions and
-  // object-role relationships rendered from another topic's perspective). That
-  // padding is exactly what fabricated other-topic summaries — e.g. "Lanti Wine"
-  // describing "the Eye of the Spirit". A thin owned set yields a thin but
-  // correct summary; a zero-owned entity never reaches here (the projection gate
-  // skips it and it renders as overviewStatus: "evidence_fallback").
+  // Never pad a thin lead with foreign claims (mentions and object-role
+  // relationships that are genuinely about ANOTHER topic). That padding is
+  // exactly what fabricated other-topic summaries — e.g. "Lanti Wine" describing
+  // "the Eye of the Spirit". Ownable contextual claims (subject-defining
+  // incoming relationships, same-named-sibling mentions) remain eligible so
+  // entities legitimately known through relationships still ground a lead. A
+  // thin ownable set yields a thin but correct summary; a zero-ownable entity
+  // never reaches here (the projection gate skips it and it renders as
+  // overviewStatus: "evidence_fallback").
   const planningClaimsBeforeQuotePolicy = directPlanningClaims;
   const planningClaims = leadEligibleEditorialClaims(
     planningClaimsBeforeQuotePolicy,
@@ -3167,6 +3236,10 @@ export async function backfillPublishedSnapshots(
       );
       const inputs: EditorialInput[] = [];
       const inputEntityIds = new Set<string>();
+      const staleProjectionRetractions: Array<
+        typeof claimAdjudications.$inferInsert
+      > = [];
+      const ownedOnlyGate = config.EDITORIAL_OWNED_ONLY !== "0";
       for (const entityId of entityIds) {
         const name = selectedNameByEntity.get(entityId);
         if (!name) continue;
@@ -3184,19 +3257,54 @@ export async function backfillPublishedSnapshots(
           continue;
         }
         const claims = pageClaims(page);
-        // Only an OWNED claim this chapter (a fact genuinely about this entity,
-        // not a foreign name-mention or an object-role relationship rendered from
-        // another topic's perspective) justifies generating an overview. Gating
-        // here is what stops the ~14% of pages (49/345 measured) whose entire
-        // summary was fabricated from borrowed mentions (e.g. Masin summarized
-        // from a Grain Act observation). A zero-owned entity is simply not
-        // projected and renders as overviewStatus: "evidence_fallback" with its
-        // relationships. currentClaimIds also feeds the chapterUpdate, which is
-        // correctly owned-only.
+        const subjectName = page.topic.sourceName ?? page.topic.name;
+        // Only an OWNABLE claim this chapter — a fact genuinely about this
+        // entity (its own claims, a subject-defining incoming relationship like
+        // "The Hanged Man is a Beyonder", or a same-named sibling's mention) —
+        // justifies generating an overview. This is what stops pages fabricated
+        // entirely from borrowed foreign mentions (e.g. Masin summarized from a
+        // Grain Act observation) without starving entities legitimately known
+        // through incoming relationships. An entity with no ownable current
+        // claim is not projected and renders as overviewStatus:
+        // "evidence_fallback" with its relationships.
         const currentClaimIds = claims
-          .filter((claim) => claim.chapter === chapter && !claim.contextual)
+          .filter(
+            (claim) =>
+              claim.chapter === chapter &&
+              (!ownedOnlyGate ||
+                isOwnableEditorialClaim(claim, subjectName)),
+          )
           .map((claim) => claim.id);
-        if (currentClaimIds.length === 0) continue;
+        if (currentClaimIds.length === 0) {
+          // A previously published snapshot/presentation at THIS boundary was
+          // necessarily justified by claims that no longer qualify (the
+          // fabricated-from-foreign-mentions class) — retract it so the reader
+          // stops serving it, instead of leaving it live forever. Reversible
+          // via the adjudication ledger (latest action wins).
+          if (ownedOnlyGate) {
+            for (const row of existingSnapshots) {
+              if (row.entityId !== page.topic.entityId) continue;
+              staleProjectionRetractions.push({
+                bookId: book.id,
+                claimKind: "snapshot",
+                claimId: row.id,
+                action: "retract",
+                reasonCode: "EDITORIAL_CONTEXTUAL_ONLY_RETRACTED",
+              });
+            }
+            for (const row of existingPresentations) {
+              if (row.entityId !== page.topic.entityId) continue;
+              staleProjectionRetractions.push({
+                bookId: book.id,
+                claimKind: "entity_presentation",
+                claimId: row.id,
+                action: "retract",
+                reasonCode: "EDITORIAL_CONTEXTUAL_ONLY_RETRACTED",
+              });
+            }
+          }
+          continue;
+        }
         const previousScope =
           chapter > 1
             ? createReaderScope({
@@ -3254,6 +3362,18 @@ export async function backfillPublishedSnapshots(
           needsPresentation,
         });
         inputEntityIds.add(page.topic.entityId);
+      }
+      if (staleProjectionRetractions.length > 0) {
+        await db
+          .insert(claimAdjudications)
+          .values(staleProjectionRetractions);
+        process.stdout.write(
+          `${JSON.stringify({
+            stage: "editorial_contextual_only_retracted",
+            chapter,
+            retracted: staleProjectionRetractions.length,
+          })}\n`,
+        );
       }
       if (inputs.length === 0) {
         if (activateReaderBoundary) {

@@ -28,6 +28,10 @@ import {
   stripInternalCitationMarkers,
   subsumptionSimilarity,
 } from "@lotm/editorial";
+import {
+  isOwnableEditorialClaim,
+  pageClaims,
+} from "../pipeline/snapshots";
 
 export {
   containmentSimilarity,
@@ -252,13 +256,21 @@ export async function auditReaderArticles(
         page.summaryChapter,
       );
       const sourceName = page.topic.sourceName ?? page.topic.name;
+      // The projection gate only generates an overview for entities with an
+      // OWNABLE claim (own claims, subject-defining incoming relationships,
+      // same-named-sibling mentions). Mirror that rule here, or every
+      // correctly-ungated contextual-only entity becomes a permanently failing
+      // audit entry driving a non-convergent repair loop.
+      const ownableClaims = pageClaims(page).filter((claim) =>
+        isOwnableEditorialClaim(claim, sourceName),
+      );
       const quotes = claims.flatMap((claim) =>
         claim.quote ? [claim.quote] : [],
       );
       if (claims.length === 0) {
         push("NO_READER_CONTEXT", page);
       }
-      if (claims.length > 0 && !page.summary) {
+      if (ownableClaims.length > 0 && !page.summary) {
         push("NO_EDITORIAL_SUMMARY", page);
       }
       if (
@@ -329,8 +341,11 @@ export async function auditReaderArticles(
       ) {
         push("SUMMARY_NOT_DEFINITION_FIRST", page);
       }
+      // Chapter updates are only expected for chapters that carried an OWNABLE
+      // claim — a chapter where the entity was merely name-dropped in another
+      // topic's claims never produced (and must not demand) an update.
       const claimChapters = new Set(
-        claims
+        ownableClaims
           .filter(
             (claim) =>
               claim.chapter >= page.topic.firstKnownChapter,

@@ -8,6 +8,7 @@ import {
   buildDeterministicEntityPresentation,
   buildDeterministicEditorialPlan,
   buildDeterministicEditorialArticle,
+  isOwnableEditorialClaim,
   compileEditorialPlan,
   compileEditorialRealizationClaimGroups,
   compactEditorialSummary,
@@ -1695,6 +1696,168 @@ describe("deterministic editorial fallback", () => {
     expect(() => buildDeterministicEditorialArticle(input)).toThrow(
       "SNAPSHOT_CURRENT_CLAIMS_MISSING",
     );
+  });
+
+  it("classifies ownable vs foreign contextual claims", () => {
+    const base = {
+      id: "c",
+      kind: "observation" as const,
+      chapter: 1,
+      quote: null,
+      status: "confirmed",
+      importance: "notable",
+      contextual: true,
+    };
+    // Genuinely foreign: the subject is merely listed inside another topic's fact.
+    expect(
+      isOwnableEditorialClaim(
+        {
+          ...base,
+          statement:
+            "Grain Act: Under the Grain Act, grain imports from Southern nations such as Masin cease.",
+        },
+        "Masin",
+      ),
+    ).toBe(false);
+    // Subject-defining incoming relationship: legitimately about the subject.
+    expect(
+      isOwnableEditorialClaim(
+        { ...base, statement: "The Hanged Man is a Beyonder." },
+        "The Hanged Man",
+      ),
+    ).toBe(true);
+    // Same-named sibling mention (identity-fragmentation artifact).
+    expect(
+      isOwnableEditorialClaim(
+        {
+          ...base,
+          statement:
+            "Rozanne: Rozanne has been with the Nighthawks for five years.",
+          mentionSourceName: "Rozanne",
+        },
+        "Rozanne",
+      ),
+    ).toBe(true);
+    // Owned claims always qualify.
+    expect(
+      isOwnableEditorialClaim(
+        { ...base, contextual: undefined, statement: "Anything." },
+        "Anything",
+      ),
+    ).toBe(true);
+  });
+
+  it("builds an overview from a subject-defining contextual claim (incoming relationship)", () => {
+    // The-Hanged-Man class: every claim is contextual, but subject-defining
+    // incoming relationships are ownable and must ground the overview.
+    const article = buildDeterministicEditorialArticle({
+      entityId: "hanged-man",
+      name: "The Hanged Man",
+      kind: "person",
+      chapter: 9,
+      names: [],
+      needsSnapshot: true,
+      needsPresentation: false,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["beyonder"],
+      claims: [
+        {
+          id: "beyonder",
+          kind: "relationship" as const,
+          chapter: 9,
+          statement: "The Hanged Man is a Beyonder.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+          contextual: true,
+        },
+      ],
+    });
+    expect(article.summary.claimIds).toEqual(["beyonder"]);
+  });
+
+  it("falls back to the raw current claim when prose dedup collapses it into an older duplicate", () => {
+    // Ma'am Daly ch22 regression: the only current claim near-duplicates an
+    // older, higher-importance claim; cross-chapter prose dedup collapses it
+    // and the builder previously threw SNAPSHOT_CURRENT_CLAIMS_MISSING.
+    const article = buildDeterministicEditorialArticle({
+      entityId: "daly",
+      name: "Ma'am Daly",
+      kind: "person",
+      chapter: 22,
+      names: [],
+      needsSnapshot: true,
+      needsPresentation: false,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["current"],
+      claims: [
+        {
+          id: "older",
+          kind: "observation" as const,
+          chapter: 14,
+          statement: "Daly is the Spirit Medium.",
+          quote: null,
+          status: "confirmed",
+          importance: "critical",
+        },
+        {
+          id: "current",
+          kind: "observation" as const,
+          chapter: 22,
+          statement: "Ma'am Daly is the Spirit Medium.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+        },
+      ],
+    });
+    expect(
+      article.chapterUpdate.some((point) =>
+        point.claimIds.includes("current"),
+      ),
+    ).toBe(true);
+  });
+
+  it("never lets a contextual duplicate replace an owned claim", () => {
+    // Lady Florena regression: a longer foreign-perspective near-duplicate must
+    // not swallow the entity's only owned fact.
+    const article = buildDeterministicEditorialArticle({
+      entityId: "florena",
+      name: "Lady Florena",
+      kind: "person",
+      chapter: 21,
+      names: [],
+      needsSnapshot: true,
+      needsPresentation: false,
+      previousSummary: null,
+      previousKeyPoints: [],
+      currentClaimIds: ["owned"],
+      claims: [
+        {
+          id: "owned",
+          kind: "observation" as const,
+          chapter: 21,
+          statement: "Lady Florena attended a grand New Year Gala.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+        },
+        {
+          id: "foreign",
+          kind: "observation" as const,
+          chapter: 21,
+          statement:
+            "Emperor Roselle: Lady Florena attended a grand New Year Gala at the winter palace.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+          contextual: true,
+        },
+      ],
+    });
+    expect(article.summary.claimIds).toContain("owned");
   });
 
   it("does not treat lexical distance from validated evidence as a quality metric", () => {

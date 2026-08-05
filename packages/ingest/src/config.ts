@@ -45,6 +45,11 @@ const environmentSchema = z.object({
   // claim are already skipped, and a changed entity needs a fresh chapterUpdate,
   // so the writer can't be skipped without first splitting it — deferred.)
   EDITORIAL_VERIFIER_BATCH: z.enum(["0", "1"]).optional(),
+  // Gates the ownable-claims projection population (which entities get generated
+  // overviews + retraction of stale contextual-only snapshots). "0" restores the
+  // legacy any-current-claim population for A/B. The summary-CONTENT owned-only
+  // rules are unconditional correctness, not gated.
+  EDITORIAL_OWNED_ONLY: z.enum(["0", "1"]).optional(),
   OLLAMA_BASE_URL: z.string().url().default(runtimeDefaults.ollamaBaseUrl),
   OLLAMA_EXTRACTION_MODEL: z
     .string()
