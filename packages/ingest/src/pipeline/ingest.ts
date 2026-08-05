@@ -13,6 +13,8 @@ import {
   evidenceSpans,
   extractionWorkItems,
   ingestionRuns,
+  isCollectiveDescriptor,
+  isDescriptorDesignation,
   observations,
   mentionCoverageItems,
   readerEmbeddingContract,
@@ -784,7 +786,15 @@ async function publishChapter(input: {
         displayName: entity.preferredName,
         normalizedName: normalizeName(entity.preferredName),
         slug: `${slugify(entity.preferredName)}-${entityId.slice(0, 8)}`,
-        nameKind: entity.nameKind ?? "provisional",
+        // A descriptor/collective must never be a canonical name (it would win
+        // the reader heading over a real proper name). Force provisional here at
+        // the write chokepoint so it applies to every source path, not just the
+        // extract new-entity branch.
+        nameKind:
+          isDescriptorDesignation(entity.preferredName) ||
+          isCollectiveDescriptor(entity.preferredName)
+            ? "provisional"
+            : entity.nameKind ?? "provisional",
         confidence: 1,
         publicationState: "published",
         extractionRunId: input.runId,
@@ -815,7 +825,14 @@ async function publishChapter(input: {
           displayName: alias.name,
           normalizedName: normalizeName(alias.name),
           slug: `${slug}-${aliasId.slice(0, 8)}`,
-          nameKind: alias.nameKind,
+          // Same descriptor guard as the entity path above — covers model aliases
+          // and identity-resolution synthetic aliases ("the original Klein"),
+          // which previously bypassed the downgrade entirely.
+          nameKind:
+            isDescriptorDesignation(alias.name) ||
+            isCollectiveDescriptor(alias.name)
+              ? "provisional"
+              : alias.nameKind,
           confidence: 1,
           publicationState: "published",
           extractionRunId: input.runId,

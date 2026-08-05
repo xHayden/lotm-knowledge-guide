@@ -24,6 +24,18 @@ describe("isDescriptorDesignation", () => {
     "Mister",
     "Mr.",
     "Madam",
+    // Proper-noun-containing descriptors the earlier heuristic missed (all leaked
+    // into the corpus as name_kind='name').
+    "graduate of the history department from Khoy University",
+    "graduate of Khoy University from Constant",
+    "head of the secret organization",
+    "the founder of the Nighthawks",
+    "believer of the Lord of the Storms",
+    "brother of Aguesid",
+    "notebook from the Fourth Epoch",
+    "most renowned spirit medium of Awwa County",
+    "the original Klein",
+    "the former Emperor",
   ])("flags description/anaphora: %s", (text) => {
     expect(isDescriptorDesignation(text)).toBe(true);
   });
@@ -49,6 +61,18 @@ describe("isDescriptorDesignation", () => {
     "keyboard folklorist",
     "the notebook", // determiner-led but head is not a generic person noun
     "the Gray Fog",
+    // Uppercase-headed "X of Y" titles/names must survive the new connective rule.
+    "God of Craftsmanship",
+    "Lord of the Storms",
+    "City of Tingen",
+    "Church of Evernight",
+    "Keeper of the Sea",
+    "Admiral of the Imperial Navy",
+    "Sequence Nine",
+    // Lowercase concept terms with NO connective must survive (the whole reason
+    // the connective is required).
+    "spirit vision",
+    "gray fog",
   ])("keeps real name: %s", (text) => {
     expect(isDescriptorDesignation(text)).toBe(false);
   });
@@ -77,6 +101,21 @@ describe("isCollectiveDescriptor", () => {
       expect(isCollectiveDescriptor(text)).toBe(false);
     },
   );
+
+  it.each(["Klein and Benson", "Welch and Naya", "Welch & Naya"])(
+    "flags a two-name conjunction collective: %s",
+    (text) => {
+      expect(isCollectiveDescriptor(text)).toBe(true);
+    },
+  );
+
+  it.each([
+    "Wilker Clothing and Hats",
+    "Church of the God of Steam and Machinery",
+    "Body of Heart and Mind",
+  ])("keeps a single named thing that merely contains 'and': %s", (text) => {
+    expect(isCollectiveDescriptor(text)).toBe(false);
+  });
 });
 
 describe("hasProperNounToken", () => {

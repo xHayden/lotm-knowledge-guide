@@ -225,6 +225,39 @@ const COLLECTIVE_HEADS = new Set([
   "family",
 ]);
 
+// Adjectives that reframe a proper name into a description ("the ORIGINAL Klein",
+// "the FORMER Emperor"). Closed lexicon so title cards like "the Hanged Man" /
+// "the Fool" (no modifier) stay names.
+const DESCRIPTIVE_MODIFIERS = new Set([
+  "original",
+  "previous",
+  "former",
+  "current",
+  "late",
+  "real",
+  "so-called",
+  "self-proclaimed",
+  "would-be",
+  "erstwhile",
+  "elder",
+  "younger",
+  "older",
+]);
+
+// Connectives that mark a lowercase-led ROLE/occupation description ("graduate OF
+// Khoy University", "believer OF the Lord of Storms", "head OF the organization").
+// Requiring a connective is what keeps a lowercase CONCEPT term with no
+// connective ("gray fog", "spirit vision") a name rather than a descriptor.
+const DESCRIPTOR_CONNECTIVES = new Set([
+  "of",
+  "from",
+  "for",
+  "in",
+  "at",
+  "aboard",
+  "under",
+]);
+
 const hasUppercase = (token: string) => /\p{Uppercase}/u.test(token);
 
 // The head of a determiner/hedge-led phrase with no proper token, or null when
@@ -262,7 +295,23 @@ function leadGenericHead(text: string): string | null {
  */
 export function isCollectiveDescriptor(text: string): boolean {
   const head = leadGenericHead(text);
-  return head != null && COLLECTIVE_HEADS.has(head);
+  if (head != null && COLLECTIVE_HEADS.has(head)) return true;
+  // Two-name conjunction ("Klein and Benson", "Welch & Naya"): exactly two
+  // capitalised flanks joined by and/&. The exact-three-token shape avoids
+  // false positives on a single named thing that merely contains "and"
+  // ("Wilker Clothing and Hats", "Church of Steam and Machinery").
+  const rawTokens = collapse(text)
+    .split(" ")
+    .filter((token) => token.length > 0);
+  if (
+    rawTokens.length === 3 &&
+    (bareToken(rawTokens[1]) === "and" || rawTokens[1] === "&") &&
+    startsUppercase(rawTokens[0]) &&
+    startsUppercase(rawTokens[2])
+  ) {
+    return true;
+  }
+  return false;
 }
 
 const startsUppercase = (token: string) => /^\p{Uppercase}/u.test(token);
@@ -325,6 +374,38 @@ export function isDescriptorDesignation(
   const head = leadGenericHead(trimmed);
   if (head != null && (GENERIC_HEADS.has(head) || COLLECTIVE_HEADS.has(head))) {
     return true;
+  }
+
+  // Raw core tokens after any leading determiner/hedge (original casing kept).
+  const rawCore: string[] = [];
+  let started = false;
+  for (const raw of rawTokens) {
+    const bare = bareToken(raw);
+    if (bare.length === 0) continue;
+    if (!started && (DETERMINERS.has(bare) || HEDGES.has(bare))) continue;
+    started = true;
+    rawCore.push(raw);
+  }
+  const firstCoreRaw = rawCore[0];
+  const coreBare = rawCore.map(bareToken);
+  const firstCoreBare = coreBare[0];
+  if (firstCoreRaw && firstCoreBare) {
+    // 4. Descriptive modifier reframing a proper name: "the original Klein",
+    //    "the former Emperor". Closed lexicon, so "the Hanged Man" is untouched.
+    if (DESCRIPTIVE_MODIFIERS.has(firstCoreBare)) return true;
+
+    // 5. Lowercase role/occupation head joined by a connective: "graduate of Khoy
+    //    University", "believer of the Lord of Storms", "head of the secret
+    //    organization". The connective requirement keeps a lowercase concept term
+    //    with no connective ("gray fog", "spirit vision") a name, and the
+    //    lowercase-head requirement keeps uppercase titles ("God of Craftsmanship",
+    //    "Lord of the Storms", "City of Tingen").
+    if (
+      /^\p{Ll}/u.test(firstCoreRaw) &&
+      coreBare.some((token) => DESCRIPTOR_CONNECTIVES.has(token))
+    ) {
+      return true;
+    }
   }
 
   return false;
