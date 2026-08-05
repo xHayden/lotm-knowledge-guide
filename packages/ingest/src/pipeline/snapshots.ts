@@ -1784,9 +1784,15 @@ export function buildDeterministicEditorialArticle(
   plannedSummaryClaimIds?: readonly string[],
 ) {
   const importance = { critical: 3, notable: 2, context: 1 } as const;
+  // Owned claims only: the deterministic fallback must not summarize an entity
+  // from contextual (foreign-mention / object-role) claims either. Projected
+  // entities are guaranteed >=1 owned current claim by the projection gate, so
+  // summaryClaims/currentClaims stay non-empty.
   const uniqueClaims = deduplicateEditorialClaimsForProse([
     ...new Map(
-      input.claims.map((claim) => [naturalClaimText(claim), claim]),
+      input.claims
+        .filter((claim) => !claim.contextual)
+        .map((claim) => [naturalClaimText(claim), claim]),
     ).values(),
   ]);
   const inputClaimsById = new Map(
@@ -2147,10 +2153,13 @@ async function generateEditorialBatch(
       (claim) => !claim.contextual,
     ),
   );
-  const planningClaimsBeforeQuotePolicy =
-    directPlanningClaims.length >= 3
-      ? directPlanningClaims
-      : deduplicateEditorialClaimsForProse(input.claims);
+  // Never pad a thin lead with contextual claims (foreign name-mentions and
+  // object-role relationships rendered from another topic's perspective). That
+  // padding is exactly what fabricated other-topic summaries — e.g. "Lanti Wine"
+  // describing "the Eye of the Spirit". A thin owned set yields a thin but
+  // correct summary; a zero-owned entity never reaches here (the projection gate
+  // skips it and it renders as overviewStatus: "evidence_fallback").
+  const planningClaimsBeforeQuotePolicy = directPlanningClaims;
   const planningClaims = leadEligibleEditorialClaims(
     planningClaimsBeforeQuotePolicy,
     input.name,
@@ -3175,8 +3184,17 @@ export async function backfillPublishedSnapshots(
           continue;
         }
         const claims = pageClaims(page);
+        // Only an OWNED claim this chapter (a fact genuinely about this entity,
+        // not a foreign name-mention or an object-role relationship rendered from
+        // another topic's perspective) justifies generating an overview. Gating
+        // here is what stops the ~14% of pages (49/345 measured) whose entire
+        // summary was fabricated from borrowed mentions (e.g. Masin summarized
+        // from a Grain Act observation). A zero-owned entity is simply not
+        // projected and renders as overviewStatus: "evidence_fallback" with its
+        // relationships. currentClaimIds also feeds the chapterUpdate, which is
+        // correctly owned-only.
         const currentClaimIds = claims
-          .filter((claim) => claim.chapter === chapter)
+          .filter((claim) => claim.chapter === chapter && !claim.contextual)
           .map((claim) => claim.id);
         if (currentClaimIds.length === 0) continue;
         const previousScope =

@@ -1602,7 +1602,12 @@ describe("deterministic editorial fallback", () => {
     );
   });
 
-  it("retains a contextual source's canonical name in exact fallback", () => {
+  it("summarizes from an entity's own claims and excludes contextual foreign mentions", () => {
+    // Reader mis-attribution regression: a deterministic summary must be built
+    // only from claims genuinely about the subject, never from a foreign
+    // name-mention (Klein's recommendation-letter fact that merely names
+    // Backlund University). The owned charter claim summarizes it; the mention
+    // does not leak in.
     const input = {
       entityId: "backlund-university",
       name: "Backlund University",
@@ -1613,8 +1618,18 @@ describe("deterministic editorial fallback", () => {
       needsPresentation: false,
       previousSummary: null,
       previousKeyPoints: [],
-      currentClaimIds: ["recommendation"],
+      currentClaimIds: ["charter"],
       claims: [
+        {
+          id: "charter",
+          kind: "observation" as const,
+          chapter: 3,
+          statement:
+            "Backlund University is a prestigious institution located in Backlund.",
+          quote: null,
+          status: "confirmed",
+          importance: "notable",
+        },
         {
           id: "recommendation",
           kind: "observation" as const,
@@ -1631,21 +1646,16 @@ describe("deterministic editorial fallback", () => {
 
     const article = buildDeterministicEditorialArticle(input);
 
-    expect(article.summary.text).toBe(
-      "Klein Moretti had received a recommendation letter for Backlund University.",
-    );
-    expect(
-      editorialSummaryUsesRequiredSparseContext(
-        input,
-        article.summary.text,
-      ),
-    ).toBe(true);
-    expect(deterministicEditorialFallbackFailure(input, article)).toBe(
-      null,
-    );
+    expect(article.summary.claimIds).toEqual(["charter"]);
+    expect(article.summary.text).not.toMatch(/recommendation letter/);
   });
 
-  it("renders safe subject-first inverses for contextual place facts", () => {
+  it("does not fabricate a summary for an entity with only contextual claims", () => {
+    // North Ward is known only through Mara's citizenship/origin (all contextual).
+    // Such an entity is not projected: the builder refuses rather than summarize a
+    // place from another person's facts. The reader renders its relationships
+    // under overviewStatus: "evidence_fallback" instead. This is the same class as
+    // the Masin / Lanti Wine mis-attributions.
     const input = {
       entityId: "north-ward",
       name: "North Ward",
@@ -1682,13 +1692,8 @@ describe("deterministic editorial fallback", () => {
       ],
     };
 
-    const article = buildDeterministicEditorialArticle(input);
-
-    expect(article.summary.text).toBe(
-      "North Ward is included in Mara’s stated citizenship. North Ward is Mara’s place of origin.",
-    );
-    expect(deterministicEditorialFallbackFailure(input, article)).toBe(
-      null,
+    expect(() => buildDeterministicEditorialArticle(input)).toThrow(
+      "SNAPSHOT_CURRENT_CLAIMS_MISSING",
     );
   });
 
