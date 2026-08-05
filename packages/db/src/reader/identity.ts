@@ -167,10 +167,148 @@ async function loadEligibleDesignations(
     );
 }
 
+const NAME_UNION_STOPWORDS = new Set(["the", "a", "an", "of", "and"]);
+
+export interface NameUnionRow {
+  entityId: string;
+  normalizedName: string;
+  displayName: string;
+  visibleFromChapter: number;
+  kind: string | null;
+}
+
+/**
+ * Deterministic duplicate-entity healing: entities sharing an exact MULTI-TOKEN
+ * strong name (`name_kind='name'`) of the same kind are one reader topic. Exact
+ * string equality is mechanical, but a naive rule chains through wrong-merge
+ * chimeras (an entity wrongly carrying both "Klein Moretti" AND "Ince Zangwill"
+ * would fuse Klein with Ince Zangwill). Four mechanical guards make it safe —
+ * validated against the live corpus, where they yield exactly 7 disjoint
+ * pairwise unions, all genuine:
+ *   G1 no apostrophe — kills possessive descriptors mislabeled as names
+ *      ("klein's sister" would fuse the real Melissa into the Klein absorber);
+ *   G2 no article lead — kills title-shaped names ("the hanged man": genuine
+ *      title-transfer identity stays model territory via identity edges);
+ *   G3 anchor guard — a row counts only when it shares a non-stopword token
+ *      with the entity's EARLIEST name rows, killing late-arriving poison
+ *      ("klein moretti" added at ch20 to an entity born as "Ince Zangwill");
+ *   G4 superset guard — a row is void when a sibling row's tokens strictly
+ *      contain it ("2 Daffodil Street" blocks the house⊕street merge).
+ * Guards are computed over ALL active rows (using future rows only to SUPPRESS
+ * a union is spoiler-safe); pair VISIBILITY is chapter-gated by the caller.
+ * Returns groups of member entity ids with each member's earliest eligible-row
+ * chapter (a pair becomes visible at the max of the two).
+ */
+export function computeNameUnionGroups(rows: readonly NameUnionRow[]) {
+  const tokens = (value: string) =>
+    value.split(/\s+/u).filter((token) => token.length > 0);
+  const rowsByEntity = new Map<string, NameUnionRow[]>();
+  for (const row of rows) {
+    const list = rowsByEntity.get(row.entityId) ?? [];
+    list.push(row);
+    rowsByEntity.set(row.entityId, list);
+  }
+  const anchorTokensByEntity = new Map<string, Set<string>>();
+  for (const [entityId, entityRows] of rowsByEntity) {
+    const earliest = Math.min(
+      ...entityRows.map((row) => row.visibleFromChapter),
+    );
+    const anchor = new Set<string>();
+    for (const row of entityRows) {
+      if (row.visibleFromChapter !== earliest) continue;
+      for (const token of tokens(row.normalizedName)) {
+        if (!NAME_UNION_STOPWORDS.has(token)) anchor.add(token);
+      }
+    }
+    anchorTokensByEntity.set(entityId, anchor);
+  }
+  const eligible = rows.filter((row) => {
+    const rowTokens = tokens(row.normalizedName);
+    if (rowTokens.length < 2) return false;
+    // G1: possessive descriptors mislabeled as names.
+    if (/['’]/u.test(row.displayName) || /['’]/u.test(row.normalizedName)) {
+      return false;
+    }
+    // G2: article-led title-shaped names.
+    if (/^(?:the|a|an)\s/u.test(row.normalizedName)) return false;
+    // G3: anchor guard.
+    const anchor = anchorTokensByEntity.get(row.entityId) ?? new Set();
+    if (
+      !rowTokens.some(
+        (token) =>
+          !NAME_UNION_STOPWORDS.has(token) && anchor.has(token),
+      )
+    ) {
+      return false;
+    }
+    // G4: superset guard.
+    const rowTokenSet = new Set(rowTokens);
+    const siblings = rowsByEntity.get(row.entityId) ?? [];
+    for (const sibling of siblings) {
+      if (sibling === row) continue;
+      const siblingTokens = new Set(tokens(sibling.normalizedName));
+      if (
+        siblingTokens.size > rowTokenSet.size &&
+        [...rowTokenSet].every((token) => siblingTokens.has(token))
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
+  const groups = new Map<
+    string,
+    Map<string, number>
+  >();
+  for (const row of eligible) {
+    const key = `${row.normalizedName}\0${row.kind ?? "unknown"}`;
+    const members = groups.get(key) ?? new Map<string, number>();
+    const known = members.get(row.entityId);
+    if (known === undefined || row.visibleFromChapter < known) {
+      members.set(row.entityId, row.visibleFromChapter);
+    }
+    groups.set(key, members);
+  }
+  return [...groups.values()]
+    .filter((members) => members.size > 1)
+    .map((members) =>
+      [...members.entries()]
+        .map(([entityId, chapter]) => ({ entityId, chapter }))
+        .sort((left, right) =>
+          left.entityId.localeCompare(right.entityId),
+        ),
+    );
+}
+
+async function loadNameUnionRows(
+  db: Database,
+  scope: ReaderScope,
+): Promise<NameUnionRow[]> {
+  return db
+    .select({
+      entityId: entityNames.entityId,
+      normalizedName: entityNames.normalizedName,
+      displayName: entityNames.displayName,
+      visibleFromChapter: entityNames.visibleFromChapter,
+      kind: entities.internalKindHint,
+    })
+    .from(entityNames)
+    .innerJoin(entities, eq(entities.id, entityNames.entityId))
+    .where(
+      and(
+        eq(entityNames.bookId, scope.bookId),
+        eq(entityNames.publicationState, PUBLISHED),
+        eq(entityNames.nameKind, "name"),
+        activeClaimSql("entity_name", entityNames.id),
+      ),
+    );
+}
+
 export async function resolveReaderIdentityIndex(
   db: Database,
   scope: ReaderScope,
   seeds: readonly ReaderIdentitySeed[],
+  options?: { nameUnion?: boolean },
 ) {
   const identityRows = await db
     .select({
@@ -223,6 +361,27 @@ export async function resolveReaderIdentityIndex(
   seeds.forEach((seed) => find(seed.entityId));
   for (const row of identityRows) {
     union(row.subjectEntityId, row.objectEntityId);
+  }
+
+  // Guarded name-based duplicate healing (see computeNameUnionGroups). Enabled
+  // for testing by default; READER_NAME_UNION=0 disables for A/B. A pair only
+  // unions once BOTH members' shared-name rows are chapter-visible, so a ch13
+  // reader still sees two Klein pages while a ch14 reader sees one — by which
+  // point the book itself has called both "Klein Moretti". The historian's
+  // write-time consumer pins this off (changing what the extraction model sees
+  // is a separately flagged decision).
+  const nameUnionEnabled =
+    options?.nameUnion ?? process.env.READER_NAME_UNION !== "0";
+  if (nameUnionEnabled) {
+    const nameRows = await loadNameUnionRows(db, scope);
+    for (const group of computeNameUnionGroups(nameRows)) {
+      const visible = group.filter(
+        (member) => member.chapter <= scope.chapter,
+      );
+      for (let index = 1; index < visible.length; index += 1) {
+        union(visible[0]!.entityId, visible[index]!.entityId);
+      }
+    }
   }
 
   // Only source-backed identity edges may form a reader identity component.

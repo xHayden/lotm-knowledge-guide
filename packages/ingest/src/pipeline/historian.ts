@@ -349,6 +349,10 @@ export class Historian {
         name: seed.name,
         kind: seed.kind ?? "unknown",
       }],
+      // Write-time consumer: the reader-side name union must not silently
+      // change what the extraction model is shown mid-corpus. Promoting it
+      // here is a separate, separately-flagged decision (HISTORIAN_NAME_UNION).
+      { nameUnion: false },
     );
     const members = identity.resolve(entityId).memberEntityIds;
     for (const member of members) {
