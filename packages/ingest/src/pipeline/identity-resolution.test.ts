@@ -4,6 +4,9 @@ import {
   entityResolutionDemonstrations,
   entityResolutionDemonstrationsV2,
   entityResolutionDemonstrationsV2Guarded,
+  entityResolutionDemonstrationsV2GuardedSalient,
+  resolverConceptContinuationDemonstration,
+  resolverCurrentContinuationDemonstration,
   toResolverCardV2Candidate,
 } from "../prompts/demonstrations";
 import type { ExtractionOutput } from "./contracts";
@@ -13,6 +16,7 @@ import {
   entityResolutionOutputSchemaForHandles,
   entityResolutionSystemPrompt,
   entityResolutionSystemPromptV2,
+  entityResolutionSystemPromptV2Concept,
   entityResolutionSystemPromptV2Guarded,
   sortCurrentCardSegment,
   getIdentityResolutionPipelineFingerprint,
@@ -560,6 +564,16 @@ describe("resolver same-chapter guard", () => {
     );
   });
 
+  it("keeps the guarded prompt free of salience wording (absence guard)", () => {
+    // The salience explanation belongs only to the concept-continuation arm;
+    // a leak here would describe fields the guarded arm never shows.
+    expect(entityResolutionSystemPromptV2Guarded).not.toContain(
+      "claimCount",
+    );
+    expect(entityResolutionSystemPromptV2).not.toContain("claimCount");
+    expect(entityResolutionSystemPrompt).not.toContain("claimCount");
+  });
+
   it("sorts only the current segment by signal strength, priors untouched", () => {
     const card = (
       handle: string,
@@ -588,5 +602,144 @@ describe("resolver same-chapter guard", () => {
       "current:1",
       "current:0",
     ]);
+  });
+});
+
+describe("resolver current-continuation demonstration", () => {
+  it("teaches exact-name current-chapter continuation as existing", () => {
+    expect(resolverCurrentContinuationDemonstration.assistant).toEqual({
+      decision: "existing",
+      candidateHandle: "current:0",
+      designationKind: "name",
+    });
+    const [card] =
+      resolverCurrentContinuationDemonstration.user.referent.candidates;
+    expect(card.source).toBe("current_chapter");
+    expect(card.exactMatch).toBe(true);
+    expect(card.retrieval).toBe("exact-name");
+    // The load-bearing property: plain narrative continuity, no explicit
+    // in-passage identity statement — the shape of every audited Class B
+    // failure.
+    expect(
+      resolverCurrentContinuationDemonstration.user.sourceBlocks[0]
+        .passages[0],
+    ).not.toMatch(/is the same|identified as|renamed/iu);
+  });
+
+  it("stays a schema-valid single-referent turn", () => {
+    expect(
+      entityResolutionOutputSchema.safeParse(
+        resolverCurrentContinuationDemonstration.assistant,
+      ).success,
+    ).toBe(true);
+    expect(
+      resolverCurrentContinuationDemonstration.user,
+    ).toHaveProperty("referent");
+    expect(
+      resolverCurrentContinuationDemonstration.user,
+    ).not.toHaveProperty("referents");
+  });
+});
+
+describe("resolver concept-continuation arm", () => {
+  it("splices the salience sentence into a genuinely different prompt", () => {
+    expect(entityResolutionSystemPromptV2Concept).not.toBe(
+      entityResolutionSystemPromptV2Guarded,
+    );
+    expect(entityResolutionSystemPromptV2Concept).toContain(
+      "claimCount and claimChapters",
+    );
+    expect(entityResolutionSystemPromptV2Concept).toContain(
+      "never identity proof",
+    );
+    // The guard sentence and closing instruction survive the splice.
+    expect(entityResolutionSystemPromptV2Concept).toContain(
+      "shares no designation with the mention",
+    );
+    expect(entityResolutionSystemPromptV2Concept).toContain(
+      "Decide from the supplied source.",
+    );
+  });
+
+  it("models the salience fields on every prior demonstration card", () => {
+    expect(entityResolutionDemonstrationsV2GuardedSalient.length).toBe(
+      entityResolutionDemonstrationsV2Guarded.length,
+    );
+    for (const demonstration of entityResolutionDemonstrationsV2GuardedSalient) {
+      for (const card of demonstration.user.referent.candidates) {
+        if (card.source === "prior_chapter") {
+          expect(card).toHaveProperty("claimCount");
+          expect(card).toHaveProperty("claimChapters");
+        } else {
+          expect(card).not.toHaveProperty("claimCount");
+        }
+      }
+    }
+    // Key placement mirrors trusted retrieval: salience directly follows
+    // firstKnownChapter on the serialized card.
+    const sela = entityResolutionDemonstrationsV2GuardedSalient.find(
+      (demonstration) =>
+        demonstration.user.referent.proposedName === "Sela",
+    );
+    const keys = Object.keys(sela!.user.referent.candidates[0]!);
+    expect(keys.indexOf("claimCount")).toBe(
+      keys.indexOf("firstKnownChapter") + 1,
+    );
+    expect(keys.indexOf("claimChapters")).toBe(
+      keys.indexOf("firstKnownChapter") + 2,
+    );
+    // The homonym counterweight survives salience: established prior Mara is
+    // still taught as `new` for the second clerk.
+    const mara = entityResolutionDemonstrationsV2GuardedSalient.find(
+      (demonstration) =>
+        demonstration.user.referent.proposedName === "Mara",
+    );
+    expect(mara?.assistant.decision).toBe("new");
+  });
+
+  it("teaches concept continuation toward the established duplicate", () => {
+    expect(resolverConceptContinuationDemonstration.assistant).toEqual({
+      decision: "existing",
+      candidateHandle: "candidate:0",
+      designationKind: "name",
+    });
+    const [established, duplicate] =
+      resolverConceptContinuationDemonstration.user.referent.candidates;
+    // Established concept: kind mismatch with the proposed person referent,
+    // excerpt about a DIFFERENT person, high claim record.
+    expect(established.kind).toBe("term");
+    expect(
+      resolverConceptContinuationDemonstration.user.referent
+        .proposedKind,
+    ).toBe("person");
+    expect(established.claimCount).toBeGreaterThan(0);
+    expect(established.excerpt).toContain("Oren");
+    // Accidental duplicate: zero claims, empty excerpt, same exact name.
+    expect(duplicate.claimCount).toBe(0);
+    expect(duplicate.claimChapters).toBeNull();
+    expect(duplicate.excerpt).toBe("");
+    expect(duplicate.name).toBe(established.name);
+  });
+
+  it("passes salience fields through the v2 card transform untouched", () => {
+    const v2 = toResolverCardV2Candidate({
+      source: "prior_chapter",
+      name: "Lanternkeeper",
+      matchedDesignation: "Lanternkeeper",
+      kind: "term",
+      firstKnownChapter: 3,
+      claimCount: 14,
+      claimChapters: "3-8",
+      exactMatch: true,
+      lexicalMatch: true,
+      semanticDistance: 0.2,
+    });
+    expect(v2.claimCount).toBe(14);
+    expect(v2.claimChapters).toBe("3-8");
+    expect(v2).not.toHaveProperty("semanticDistance");
+    const keys = Object.keys(v2);
+    expect(keys.indexOf("claimCount")).toBe(
+      keys.indexOf("firstKnownChapter") + 1,
+    );
   });
 });

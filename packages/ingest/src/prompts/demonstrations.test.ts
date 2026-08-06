@@ -11,9 +11,12 @@ import {
   entityResolutionDemonstrations,
   entityResolutionDemonstrationsV2,
   entityResolutionDemonstrationsV2Guarded,
+  entityResolutionDemonstrationsV2GuardedSalient,
   extractionPhaseDemonstrations,
   identityDemonstrationGuide,
   presentationDemonstrationGuide,
+  resolverConceptContinuationDemonstration,
+  resolverCurrentContinuationDemonstration,
 } from "./demonstrations";
 
 describe("spoiler-neutral prompt demonstrations", () => {
@@ -51,6 +54,9 @@ describe("spoiler-neutral prompt demonstrations", () => {
       entityResolutionDemonstrations,
       entityResolutionDemonstrationsV2,
       entityResolutionDemonstrationsV2Guarded,
+      entityResolutionDemonstrationsV2GuardedSalient,
+      resolverConceptContinuationDemonstration,
+      resolverCurrentContinuationDemonstration,
       editorialDemonstrationGuide,
       presentationDemonstrationGuide,
       identityDemonstrationGuide,

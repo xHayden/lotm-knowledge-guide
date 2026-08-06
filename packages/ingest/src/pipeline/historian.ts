@@ -23,7 +23,17 @@ import {
   type ReaderScope,
   type ResolutionDesignationKind,
 } from "@lotm/db";
-import { and, asc, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  lte,
+  or,
+  sql,
+  type AnyColumn,
+} from "drizzle-orm";
 import { z } from "zod";
 import type { IngestionConfig } from "../config";
 import { sha256 } from "../lib/hash";
@@ -43,6 +53,15 @@ export interface ResolutionCandidateCard {
   matchedDesignation: string | null;
   kind: string;
   firstKnownChapter: number;
+  /**
+   * Trusted claim-record salience (RESOLVER_CONCEPT_CONTINUATION arm):
+   * mechanical count of published, active, boundary-visible claims across the
+   * candidate's identity-union members, and the chapter span they cover
+   * ("3-8", "19", or null when zero). Context for the resolver, never an
+   * identity judgment. Absent when the arm is disabled.
+   */
+  claimCount?: number;
+  claimChapters?: string | null;
   exactMatch: boolean;
   lexicalMatch: boolean;
   semanticDistance: number | null;
@@ -72,6 +91,43 @@ export function selectMatchedPriorDesignation(
   return {
     exactMatch: exact !== undefined,
     matchedDesignation: (exact ?? sourceRows[0])?.name ?? null,
+  };
+}
+
+// Grammatical tokens whose substring recall matches ("the" hitting
+// "norTHErn", "and" hitting "sANDstone") crowd real designations out of the
+// bounded chapter-ordered lexical window. Mirrors the read-side
+// NAME_UNION_STOPWORDS precedent (packages/db/src/reader/identity.ts).
+const LEXICAL_RECALL_STOPWORDS = new Set(["the", "a", "an", "of", "and"]);
+
+/**
+ * Mechanical mention tokenization for prior-entity recall. The normalized
+ * mention (every token, stopwords included) drives exact designation string
+ * equality; the useful tokens drive the substring window and, with the
+ * exact-designation lane enabled, exclude stopwords so window rank measures
+ * designation overlap rather than article frequency.
+ */
+export function lexicalRecallTokens(
+  mention: string,
+  filterStopwords: boolean,
+) {
+  const mentionTokens =
+    mention
+      .normalize("NFKC")
+      .toLocaleLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
+  return {
+    normalizedMention: mentionTokens.join(" "),
+    usefulTokens: [
+      ...new Set(
+        mentionTokens.filter(
+          (token) =>
+            [...token].length >= 3 &&
+            (!filterStopwords ||
+              !LEXICAL_RECALL_STOPWORDS.has(token)),
+        ),
+      ),
+    ],
   };
 }
 
@@ -365,6 +421,127 @@ export class Historian {
     return members;
   }
 
+  /**
+   * Trusted claim-record salience for one shown resolution candidate: a
+   * mechanical count of published, active, boundary-visible claims
+   * (observations, relationship edges touching either endpoint, structured
+   * details) across the candidate's confirmed identity-union members, plus
+   * the chapter span they cover. Counting and chapter gating only — context
+   * for the resolver, never an identity judgment.
+   */
+  private async claimRecordSalience(entityId: string): Promise<{
+    claimCount: number;
+    claimChapters: string | null;
+  }> {
+    if (!this.scope) return { claimCount: 0, claimChapters: null };
+    const scope = this.scope;
+    const members = [
+      ...(await this.identityMemberEntityIds(entityId)),
+    ];
+    const span = (column: AnyColumn) => ({
+      claimCount: sql<number>`count(*)::int`,
+      minChapter: sql<number | null>`min(${column})`,
+      maxChapter: sql<number | null>`max(${column})`,
+    });
+    const [observationSpan, relationshipSpan, structuredSpan] =
+      await Promise.all([
+        this.db
+          .select(span(observations.visibleFromChapter))
+          .from(observations)
+          .where(
+            and(
+              eq(observations.bookId, scope.bookId),
+              inArray(observations.entityId, members),
+              eq(observations.publicationState, "published"),
+              lte(observations.visibleFromChapter, scope.chapter),
+              activeClaimSql("observation", observations.id),
+            ),
+          ),
+        this.db
+          .select(
+            span(relationshipObservations.visibleFromChapter),
+          )
+          .from(relationshipObservations)
+          .where(
+            and(
+              eq(relationshipObservations.bookId, scope.bookId),
+              or(
+                inArray(
+                  relationshipObservations.subjectEntityId,
+                  members,
+                ),
+                inArray(
+                  relationshipObservations.objectEntityId,
+                  members,
+                ),
+              ),
+              eq(
+                relationshipObservations.publicationState,
+                "published",
+              ),
+              lte(
+                relationshipObservations.visibleFromChapter,
+                scope.chapter,
+              ),
+              activeClaimSql(
+                "relationship",
+                relationshipObservations.id,
+              ),
+            ),
+          ),
+        this.db
+          .select(span(structuredObservations.visibleFromChapter))
+          .from(structuredObservations)
+          .where(
+            and(
+              eq(structuredObservations.bookId, scope.bookId),
+              inArray(
+                structuredObservations.subjectEntityId,
+                members,
+              ),
+              eq(
+                structuredObservations.publicationState,
+                "published",
+              ),
+              lte(
+                structuredObservations.visibleFromChapter,
+                scope.chapter,
+              ),
+              activeClaimSql(
+                "structured_detail",
+                structuredObservations.id,
+              ),
+            ),
+          ),
+      ]);
+    const parts = [
+      observationSpan[0],
+      relationshipSpan[0],
+      structuredSpan[0],
+    ];
+    const claimCount = parts.reduce(
+      (sum, part) => sum + (part?.claimCount ?? 0),
+      0,
+    );
+    const chapters = parts.flatMap((part) =>
+      [part?.minChapter, part?.maxChapter].filter(
+        (value): value is number => typeof value === "number",
+      ),
+    );
+    if (claimCount === 0 || chapters.length === 0) {
+      return { claimCount, claimChapters: null };
+    }
+    const minChapter = Math.min(...chapters);
+    const maxChapter = Math.max(...chapters);
+    return {
+      claimCount,
+      claimChapters:
+        minChapter === maxChapter
+          ? `${minChapter}`
+          : `${minChapter}-${maxChapter}`,
+    };
+  }
+
   async call<Name extends HistorianToolName>(
     name: Name,
     rawArguments: HistorianToolArguments<Name>,
@@ -391,6 +568,8 @@ export class Historian {
           matchedDesignation: z.string().min(1).nullable(),
           kind: z.string().min(1),
           firstKnownChapter: z.number().int().nonnegative(),
+          claimCount: z.number().int().nonnegative().optional(),
+          claimChapters: z.string().min(1).nullable().optional(),
           exactMatch: z.boolean(),
           lexicalMatch: z.boolean(),
           semanticDistance: z.number().nullable(),
@@ -416,6 +595,14 @@ export class Historian {
         matchedDesignation: candidate.matchedDesignation,
         kind: candidate.kind,
         firstKnownChapter: candidate.firstKnownChapter,
+        // Salience keys keep their tool-result position directly after
+        // firstKnownChapter (the replay-validated shown-card key order).
+        ...(candidate.claimCount === undefined
+          ? {}
+          : {
+              claimCount: candidate.claimCount,
+              claimChapters: candidate.claimChapters ?? null,
+            }),
         exactMatch: candidate.exactMatch,
         lexicalMatch: candidate.lexicalMatch,
         semanticDistance: candidate.semanticDistance,
@@ -736,16 +923,51 @@ export class Historian {
         `);
         semantic = Array.from(semanticRows);
         }
-        const mentionTokens = input.mention
-          .normalize("NFKC")
-          .toLocaleLowerCase()
-          .match(/[\p{L}\p{N}]+/gu) ?? [];
-        const usefulMentionTokens = [
-          ...new Set(
-            mentionTokens.filter((token) => [...token].length >= 3),
-          ),
-        ];
-        const normalizedMention = mentionTokens.join(" ");
+        const exactLaneEnabled =
+          this.config.HISTORIAN_EXACT_DESIGNATION_LANE !== "0";
+        const { normalizedMention, usefulTokens: usefulMentionTokens } =
+          lexicalRecallTokens(input.mention, exactLaneEnabled);
+        // Exact-designation recall lane (flagged): stored-designation string
+        // equality, the explicitly permitted mechanical determinism. The
+        // substring window below is chapter-ordered and bounded, so junk
+        // matches ahead of an exact prior designation exclude it forever (the
+        // audited ch13 "The Hanged Man" hole); recalling exact rows directly
+        // makes that impossible, and the final exact-first sort already ranks
+        // them correctly.
+        const exactNames =
+          exactLaneEnabled && normalizedMention.length > 0
+            ? await this.db
+                .select({
+                  entityId: entityNames.entityId,
+                  name: entityNames.displayName,
+                  normalizedName: entityNames.normalizedName,
+                  slug: entityNames.slug,
+                  firstKnownChapter: entityNames.visibleFromChapter,
+                  kind: entities.internalKindHint,
+                })
+                .from(entityNames)
+                .innerJoin(
+                  entities,
+                  eq(entities.id, entityNames.entityId),
+                )
+                .where(
+                  and(
+                    eq(entityNames.bookId, this.scope.bookId),
+                    eq(entityNames.publicationState, "published"),
+                    lte(
+                      entityNames.visibleFromChapter,
+                      this.scope.chapter,
+                    ),
+                    activeClaimSql("entity_name", entityNames.id),
+                    eq(
+                      entityNames.normalizedName,
+                      normalizedMention,
+                    ),
+                  ),
+                )
+                .orderBy(asc(entityNames.visibleFromChapter))
+                .limit(candidateLimit)
+            : [];
         const lexicalNames = await this.db
           .select({
             entityId: entityNames.entityId,
@@ -775,9 +997,13 @@ export class Historian {
           )
           .orderBy(asc(entityNames.visibleFromChapter))
           .limit(candidateLimit);
+        // Exact-lane rows join the lexical name rows for candidate identity,
+        // designation selection, and the lexicalMatch signal, ahead of the
+        // bounded window so they can never be crowded out of it.
+        const nameRows = [...exactNames, ...lexicalNames];
         const candidateIds = [
           ...new Set([
-            ...lexicalNames.map((row) => row.entityId),
+            ...nameRows.map((row) => row.entityId),
             ...semantic.map((row) => row.entityId),
           ]),
         ];
@@ -793,7 +1019,7 @@ export class Historian {
           semantic.map((row) => [row.entityId, row]),
         );
         const lexicalEntityIds = new Set(
-          lexicalNames.map((row) => row.entityId),
+          nameRows.map((row) => row.entityId),
         );
         const canonicalCandidates = new Map<
           string,
@@ -817,7 +1043,7 @@ export class Historian {
           const semanticRow = semanticByEntity.get(sourceEntityId);
           const lexicalDesignation =
             selectMatchedPriorDesignation(
-              lexicalNames,
+              nameRows,
               sourceEntityId,
               normalizedMention,
             );
@@ -877,7 +1103,34 @@ export class Historian {
               left.firstKnownChapter - right.firstKnownChapter,
           )
           .slice(0, input.limit);
-        return { status: "ok" as const, candidates };
+        if (this.config.RESOLVER_CONCEPT_CONTINUATION === "0") {
+          return { status: "ok" as const, candidates };
+        }
+        // Concept-continuation arm: claim-record salience on each shown
+        // candidate, keyed directly after firstKnownChapter (the
+        // replay-validated card key order).
+        const salientCandidates = await Promise.all(
+          candidates.map(async (candidate) => {
+            const salience = await this.claimRecordSalience(
+              candidate.entityRef,
+            );
+            return {
+              entityRef: candidate.entityRef,
+              name: candidate.name,
+              nameKind: candidate.nameKind,
+              matchedDesignation: candidate.matchedDesignation,
+              kind: candidate.kind,
+              firstKnownChapter: candidate.firstKnownChapter,
+              claimCount: salience.claimCount,
+              claimChapters: salience.claimChapters,
+              exactMatch: candidate.exactMatch,
+              lexicalMatch: candidate.lexicalMatch,
+              semanticDistance: candidate.semanticDistance,
+              excerpt: candidate.excerpt,
+            };
+          }),
+        );
+        return { status: "ok" as const, candidates: salientCandidates };
       }
       case "get_prior_entity_facts": {
         const input = entityFactsArgumentsSchema.parse(rawArguments);

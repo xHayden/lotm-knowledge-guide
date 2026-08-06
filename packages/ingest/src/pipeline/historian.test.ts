@@ -3,6 +3,7 @@ import { historianToolNameValues } from "@lotm/db";
 import {
   historianToolArgumentSchemas,
   historianToolDefinitions,
+  lexicalRecallTokens,
   selectMatchedPriorDesignation,
 } from "./historian";
 
@@ -56,6 +57,31 @@ describe("historian tool registry", () => {
         limit: 9,
       }).success,
     ).toBe(false);
+  });
+
+  it("drops stopword tokens from substring recall when the exact lane is on", () => {
+    // "the" substring-matches "norTHErn"/"moTHEr" and, chapter-ordered, can
+    // permanently crowd an exact designation out of the bounded window (the
+    // audited ch13 "The Hanged Man" hole).
+    expect(lexicalRecallTokens("The Hanged Man", true)).toEqual({
+      normalizedMention: "the hanged man",
+      usefulTokens: ["hanged", "man"],
+    });
+  });
+
+  it("restores the previous token behavior when the lane is off", () => {
+    expect(lexicalRecallTokens("The Hanged Man", false)).toEqual({
+      normalizedMention: "the hanged man",
+      usefulTokens: ["the", "hanged", "man"],
+    });
+  });
+
+  it("never filters the normalized mention used for exact designation equality", () => {
+    // A stopword-led title must still equal its stored normalized designation.
+    expect(lexicalRecallTokens("The Fool", true)).toEqual({
+      normalizedMention: "the fool",
+      usefulTokens: ["fool"],
+    });
   });
 
   it("retains the exact source designation behind a canonical candidate", () => {

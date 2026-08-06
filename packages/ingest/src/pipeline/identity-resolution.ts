@@ -7,6 +7,9 @@ import {
   entityResolutionDemonstrations,
   entityResolutionDemonstrationsV2,
   entityResolutionDemonstrationsV2Guarded,
+  entityResolutionDemonstrationsV2GuardedSalient,
+  resolverConceptContinuationDemonstration,
+  resolverCurrentContinuationDemonstration,
   toResolverCardV2Candidate as toResolverCardV2,
 } from "../prompts/demonstrations";
 import {
@@ -149,6 +152,10 @@ export interface ModelCandidateCard {
   matchedDesignation: string | null;
   kind: string;
   firstKnownChapter: number | null;
+  /** Trusted claim-record salience; present only on prior cards within the
+   * RESOLVER_CONCEPT_CONTINUATION arm. */
+  claimCount?: number;
+  claimChapters?: string | null;
   exactMatch: boolean;
   lexicalMatch: boolean;
   nameContainment: boolean;
@@ -308,6 +315,17 @@ export const entityResolutionSystemPromptV2Guarded =
   entityResolutionSystemPromptV2.replace(
     "An exact name can still be a\nhomonym. Decide from the supplied source.",
     "An exact name can still be a\nhomonym. Choosing existing for a candidate that shares no designation with the mention requires that the supplied passage itself states the identity — a renaming, an explicit identification, or an explicit narrative bridge. Appearing in the same chapter or scene is never that statement. Decide from the supplied source.",
+  );
+
+// Concept-continuation variant (RESOLVER_CONCEPT_CONTINUATION, layered on the
+// guarded arm only): explains the trusted claim-record salience fields the
+// historian adds to prior candidate cards. Replay-validated ONLY together
+// with those fields and the concept-continuation demonstration — the
+// sentence, fields, and demonstration ship as one arm.
+export const entityResolutionSystemPromptV2Concept =
+  entityResolutionSystemPromptV2Guarded.replace(
+    "Decide from the supplied source.",
+    "claimCount and claimChapters follow the same rule. claimCount and claimChapters report how many published claims a prior candidate has accumulated and over which chapters — a mechanical record count, not a judgment. When several candidates match the mention equally, they identify which one is the established topic; a same-name candidate with zero claims is usually an accidental duplicate of the established topic rather than a distinct referent. Like every retrieval signal they are context, never identity proof. Decide from the supplied source.",
   );
 
 /**
@@ -702,13 +720,38 @@ async function resolveWithModel(input: {
   const cardV2 = input.config.RESOLVER_CARD_V2 !== "0";
   const sameChapterGuard =
     cardV2 && input.config.RESOLVER_SAME_CHAPTER_GUARD !== "0";
-  const systemPrompt = sameChapterGuard
-    ? entityResolutionSystemPromptV2Guarded
-    : cardV2
-      ? entityResolutionSystemPromptV2
-      : entityResolutionSystemPrompt;
+  // Two further arms layer on the guarded arm only (each replay-validated on
+  // that baseline): the concept-continuation arm swaps in the salience prompt
+  // plus the salience-modeled demo set and appends its demonstration (the
+  // historian adds the matching claimCount/claimChapters card fields under
+  // the same flag); the current-continuation arm appends one demonstration.
+  // The cache key already includes the selected prompt, demonstrations, and
+  // shown cards, so every arm combination keys its own entries automatically.
+  const conceptContinuation =
+    sameChapterGuard &&
+    input.config.RESOLVER_CONCEPT_CONTINUATION !== "0";
+  const currentContinuationDemo =
+    sameChapterGuard &&
+    input.config.RESOLVER_CURRENT_CONTINUATION_DEMO !== "0";
+  const systemPrompt = conceptContinuation
+    ? entityResolutionSystemPromptV2Concept
+    : sameChapterGuard
+      ? entityResolutionSystemPromptV2Guarded
+      : cardV2
+        ? entityResolutionSystemPromptV2
+        : entityResolutionSystemPrompt;
   const demonstrations = sameChapterGuard
-    ? entityResolutionDemonstrationsV2Guarded
+    ? [
+        ...(conceptContinuation
+          ? entityResolutionDemonstrationsV2GuardedSalient
+          : entityResolutionDemonstrationsV2Guarded),
+        ...(currentContinuationDemo
+          ? [resolverCurrentContinuationDemonstration]
+          : []),
+        ...(conceptContinuation
+          ? [resolverConceptContinuationDemonstration]
+          : []),
+      ]
     : cardV2
       ? entityResolutionDemonstrationsV2
       : entityResolutionDemonstrations;

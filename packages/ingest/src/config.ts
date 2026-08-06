@@ -79,6 +79,35 @@ const environmentSchema = z.object({
   // audited current-card wrong merges (ch18/20/26/42) while holding every
   // legitimate zero-overlap continuation control. "0" restores plain v2.
   RESOLVER_SAME_CHAPTER_GUARD: z.enum(["0", "1"]).optional(),
+  // Exact-designation recall lane in the historian's search_prior_entities: a
+  // separate entity_names query on stored normalized_name string equality is
+  // unioned ahead of the chapter-ordered substring window (whose LIMIT junk
+  // matches like "the" hitting "norTHErn" permanently crowded out the audited
+  // ch13 "The Hanged Man" prior), and stopword tokens are dropped from
+  // substring recall (mirroring the read-side NAME_UNION_STOPWORDS
+  // precedent). Strictly recall-adding retrieval mechanics; the exact-first
+  // candidate sort is unchanged. Replay-validated to flip the audited ch13
+  // fragmentation. "0" restores the previous lexical-only recall for A/B.
+  HISTORIAN_EXACT_DESIGNATION_LANE: z.enum(["0", "1"]).optional(),
+  // Concept-continuation arm (active only within the guarded v2 arm, layered
+  // exactly like RESOLVER_SAME_CHAPTER_GUARD): trusted claim-record salience
+  // fields (claimCount/claimChapters, mechanical SQL counts) on prior
+  // candidate cards, matching constant fields on the demonstration prior
+  // cards, one prompt sentence explaining them, and a concept-continuation
+  // demonstration. Replay-validated ONLY as the combined pair — fields alone
+  // flipped none of the audited failures and the demo alone derailed a
+  // control — fixing the single-token concept fragmentation class
+  // (ch35 Spectator, ch36 Beyonder, ch45 Nighthawk) with zero over-merges
+  // across 11/11 combined-arm runs. "0" restores plain guarded v2.
+  RESOLVER_CONCEPT_CONTINUATION: z.enum(["0", "1"]).optional(),
+  // Exact-name current-chapter continuation demonstration (active only within
+  // the guarded v2 arm): the one worked example the demo set never contained —
+  // a later mention continuing an exact-name current-chapter card on plain
+  // narrative continuity, with no explicit identity statement. Replay-
+  // validated to flip the audited Class B same-chapter duplicate pairs (ch29
+  // Mrs. Rochelle, ch42 Klee) under the rebuild configuration, which alone
+  // did not close them. "0" removes the demonstration for A/B.
+  RESOLVER_CURRENT_CONTINUATION_DEMO: z.enum(["0", "1"]).optional(),
   // Relationship-edge guards: demote matrix-fused causative predicates
   // (mechanical regex, zero corpus false positives) and model-labeled episodic
   // relationships to observations at wire normalization. Demote-never-drop.

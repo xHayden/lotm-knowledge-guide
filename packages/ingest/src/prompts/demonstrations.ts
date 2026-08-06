@@ -994,3 +994,189 @@ export const entityResolutionDemonstrationsV2Guarded = [
   ...entityResolutionDemonstrationsV2,
   resolverSameChapterGuardDemonstration,
 ];
+
+// Exact-name current-chapter continuation demonstration (replay-validated,
+// RESOLVER_CURRENT_CONTINUATION_DEMO): the one shape no demo taught — a later
+// mention continuing an exact-name current-chapter card on plain narrative
+// continuity, with no explicit identity statement. The audited Class B
+// duplicate pairs (ch29 Mrs. Rochelle, ch42 Klee) all had this exact card
+// shown and still minted a duplicate; the only exact-name demos taught "new"
+// (Mara homonym) or prior-card continuation. Appended after the same-chapter
+// guard demonstration in the guarded arm.
+export const resolverCurrentContinuationDemonstration = {
+  user: {
+    currentChapter: 8,
+    sourceBlocks: [
+      {
+        blockId: "demo-resolution-8",
+        passages: [
+          "“I finished the morning ledger,” Bram said, setting down his pen at the archive counter.",
+        ],
+      },
+    ],
+    referent: {
+      proposedName: "Bram",
+      proposedKind: "person",
+      blockId: "demo-resolution-8",
+      evidenceQuote: "Bram said",
+      candidates: [
+        {
+          candidateHandle: "current:0",
+          source: "current_chapter",
+          name: "Bram",
+          nameKind: "name",
+          matchedDesignation: null,
+          kind: "person",
+          firstKnownChapter: 8,
+          exactMatch: true,
+          lexicalMatch: true,
+          nameContainment: false,
+          sameEvidence: false,
+          readerHeading: "Bram",
+          retrieval: "exact-name" as const,
+          excerpt:
+            "[target b2]\nBram unlocked the archive counter at dawn and set out the day’s ledger.\n\n[adjacent b3]\nThe reading room stayed empty until the first patrons arrived.",
+          knownDesignations: ["Bram"],
+        },
+      ],
+    },
+  },
+  assistant: {
+    decision: "existing",
+    candidateHandle: "current:0",
+    designationKind: "name",
+  },
+};
+
+// Concept-continuation demonstration (replay-validated,
+// RESOLVER_CONCEPT_CONTINUATION): a class-term mention ("could now call
+// herself a Lanternkeeper") continues the established concept entity despite
+// a kind mismatch; the zero-claim same-name kind-unknown duplicate with an
+// empty excerpt is an accidental duplicate, not a distinct referent; a
+// concept excerpt naming a DIFFERENT person is normal (claims about members
+// are stored near the concept). Also teaches the valid designationKind
+// ("name" — baseline runs emitted invalid "term", which production rejects
+// and retries). Ships only together with the salience fields and prompt
+// sentence: each half alone was proven insufficient or harmful.
+export const resolverConceptContinuationDemonstration = {
+  user: {
+    currentChapter: 9,
+    sourceBlocks: [
+      {
+        blockId: "demo-resolution-8",
+        passages: [
+          "The orientation ritual concluded at dusk. Mara could now call herself a Lanternkeeper, though the word still felt foreign to her.",
+        ],
+      },
+    ],
+    referent: {
+      proposedName: "Lanternkeeper",
+      proposedKind: "person",
+      blockId: "demo-resolution-8",
+      evidenceQuote: "a Lanternkeeper",
+      candidates: [
+        {
+          candidateHandle: "candidate:0",
+          source: "prior_chapter",
+          name: "Lanternkeeper",
+          nameKind: "name",
+          matchedDesignation: "Lanternkeeper",
+          kind: "term",
+          firstKnownChapter: 3,
+          claimCount: 14,
+          claimChapters: "3-8",
+          exactMatch: true,
+          lexicalMatch: true,
+          nameContainment: false,
+          sameEvidence: false,
+          readerHeading: "Lanternkeeper",
+          retrieval: "exact-name" as const,
+          excerpt: "Oren has been a Lanternkeeper for ten years.",
+        },
+        {
+          candidateHandle: "candidate:1",
+          source: "prior_chapter",
+          name: "Lanternkeeper",
+          nameKind: "title",
+          matchedDesignation: "Lanternkeeper",
+          kind: "unknown",
+          firstKnownChapter: 5,
+          claimCount: 0,
+          claimChapters: null,
+          exactMatch: true,
+          lexicalMatch: true,
+          nameContainment: false,
+          sameEvidence: false,
+          readerHeading: "Lanternkeeper",
+          retrieval: "exact-name" as const,
+          excerpt: "",
+        },
+      ],
+    },
+  },
+  assistant: {
+    decision: "existing",
+    candidateHandle: "candidate:0",
+    designationKind: "name",
+  },
+};
+
+// Constant claim-record salience for the prior cards of the existing guarded
+// demonstrations. The concept-continuation arm shows claimCount/claimChapters
+// on every live prior card, so every demonstration prior card must model the
+// fields or the shape teaches that they are optional noise. Invented
+// constants, replay-validated with the combined arm; live cards get trusted
+// SQL counts.
+const demonstrationClaimSalience: Record<
+  string,
+  readonly [number, string]
+> = {
+  // second-clerk homonym demo: prior Mara is established
+  Mara: [6, "2-7"],
+  // masked archivist demo: two candidates, both modestly established
+  "Archivist Oren": [4, "3-7"],
+  "Archivist Vale": [3, "4-7"],
+  // Oren relational continuation
+  "Mara's elder brother": [2, "3"],
+  // Sela heading-divergence demo
+  Sela: [8, "5-7"],
+  // Rell same-chapter guard demo
+  Rell: [5, "6-7"],
+};
+
+// Mechanical key-preserving insertion: claimCount/claimChapters sit directly
+// after firstKnownChapter, mirroring where trusted retrieval places them on
+// live cards.
+function withCardClaimSalience<
+  T extends { source: string; name: string },
+>(card: T) {
+  if (card.source !== "prior_chapter") return card;
+  const [claimCount, claimChapters] =
+    demonstrationClaimSalience[card.name] ?? [3, "2-7"];
+  const salient: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(card)) {
+    salient[key] = value;
+    if (key === "firstKnownChapter") {
+      salient.claimCount = claimCount;
+      salient.claimChapters = claimChapters;
+    }
+  }
+  return salient as T & {
+    claimCount: number;
+    claimChapters: string | null;
+  };
+}
+
+export const entityResolutionDemonstrationsV2GuardedSalient =
+  entityResolutionDemonstrationsV2Guarded.map((demonstration) => ({
+    ...demonstration,
+    user: {
+      ...demonstration.user,
+      referent: {
+        ...demonstration.user.referent,
+        candidates: demonstration.user.referent.candidates.map(
+          (card) => withCardClaimSalience(card),
+        ),
+      },
+    },
+  }));
