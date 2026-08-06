@@ -34,8 +34,11 @@ const kindLabels: Record<string, string> = {
   deity: "Deities",
   mythical_figure: "Mythical figures",
   pathway: "Pathways",
-  sequence: "Sequences",
-  potion: "Potions",
+  // A Sequence and its potion are the same lore object to a reader (Seer the
+  // sequence IS brewed from the Seer potion) — two separate categories only
+  // split the same concept across sections. One merged category.
+  sequence: "Sequences & potions",
+  potion: "Sequences & potions",
   recipe: "Recipes",
   ritual: "Rituals",
   ability: "Abilities",
