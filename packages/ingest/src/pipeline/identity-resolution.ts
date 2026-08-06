@@ -6,6 +6,7 @@ import { moduleSourceFingerprint, sha256 } from "../lib/hash";
 import {
   entityResolutionDemonstrations,
   entityResolutionDemonstrationsV2,
+  entityResolutionDemonstrationsV2Guarded,
   toResolverCardV2Candidate as toResolverCardV2,
 } from "../prompts/demonstrations";
 import {
@@ -300,6 +301,47 @@ describes that entity's stored designation record and may correspond to the
 readerHeading rather than the shown name. An exact name can still be a
 homonym. Decide from the supplied source.`,
 );
+
+// Same-chapter guard variant (replay-validated remedy A): zero-shared-
+// designation merges require an in-passage identity statement.
+export const entityResolutionSystemPromptV2Guarded =
+  entityResolutionSystemPromptV2.replace(
+    "An exact name can still be a\nhomonym. Decide from the supplied source.",
+    "An exact name can still be a\nhomonym. Choosing existing for a candidate that shares no designation with the mention requires that the supplied passage itself states the identity — a renaming, an explicit identification, or an explicit narrative bridge. Appearing in the same chapter or scene is never that statement. Decide from the supplied source.",
+  );
+
+/**
+ * Replay-validated remedy C': stable-sort ONLY the current-card segment of the
+ * SHOWN cards by signal strength, priors untouched and still first. In live
+ * packets the current segment is registry-ordered, so the chapter-title
+ * character always leads with the fattest excerpt while exact-name current
+ * cards sit tens of indexes deep — the attention-marginal condition behind the
+ * audited wrong merges. Presentation order only: handles, prepared.cards, and
+ * the audit candidate_set are untouched.
+ */
+export function sortCurrentCardSegment<
+  T extends {
+    source: string;
+    exactMatch: boolean;
+    lexicalMatch: boolean;
+    nameContainment: boolean;
+    sameEvidence: boolean;
+  },
+>(cards: readonly T[]): T[] {
+  const priors = cards.filter((card) => card.source === "prior_chapter");
+  const currents = cards.filter(
+    (card) => card.source !== "prior_chapter",
+  );
+  const score = (card: T) =>
+    (card.exactMatch ? 4 : 0) +
+    (card.lexicalMatch ? 2 : 0) +
+    (card.nameContainment ? 1 : 0) +
+    (card.sameEvidence ? 1 : 0);
+  return [
+    ...priors,
+    ...[...currents].sort((left, right) => score(right) - score(left)),
+  ];
+}
 
 function normalizeIdentityText(value: string) {
   return value
@@ -654,14 +696,22 @@ async function resolveWithModel(input: {
       bindDecision(output),
     ]);
   // Card v2 selects a coherent (card shape, prompt, demonstrations) triple —
-  // mixing shapes is the confusion class weak models fail hardest on.
+  // mixing shapes is the confusion class weak models fail hardest on. The
+  // same-chapter guard layers on the v2 arm only (replay-validated A+B+C'
+  // triple: prompt sentence + demonstration + current-segment ordering).
   const cardV2 = input.config.RESOLVER_CARD_V2 !== "0";
-  const systemPrompt = cardV2
-    ? entityResolutionSystemPromptV2
-    : entityResolutionSystemPrompt;
-  const demonstrations = cardV2
-    ? entityResolutionDemonstrationsV2
-    : entityResolutionDemonstrations;
+  const sameChapterGuard =
+    cardV2 && input.config.RESOLVER_SAME_CHAPTER_GUARD !== "0";
+  const systemPrompt = sameChapterGuard
+    ? entityResolutionSystemPromptV2Guarded
+    : cardV2
+      ? entityResolutionSystemPromptV2
+      : entityResolutionSystemPrompt;
+  const demonstrations = sameChapterGuard
+    ? entityResolutionDemonstrationsV2Guarded
+    : cardV2
+      ? entityResolutionDemonstrationsV2
+      : entityResolutionDemonstrations;
   const request = {
     currentChapter: input.chapter,
     sourceBlocks: [
@@ -676,7 +726,11 @@ async function resolveWithModel(input: {
       blockId: input.referent.entity.blockId,
       evidenceQuote: input.referent.entity.evidenceQuote,
       candidates: cardV2
-        ? input.referent.cards.map(toResolverCardV2)
+        ? sameChapterGuard
+          ? sortCurrentCardSegment(
+              input.referent.cards.map(toResolverCardV2),
+            )
+          : input.referent.cards.map(toResolverCardV2)
         : input.referent.cards,
     },
   };
@@ -1086,6 +1140,25 @@ export async function resolveInventoryEntities(input: {
               selectedCard &&
               !selectedCard.exactMatch &&
               !selectedCard.lexicalMatch,
+          ),
+          // The current-card wrong-merge discriminator (13-row signature, 6/13
+          // wrong on the audited corpus — telemetry only, never a gate).
+          selectedZeroOverlapCurrentWithExactPrior: Boolean(
+            exactPrior &&
+              selectedCard &&
+              selectedCard.source === "current_chapter" &&
+              !selectedCard.exactMatch &&
+              !selectedCard.lexicalMatch &&
+              !selectedCard.nameContainment &&
+              !selectedCard.sameEvidence,
+          ),
+          selectedChainsToExactPrior: Boolean(
+            exactPrior &&
+              selectedEntityId &&
+              input.historian.resolutionCandidateEntityId(
+                referent.priorCandidateSetId,
+                exactPrior.candidateHandle,
+              ) === selectedEntityId,
           ),
         })}\n`,
       );

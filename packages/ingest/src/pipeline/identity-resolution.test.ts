@@ -3,6 +3,7 @@ import type { SourceBlock } from "../epub/contracts";
 import {
   entityResolutionDemonstrations,
   entityResolutionDemonstrationsV2,
+  entityResolutionDemonstrationsV2Guarded,
   toResolverCardV2Candidate,
 } from "../prompts/demonstrations";
 import type { ExtractionOutput } from "./contracts";
@@ -12,6 +13,8 @@ import {
   entityResolutionOutputSchemaForHandles,
   entityResolutionSystemPrompt,
   entityResolutionSystemPromptV2,
+  entityResolutionSystemPromptV2Guarded,
+  sortCurrentCardSegment,
   getIdentityResolutionPipelineFingerprint,
   resolutionDecisionSetIsValid,
   selectCurrentResolutionCandidates,
@@ -525,5 +528,65 @@ describe("resolver card v2", () => {
     const selaCard = sela?.user.referent.candidates[0];
     expect(selaCard?.name).toBe("Sela");
     expect(selaCard?.readerHeading).toBe("Oren's assistant");
+  });
+});
+
+describe("resolver same-chapter guard", () => {
+  it("splices the guard sentence into a genuinely different guarded prompt", () => {
+    expect(entityResolutionSystemPromptV2Guarded).not.toBe(
+      entityResolutionSystemPromptV2,
+    );
+    expect(entityResolutionSystemPromptV2Guarded).toContain(
+      "shares no designation with the mention",
+    );
+    expect(entityResolutionSystemPromptV2Guarded).toContain(
+      "never that statement",
+    );
+  });
+
+  it("appends the zero-overlap demonstration to the guarded demo set", () => {
+    expect(entityResolutionDemonstrationsV2Guarded.length).toBe(
+      entityResolutionDemonstrationsV2.length + 1,
+    );
+    const rell = entityResolutionDemonstrationsV2Guarded.find(
+      (demonstration) =>
+        demonstration.user.referent.proposedName === "Rell",
+    );
+    expect(rell?.assistant.decision).toBe("existing");
+    expect(rell?.assistant.candidateHandle).toBe("candidate:0");
+    const cards = rell?.user.referent.candidates ?? [];
+    expect(cards.some((card) => card.retrieval === "same-chapter")).toBe(
+      true,
+    );
+  });
+
+  it("sorts only the current segment by signal strength, priors untouched", () => {
+    const card = (
+      handle: string,
+      source: string,
+      signals: Partial<Record<"exactMatch" | "lexicalMatch" | "nameContainment" | "sameEvidence", boolean>>,
+    ) => ({
+      candidateHandle: handle,
+      source,
+      exactMatch: false,
+      lexicalMatch: false,
+      nameContainment: false,
+      sameEvidence: false,
+      ...signals,
+    });
+    const sorted = sortCurrentCardSegment([
+      card("candidate:0", "prior_chapter", { exactMatch: true }),
+      card("candidate:1", "prior_chapter", {}),
+      card("current:0", "current_chapter", {}), // chapter-title character
+      card("current:1", "current_chapter", { lexicalMatch: true }),
+      card("current:2", "current_chapter", { exactMatch: true, lexicalMatch: true }),
+    ]);
+    expect(sorted.map((entry) => entry.candidateHandle)).toEqual([
+      "candidate:0",
+      "candidate:1",
+      "current:2",
+      "current:1",
+      "current:0",
+    ]);
   });
 });

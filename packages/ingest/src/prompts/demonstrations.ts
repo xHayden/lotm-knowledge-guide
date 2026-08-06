@@ -923,3 +923,74 @@ export const entityResolutionDemonstrationsV2 = [
   })),
   resolverCardV2HeadingDivergenceDemonstration,
 ];
+
+// Same-chapter guard demonstration (replay-validated): a mention with an
+// exact-name PRIOR candidate must not merge onto a zero-shared-designation
+// same-chapter card merely because that card is the chapter-title character
+// with the fattest excerpt — the audited ch42 Leonard→Klee shape. The passage
+// continues Rell; nothing states Rell IS Tobin.
+const resolverSameChapterGuardDemonstration = {
+  user: {
+    currentChapter: 8,
+    sourceBlocks: [
+      {
+        blockId: "demo-resolution-7",
+        passages: [
+          "Rell did not answer. He kept sorting the evening post beside the counter, deep in thought.",
+        ],
+      },
+    ],
+    referent: {
+      proposedName: "Rell",
+      proposedKind: "person",
+      blockId: "demo-resolution-7",
+      evidenceQuote: "Rell did not answer",
+      candidates: [
+        {
+          candidateHandle: "candidate:0",
+          source: "prior_chapter",
+          name: "Rell",
+          nameKind: "name",
+          matchedDesignation: "Rell",
+          kind: "person",
+          firstKnownChapter: 6,
+          exactMatch: true,
+          lexicalMatch: true,
+          nameContainment: false,
+          sameEvidence: false,
+          readerHeading: "Rell Danton",
+          retrieval: "exact-name" as const,
+          excerpt: "Rell Danton delivers the evening post.",
+        },
+        {
+          candidateHandle: "current:0",
+          source: "current_chapter",
+          name: "Tobin",
+          nameKind: "name",
+          matchedDesignation: null,
+          kind: "person",
+          firstKnownChapter: 8,
+          exactMatch: false,
+          lexicalMatch: false,
+          nameContainment: false,
+          sameEvidence: false,
+          readerHeading: "Tobin",
+          retrieval: "same-chapter" as const,
+          excerpt:
+            "[target b0]\nChapter 8: Counter Clerk Tobin\n\n[adjacent b1]\nTobin wiped the counter and greeted the morning visitors.",
+          knownDesignations: ["Tobin"],
+        },
+      ],
+    },
+  },
+  assistant: {
+    decision: "existing",
+    candidateHandle: "candidate:0",
+    designationKind: "name",
+  },
+};
+
+export const entityResolutionDemonstrationsV2Guarded = [
+  ...entityResolutionDemonstrationsV2,
+  resolverSameChapterGuardDemonstration,
+];

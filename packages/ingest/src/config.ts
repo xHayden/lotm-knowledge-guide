@@ -56,6 +56,13 @@ const environmentSchema = z.object({
   // Prevents the audited wrong-split (ch13 Klein) and wrong-merge (ch12
   // Melissa) classes. "0" restores the v1 cards/prompt/demos for A/B.
   RESOLVER_CARD_V2: z.enum(["0", "1"]).optional(),
+  // Same-chapter guard (active only within the v2 arm): a prompt sentence
+  // requiring an in-passage identity statement for zero-shared-designation
+  // merges, a demonstration teaching the shape, and mechanical signal-strength
+  // ordering of the current-card segment. Replay-validated to fix all six
+  // audited current-card wrong merges (ch18/20/26/42) while holding every
+  // legitimate zero-overlap continuation control. "0" restores plain v2.
+  RESOLVER_SAME_CHAPTER_GUARD: z.enum(["0", "1"]).optional(),
   // Relationship-edge guards: demote matrix-fused causative predicates
   // (mechanical regex, zero corpus false positives) and model-labeled episodic
   // relationships to observations at wire normalization. Demote-never-drop.
