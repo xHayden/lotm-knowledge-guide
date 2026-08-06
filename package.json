@@ -46,7 +46,8 @@
     "audit:kinds": "pnpm exec tsx scripts/audit-entity-kinds.ts",
     "audit:topics": "pnpm --filter @lotm/ingest run audit:topics",
     "audit:usage": "node ./scripts/model-usage.mjs",
-    "repair:articles": "pnpm --filter @lotm/ingest run repair:articles"
+    "repair:articles": "pnpm --filter @lotm/ingest run repair:articles",
+    "ingest:supervise": "node ./scripts/supervise.mjs"
   },
   "dependencies": {
     "@astrojs/node": "11.0.2",
