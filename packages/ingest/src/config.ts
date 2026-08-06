@@ -127,6 +127,16 @@ const environmentSchema = z.object({
   // (undefined -> enabled) so the gate is exercised during testing; "0"
   // bypasses it entirely for an old/new A/B.
   CLAIM_GROUNDING_GATE: z.enum(["0", "1"]).optional(),
+  // Persona-adoption identity contract: teaches the claims phase that an
+  // in-scene adoption ("Call me X") IS the confirmation same_identity_as
+  // requires, banning invented identity predicates. Replay-validated 3/3 on
+  // the real Fool/Hanged Man adoption scenes; epithet controls clean. "0"
+  // restores the prior task+demonstration.
+  EXTRACT_PERSONA_IDENTITY_CONTRACT: z.enum(["0", "1"]).optional(),
+  // Conjunction guard (concept arm): a conjoined "X and Y" mention is a
+  // designation of neither conjunct - return unresolved. Replay-validated
+  // 6/6 at 3/3. "0" restores the plain concept prompt.
+  RESOLVER_CONJUNCTION_GUARD: z.enum(["0", "1"]).optional(),
   OLLAMA_BASE_URL: z.string().url().default(runtimeDefaults.ollamaBaseUrl),
   OLLAMA_EXTRACTION_MODEL: z
     .string()

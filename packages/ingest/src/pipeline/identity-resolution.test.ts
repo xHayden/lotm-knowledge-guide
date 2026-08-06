@@ -18,6 +18,7 @@ import {
   entityResolutionSystemPromptV2,
   entityResolutionSystemPromptV2Concept,
   entityResolutionSystemPromptV2Guarded,
+  entityResolutionSystemPromptV2ConceptConjunction,
   sortCurrentCardSegment,
   getIdentityResolutionPipelineFingerprint,
   resolutionDecisionSetIsValid,
@@ -740,6 +741,25 @@ describe("resolver concept-continuation arm", () => {
     const keys = Object.keys(v2);
     expect(keys.indexOf("claimCount")).toBe(
       keys.indexOf("firstKnownChapter") + 1,
+    );
+  });
+});
+
+describe("persona and conjunction contracts", () => {
+  it("splices the conjunction guard into a genuinely different prompt", () => {
+    expect(entityResolutionSystemPromptV2ConceptConjunction).not.toBe(
+      entityResolutionSystemPromptV2Concept,
+    );
+    expect(entityResolutionSystemPromptV2ConceptConjunction).toContain(
+      "conjoins two designations",
+    );
+    // Byte-equality with the validated harness construction: same base string,
+    // same first-occurrence replace, same guidance text.
+    expect(entityResolutionSystemPromptV2ConceptConjunction).toBe(
+      entityResolutionSystemPromptV2Concept.replace(
+        "Decide from the supplied source.",
+        "A mention that conjoins two designations with 'and' names two referents jointly; it is not a designation of either one — return unresolved for a conjoined mention. Decide from the supplied source.",
+      ),
     );
   });
 });

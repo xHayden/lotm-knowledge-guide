@@ -791,6 +791,53 @@ const entityResolutionDemonstrationBatch = [
  * turn at that same semantic and schema boundary; a five-decision example in
  * front of a one-decision response schema encouraged cross-referent leakage.
  */
+// Replay-validated persona-adoption demonstration variant for the
+// relationships_details phase (EXTRACT_PERSONA_IDENTITY_CONTRACT): extends the
+// baseline demo with the one shape it never taught — an in-scene adoption
+// ("Call me Lantern Warden") emitting same_identity_as with confirmed status.
+export const relationshipsDetailsPersonaDemonstration = {
+  user: {
+    ...extractionPhaseDemonstrations.relationships_details.user,
+    currentChapterRegistry: [
+      ...extractionPhaseDemonstrations.relationships_details.user
+        .currentChapterRegistry,
+      {
+        ref: "new:lantern-warden",
+        preferredName: "Lantern Warden",
+        kind: "unknown",
+      },
+    ],
+    targetBlocks: [
+      ...extractionPhaseDemonstrations.relationships_details.user
+        .targetBlocks,
+      {
+        blockId: "demo-3b",
+        kind: "paragraph",
+        text: "Within the circle Mara put on the brass mask. 'Call me Lantern Warden,' she said, and the circle addressed her so thereafter.",
+      },
+    ],
+  },
+  assistant: {
+    relationships: [
+      ...extractionPhaseDemonstrations.relationships_details.assistant
+        .relationships,
+      {
+        candidateId: "relationship:mara-lantern-warden-identity",
+        subjectRef: "known:mara",
+        predicate: "same_identity_as",
+        durability: "durable",
+        objectRef: "new:lantern-warden",
+        readerText: "Mara has adopted the persona Lantern Warden.",
+        importance: "notable",
+        epistemicStatus: "confirmed",
+        blockId: "demo-3b",
+        evidenceQuote: "'Call me Lantern Warden,' she said",
+      },
+    ],
+    details: [],
+  },
+};
+
 export const entityResolutionDemonstrations =
   entityResolutionDemonstrationBatch[0]!.user.referents.map(
     (referent, index) => {

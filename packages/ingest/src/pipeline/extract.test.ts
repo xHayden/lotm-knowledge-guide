@@ -15,6 +15,7 @@ import {
   expandContiguousEvidenceQuote,
   extractionPacketComponentCharacters,
   extractionPhaseTasks,
+  relationshipsDetailsPersonaTask,
   extractionTargetCharacters,
   filterPriorReferencesForBlocks,
   filterIndependentEntityDiscoveries,
@@ -35,6 +36,10 @@ import {
   splitExtractionTargetBlocks,
   withExactClaimReferences,
 } from "./extract";
+import {
+  extractionPhaseDemonstrations,
+  relationshipsDetailsPersonaDemonstration,
+} from "../prompts/demonstrations";
 import type { Historian } from "./historian";
 
 const evidence = {
@@ -2225,5 +2230,36 @@ describe("relationship edge demotion", () => {
       normalizeWireOutput(wire({ ...bowEdge, predicate: "is_brother_of" }))
         .demotedRelationshipCount,
     ).toBe(0);
+  });
+});
+
+describe("persona-adoption identity contract", () => {
+  it("splices the adoption sentence into a genuinely different task", () => {
+    expect(relationshipsDetailsPersonaTask).not.toBe(
+      extractionPhaseTasks.relationships_details,
+    );
+    expect(relationshipsDetailsPersonaTask).toContain(
+      "An in-scene adoption is such a confirmation",
+    );
+    expect(relationshipsDetailsPersonaTask).toContain(
+      "never spell identity as has_designation",
+    );
+  });
+
+  it("persona demo teaches the adoption shape without touching the baseline", () => {
+    const added =
+      relationshipsDetailsPersonaDemonstration.assistant.relationships.at(
+        -1,
+      );
+    expect(added?.predicate).toBe("same_identity_as");
+    expect(added?.epistemicStatus).toBe("confirmed");
+    expect(added?.durability).toBe("durable");
+    expect(
+      relationshipsDetailsPersonaDemonstration.assistant.relationships
+        .length,
+    ).toBe(
+      extractionPhaseDemonstrations.relationships_details.assistant
+        .relationships.length + 1,
+    );
   });
 });

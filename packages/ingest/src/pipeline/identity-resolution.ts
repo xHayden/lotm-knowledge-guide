@@ -333,6 +333,16 @@ export const entityResolutionSystemPromptV2Concept =
     "claimCount and claimChapters follow the same rule. claimCount and claimChapters report how many published claims a prior candidate has accumulated and over which chapters — a mechanical record count, not a judgment. When several candidates match the mention equally, they identify which one is the established topic; a same-name candidate with zero claims is usually an accidental duplicate of the established topic rather than a distinct referent. Only prior_chapter cards carry claim records; current_chapter cards never do, so a missing claimCount on a current_chapter card says nothing about whether the mention continues that same-chapter referent. Like every retrieval signal they are context, never identity proof. Decide from the supplied source.",
   );
 
+// Conjunction guard variant (replay-validated 6/6 cases at 3/3 unanimous,
+// including the ch16 "Justice and The Hanged Man" failure and all persona/
+// cover-name controls; one control even improved): a conjoined mention names
+// two referents jointly and is a designation of neither.
+export const entityResolutionSystemPromptV2ConceptConjunction =
+  entityResolutionSystemPromptV2Concept.replace(
+    "Decide from the supplied source.",
+    "A mention that conjoins two designations with 'and' names two referents jointly; it is not a designation of either one — return unresolved for a conjoined mention. Decide from the supplied source.",
+  );
+
 /**
  * Replay-validated remedy C': stable-sort ONLY the current-card segment of the
  * SHOWN cards by signal strength, priors untouched and still first. In live
@@ -738,13 +748,20 @@ async function resolveWithModel(input: {
   const currentContinuationDemo =
     sameChapterGuard &&
     input.config.RESOLVER_CURRENT_CONTINUATION_DEMO !== "0";
-  const systemPrompt = conceptContinuation
-    ? entityResolutionSystemPromptV2Concept
-    : sameChapterGuard
-      ? entityResolutionSystemPromptV2Guarded
-      : cardV2
-        ? entityResolutionSystemPromptV2
-        : entityResolutionSystemPrompt;
+  // Conjunction guard (replay-validated 6/6 at 3/3 on the concept arm): a
+  // conjoined "X and Y" mention is not a designation of either conjunct.
+  const conjunctionGuard =
+    conceptContinuation &&
+    input.config.RESOLVER_CONJUNCTION_GUARD !== "0";
+  const systemPrompt = conjunctionGuard
+    ? entityResolutionSystemPromptV2ConceptConjunction
+    : conceptContinuation
+      ? entityResolutionSystemPromptV2Concept
+      : sameChapterGuard
+        ? entityResolutionSystemPromptV2Guarded
+        : cardV2
+          ? entityResolutionSystemPromptV2
+          : entityResolutionSystemPrompt;
   const demonstrations = sameChapterGuard
     ? [
         ...(conceptContinuation

@@ -14,6 +14,7 @@ import { spoilerNeutralSeriesPrimer } from "../prompts/series-primer";
 import {
   extractionDemonstrationGuide,
   extractionPhaseDemonstrations,
+  relationshipsDetailsPersonaDemonstration,
 } from "../prompts/demonstrations";
 import {
   extractionOutputSchema,
@@ -117,6 +118,22 @@ export const extractionPhaseTasks = {
   targeted_gleaning:
     "Perform one bounded claim-recall pass for the listed coverageGaps. Return exactly one gapResolution for every listed gap. Use claim_proposed when one or more output claims account for it; use no_material_claim only when the occurrence adds no durable reader knowledge, and explain that choice briefly. Each gap is a source designation strongly matched by trusted code to one or more frozen registry refs. A required unresolved_partial_designation must be accounted for by a supported claim when it conveys one. A known_entity_occurrence is best-effort recall work and may produce no claim when it is merely incidental; inspect it for missing claims even when existingClaims already contain a different fact from the same sentence. Existing claims are typed and include their exact evidence. A claim is not complete merely because its readerText sounds right: if its evidenceQuote does not itself support the asserted action, relation, or contextual attribute, recover a properly evidenced candidate. For example, found or discovered does not by itself support bought, purchased, or owns. An observation that mentions two registry topics is not an explicit graph edge: if the source states a durable relation and no equivalently detailed, adequately evidenced relationship claim is listed, emit the missing relationship even when an observation already paraphrases it. Do not duplicate an existing adequately evidenced claim of the same type. Inspect only targetBlocks and propose only missing atomic reader-facing observations, relationships, or structured details that materially explain what the passage says about or through that designation. Prefer an explicit relationship between two listed registry topics when the passage supplies one, such as a person buying a named book or a ritual being described in it. Do not create entities or aliases, summarize the scene, or use outside knowledge. Every reference must be an exact currentChapterRegistry ref. priorReferences is provenance context keyed by registryRef, not an additional reference namespace. Every candidate must have a unique candidateId and one exact contiguous evidenceQuote from its target block; it may span adjacent sentences in that block when both are needed, but never splice clauses with ellipses. Empty claim arrays are valid only when every corresponding gap is explicitly adjudicated no_material_claim. All nullable detail fields must be present.",
 } as const;
+
+// Replay-validated persona-adoption identity contract (3/3 unanimous on the
+// real ch6 Fool and ch7 Hanged Man adoption scenes with byte-proven production
+// packets; epithet and card-enumeration controls clean). Teaches that an
+// in-scene adoption IS the confirmation same_identity_as requires, and bans the
+// invented predicates (has_designation) that made adopted personas invisible to
+// the reader identity union. Gated by EXTRACT_PERSONA_IDENTITY_CONTRACT.
+const personaAdoptionSentence =
+  "An in-scene adoption is such a confirmation: when a person adopts, is assigned, or thereafter answers to a code name, card name, title, or persona — call me X, my designation shall be X, you shall be X — emit same_identity_as with confirmed epistemicStatus between that person and the adopted designation's registry topic, and never spell identity as has_designation, is_known_as, or another invented predicate. A description, reputation, or epithet — the mysterious man, a veteran, the one they call the Grey Fox — is not an adoption; it never supports confirmed same_identity_as, and a card or title merely read out, listed, or displayed is not adopted by anyone.";
+const personaAnchorSentence =
+  "When the current source explicitly confirms that two already separate registry objects are one identity, use same_identity_as with confirmed epistemicStatus.";
+export const relationshipsDetailsPersonaTask =
+  extractionPhaseTasks.relationships_details.replace(
+    personaAnchorSentence,
+    `${personaAnchorSentence} ${personaAdoptionSentence}`,
+  );
 
 export function isAdaptiveExtractionFailure(error: unknown) {
   return (
@@ -2174,9 +2191,12 @@ export async function extractChapter(input: {
         ...phaseInput.additionalContext,
       };
       const demonstration =
-        extractionPhaseDemonstrations[
-          phaseInput.phase as keyof typeof extractionPhaseDemonstrations
-        ];
+        phaseInput.phase === "relationships_details" &&
+        inputConfig.EXTRACT_PERSONA_IDENTITY_CONTRACT !== "0"
+          ? relationshipsDetailsPersonaDemonstration
+          : extractionPhaseDemonstrations[
+              phaseInput.phase as keyof typeof extractionPhaseDemonstrations
+            ];
       const systemPrompt =
         `${extractionProtocol}\n\n` +
         `${spoilerNeutralSeriesPrimer}\n\n` +
@@ -2734,7 +2754,10 @@ export async function extractChapter(input: {
     });
     const relationshipPhase = await runPhase(chunk, {
       phase: "relationships_details",
-      task: extractionPhaseTasks.relationships_details,
+      task:
+        inputConfig.EXTRACT_PERSONA_IDENTITY_CONTRACT !== "0"
+          ? relationshipsDetailsPersonaTask
+          : extractionPhaseTasks.relationships_details,
       outputContract: {
         relationships: extractionContract.relationships,
         details: extractionContract.details,
