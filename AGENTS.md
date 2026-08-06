@@ -34,6 +34,38 @@ derived artifact) before use. Gate new behavior on authoritative decision
 paths behind a default-on env flag whose "0" restores the previous behavior
 for A/B.
 
+# Validating model-facing changes
+
+A change to what the model is shown (cards, prompts, demonstrations, ordering)
+is validated by REPLAYING the recorded failure it claims to fix: reconstruct
+the exact production request from the audit rows (`entity_resolution_decisions`
+candidate sets plus source blocks), with production key order, prompts,
+demonstrations, tool definitions, and seed — psql's jsonb alphabetizes keys and
+that alone can flip a marginal decision, so key order is part of the request.
+The battery must include CONTROLS: the legitimate decisions nearest the failure
+shape, which must not flip.
+
+Single-arm validation is not sufficient. Flag arms interact: a concept-salience
+arm and a current-continuation arm each passed alone, and their combination
+silently reverted the validated fix — current-chapter cards carry no claim
+records, so the concept framing made an exact-name current card read as
+unestablished and the model minted the duplicate again. Only a JOINT gate over
+the combined default-on configuration caught it, one prompt clause fixed it,
+and the rebuild would otherwise have shipped the regression. Before any run
+that depends on layered flags, run the standing joint gate
+(`.replay-joint-gate.mjs`, frozen fixture with its own DB provenance because
+rebuilds wipe the audit rows it was built from) and converge it first.
+
+Two scoring rules from measured failure: temp-0 same-seed generation is
+nondeterministic on marginal packets (observed 1-in-8 and 1-in-3 flips on
+byte-identical requests), so every replay case runs at least 3 times and passes
+only unanimously; and score decisions at ENTITY level, not handle level — a
+decision that reaches the expected entity through a different candidate handle
+(a same-chapter referent chaining to the same prior) is correct, and
+handle-level scoring reports false regressions. Document residual marginal
+cases honestly instead of chasing them with remedies the evidence does not
+support.
+
 After a meaningful ingestion run, let Hayden perform a visual reader pass
 before treating individual page symptoms as implementation requirements.
 Investigate the resulting cluster of missing entries, duplicate names, wrong
