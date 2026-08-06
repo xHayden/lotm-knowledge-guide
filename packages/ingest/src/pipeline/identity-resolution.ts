@@ -322,10 +322,15 @@ export const entityResolutionSystemPromptV2Guarded =
 // historian adds to prior candidate cards. Replay-validated ONLY together
 // with those fields and the concept-continuation demonstration — the
 // sentence, fields, and demonstration ship as one arm.
+// The current-card clause is the joint-gate interaction fix: production shows
+// claim records on PRIOR cards only, so without it the established-topic
+// framing read an exact-name current-chapter card (never carrying claimCount)
+// as unestablished and re-minted the referent (ch29 Mrs. Rochelle regression,
+// combined arm; replay-validated by .replay-joint-gate.mjs).
 export const entityResolutionSystemPromptV2Concept =
   entityResolutionSystemPromptV2Guarded.replace(
     "Decide from the supplied source.",
-    "claimCount and claimChapters follow the same rule. claimCount and claimChapters report how many published claims a prior candidate has accumulated and over which chapters — a mechanical record count, not a judgment. When several candidates match the mention equally, they identify which one is the established topic; a same-name candidate with zero claims is usually an accidental duplicate of the established topic rather than a distinct referent. Like every retrieval signal they are context, never identity proof. Decide from the supplied source.",
+    "claimCount and claimChapters follow the same rule. claimCount and claimChapters report how many published claims a prior candidate has accumulated and over which chapters — a mechanical record count, not a judgment. When several candidates match the mention equally, they identify which one is the established topic; a same-name candidate with zero claims is usually an accidental duplicate of the established topic rather than a distinct referent. Only prior_chapter cards carry claim records; current_chapter cards never do, so a missing claimCount on a current_chapter card says nothing about whether the mention continues that same-chapter referent. Like every retrieval signal they are context, never identity proof. Decide from the supplied source.",
   );
 
 /**
