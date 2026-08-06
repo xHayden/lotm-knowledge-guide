@@ -1050,6 +1050,45 @@ export async function resolveInventoryEntities(input: {
       selectedRef: string | null,
       selectedEntityId: string | null,
     ) => {
+      // Per-decision signals line: the audit table stores the INTERNAL v1-shaped
+      // cards (the request-time v2 transform deliberately leaves them alone), so
+      // this is the only place that proves which card shape the MODEL saw, and
+      // it powers the M1/M2 acceptance queries without shape archaeology.
+      const exactPrior = referent.cards.find(
+        (card) => card.source === "prior_chapter" && card.exactMatch,
+      );
+      const selectedCard =
+        normalizedDecision.decision === "existing"
+          ? referent.cards.find(
+              (card) =>
+                card.candidateHandle ===
+                normalizedDecision.candidateHandle,
+            )
+          : undefined;
+      process.stdout.write(
+        `${JSON.stringify({
+          stage: "entity_resolution_decision_signals",
+          chapter: input.chapter,
+          proposedName: referent.entity.preferredName,
+          decision: normalizedDecision.decision,
+          cardShape:
+            input.config.RESOLVER_CARD_V2 !== "0" ? "v2" : "v1",
+          exactPriorPresent: Boolean(exactPrior),
+          headingDivergentExactPresent: Boolean(
+            exactPrior &&
+              exactPrior.matchedDesignation &&
+              exactPrior.name !== exactPrior.matchedDesignation,
+          ),
+          selectedExact: selectedCard?.exactMatch ?? null,
+          selectedSource: selectedCard?.source ?? null,
+          bypassedExactForContextOnly: Boolean(
+            exactPrior &&
+              selectedCard &&
+              !selectedCard.exactMatch &&
+              !selectedCard.lexicalMatch,
+          ),
+        })}\n`,
+      );
       auditInputs.push({
         candidateSetId: referent.priorCandidateSetId,
         blockId: referent.entity.blockId,
