@@ -11,6 +11,29 @@ chapter range. Do not optimize for a perfect four-chapter fixture. Prefer
 removing complexity and clarifying ownership over adding a special case,
 natural-language parser, threshold, pass, or invariant.
 
+# Determinism boundary
+
+Language judgment is the model's job, never code's. Deterministic code may
+decide only MECHANICAL facts: exact string equality, retrieval and ordering,
+counting, chapter gating, and schema-shaped values (enum labels, predicates,
+name kinds the model itself emitted). Code must never decide whether two
+designations denote the same referent, whether a phrase is a name or a
+description, whether a claim is entailed by its evidence, or author/strip/
+rewrite prose on its own authority. When the model gets such judgments wrong,
+fix what the model is SHOWN (candidate representation, ordering, prompt
+wording, demonstrations — each validated by replaying the audited failure
+against the live model) rather than overriding what it decides. A deterministic
+check may SELECT or ROUTE work to a model judgment; it may not be the judgment.
+The local model stays: treat its failures as structural input problems first,
+and validate any proposed remedy against the recorded failure before shipping.
+
+Never drop a genuinely real entity or claim. Retraction/supersession through
+the claim-adjudications ledger is the only removal mechanism, is reversible,
+and requires verifying the knowledge exists elsewhere (or is a regenerable
+derived artifact) before use. Gate new behavior on authoritative decision
+paths behind a default-on env flag whose "0" restores the previous behavior
+for A/B.
+
 After a meaningful ingestion run, let Hayden perform a visual reader pass
 before treating individual page symptoms as implementation requirements.
 Investigate the resulting cluster of missing entries, duplicate names, wrong
