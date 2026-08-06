@@ -39,6 +39,8 @@ import {
   readerTextMentionsName,
   publishedSnapshotBuildActivatesReaderBoundary,
   resolvePublishedSnapshotBuildRange,
+  safeIncomingInverseStatement,
+  safeInverseRelationshipPredicates,
   safeSnapshotFailureCode,
   snapshotFailureTrace,
   stableEditorialCacheInput,
@@ -814,6 +816,118 @@ describe("editorial response normalization", () => {
     ).toEqual({
       statement: "North Ward is part of Orvale City.",
       contextual: false,
+    });
+  });
+
+  it("locks the safe-inverse allowlist to the validated v1 template map", () => {
+    // The template map is the single extension point; every addition must be
+    // deliberate. Classification (is_a/was_a), citizenship, mentioned_in, and
+    // the direction-corruption-prone possesses/is_member_of/works_at classes
+    // are deliberately absent.
+    expect([...safeInverseRelationshipPredicates].sort()).toEqual([
+      "has_address_at",
+      "initiator_of",
+      "is_located_at",
+      "is_located_in",
+      "is_on",
+      "is_part_of",
+      "is_the_master_of",
+      "owns_or_operates",
+      "placed_under_protection_of",
+      "was_consul_of",
+    ]);
+  });
+
+  it("renders every safe-inverse template as a subject-defining statement", () => {
+    for (const predicate of safeInverseRelationshipPredicates) {
+      const statement = safeIncomingInverseStatement({
+        statement: "Wendy Smyrin is connected to Smyrin Bakery.",
+        predicate,
+        relatedTopicName: "Wendy Smyrin",
+        subjectName: "Smyrin Bakery",
+      });
+      expect(statement).not.toBeNull();
+      expect(
+        statementDefinesSubject(statement ?? "", "Smyrin Bakery"),
+      ).toBe(true);
+    }
+  });
+
+  it("re-voices an allowlisted incoming edge subject-first (Smyrin Bakery)", () => {
+    expect(
+      contextualizeRelationshipForEditorial({
+        statement: "Wendy Smyrin is the owner of Smyrin Bakery.",
+        direction: "incoming",
+        predicate: "owns_or_operates",
+        relatedTopicName: "Wendy Smyrin",
+        subjectName: "Smyrin Bakery",
+        safeInverse: true,
+      }),
+    ).toEqual({
+      statement: "Smyrin Bakery is owned or operated by Wendy Smyrin.",
+      contextual: false,
+    });
+    // "0" fallback: the same edge stays a contextual mention.
+    expect(
+      contextualizeRelationshipForEditorial({
+        statement: "Wendy Smyrin is the owner of Smyrin Bakery.",
+        direction: "incoming",
+        predicate: "owns_or_operates",
+        relatedTopicName: "Wendy Smyrin",
+        subjectName: "Smyrin Bakery",
+        safeInverse: false,
+      }),
+    ).toEqual({
+      statement:
+        "Wendy Smyrin: Wendy Smyrin is the owner of Smyrin Bakery.",
+      contextual: true,
+    });
+  });
+
+  it("refuses to re-voice an edge whose prose never names the subject", () => {
+    // The mis-resolved "a Cabinet" shape: the edge sentence talks about a
+    // different referent entirely, so a fluent subject-first rendering would
+    // launder a resolution error into an authoritative statement.
+    expect(
+      safeIncomingInverseStatement({
+        statement: "Aguesid Negan is a member of the Conservative Party.",
+        predicate: "owns_or_operates",
+        relatedTopicName: "Aguesid Negan",
+        subjectName: "a Cabinet",
+      }),
+    ).toBeNull();
+  });
+
+  it("default-denies classification and citizenship edges (fabrication class)", () => {
+    // is_a stays contextual: "Beyonder" must not claim every Beyonder.
+    expect(
+      contextualizeRelationshipForEditorial({
+        statement: "Klein Moretti is a Beyonder.",
+        direction: "incoming",
+        predicate: "is_a",
+        relatedTopicName: "Klein Moretti",
+        subjectName: "Beyonder",
+        safeInverse: true,
+      }),
+    ).toEqual({
+      statement: "Klein Moretti: Klein Moretti is a Beyonder.",
+      contextual: true,
+    });
+    // The North Ward citizenship shape stays contextual and therefore gated.
+    expect(
+      contextualizeRelationshipForEditorial({
+        statement:
+          "Mara is a citizen of Orvale, North Ward, Orvale City.",
+        direction: "incoming",
+        predicate: "is_citizen_of",
+        relatedTopicName: "Mara",
+        subjectName: "North Ward",
+        safeInverse: true,
+      }),
+    ).toEqual({
+      statement:
+        "Mara: Mara is a citizen of Orvale, North Ward, Orvale City.",
+      contextual: true,
     });
   });
 

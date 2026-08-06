@@ -7,6 +7,7 @@ import {
   type ExtractionOutput,
 } from "./contracts";
 import {
+  chunkBlocks,
   claimsForRecall,
   claimsForModelRecall,
   claimReferencesAreSupplied,
@@ -900,6 +901,158 @@ describe("current-chapter entity canonicalization", () => {
     expect(filtered.output.observations).toEqual([]);
   });
 
+  it("merges a wider and narrower quote of the same source occurrence", () => {
+    // The ch5 shape: a primary pass quoted "the Hall family" and a recall
+    // pass quoted "Hall family" at the same occurrence — one occurrence, one
+    // referent, one entity.
+    const text =
+      "Their fortunes rose after the Hall family took over the docks.";
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "primary:hall",
+          ref: "new:hall-primary",
+          preferredName: "Hall family",
+          kind: "organization",
+          blockId: "chapter-5:block-86",
+          evidenceQuote: "the Hall family",
+        },
+        {
+          candidateId: "recall:hall",
+          ref: "new:hall-recall",
+          preferredName: "Hall family",
+          kind: "organization",
+          blockId: "chapter-5:block-86",
+          evidenceQuote: "Hall family",
+        },
+      ],
+      aliases: [],
+      observations: [
+        {
+          candidateId: "observation:hall-docks",
+          entityRef: "new:hall-recall",
+          readerText: "The Hall family took over the docks.",
+          importance: "notable",
+          epistemicStatus: "observed",
+          confidence: 1,
+          blockId: "chapter-5:block-86",
+          evidenceQuote: "the Hall family took over the docks",
+        },
+      ],
+      relationships: [],
+      details: [],
+    };
+
+    const filtered = filterIndependentEntityDiscoveries(
+      output,
+      [
+        {
+          id: "chapter-5:block-86",
+          order: 0,
+          kind: "paragraph",
+          text,
+          startCodePoint: 0,
+          endCodePoint: text.length,
+        },
+      ],
+      { mayReference: () => false } as unknown as Historian,
+    );
+
+    expect(filtered.output.entities).toEqual([
+      expect.objectContaining({
+        ref: "new:hall-primary",
+        evidenceQuote: "the Hall family",
+      }),
+    ]);
+    expect(filtered.output.observations).toEqual([
+      expect.objectContaining({ entityRef: "new:hall-primary" }),
+    ]);
+  });
+
+  it("keeps two distinct occurrences of the same name separate", () => {
+    // Neither quote contains the other: potentially two referents sharing a
+    // name, which only the semantic resolver may unify.
+    const text =
+      "Old Hall family land bordered the river. The new Hall family estate stood apart.";
+    const block = {
+      id: "chapter-5:block-90",
+      order: 0,
+      kind: "paragraph" as const,
+      text,
+      startCodePoint: 0,
+      endCodePoint: text.length,
+    };
+    const entity = (suffix: string, evidenceQuote: string) => ({
+      candidateId: `primary:hall-${suffix}`,
+      ref: `new:hall-${suffix}`,
+      preferredName: "Hall family",
+      kind: "organization" as const,
+      blockId: block.id,
+      evidenceQuote,
+    });
+    const merged = mergeExactCurrentChapterEntities(
+      {
+        entities: [
+          entity("river", "Old Hall family land"),
+          entity("estate", "new Hall family estate"),
+        ],
+        aliases: [],
+        observations: [],
+        relationships: [],
+        details: [],
+      },
+      undefined,
+      [block],
+    );
+
+    expect(merged.entities).toHaveLength(2);
+  });
+
+  it("does not widen a containment merge across ambiguous occurrences", () => {
+    // "Hall family" appears twice, so the narrow quote cannot be pinned to
+    // one occurrence — no merge without a mechanical same-occurrence proof.
+    const text =
+      "the Hall family prospered while a lesser Hall family faded.";
+    const block = {
+      id: "chapter-5:block-91",
+      order: 0,
+      kind: "paragraph" as const,
+      text,
+      startCodePoint: 0,
+      endCodePoint: text.length,
+    };
+    const merged = mergeExactCurrentChapterEntities(
+      {
+        entities: [
+          {
+            candidateId: "primary:hall",
+            ref: "new:hall-primary",
+            preferredName: "Hall family",
+            kind: "organization",
+            blockId: block.id,
+            evidenceQuote: "the Hall family prospered",
+          },
+          {
+            candidateId: "recall:hall",
+            ref: "new:hall-recall",
+            preferredName: "Hall family",
+            kind: "organization",
+            blockId: block.id,
+            evidenceQuote: "Hall family",
+          },
+        ],
+        aliases: [],
+        observations: [],
+        relationships: [],
+        details: [],
+      },
+      undefined,
+      [block],
+    );
+
+    expect(merged.entities).toHaveLength(2);
+  });
+
   it("keeps a contextual relational name when the source uses a pronoun", () => {
     const quote =
       "Their father was a sergeant in the Imperial Army and died during a colonial conflict.";
@@ -1386,6 +1539,92 @@ describe("current-chapter entity canonicalization", () => {
       "new:wooden-desk",
     );
     expect(merged.aliases).toEqual([]);
+  });
+});
+
+describe("heading paratext guard", () => {
+  const heading = {
+    id: "chapter-42:block-0",
+    order: 0,
+    kind: "heading" as const,
+    text: "Chapter 42: Butler Klee",
+    startCodePoint: 0,
+    endCodePoint: 23,
+  };
+  const bodyText = "My name is Klee, a butler of the manor.";
+  const body = {
+    id: "chapter-42:block-62",
+    order: 1,
+    kind: "paragraph" as const,
+    text: bodyText,
+    startCodePoint: 23,
+    endCodePoint: 23 + bodyText.length,
+  };
+
+  it("routes heading blocks into chunk context, never target", () => {
+    const chunks = chunkBlocks([heading, body], true);
+
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]?.target.map((block) => block.id)).toEqual([
+      body.id,
+    ]);
+    // The heading text stays visible as continuity context.
+    expect(chunks[0]?.context.map((block) => block.id)).toEqual([
+      heading.id,
+    ]);
+  });
+
+  it("keeps headings as ordinary targets when the guard is off", () => {
+    const chunks = chunkBlocks([heading, body], false);
+
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]?.target.map((block) => block.id)).toEqual([
+      heading.id,
+      body.id,
+    ]);
+    expect(chunks[0]?.context).toEqual([]);
+  });
+
+  it("yields no entity candidates targeting a heading while body candidates survive", () => {
+    // A candidate citing the context-only heading block is deterministically
+    // rejected (non-target citation); the body introduction stands alone, so
+    // no titles-only entity can become the canonical resolver target.
+    const [chunk] = chunkBlocks([heading, body], true);
+    const output: ExtractionOutput = {
+      entities: [
+        {
+          candidateId: "primary:klee-heading",
+          ref: "new:klee-heading",
+          preferredName: "Klee",
+          kind: "person",
+          blockId: heading.id,
+          evidenceQuote: "Butler Klee",
+        },
+        {
+          candidateId: "primary:klee",
+          ref: "new:klee",
+          preferredName: "Klee",
+          kind: "person",
+          blockId: body.id,
+          evidenceQuote: "My name is Klee",
+        },
+      ],
+      aliases: [],
+      observations: [],
+      relationships: [],
+      details: [],
+    };
+
+    const filtered = filterIndependentEntityDiscoveries(
+      output,
+      chunk?.target ?? [],
+      { mayReference: () => false } as unknown as Historian,
+    );
+
+    expect(filtered.output.entities).toEqual([
+      expect.objectContaining({ ref: "new:klee" }),
+    ]);
+    expect(filtered.rejectedCount).toBe(1);
   });
 });
 

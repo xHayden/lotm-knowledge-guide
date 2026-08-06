@@ -29,6 +29,14 @@ describe("correctEntityKind", () => {
   it("leaves an entity with no signal unchanged", () => {
     expect(correctEntityKind(["Sailor"], "unknown")).toBe("unknown");
     expect(correctEntityKind(["Klein Moretti"], "person")).toBe("person");
+    // A dynasty is a ruling house, not a document; the name carries no
+    // lexical kind signal at all.
+    expect(
+      matchKindSignals(["Tudor Dynasty"]).some(
+        (signal) => signal.ruleId === "document",
+      ),
+    ).toBe(false);
+    expect(correctEntityKind(["Tudor Dynasty"], "unknown")).toBe("unknown");
   });
 
   it("does not flag a currency surname or food weight", () => {

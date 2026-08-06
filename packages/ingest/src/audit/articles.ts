@@ -262,7 +262,9 @@ export async function auditReaderArticles(
       // same-named-sibling mentions). Mirror that rule here, or every
       // correctly-ungated contextual-only entity becomes a permanently failing
       // audit entry driving a non-convergent repair loop.
-      const ownableClaims = pageClaims(page).filter((claim) =>
+      const ownableClaims = pageClaims(page, {
+        safeInverse: config.EDITORIAL_SAFE_INVERSE !== "0",
+      }).filter((claim) =>
         isOwnableEditorialClaim(claim, sourceName),
       );
       const quotes = claims.flatMap((claim) =>

@@ -1680,27 +1680,11 @@ function deterministicClaimText(
   );
   const escaped = subjectName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const subject = `${subjectName.charAt(0).toLocaleUpperCase()}${subjectName.slice(1)}`;
-  if (claim.contextual) {
-    const originSource = natural.match(
-      new RegExp(
-        `^(.{1,120}?)\\s+(?:is|was)\\s+from\\s+(?:the\\s+)?${escaped}\\.?$`,
-        "iu",
-      ),
-    )?.[1]?.trim();
-    if (originSource) {
-      return `${subject} is ${originSource}’s place of origin.`;
-    }
-    const citizenship = natural.match(
-      /^(.{1,120}?)\s+(?:is|was)\s+(?:a\s+)?citizen\s+of\s+(.+?)\.?$/iu,
-    );
-    if (
-      citizenship?.[1] &&
-      citizenship[2] &&
-      mentionsTopicName(citizenship[2], subjectName)
-    ) {
-      return `${subject} is included in ${citizenship[1].trim()}’s stated citizenship.`;
-    }
-  }
+  // (A V1-era contextual branch here once inverted origin/citizenship
+  // mentions; it became dead code when the upstream ownable filter started
+  // dropping foreign-perspective contextual claims, and the citizenship
+  // inverse was the North Ward list-mention fabrication shape. Subject-first
+  // inverses now live in safeIncomingInverseStatement at pageClaims.)
   const soldBy = natural.match(
     new RegExp(`^The (.+?) sells ${escaped}\\.?$`, "iu"),
   );
@@ -2056,7 +2040,13 @@ export function deterministicChapterUpdatesAreSafe(
   });
 }
 
-export function pageClaims(page: ReaderEntityPage): EditorialClaim[] {
+export function pageClaims(
+  page: ReaderEntityPage,
+  options?: { safeInverse?: boolean },
+): EditorialClaim[] {
+  // pageClaims is a pure function without config access; the projection and
+  // audit call sites read EDITORIAL_SAFE_INVERSE and thread it through here.
+  const safeInverse = options?.safeInverse ?? true;
   return deduplicateEditorialClaims([
     ...page.observations.map((claim) => ({
       id: claim.id,
@@ -2094,8 +2084,10 @@ export function pageClaims(page: ReaderEntityPage): EditorialClaim[] {
         contextualizeRelationshipForEditorial({
           statement: directStatement,
           direction: claim.direction,
+          predicate: claim.predicate,
           relatedTopicName: claim.relatedTopic.name,
           subjectName: page.topic.sourceName ?? page.topic.name,
+          safeInverse,
         });
       return statement
         ? [{
@@ -2124,24 +2116,101 @@ export function pageClaims(page: ReaderEntityPage): EditorialClaim[] {
   ]);
 }
 
+// V1 safe-inverse template map (EDITORIAL_SAFE_INVERSE). One directed edge
+// genuinely asserts a fact about BOTH endpoints, but extraction stores only
+// the actor-perspective sentence, which statementDefinesSubject rightly
+// rejects on the object's page. For these predicates — and ONLY these — the
+// object-side reading is unambiguous enough for a fixed copular re-voicing.
+// DEFAULT-DENY: everything absent stays contextual, deliberately including
+// is_a/was_a (classification), citizenship shapes (the North Ward / Masin
+// fabrication class), mentioned_in, episodic action predicates, and
+// possesses/has_possession_of/is_member_of/works_at (live data showed
+// direction-corrupted and episodic edges in those classes at zero regain
+// cost). Every template is copular so statementDefinesSubject passes by
+// construction; each addition must keep the template-loop test green.
+const safeInverseTemplates: ReadonlyMap<
+  string,
+  (subject: string, related: string) => string
+> = new Map([
+  ["owns_or_operates", (s, x) => `${s} is owned or operated by ${x}.`],
+  ["is_located_at", (s, x) => `${s} is the location of ${x}.`],
+  ["is_located_in", (s, x) => `${s} is the location of ${x}.`],
+  ["is_on", (s, x) => `${s} is the location of ${x}.`],
+  ["is_part_of", (s, x) => `${s} contains ${x}.`],
+  ["is_the_master_of", (s, x) => `${s} is under the mastery of ${x}.`],
+  [
+    "placed_under_protection_of",
+    (s, x) => `${s} is under the protection of ${x}.`,
+  ],
+  ["initiator_of", (s, x) => `${s} is initiated by ${x}.`],
+  ["has_address_at", (s, x) => `${s} is the address of ${x}.`],
+  ["was_consul_of", (s, x) => `${s} is where ${x} served as Consul.`],
+]);
+
+export const safeInverseRelationshipPredicates = [
+  ...safeInverseTemplates.keys(),
+];
+
+/**
+ * Render the subject-first inverse of an incoming relationship edge, or null
+ * when no mechanical guard admits it. Guards: the predicate must be in the
+ * default-deny template map (trimmed, lowercased string equality), and the
+ * edge sentence must itself name the subject — a mis-resolved edge whose
+ * prose never mentions this topic must not be re-voiced as a fluent assertion
+ * about it (the audited "a Cabinet" shape). The caller supplies only
+ * foreign-perspective incoming statements (direction === "incoming" and
+ * !statementDefinesSubject).
+ */
+export function safeIncomingInverseStatement(input: {
+  statement: string;
+  predicate: string | undefined;
+  relatedTopicName: string;
+  subjectName: string;
+}): string | null {
+  const template = input.predicate
+    ? safeInverseTemplates.get(input.predicate.trim().toLocaleLowerCase())
+    : undefined;
+  if (!template) return null;
+  if (!mentionsTopicName(input.statement, input.subjectName)) return null;
+  return template(input.subjectName, input.relatedTopicName);
+}
+
 export function contextualizeRelationshipForEditorial(input: {
   statement: string | null;
   direction: "outgoing" | "incoming";
   relatedTopicName: string;
   subjectName: string;
+  predicate?: string;
+  safeInverse?: boolean;
 }) {
-  const contextual =
+  const foreignPerspective =
     input.direction === "incoming" &&
     Boolean(
       input.statement &&
         !statementDefinesSubject(input.statement, input.subjectName),
     );
+  // Safe subject-first inverse: an allowlisted incoming edge re-voices as a
+  // copular subject-defining statement instead of a contextual mention, so
+  // entities known only through such edges (Smyrin Bakery) can ground an
+  // overview. The claim id/quote/status/importance carry through untouched.
+  const inverse =
+    foreignPerspective && input.safeInverse && input.statement
+      ? safeIncomingInverseStatement({
+          statement: input.statement,
+          predicate: input.predicate,
+          relatedTopicName: input.relatedTopicName,
+          subjectName: input.subjectName,
+        })
+      : null;
+  if (inverse !== null) {
+    return { statement: inverse, contextual: false };
+  }
   return {
     statement:
-      input.statement && contextual
+      input.statement && foreignPerspective
         ? `${input.relatedTopicName}: ${input.statement}`
         : input.statement,
-    contextual,
+    contextual: foreignPerspective,
   };
 }
 
@@ -3240,6 +3309,7 @@ export async function backfillPublishedSnapshots(
         typeof claimAdjudications.$inferInsert
       > = [];
       const ownedOnlyGate = config.EDITORIAL_OWNED_ONLY !== "0";
+      const safeInverseGate = config.EDITORIAL_SAFE_INVERSE !== "0";
       for (const entityId of entityIds) {
         const name = selectedNameByEntity.get(entityId);
         if (!name) continue;
@@ -3263,7 +3333,7 @@ export async function backfillPublishedSnapshots(
         ) {
           continue;
         }
-        const claims = pageClaims(page);
+        const claims = pageClaims(page, { safeInverse: safeInverseGate });
         const subjectName = page.topic.sourceName ?? page.topic.name;
         // Only an OWNABLE claim this chapter — a fact genuinely about this
         // entity (its own claims, a subject-defining incoming relationship like

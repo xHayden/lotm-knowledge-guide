@@ -41,7 +41,10 @@ import {
 import {
   Historian,
 } from "./historian";
-import { hasUniqueExactEvidence } from "./evidence";
+import {
+  hasUniqueExactEvidence,
+  locateExactEvidenceSpan,
+} from "./evidence";
 import {
   chatModelIdentity,
   structuredChat,
@@ -1436,6 +1439,7 @@ export function filterIndependentEntityDiscoveries(
   const merged = mergeExactCurrentChapterEntities(
     evidenceRepaired,
     evidenceEligibleEntityIds,
+    blocks,
   );
   const filtered = filterDeterministicallySupported(
     merged,
@@ -1455,24 +1459,89 @@ export function filterIndependentEntityDiscoveries(
 export function mergeExactCurrentChapterEntities(
   output: ExtractionOutput,
   evidenceEligibleEntityIds?: ReadonlySet<string>,
+  blocks?: readonly SourceBlock[],
 ) {
-  const groups = new Map<string, ExtractionOutput["entities"]>();
+  const groups = new Map<
+    string,
+    {
+      blockId: string;
+      identity: string;
+      evidenceQuote: string;
+      entities: ExtractionOutput["entities"];
+    }
+  >();
   const refMap = new Map<string, string>();
   for (const entity of output.entities) {
     // This is duplicate-emission cleanup, not entity resolution. Only two
     // passes describing the same exact source occurrence may be collapsed.
     // Equal names at different source occurrences can be true homonyms and
     // must go through the semantic resolver.
-    const key = [
-      entity.blockId,
-      normalizedClaimIdentityText(entity.preferredName),
-      entity.evidenceQuote,
-    ].join("\0");
-    const values = groups.get(key) ?? [];
-    values.push(entity);
-    groups.set(key, values);
+    const identity = normalizedClaimIdentityText(entity.preferredName);
+    const key = [entity.blockId, identity, entity.evidenceQuote].join("\0");
+    const group = groups.get(key) ?? {
+      blockId: entity.blockId,
+      identity,
+      evidenceQuote: entity.evidenceQuote,
+      entities: [],
+    };
+    group.entities.push(entity);
+    groups.set(key, group);
   }
-  const exactEntities = [...groups.values()].map((values) => {
+  // Same-occurrence containment post-pass: two passes may quote the same
+  // source occurrence at different widths ("the Hall family" vs "Hall
+  // family"), evading the exact-quote key above. When both quotes locate
+  // uniquely in the block and the shorter one's occurrence lies inside the
+  // longer one's span, they describe one occurrence — one occurrence denotes
+  // one referent, so this is still duplicate-emission cleanup, never
+  // cross-occurrence widening.
+  if (blocks) {
+    const blocksById = new Map(blocks.map((block) => [block.id, block]));
+    const clusters = new Map<string, string[]>();
+    for (const [key, group] of groups) {
+      const clusterKey = `${group.blockId}\0${group.identity}`;
+      const keys = clusters.get(clusterKey) ?? [];
+      keys.push(key);
+      clusters.set(clusterKey, keys);
+    }
+    for (const keys of clusters.values()) {
+      if (keys.length < 2) continue;
+      const located = keys.flatMap((key) => {
+        const group = groups.get(key);
+        const block = group ? blocksById.get(group.blockId) : undefined;
+        const span =
+          group && block
+            ? locateExactEvidenceSpan(block, group.evidenceQuote)
+            : null;
+        return group && span ? [{ key, group, span }] : [];
+      });
+      // Widest quote first so nested quotes collapse into their container.
+      located.sort(
+        (left, right) =>
+          right.span.endCodePoint -
+          right.span.startCodePoint -
+          (left.span.endCodePoint - left.span.startCodePoint),
+      );
+      for (let inner = located.length - 1; inner > 0; inner -= 1) {
+        const contained = located[inner];
+        if (!contained || !groups.has(contained.key)) continue;
+        const container = located.find(
+          (candidate, index) =>
+            index < inner &&
+            groups.has(candidate.key) &&
+            candidate.group.evidenceQuote.includes(
+              contained.group.evidenceQuote,
+            ) &&
+            candidate.span.startCodePoint <=
+              contained.span.startCodePoint &&
+            contained.span.endCodePoint <= candidate.span.endCodePoint,
+        );
+        if (!container) continue;
+        container.group.entities.push(...contained.group.entities);
+        groups.delete(contained.key);
+      }
+    }
+  }
+  const exactEntities = [...groups.values()].map(({ entities: values }) => {
     const eligibleValues = evidenceEligibleEntityIds
       ? values.filter((entity) =>
           evidenceEligibleEntityIds.has(entity.candidateId),
@@ -1602,30 +1671,57 @@ export function filterResolvedSelfRelationships(
   });
 }
 
-function chunkBlocks(blocks: SourceBlock[]) {
+export function chunkBlocks(
+  blocks: SourceBlock[],
+  headingContextOnly = false,
+) {
   const chunks: Array<{
     context: SourceBlock[];
     target: SourceBlock[];
   }> = [];
   let target: SourceBlock[] = [];
   let targetCharacters = 0;
+  // Heading paratext guard (EXTRACT_HEADING_CONTEXT_ONLY): a chapter title is
+  // display scaffolding, not narrative assertion, yet as a target block it can
+  // mint an entity whose only evidence is the title ("Chapter 42: Butler
+  // Klee") that later becomes the canonical resolver target. Headings ride
+  // along as context for the chunk covering the following body blocks, so the
+  // text stays visible but can never be cited (deterministically enforced by
+  // filterDeterministicallySupported, which rejects non-target citations).
+  let headings: SourceBlock[] = [];
+
+  const pushChunk = () => {
+    const previous = chunks.at(-1)?.target ?? [];
+    chunks.push({
+      context: [...previous.slice(-3), ...headings],
+      target,
+    });
+    headings = [];
+    target = [];
+    targetCharacters = 0;
+  };
 
   for (const block of blocks) {
+    if (headingContextOnly && block.kind === "heading") {
+      headings.push(block);
+      continue;
+    }
     if (
       target.length > 0 &&
       targetCharacters + block.text.length > extractionTargetCharacters
     ) {
-      const previous = chunks.at(-1)?.target ?? [];
-      chunks.push({ context: previous.slice(-3), target });
-      target = [];
-      targetCharacters = 0;
+      pushChunk();
     }
     target.push(block);
     targetCharacters += block.text.length;
   }
   if (target.length > 0) {
-    const previous = chunks.at(-1)?.target ?? [];
-    chunks.push({ context: previous.slice(-3), target });
+    pushChunk();
+  }
+  // Trailing paratext with no following body block stays visible on the last
+  // chunk instead of vanishing.
+  if (headings.length > 0) {
+    chunks.at(-1)?.context.push(...headings);
   }
   return chunks;
 }
@@ -1957,6 +2053,13 @@ export async function extractChapter(input: {
     details: [],
   };
   const coverageWorkItems: CoverageWorkItem[] = [];
+  const headingContextOnly =
+    input.config.EXTRACT_HEADING_CONTEXT_ONLY !== "0";
+  // Heading paratext is context-only under the guard: never a gap/recall cue
+  // and never an extraction target (chunkBlocks routes it into chunk context).
+  const targetableBlocks = headingContextOnly
+    ? input.blocks.filter((block) => block.kind !== "heading")
+    : input.blocks;
   const typedDesignationCandidates =
     inventoryTypedDesignationCandidates(input.blocks);
   const typedEntityCandidates = typedDesignationCandidates.map(
@@ -1989,7 +2092,7 @@ export async function extractChapter(input: {
     })),
   ];
   const referentCoverageGaps = selectReferentCoverageGaps({
-    blocks: input.blocks,
+    blocks: targetableBlocks,
     scaffold: coverageScaffold,
   });
   const noDurableReferentGapIds: string[] = [];
@@ -2007,7 +2110,7 @@ export async function extractChapter(input: {
   let deterministicRejectedCount = 0;
   const priorReferences: ResolvedPriorReference[] = [];
 
-  const chunks = chunkBlocks(input.blocks);
+  const chunks = chunkBlocks(input.blocks, headingContextOnly);
   const priorReferencesForBlocks = (
     blocks: readonly { id: string }[],
   ) => filterPriorReferencesForBlocks(priorReferences, blocks);

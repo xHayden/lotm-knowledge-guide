@@ -75,7 +75,10 @@ const RULES: KindRule[] = [
   },
   {
     id: "document",
-    re: /\b(?:book|tome|scroll|journal|diary|notebook|manuscript|codex|register|ledger|gazette|newspaper|almanac|dictionary|encyclopedia|letter|note|notes|report|dynasty|records?)\b/iu,
+    // "dynasty" was once listed here and wrongly promoted ruling houses
+    // ("Tudor Dynasty") to document; a dynasty name carries no document
+    // signal, so it falls through to the model's kind.
+    re: /\b(?:book|tome|scroll|journal|diary|notebook|manuscript|codex|register|ledger|gazette|newspaper|almanac|dictionary|encyclopedia|letter|note|notes|report|records?)\b/iu,
     expect: ["document"],
     suggest: "document",
   },

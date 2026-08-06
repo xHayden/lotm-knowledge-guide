@@ -50,6 +50,22 @@ const environmentSchema = z.object({
   // legacy any-current-claim population for A/B. The summary-CONTENT owned-only
   // rules are unconditional correctness, not gated.
   EDITORIAL_OWNED_ONLY: z.enum(["0", "1"]).optional(),
+  // Safe subject-first inverse rendering of incoming relationship edges at
+  // pageClaims: a default-deny predicate template map re-voices an incoming
+  // edge ("Wendy Smyrin is the owner of Smyrin Bakery.") as a copular
+  // subject-defining statement ("Smyrin Bakery is owned or operated by Wendy
+  // Smyrin.") so entities known only through such edges can ground an
+  // overview. Templates are fixed strings gated on mechanical checks (predicate
+  // allowlist + the edge text naming the subject); the ownable-claims gate
+  // itself is unchanged. "0" restores contextual-only rendering for A/B.
+  EDITORIAL_SAFE_INVERSE: z.enum(["0", "1"]).optional(),
+  // Heading paratext guard: source blocks with kind "heading" (chapter titles
+  // and similar paratext) stay visible as extraction context but are never
+  // extraction targets or gap/recall cues, so a chapter title like
+  // "Chapter 42: Butler Klee" cannot mint a titles-only entity that later
+  // becomes the canonical resolver target. "0" restores headings as ordinary
+  // target blocks for A/B.
+  EXTRACT_HEADING_CONTEXT_ONLY: z.enum(["0", "1"]).optional(),
   // Resolver candidate-card v2: exact-match prior cards lead with the stored
   // designation that actually matched (readerHeading demoted to context), and
   // raw semantic distances are replaced with categorical retrieval labels.
