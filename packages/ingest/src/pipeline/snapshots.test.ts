@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { selectReaderPresentationDirective } from "@lotm/db";
 import {
   DrizzleError,
   DrizzleQueryError,
@@ -6,6 +7,7 @@ import {
 import {
   bindEditorialRealizations,
   buildDeterministicEntityPresentation,
+  selectPresentationFallbackName,
   buildDeterministicEditorialPlan,
   buildDeterministicEditorialArticle,
   isOwnableEditorialClaim,
@@ -1126,6 +1128,76 @@ describe("chapter-versioned entity presentations", () => {
       titleKind: "normalized",
       sourceNameIds: ["name-1"],
       claimIds: [],
+    });
+  });
+
+  it("prefers the heading row as the provisional-title fallback source", () => {
+    const rows = [
+      {
+        id: "name-early",
+        text: "his mother",
+        kind: "provisional",
+        chapter: 1,
+      },
+      {
+        id: "name-heading",
+        text: "Klein's mother",
+        kind: "provisional",
+        chapter: 1,
+      },
+    ];
+    expect(
+      selectPresentationFallbackName(rows, "Klein's mother")?.id,
+    ).toBe("name-heading");
+    // No exact heading row: earliest visible row (query order) wins.
+    expect(
+      selectPresentationFallbackName(rows, "Klein's Mother")?.id,
+    ).toBe("name-early");
+    expect(selectPresentationFallbackName([], "Klein's mother")).toBeNull();
+  });
+
+  it("deterministic builder cites the provisional fallback row", () => {
+    // The SNAPSHOT_PROVISIONAL_TITLE fallback hands the heading's own
+    // designation row to the presentation path; the deterministic builder
+    // must carry the row id (publication throws on empty sourceNameIds).
+    expect(
+      buildDeterministicEntityPresentation({
+        name: "Klein's mother",
+        names: [
+          {
+            id: "name-heading",
+            text: "Klein's mother",
+            kind: "provisional",
+            chapter: 1,
+          },
+        ],
+      }),
+    ).toEqual({
+      title: "Klein's mother",
+      shortDescription: null,
+      titleKind: "attested",
+      sourceNameIds: ["name-heading"],
+      claimIds: [],
+    });
+  });
+
+  it("curated directive fires for a provisional-only names list", () => {
+    // For any non-empty names pool generateEntityPresentation takes the
+    // curated early-return, so a provisional-only entity publishes under the
+    // RAW row text (no sentence-casing — "stack of books" stays lowercase).
+    // The title is reader-inert today (headings come from
+    // selectReaderDesignation); this pins the branch that actually runs.
+    const directive = selectReaderPresentationDirective("lotm", 1, [
+      {
+        id: "name-heading",
+        text: "stack of books",
+        chapter: 1,
+        kind: "provisional",
+      },
+    ]);
+    expect(directive?.sourceName).toMatchObject({
+      id: "name-heading",
+      text: "stack of books",
     });
   });
 

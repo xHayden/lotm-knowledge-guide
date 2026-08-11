@@ -153,6 +153,13 @@ const environmentSchema = z.object({
   // later boundary until a snapshot publishes (closes the 7/308 black hole
   // from the 50/50 run). "0" restores the changed-entities-only population.
   SNAPSHOT_ZERO_PUBLISHED_RETRY: z.enum(["0", "1"]).optional(),
+  // Descriptor-headed entities ("Klein's mother"): publish snapshots under
+  // the heading's own designation row when no reader-visible proper name
+  // exists yet, instead of failing SNAPSHOT_PRESENTATION_NAME_MISSING forever.
+  // Page headings self-correct at read time once a proper name is attested;
+  // the presentation row regenerates at the next ownable-claim boundary.
+  // "0" restores the name-required behavior.
+  SNAPSHOT_PROVISIONAL_TITLE: z.enum(["0", "1"]).optional(),
   OLLAMA_BASE_URL: z.string().url().default(runtimeDefaults.ollamaBaseUrl),
   OLLAMA_EXTRACTION_MODEL: z
     .string()

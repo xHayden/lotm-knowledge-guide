@@ -1202,6 +1202,20 @@ export function entityPresentationContentEqual(
   );
 }
 
+/**
+ * Last-resort presentation source for a descriptor-headed entity
+ * (SNAPSHOT_PROVISIONAL_TITLE): prefer the row whose text is the selected
+ * heading so the published title stays aligned with the page heading; fall
+ * back to the earliest visible row (the query orders by visibility) so the
+ * choice is deterministic when the heading text has no exact row.
+ */
+export function selectPresentationFallbackName(
+  rows: readonly EditorialName[],
+  headingText: string,
+): EditorialName | null {
+  return rows.find((row) => row.text === headingText) ?? rows[0] ?? null;
+}
+
 export function buildDeterministicEntityPresentation(
   input: Pick<EditorialInput, "name" | "names">,
 ): GeneratedEntityPresentation {
@@ -3486,17 +3500,64 @@ export async function backfillPublishedSnapshots(
               nameUnion: false,
             })
           : null;
+        const editorialNames: EditorialName[] = page.aliases.map(
+          (alias) => ({
+            id: alias.id,
+            text: alias.name,
+            kind: alias.kind,
+            chapter: alias.chapter,
+          }),
+        );
+        if (
+          editorialNames.length === 0 &&
+          config.SNAPSHOT_PROVISIONAL_TITLE !== "0"
+        ) {
+          // Reader-visible aliases exclude descriptor designations, so an
+          // entity whose only designations are provisional ("Klein's mother")
+          // hands the presentation writer an empty source-name list and can
+          // never publish a snapshot. Supply one of the canonical entity's own
+          // active designation rows as the last-resort presentation source
+          // (descriptors are already the heading's last-resort tier). The
+          // heading text may belong to another identity member, so the exact
+          // match can miss — any active row is an acceptable citation and the
+          // earliest-visible pick is deterministic. Page headings self-correct
+          // at read time the moment a proper name is attested; this
+          // presentation row regenerates at the entity's next ownable-claim
+          // boundary.
+          const headingRows = await db
+            .select({
+              id: entityNames.id,
+              text: entityNames.displayName,
+              kind: entityNames.nameKind,
+              chapter: entityNames.visibleFromChapter,
+            })
+            .from(entityNames)
+            .where(
+              and(
+                eq(entityNames.bookId, book.id),
+                eq(entityNames.entityId, page.topic.entityId),
+                eq(entityNames.publicationState, "published"),
+                lte(entityNames.visibleFromChapter, chapter),
+                activeClaimSql("entity_name", entityNames.id),
+              ),
+            )
+            .orderBy(
+              entityNames.visibleFromChapter,
+              entityNames.createdAt,
+              entityNames.id,
+            );
+          const fallbackName = selectPresentationFallbackName(
+            headingRows,
+            subjectName,
+          );
+          if (fallbackName) editorialNames.push(fallbackName);
+        }
         const baseInput: EditorialInput = {
           entityId: page.topic.entityId,
           name: page.topic.sourceName ?? page.topic.name,
           kind: page.topic.kind ?? "unknown",
           chapter,
-          names: page.aliases.map((alias) => ({
-            id: alias.id,
-            text: alias.name,
-            kind: alias.kind,
-            chapter: alias.chapter,
-          })),
+          names: editorialNames,
           needsSnapshot: false,
           needsPresentation: false,
           previousSummary: previousPage?.summary ?? null,
