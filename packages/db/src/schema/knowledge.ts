@@ -607,6 +607,93 @@ export const entities = knowledgeSchema.table(
   ],
 );
 
+/**
+ * Append-only, chapter-stamped object classifications.
+ *
+ * `entities.internal_kind_hint` remains the immutable creation-time fallback;
+ * later chapters publish a new assignment instead of mutating that value and
+ * leaking the later classification through earlier reader boundaries.
+ */
+export const entityKindAssignments = knowledgeSchema.table(
+  "entity_kind_assignments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    evidenceSpanId: uuid("evidence_span_id")
+      .notNull()
+      .references(() => evidenceSpans.id),
+    ...provenanceColumns(),
+    kind: entityKind("kind").notNull(),
+    publicationState: publicationState("publication_state")
+      .default("candidate")
+      .notNull(),
+    extractionRunId: uuid("extraction_run_id").references(
+      () => ingestionRuns.id,
+    ),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("entity_kind_assignments_boundary_idx").on(
+      table.bookId,
+      table.entityId,
+      table.visibleFromChapter,
+    ),
+    index("entity_kind_assignments_entity_chapter_idx").on(
+      table.entityId,
+      table.visibleFromChapter.desc(),
+    ),
+    ...provenanceChecks(table),
+  ],
+);
+
+/** Ordered, immutable provenance spans for one entity-kind assignment. */
+export const entityKindAssignmentEvidence = knowledgeSchema.table(
+  "entity_kind_assignment_evidence",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    entityKindAssignmentId: uuid("entity_kind_assignment_id")
+      .notNull()
+      .references(() => entityKindAssignments.id, {
+        onDelete: "cascade",
+      }),
+    evidenceSpanId: uuid("evidence_span_id")
+      .notNull()
+      .references(() => evidenceSpans.id),
+    evidenceRole: text("evidence_role")
+      .$type<"primary" | "supporting">()
+      .notNull(),
+    evidenceOrder: integer("evidence_order").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("entity_kind_assignment_evidence_order_idx").on(
+      table.entityKindAssignmentId,
+      table.evidenceOrder,
+    ),
+    uniqueIndex("entity_kind_assignment_evidence_span_idx").on(
+      table.entityKindAssignmentId,
+      table.evidenceSpanId,
+    ),
+    index("entity_kind_assignment_evidence_span_lookup_idx").on(
+      table.evidenceSpanId,
+    ),
+    check(
+      "entity_kind_assignment_evidence_role_known",
+      sql`${table.evidenceRole} in ('primary', 'supporting')`,
+    ),
+    check(
+      "entity_kind_assignment_evidence_role_order_valid",
+      sql`(${table.evidenceRole} = 'primary' and ${table.evidenceOrder} = 0)
+        or (${table.evidenceRole} = 'supporting' and ${table.evidenceOrder} > 0)`,
+    ),
+  ],
+);
+
 export const entityNames = knowledgeSchema.table(
   "entity_names",
   {
@@ -1046,7 +1133,7 @@ export const artifactDependencies = knowledgeSchema.table(
     check(
       "artifact_dependencies_kinds_known",
       sql`${table.derivedKind} in ('snapshot', 'entity_presentation', 'search_document', 'image_annotation', 'redirect')
-        and ${table.inputKind} in ('asset_placement', 'evidence_span', 'entity_name', 'observation', 'relationship', 'structured_detail', 'image_annotation')`,
+        and ${table.inputKind} in ('asset_placement', 'evidence_span', 'entity_kind', 'entity_name', 'observation', 'relationship', 'structured_detail', 'image_annotation')`,
     ),
   ],
 );
@@ -1092,6 +1179,12 @@ export const claimAdjudications = knowledgeSchema.table(
 
 export type Entity = typeof entities.$inferSelect;
 export type NewEntity = typeof entities.$inferInsert;
+export type EntityKindAssignment = typeof entityKindAssignments.$inferSelect;
+export type NewEntityKindAssignment = typeof entityKindAssignments.$inferInsert;
+export type EntityKindAssignmentEvidence =
+  typeof entityKindAssignmentEvidence.$inferSelect;
+export type NewEntityKindAssignmentEvidence =
+  typeof entityKindAssignmentEvidence.$inferInsert;
 export type EntityName = typeof entityNames.$inferSelect;
 export type NewEntityName = typeof entityNames.$inferInsert;
 export type EntityPresentation = typeof entityPresentations.$inferSelect;

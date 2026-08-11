@@ -2,6 +2,7 @@ export * from "./article-eligibility";
 export * from "./contracts";
 export * from "./embedding";
 export * from "./eligibility";
+export * from "./entity-kinds";
 export * from "./identity";
 export * from "./importance";
 export * from "./policies";

@@ -1,6 +1,8 @@
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import {
   entities,
+  entityKindAssignmentEvidence,
+  entityKindAssignments,
   entityNames,
   observations,
   relationshipObservations,
@@ -15,6 +17,18 @@ export const newSourceDocumentSchema = createInsertSchema(documents);
 
 export const entitySchema = createSelectSchema(entities);
 export const newEntitySchema = createInsertSchema(entities);
+export const entityKindAssignmentSchema = createSelectSchema(
+  entityKindAssignments,
+);
+export const newEntityKindAssignmentSchema = createInsertSchema(
+  entityKindAssignments,
+);
+export const entityKindAssignmentEvidenceSchema = createSelectSchema(
+  entityKindAssignmentEvidence,
+);
+export const newEntityKindAssignmentEvidenceSchema = createInsertSchema(
+  entityKindAssignmentEvidence,
+);
 export const entityNameSchema = createSelectSchema(entityNames);
 export const newEntityNameSchema = createInsertSchema(entityNames);
 export const observationSchema = createSelectSchema(observations);

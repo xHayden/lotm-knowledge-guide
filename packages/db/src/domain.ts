@@ -93,6 +93,7 @@ export const structuredDetailKindValues = [
 ] as const;
 
 export const claimKindValues = [
+  "entity_kind",
   "entity_name",
   "entity_presentation",
   "observation",
