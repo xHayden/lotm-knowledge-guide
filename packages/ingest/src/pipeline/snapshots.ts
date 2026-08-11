@@ -258,6 +258,23 @@ export function safeSnapshotFailureCode(error: unknown) {
   return "SNAPSHOT_UNCLASSIFIED_FAILURE";
 }
 
+/**
+ * SNAPSHOT_PRESENTATION_NAME_MISSING previously surfaced only on the private
+ * stderr diagnostics channel, so an entity whose publication failed there
+ * could end a run with zero published snapshots and no public trace (7/308
+ * entities in the 50/50 run). The failure now ALSO emits a public counted
+ * stage line. Codes compose mechanically as colon-joined segments
+ * (SNAPSHOT_PUBLICATION:SNAPSHOT_PRESENTATION_NAME_MISSING), so segment
+ * equality — not substring matching — identifies the class.
+ */
+export function isPresentationNameMissingFailure(
+  diagnosticCode: string,
+): boolean {
+  return diagnosticCode
+    .split(":")
+    .includes("SNAPSHOT_PRESENTATION_NAME_MISSING");
+}
+
 export function readerTextMentionsName(text: string, name: string) {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(
@@ -846,6 +863,34 @@ export function validatedEditorialClaimForWriter(
 ) {
   const { quote: _evidenceDropdownQuote, ...validatedClaim } = claim;
   return validatedClaim;
+}
+
+/**
+ * Claim ids justifying a zero-published-snapshot regeneration. An entity whose
+ * snapshot publication failed at an earlier boundary keeps zero active
+ * published snapshots until a future chapter happens to re-touch it, so no
+ * current-chapter claim exists to justify the rebuild. The projection it is
+ * owed regenerates from the latest chapter holding an ownable claim (the
+ * boundary that failed). Entities with no ownable claim in any chapter still
+ * return empty — the fabricated-from-foreign-mentions gate is unchanged.
+ * Purely mechanical: chapter max plus the existing ownable routing.
+ */
+export function zeroSnapshotRecoveryClaimIds(
+  claims: EditorialClaim[],
+  subjectName: string,
+  ownedOnlyGate: boolean,
+): string[] {
+  const ownable = claims.filter(
+    (claim) =>
+      !ownedOnlyGate || isOwnableEditorialClaim(claim, subjectName),
+  );
+  const latestChapter = ownable.reduce(
+    (max, claim) => Math.max(max, claim.chapter),
+    0,
+  );
+  return ownable
+    .filter((claim) => claim.chapter === latestChapter)
+    .map((claim) => claim.id);
 }
 
 interface EditorialName {
@@ -3202,6 +3247,38 @@ export async function backfillPublishedSnapshots(
           entityIdSet.add(name.entityId);
         }
       }
+      // Zero-published-snapshot recovery: an entity whose snapshot publication
+      // failed at an earlier boundary has zero active published snapshots and
+      // only re-entered this changed-entity population when a later chapter
+      // happened to re-touch it — a black hole (7/308 entities in the 50/50
+      // run). Such an entity is now always eligible for regeneration at the
+      // next boundary. Default ON; SNAPSHOT_ZERO_PUBLISHED_RETRY="0" restores
+      // the changed-entities-only population for A/B.
+      const zeroSnapshotRetry =
+        config.SNAPSHOT_ZERO_PUBLISHED_RETRY !== "0";
+      const zeroSnapshotEntityIds = new Set<string>();
+      if (zeroSnapshotRetry) {
+        const unsnapshotted = await db.execute<{ entityId: string }>(sql`
+          select distinct entity_id as "entityId"
+          from knowledge.entity_names
+          where book_id = ${book.id}
+            and publication_state = 'published'
+            and visible_from_chapter <= ${chapter}
+            and ${activeClaimSql("entity_name", entityNames.id)}
+            and not exists (
+              select 1
+              from knowledge.entity_snapshots
+              where entity_snapshots.book_id = ${book.id}
+                and entity_snapshots.entity_id = entity_names.entity_id
+                and entity_snapshots.publication_state = 'published'
+                and ${activeClaimSql("snapshot", entitySnapshots.id)}
+            )
+        `);
+        for (const row of Array.from(unsnapshotted)) {
+          zeroSnapshotEntityIds.add(row.entityId);
+          entityIdSet.add(row.entityId);
+        }
+      }
       const entityIds = [...entityIdSet];
       if (entityIds.length === 0) {
         if (activateReaderBoundary) {
@@ -3344,7 +3421,7 @@ export async function backfillPublishedSnapshots(
         // through incoming relationships. An entity with no ownable current
         // claim is not projected and renders as overviewStatus:
         // "evidence_fallback" with its relationships.
-        const currentClaimIds = claims
+        let currentClaimIds = claims
           .filter(
             (claim) =>
               claim.chapter === chapter &&
@@ -3352,6 +3429,19 @@ export async function backfillPublishedSnapshots(
                 isOwnableEditorialClaim(claim, subjectName)),
           )
           .map((claim) => claim.id);
+        if (
+          currentClaimIds.length === 0 &&
+          zeroSnapshotEntityIds.has(page.topic.entityId)
+        ) {
+          // This entity is owed a snapshot from a failed earlier boundary and
+          // has no current-chapter claim to justify one; regenerate from its
+          // latest ownable claims instead of waiting for a re-touch.
+          currentClaimIds = zeroSnapshotRecoveryClaimIds(
+            claims,
+            subjectName,
+            ownedOnlyGate,
+          );
+        }
         if (currentClaimIds.length === 0) {
           // A previously published snapshot/presentation at THIS boundary was
           // necessarily justified by claims that no longer qualify (the
@@ -3889,6 +3979,21 @@ export async function backfillPublishedSnapshots(
             diagnosticCode: baseDiagnosticCode,
             error,
           });
+          if (isPresentationNameMissingFailure(baseDiagnosticCode)) {
+            // Public counted stage line for the failure class that previously
+            // vanished into the private stderr channel, leaving the entity
+            // with zero published snapshots and no visible trace in the run
+            // log. The durable failed-run row and private trace are unchanged.
+            reportSnapshotProgress({
+              chapter,
+              entityId: batch[0]?.entityId ?? "unknown",
+              stage: "snapshot_presentation_name_missing",
+              state: "warn",
+              item: offset + 1,
+              items: inputs.length,
+              diagnosticCode: baseDiagnosticCode,
+            });
+          }
           await db
             .update(ingestionRuns)
             .set({

@@ -640,6 +640,31 @@ function currentResolutionEntry(
   };
 }
 
+/**
+ * Deduplicates the merged synthetic + extracted alias attestations for the
+ * accepted entities. The dedup key is (entityRef, normalized name, nameKind),
+ * NOT the normalized name alone: the same surface string attested with a
+ * different designation kind — "Sailor" as a title versus "Sailor" as a name —
+ * is a distinct attestation, and collapsing on name alone silently dropped the
+ * second kind. Purely mechanical (exact string equality on model-emitted
+ * values); no cache-key input is involved.
+ */
+export function dedupeResolvedAliases(
+  aliases: ExtractionOutput["aliases"],
+  acceptedRefs: ReadonlySet<string>,
+): ExtractionOutput["aliases"] {
+  const aliasKeys = new Set<string>();
+  return aliases.filter((alias) => {
+    if (!acceptedRefs.has(alias.entityRef)) return false;
+    const key = `${alias.entityRef}\0${normalizeIdentityText(
+      alias.name,
+    )}\0${alias.nameKind}`;
+    if (aliasKeys.has(key)) return false;
+    aliasKeys.add(key);
+    return true;
+  });
+}
+
 function resolveMappedRef(
   reference: string,
   remap: ReadonlyMap<string, string>,
@@ -1446,19 +1471,13 @@ export async function resolveInventoryEntities(input: {
     ...currentEntries.map((entry) => entry.ref),
     ...input.currentRegistry.map((entry) => entry.ref),
   ]);
-  const aliasKeys = new Set<string>();
-  const aliases = [...syntheticAliases, ...input.output.aliases]
-    .map((alias) => ({
+  const aliases = dedupeResolvedAliases(
+    [...syntheticAliases, ...input.output.aliases].map((alias) => ({
       ...alias,
       entityRef: remapRef(alias.entityRef),
-    }))
-    .filter((alias) => {
-      if (!acceptedRefs.has(alias.entityRef)) return false;
-      const key = `${alias.entityRef}\0${normalizeIdentityText(alias.name)}`;
-      if (aliasKeys.has(key)) return false;
-      aliasKeys.add(key);
-      return true;
-    });
+    })),
+    acceptedRefs,
+  );
   const output = extractionOutputSchema.parse({
     entities: acceptedEntities,
     aliases,

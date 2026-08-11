@@ -34,6 +34,7 @@ import {
   entityPresentationContentEqual,
   entityPresentationProjection,
   inventsDirectSubjectLocation,
+  isPresentationNameMissingFailure,
   maximumEditorialPlanSelections,
   needsGeneratedEntityPresentation,
   readerTextMentionsName,
@@ -45,6 +46,7 @@ import {
   snapshotFailureTrace,
   stableEditorialCacheInput,
   validatedEditorialClaimForWriter,
+  zeroSnapshotRecoveryClaimIds,
 } from "./snapshots";
 import { renderDirectIdentityProposition } from "@lotm/editorial";
 import {
@@ -124,6 +126,38 @@ describe("snapshot failure diagnostics", () => {
         }),
       }),
     ]);
+  });
+
+  it("classifies the presentation-name-missing class through the publication wrapper", () => {
+    // The exact production composition: the inner throw inside the publication
+    // transaction, wrapped the way the catch block wraps it.
+    const inner = new Error("SNAPSHOT_PRESENTATION_NAME_MISSING");
+    const wrapped = new Error(
+      `SNAPSHOT_PUBLICATION:${safeSnapshotFailureCode(inner)}`,
+      { cause: inner },
+    );
+    expect(safeSnapshotFailureCode(wrapped)).toBe(
+      "SNAPSHOT_PUBLICATION:SNAPSHOT_PRESENTATION_NAME_MISSING",
+    );
+    expect(
+      isPresentationNameMissingFailure(safeSnapshotFailureCode(wrapped)),
+    ).toBe(true);
+    expect(
+      isPresentationNameMissingFailure(
+        "SNAPSHOT_PRESENTATION_NAME_MISSING",
+      ),
+    ).toBe(true);
+    // Segment equality, not substring matching: sibling codes stay out.
+    expect(
+      isPresentationNameMissingFailure(
+        "SNAPSHOT_PUBLICATION:SNAPSHOT_DATABASE_FAILURE",
+      ),
+    ).toBe(false);
+    expect(
+      isPresentationNameMissingFailure(
+        "SNAPSHOT_PRESENTATION_NAME_INVALID",
+      ),
+    ).toBe(false);
   });
 
   it("retains the exact private cause when no bounded code applies", () => {
@@ -1859,6 +1893,51 @@ describe("deterministic editorial fallback", () => {
         "Anything",
       ),
     ).toBe(true);
+  });
+
+  it("regenerates a zero-snapshot entity from its latest ownable claims only", () => {
+    const base = {
+      kind: "observation" as const,
+      quote: null,
+      status: "confirmed",
+      importance: "notable",
+    };
+    const claims = [
+      { ...base, id: "early", chapter: 3, statement: "Daly is a Nighthawk." },
+      {
+        ...base,
+        id: "latest",
+        chapter: 7,
+        statement: "Daly is a Spirit Medium.",
+      },
+      // Foreign contextual claim in the latest chapter: never ownable, never
+      // justifies the regeneration.
+      {
+        ...base,
+        id: "foreign",
+        chapter: 7,
+        contextual: true,
+        statement:
+          "Grain Act: Under the Grain Act, officials such as Daly convene.",
+      },
+    ];
+    // The owed boundary is the latest chapter holding an ownable claim.
+    expect(zeroSnapshotRecoveryClaimIds(claims, "Daly", true)).toEqual([
+      "latest",
+    ]);
+    // No ownable claim in any chapter: the entity stays unprojected — the
+    // fabricated-from-foreign-mentions gate survives the recovery path.
+    expect(
+      zeroSnapshotRecoveryClaimIds(
+        claims.filter((claim) => claim.id === "foreign"),
+        "Daly",
+        true,
+      ),
+    ).toEqual([]);
+    // Gate off ("0" A/B arm semantics): contextual claims count again.
+    expect(
+      zeroSnapshotRecoveryClaimIds(claims, "Daly", false).sort(),
+    ).toEqual(["foreign", "latest"]);
   });
 
   it("builds an overview from a subject-defining contextual claim (incoming relationship)", () => {

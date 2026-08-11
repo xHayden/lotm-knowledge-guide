@@ -137,6 +137,22 @@ const environmentSchema = z.object({
   // designation of neither conjunct - return unresolved. Replay-validated
   // 6/6 at 3/3. "0" restores the plain concept prompt.
   RESOLVER_CONJUNCTION_GUARD: z.enum(["0", "1"]).optional(),
+  // Component-kind review (ported codex island): after the accepted identity
+  // partition, a focused constrained-format model call reviews the object kind
+  // of each eligible component (new roots; prior roots with a generic kind, a
+  // specific-kind conflict, or a revision-routed member) and publishes any
+  // evidence-backed change as an entity_kind_assignments claim. Fixes kinds
+  // frozen at first extraction (Sailor/Seer/Daly stuck "unknown"). Terminal
+  // model failures degrade loudly to the extractor/prior kind and never fail
+  // the chapter. "0" restores the pre-review pipeline byte-for-byte: no island
+  // calls, no assignment rows, and the reader helper falls back to
+  // internal_kind_hint on an assignment-free corpus.
+  COMPONENT_KIND_REVIEW: z.enum(["0", "1"]).optional(),
+  // Zero-published-snapshot recovery: an entity whose snapshot publication
+  // failed at an earlier boundary re-enters the projection population at every
+  // later boundary until a snapshot publishes (closes the 7/308 black hole
+  // from the 50/50 run). "0" restores the changed-entities-only population.
+  SNAPSHOT_ZERO_PUBLISHED_RETRY: z.enum(["0", "1"]).optional(),
   OLLAMA_BASE_URL: z.string().url().default(runtimeDefaults.ollamaBaseUrl),
   OLLAMA_EXTRACTION_MODEL: z
     .string()

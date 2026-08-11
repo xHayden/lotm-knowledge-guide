@@ -12,6 +12,7 @@ import {
 import type { ExtractionOutput } from "./contracts";
 import {
   currentCandidateSourceContext,
+  dedupeResolvedAliases,
   entityResolutionOutputSchema,
   entityResolutionOutputSchemaForHandles,
   entityResolutionSystemPrompt,
@@ -742,6 +743,42 @@ describe("resolver concept-continuation arm", () => {
     expect(keys.indexOf("claimCount")).toBe(
       keys.indexOf("firstKnownChapter") + 1,
     );
+  });
+});
+
+describe("resolved alias dedup", () => {
+  it("keys dedup on (name, nameKind) so a title attestation of a known name survives", () => {
+    const alias = (
+      name: string,
+      nameKind: ExtractionOutput["aliases"][number]["nameKind"],
+      entityRef = "prior:0",
+    ): ExtractionOutput["aliases"][number] => ({
+      candidateId: `entity:${name}:${nameKind}`,
+      entityRef,
+      name,
+      nameKind,
+      blockId: "chapter-14:block-1",
+      evidenceQuote: name,
+    });
+    const deduped = dedupeResolvedAliases(
+      [
+        alias("Sailor", "title"),
+        // Same surface string, different designation kind: a distinct
+        // attestation that the name-only key silently dropped.
+        alias("Sailor", "name"),
+        // Exact repeat of an earlier (name, nameKind) pair: still deduped.
+        alias("Sailor", "title"),
+        // Normalized-equal variant of the same pair: still deduped.
+        alias("sailor", "title"),
+        // Unaccepted target: still filtered out.
+        alias("Sailor", "title", "new:rejected"),
+      ],
+      new Set(["prior:0"]),
+    );
+    expect(deduped).toEqual([
+      expect.objectContaining({ name: "Sailor", nameKind: "title" }),
+      expect.objectContaining({ name: "Sailor", nameKind: "name" }),
+    ]);
   });
 });
 
