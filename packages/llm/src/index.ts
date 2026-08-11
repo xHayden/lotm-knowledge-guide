@@ -1338,21 +1338,79 @@ function recoverArrayEnvelope(
   return envelope;
 }
 
-interface StructuredChatOptions {
+export interface StructuredChatOptions<Output = unknown> {
   think?: false | "low" | "medium" | "high";
   numPredict?: number;
   maxRepairs?: number;
+  /** May reduce, but never raise, the repository-wide retry ceiling. */
   maxRetries?: number;
+  /**
+   * Per-call seed override. When absent, each whole-operation retry keeps the
+   * default deterministic ladder (42 + retryIndex). A caller that owns its own
+   * retry group (the focused component-kind review) supplies the ladder itself
+   * so a fresh retry never replays the exhausted seed.
+   */
+  seed?: number;
+  /**
+   * Caller-supplied acceptance check run after schema parse. A throw is a
+   * validation failure and enters the same repair path as a schema failure,
+   * with `repairFeedback` supplying the repair prompt for the thrown error.
+   */
+  validateOutput?: (output: Output) => void;
+  /** Maps a validation failure to an exact repair prompt; null declines. */
+  repairFeedback?: (error: unknown) => string | null;
   formatSchema?: z.ZodType;
   timeoutMs?: number;
   operation?: string;
+  /** Private diagnostic hook. It observes invalid generated content only. */
+  onInvalidOutput?: (event: {
+    operation: string;
+    seed: number;
+    repairAttempt: number;
+    content: string;
+    error: unknown;
+  }) => void;
+}
+
+function normalizedStructuredFailureCode(error: unknown) {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+  return (
+    message.match(/^([A-Z][A-Z0-9_]*)(?=:|$)/u)?.[1] ??
+    "OLLAMA_STRUCTURED_OUTPUT_INVALID"
+  );
+}
+
+function reportPrivateInvalidOutput(event: {
+  operation: string;
+  content: string;
+  error: unknown;
+}) {
+  if (process.env.INGEST_DEBUG !== "1") return;
+  try {
+    process.stdout.write(
+      `${JSON.stringify({
+        stage: "structured_chat_invalid_output",
+        operation: event.operation,
+        failureCode: normalizedStructuredFailureCode(event.error),
+        contentHead: event.content.slice(0, 600),
+      })}\n`,
+    );
+  } catch {
+    // Private diagnostics observe invalid output. They never alter repair,
+    // retry, or terminal failure control flow.
+  }
 }
 
 async function structuredChatAttempt<Output>(
   config: OllamaRuntimeConfig,
   schema: z.ZodType<Output>,
   messages: ChatMessage[],
-  options: StructuredChatOptions,
+  options: StructuredChatOptions<Output>,
   retryIndex: number,
 ): Promise<Output> {
   const responseSchema = z.toJSONSchema(
@@ -1373,7 +1431,7 @@ async function structuredChatAttempt<Output>(
       // Temperature remains zero for stable structured output, while each
       // whole-operation retry gets a distinct deterministic path instead of
       // reproducing the same exhausted response.
-      seed: 42 + retryIndex,
+      seed: options.seed ?? 42 + retryIndex,
       timeoutMs: options.timeoutMs,
       errorNamespace: "OLLAMA_STRUCTURED",
       operation: options.operation,
@@ -1389,22 +1447,39 @@ async function structuredChatAttempt<Output>(
       throw new Error("OLLAMA_STRUCTURED_OUTPUT_BUDGET_EXHAUSTED");
     }
     try {
-      return parseStructuredContent(
+      const output = parseStructuredContent(
         schema,
         payload.message.content,
         options.formatSchema ?? schema,
       );
+      options.validateOutput?.(output);
+      return output;
     } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !error.message.startsWith("OLLAMA_STRUCTURED_") ||
-        attempt === maxAttempts - 1
-      ) {
+      const invalidOutput = {
+        operation: options.operation ?? "structured_chat",
+        seed: options.seed ?? 42 + retryIndex,
+        repairAttempt: attempt,
+        content: payload.message.content,
+        error,
+      };
+      reportPrivateInvalidOutput(invalidOutput);
+      try {
+        options.onInvalidOutput?.(invalidOutput);
+      } catch {
+        // Diagnostics never alter model control flow.
+      }
+      const structuredFailure =
+        error instanceof Error &&
+        error.message.startsWith("OLLAMA_STRUCTURED_");
+      if (attempt === maxAttempts - 1) {
         throw error;
       }
+      const repairFeedback = options.repairFeedback?.(error) ?? null;
+      if (!structuredFailure && repairFeedback === null) throw error;
       history.push(payload.message, {
         role: "user",
         content:
+          repairFeedback ??
           "Repair the preceding answer. Return only one JSON object that exactly satisfies the supplied response schema. Do not add prose or fences.",
       });
     }
@@ -1416,7 +1491,7 @@ export async function structuredChat<Output>(
   config: OllamaRuntimeConfig,
   schema: z.ZodType<Output>,
   messages: ChatMessage[],
-  options: StructuredChatOptions = {},
+  options: StructuredChatOptions<Output> = {},
 ): Promise<Output> {
   return retryTransientModelOperation(
     (retryIndex) =>

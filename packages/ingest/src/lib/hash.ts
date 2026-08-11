@@ -24,3 +24,42 @@ export function moduleSourceFingerprint(moduleUrl: string | URL) {
   }
   return fingerprint;
 }
+
+function moduleSourceReadTarget(moduleUrl: string | URL) {
+  return typeof moduleUrl === "string" && moduleUrl.startsWith("file:")
+    ? new URL(moduleUrl)
+    : moduleUrl;
+}
+
+/**
+ * Fingerprints an explicit, ordered source-dependency manifest.
+ *
+ * Both each dependency's identity and its current contents participate in the
+ * digest. Entries are intentionally neither sorted nor deduplicated: adding,
+ * moving, or reordering a semantic-stage leaf must invalidate its cache key.
+ * Unlike `moduleSourceFingerprint`, this reads every leaf on every call so a
+ * long-lived process cannot retain a composite fingerprint after a source
+ * file changes.
+ */
+export async function compositeModuleSourceFingerprint(
+  dependencies: readonly (string | URL)[],
+) {
+  if (dependencies.length === 0) {
+    throw new Error("SOURCE_FINGERPRINT_MANIFEST_EMPTY");
+  }
+
+  const manifest = await Promise.all(
+    dependencies.map(async (dependency, index) => ({
+      index,
+      source: dependency.toString(),
+      sha256: sha256(
+        await readFile(moduleSourceReadTarget(dependency), "utf8"),
+      ),
+    })),
+  );
+
+  return sha256Json({
+    format: "ordered-module-source-manifest-v1",
+    dependencies: manifest,
+  });
+}
