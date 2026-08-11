@@ -15,6 +15,7 @@ import {
   selectReaderDesignation,
   sourceBlocks,
   structuredObservations,
+  visibleEntityKindSql,
 } from "@lotm/db";
 import {
   and,
@@ -626,7 +627,10 @@ export async function auditChapterReview(
           nameKind: entityNames.nameKind,
           originChapter: entityNames.originChapter,
           visibleFromChapter: entityNames.visibleFromChapter,
-          kind: entities.internalKindHint,
+          kind: visibleEntityKindSql({
+            bookId: book.id,
+            chapter: options.chapter,
+          }),
           evidenceSpanId: entityNames.evidenceSpanId,
           sourceOrder: sourceBlocks.order,
           evidenceStartCodePoint: evidenceSpans.startCodePoint,

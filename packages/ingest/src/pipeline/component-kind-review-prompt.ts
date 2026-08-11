@@ -1,0 +1,48 @@
+import {
+  maximumComponentKindSupportingEvidenceSpans,
+} from "./component-kind-review-contracts";
+import {
+  focusedEvidenceCompletenessInstruction,
+  focusedEvidenceReferenceInstruction,
+  focusedEvidenceUniqueVerbatimQuoteInstruction,
+} from "./focused-evidence-contracts";
+
+const maximumComponentKindEvidenceSpans =
+  maximumComponentKindSupportingEvidenceSpans + 1;
+
+export const componentKindJointEvidenceInstruction =
+  "The ordered evidence set must jointly identify the designation and " +
+  "establish the changed category. When the primary citation identifies the " +
+  "designation but does not itself establish the category, include an exact " +
+  "supporting span that does. Use the smallest sufficient evidence set and " +
+  "omit supporting citations that the decision does not need.";
+
+export const componentKindReviewSystemPrompt = `
+Review only the object kind of this accepted identity component. Its identity,
+member designations, and root are immutable. Candidate kinds are hints, not
+evidence or a closed choice set. Use only the supplied source blocks.
+
+Return only the response-schema fields: kind, optional evidence, and rationale.
+The input field priorOrInitialKind is context. When the source does not
+establish a change, put its value in kind, but never return the
+priorOrInitialKind key. Do not emit a disposition or another input field. When
+kind changes, evidence must have one primary citation plus at most
+${maximumComponentKindSupportingEvidenceSpans} supporting citations
+(${maximumComponentKindEvidenceSpans} total). Every evidence entry has one
+explicit role. ${focusedEvidenceReferenceInstruction}
+${focusedEvidenceUniqueVerbatimQuoteInstruction}
+${focusedEvidenceCompletenessInstruction} ${componentKindJointEvidenceInstruction}
+
+Classify what the accepted designation denotes, not a nearby noun. An
+individual character, including one known by a title or persona, is person; an
+office is not automatically its holder. A physical object is item. A venue,
+building, territory, nation, or land is place; an institution or organized
+group is organization. A plural class is not an individual person. A worshiped
+divine being is deity.
+When wording says a Sequence potion is named X, X names the Sequence rank and
+is sequence; potion is for an explicitly designated mixture, dose, or vial. An
+explicitly named formula is recipe. A substance is material unless the source
+establishes it as a required ingredient; a measured amount near formula
+discussion alone is insufficient. term is not a generic fallback. Use another
+ontology kind only when the source establishes it precisely.
+`.trim();

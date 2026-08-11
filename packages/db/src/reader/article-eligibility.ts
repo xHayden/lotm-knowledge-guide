@@ -40,7 +40,7 @@ export interface ArticleVisibilitySignals {
   heading: string;
   /** The nameKind of the selected heading, if known. */
   headingNameKind?: string | null;
-  /** The entity's reader kind (internalKindHint), if known. */
+  /** The entity's reader kind (visibleEntityKindSql at the boundary). */
   kind?: string | null;
   /** Visible edge degree at the reader boundary (higher is more anchored). */
   connectionCount: number;

@@ -39,6 +39,7 @@ import type {
 import { searchInputSchema } from "./contracts";
 import { createReaderScope, type ReaderScope } from "./scope";
 import { activeClaimSql } from "./eligibility";
+import { visibleEntityKindSql } from "./entity-kinds";
 import { isDescriptorDesignation } from "../designations";
 import {
   presentReaderTopics,
@@ -97,7 +98,7 @@ export async function getMentionedReaderTopics(
       slug: entityNames.slug,
       name: entityNames.displayName,
       firstKnownChapter: entityNames.visibleFromChapter,
-      kind: entities.internalKindHint,
+      kind: visibleEntityKindSql(scope),
     })
     .from(entityNames)
     .innerJoin(entities, eq(entities.id, entityNames.entityId))
@@ -112,7 +113,7 @@ export async function getMentionedReaderTopics(
           // Place names also need conservative render-time variants such as
           // "Tingen" for "City of Tingen". The final whole-token matcher
           // still decides whether a returned row is actually present.
-          eq(entities.internalKindHint, "place"),
+          sql`${visibleEntityKindSql(scope)} = 'place'`,
         ),
       ),
     )
@@ -405,7 +406,7 @@ export async function suggestReaderTopics(
       name: entityNames.displayName,
       normalized: entityNames.normalizedName,
       firstKnownChapter: entityNames.visibleFromChapter,
-      kind: entities.internalKindHint,
+      kind: visibleEntityKindSql(scope),
     })
     .from(entityNames)
     .innerJoin(entities, eq(entities.id, entityNames.entityId))
@@ -504,7 +505,7 @@ export async function getEntityPage(
       slug: entityNames.slug,
       name: entityNames.displayName,
       firstKnownChapter: entityNames.visibleFromChapter,
-      kind: entities.internalKindHint,
+      kind: visibleEntityKindSql(scope),
     })
     .from(entityNames)
     .innerJoin(entities, eq(entities.id, entityNames.entityId))
@@ -550,7 +551,7 @@ export async function getEntityPage(
         slug: entityNames.slug,
         name: entityNames.displayName,
         firstKnownChapter: entityNames.visibleFromChapter,
-        kind: entities.internalKindHint,
+        kind: visibleEntityKindSql(scope),
       })
       .from(entityNames)
       .innerJoin(entities, eq(entities.id, entityNames.entityId))

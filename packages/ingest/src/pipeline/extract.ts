@@ -3324,5 +3324,16 @@ export async function extractChapter(input: {
     deterministicRejectedCount,
     output: validated,
     coverage,
+    // Evidence-backed reviewed kind changes for publication. A new-object
+    // assignment is publishable only while its entity survived the downstream
+    // claim gates (orphan prune / component review can drop a claimless new
+    // entity); a prior refinement stands on its own evidence.
+    kindAssignments: identityReview.kindAssignments.filter(
+      (assignment) =>
+        assignment.source === "prior_refinement" ||
+        validated.entities.some(
+          (entity) => entity.ref === assignment.entityRef,
+        ),
+    ),
   };
 }

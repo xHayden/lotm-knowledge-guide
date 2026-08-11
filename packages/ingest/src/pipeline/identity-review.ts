@@ -15,6 +15,14 @@ import {
   type ResolvedPriorReference,
 } from "./identity-resolution";
 import {
+  assertReviewedEntityKindDecisionSet,
+  projectComponentKindReviewPartition,
+  reviewComponentKindsWithDegrade,
+  reviewedKindDecisionsFromComponentResult,
+  type ReviewedEntityKindAssignment,
+  type ReviewedEntityKindDecision,
+} from "./identity-review-kind";
+import {
   chatModelIdentity,
   isRetryableModelFailure,
   retryTransientModelOperation,
@@ -657,6 +665,14 @@ export async function materializeChapterAssignments(input: {
   blocks: readonly SourceBlock[];
   historian: Historian;
   priorReferenceOffset: number;
+  /**
+   * Accepted component-kind review decisions (flag-gated; absent or empty
+   * restores the pre-review materialization byte-for-byte). A decision whose
+   * evidence fields are null is a keep and changes nothing; an evidence-backed
+   * change replaces the deterministic kind for a new root and emits a
+   * publishable kind assignment for either root source.
+   */
+  kindDecisions?: readonly ReviewedEntityKindDecision[];
 }) {
   const itemByHandle = new Map(
     input.items.map((item) => [item.handle, item] as const),
@@ -867,6 +883,54 @@ export async function materializeChapterAssignments(input: {
       : "unknown";
   };
 
+  // Component-kind review results, keyed by resolved root. A keep decision
+  // carries no evidence and repeats the deterministic baseline, so only an
+  // evidence-backed decision can change what materializes; with the flag off
+  // this map is empty and every path below is byte-identical to the
+  // pre-review pipeline.
+  const reviewedKindByRootRef = new Map<
+    string,
+    ReviewedEntityKindDecision
+  >();
+  for (const kindDecision of input.kindDecisions ?? []) {
+    const root = rootByReferent.get(kindDecision.referentHandle);
+    if (!root) {
+      throw new Error("IDENTITY_REVIEW_KIND_TARGET_UNRESOLVED");
+    }
+    if (reviewedKindByRootRef.has(root.ref)) {
+      throw new Error("IDENTITY_REVIEW_KIND_TARGET_DUPLICATE");
+    }
+    reviewedKindByRootRef.set(root.ref, kindDecision);
+  }
+  const reviewedKindChange = (rootRef: string) => {
+    const reviewed = reviewedKindByRootRef.get(rootRef);
+    return reviewed &&
+      reviewed.evidenceReferentHandle !== null &&
+      reviewed.evidenceBlockId !== null &&
+      reviewed.evidenceQuote !== null
+      ? reviewed
+      : null;
+  };
+  const kindAssignments: ReviewedEntityKindAssignment[] = [];
+  const materializedSupportingEvidence = (
+    decision: ReviewedEntityKindDecision,
+  ): ReviewedEntityKindAssignment["supportingEvidence"] =>
+    decision.supportingEvidence.map((support) => {
+      const evidenceItem = itemByHandle.get(support.referentHandle);
+      if (!evidenceItem) {
+        throw new Error(
+          "IDENTITY_REVIEW_KIND_SUPPORTING_EVIDENCE_MISSING",
+        );
+      }
+      return {
+        referentHandle: support.referentHandle,
+        evidenceCandidateId:
+          evidenceItem.assignment.entity.candidateId,
+        blockId: support.blockId,
+        exactQuote: support.exactQuote,
+      };
+    });
+
   for (const item of input.items) {
     const decision = decisionByHandle.get(item.handle);
     if (!decision) {
@@ -882,11 +946,34 @@ export async function materializeChapterAssignments(input: {
           "IDENTITY_REVIEW_NEW_DESIGNATION_KIND_MISSING",
         );
       }
+      const reviewedChange = reviewedKindChange(root.ref);
       entities.push({
         ...item.assignment.entity,
-        kind: materializedNewKind(root.ref),
+        kind: reviewedChange
+          ? reviewedChange.kind
+          : materializedNewKind(root.ref),
         nameKind: decision.designationKind,
       });
+      if (reviewedChange) {
+        const evidenceItem = itemByHandle.get(
+          reviewedChange.evidenceReferentHandle!,
+        );
+        if (!evidenceItem) {
+          throw new Error("IDENTITY_REVIEW_KIND_EVIDENCE_MISSING");
+        }
+        kindAssignments.push({
+          entityRef: root.ref,
+          kind: reviewedChange.kind,
+          evidenceCandidateId:
+            evidenceItem.assignment.entity.candidateId,
+          blockId: reviewedChange.evidenceBlockId!,
+          evidenceQuote: reviewedChange.evidenceQuote!,
+          supportingEvidence:
+            materializedSupportingEvidence(reviewedChange),
+          rationale: reviewedChange.rationale,
+          source: "new_object",
+        });
+      }
     } else if (!decision.designationKind) {
       throw new Error("IDENTITY_REVIEW_EXISTING_TARGET_INVALID");
     } else if (
@@ -910,10 +997,51 @@ export async function materializeChapterAssignments(input: {
         blockId: item.assignment.entity.blockId,
         receiptId: root.ref,
         knownName: root.name,
-        knownKind: root.kind,
+        // A reviewed refinement is chapter-visible knowledge for the claim
+        // phases; a keep repeats the prior kind and changes nothing.
+        knownKind:
+          reviewedKindByRootRef.get(root.ref)?.kind ?? root.kind,
         knownNameKind: root.nameKind,
       });
     }
+  }
+
+  // Prior-corpus refinements: an evidence-backed reviewed kind that differs
+  // from the prior classification publishes a new temporal assignment. The
+  // prior entity's immutable creation-time hint stays untouched — the reader
+  // helper's monotone selection supersedes it at this chapter boundary.
+  for (const [rootRef, reviewedKind] of reviewedKindByRootRef) {
+    const member = input.items.find(
+      (item) => rootByReferent.get(item.handle)?.ref === rootRef,
+    );
+    const root = member ? rootByReferent.get(member.handle) : null;
+    if (
+      !root ||
+      root.source !== "prior" ||
+      reviewedKind.kind === "unknown" ||
+      reviewedKind.kind === root.kind ||
+      !reviewedKindChange(rootRef)
+    ) {
+      continue;
+    }
+    const evidenceItem = itemByHandle.get(
+      reviewedKind.evidenceReferentHandle!,
+    );
+    if (!evidenceItem) {
+      throw new Error("IDENTITY_REVIEW_KIND_EVIDENCE_MISSING");
+    }
+    kindAssignments.push({
+      entityRef: root.ref,
+      kind: reviewedKind.kind,
+      evidenceCandidateId:
+        evidenceItem.assignment.entity.candidateId,
+      blockId: reviewedKind.evidenceBlockId!,
+      evidenceQuote: reviewedKind.evidenceQuote!,
+      supportingEvidence:
+        materializedSupportingEvidence(reviewedKind),
+      rationale: reviewedKind.rationale,
+      source: "prior_refinement",
+    });
   }
 
   const aliasKeys = new Set<string>();
@@ -943,6 +1071,7 @@ export async function materializeChapterAssignments(input: {
       ).values(),
     ],
     referenceMap,
+    kindAssignments,
   };
 }
 
@@ -1038,6 +1167,7 @@ export async function reviewChapterAssignments(input: {
       cacheHit: false,
       referentCount: 0,
       referenceMap: new Map<string, string>(),
+      kindAssignments: [] as ReviewedEntityKindAssignment[],
     };
   }
   const itemByHandle = new Map(
@@ -2300,13 +2430,97 @@ export async function reviewChapterAssignments(input: {
       }
     },
   });
+  // Component-kind review (default ON): a focused constrained-format call per
+  // eligible accepted component, after the identity partition is final and
+  // before materialization. The island keeps its own byte-keyed per-component
+  // cache, so an identity cache hit replays reviewed kinds deterministically
+  // without model calls; a degraded component is never cached and retries on
+  // the next run. With the flag off nothing below runs and materialization is
+  // byte-identical to the pre-review pipeline.
+  const componentKindReviewEnabled =
+    input.config.COMPONENT_KIND_REVIEW !== "0";
+  let kindDecisions: ReviewedEntityKindDecision[] = [];
+  let degradedComponentHandles = new Set<string>();
+  let kindReviewCacheHit = true;
+  let eligibleKindComponentCount = 0;
+  if (componentKindReviewEnabled) {
+    const kindPartition = projectComponentKindReviewPartition({
+      items,
+      decisions: cached.value.review.decisions,
+      draftDecisions,
+      blocks: input.blocks,
+      priorObjectHandle: priorObjectReviewHandle,
+    });
+    eligibleKindComponentCount =
+      kindPartition.requiredComponents.length;
+    const kindReview = await reviewComponentKindsWithDegrade({
+      config: input.config,
+      chapter: input.chapter,
+      partition: kindPartition,
+      onInvalidOutput:
+        process.env.INGEST_DEBUG === "1"
+          ? (event) =>
+              process.stderr.write(
+                `${JSON.stringify({
+                  stage: "component_kind_invalid_output",
+                  chapter: input.chapter,
+                  seed: event.seed,
+                  repairAttempt: event.repairAttempt,
+                  content: event.content,
+                  failureCode:
+                    event.error instanceof Error
+                      ? event.error.message
+                      : String(event.error),
+                })}\n`,
+              )
+          : undefined,
+    });
+    degradedComponentHandles = kindReview.degradedComponentHandles;
+    kindReviewCacheHit = kindReview.cacheHit;
+    kindDecisions = reviewedKindDecisionsFromComponentResult({
+      partitionHash: kindPartition.partitionHash,
+      decisionSetHash: sha256(
+        JSON.stringify(
+          kindReview.decisions.map(
+            ({ cacheHit: _cacheHit, ...decision }) => decision,
+          ),
+        ),
+      ),
+      decisions: kindReview.decisions,
+    });
+  }
+  assertReviewedEntityKindDecisionSet({
+    items,
+    decisions: cached.value.review.decisions,
+    draftDecisions,
+    kindDecisions,
+    degradedComponentHandles,
+    blocks: input.blocks,
+    priorObjectHandle: priorObjectReviewHandle,
+    componentKindReviewEnabled,
+  });
   const materialized = await materializeChapterAssignments({
     items,
     decisions: cached.value.review.decisions,
     blocks: input.blocks,
     historian: input.historian,
     priorReferenceOffset: input.priorReferenceOffset,
+    kindDecisions,
   });
+  if (componentKindReviewEnabled) {
+    process.stdout.write(
+      `${JSON.stringify({
+        stage: "component_kind_review",
+        chapter: input.chapter,
+        eligible: eligibleKindComponentCount,
+        reviewed: kindDecisions.length,
+        changed: materialized.kindAssignments.length,
+        degraded: degradedComponentHandles.size,
+        cacheHit: kindReviewCacheHit,
+        decisionHash: sha256(JSON.stringify(kindDecisions)),
+      })}\n`,
+    );
+  }
   process.stdout.write(
     `${JSON.stringify({
       stage: "chapter_identity_review",
@@ -2332,8 +2546,9 @@ export async function reviewChapterAssignments(input: {
     priorReferences: materialized.priorReferences,
     review: cached.value.review,
     toolTrace: cached.value.toolTrace,
-    cacheHit: cached.cacheHit,
+    cacheHit: cached.cacheHit && kindReviewCacheHit,
     referentCount: items.length,
     referenceMap: materialized.referenceMap,
+    kindAssignments: materialized.kindAssignments,
   };
 }

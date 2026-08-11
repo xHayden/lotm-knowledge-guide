@@ -22,6 +22,7 @@ import {
   type HistorianToolName,
   type ReaderScope,
   type ResolutionDesignationKind,
+  visibleEntityKindSql,
 } from "@lotm/db";
 import {
   and,
@@ -943,7 +944,9 @@ export class Historian {
                   normalizedName: entityNames.normalizedName,
                   slug: entityNames.slug,
                   firstKnownChapter: entityNames.visibleFromChapter,
-                  kind: entities.internalKindHint,
+                  // Reviewed kind at the historian's spoiler-safe boundary:
+                  // refined kinds reach future resolver candidate cards.
+                  kind: visibleEntityKindSql(this.scope),
                 })
                 .from(entityNames)
                 .innerJoin(
@@ -975,7 +978,8 @@ export class Historian {
             normalizedName: entityNames.normalizedName,
             slug: entityNames.slug,
             firstKnownChapter: entityNames.visibleFromChapter,
-            kind: entities.internalKindHint,
+            // Same boundary-visible kind as the exact lane above.
+            kind: visibleEntityKindSql(this.scope),
           })
           .from(entityNames)
           .innerJoin(entities, eq(entities.id, entityNames.entityId))

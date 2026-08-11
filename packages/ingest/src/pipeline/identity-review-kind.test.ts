@@ -1,0 +1,915 @@
+import { describe, expect, it, vi } from "vitest";
+import type { SourceBlock } from "../epub/contracts";
+import type { ExtractionOutput } from "./contracts";
+import type { Historian } from "./historian";
+import type { ResolutionReviewAssignment } from "./identity-resolution";
+import {
+  buildChapterAssignmentReviewItems,
+  buildDraftChapterAssignmentDecisions,
+  materializeChapterAssignments,
+  reviewChapterAssignments,
+} from "./identity-review";
+import {
+  kindReviewPartitionComponents,
+  projectComponentKindReviewPartition,
+  reviewComponentKindsWithDegrade,
+} from "./identity-review-kind";
+import {
+  acceptedComponentKindReviewPartitionSchema,
+  type AcceptedComponentKindReviewPartition,
+} from "./component-kind-review";
+import { assertAcceptedComponentKindBoundary } from "./component-kind-review-boundary";
+import {
+  entityKindEvidenceCitations,
+  entityKindEvidenceKey,
+} from "./ingest";
+import { identityReviewTestConfig } from "./identity-review-test-support";
+
+vi.mock("../lib/cache", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/cache")>();
+  return {
+    ...actual,
+    cachedJsonArtifact: async <Output>(input: {
+      schema: { parse: (value: unknown) => Output };
+      generate: () => Promise<Output>;
+    }) => ({
+      value: input.schema.parse(await input.generate()),
+      cacheHit: false,
+    }),
+  };
+});
+
+vi.mock("./ollama", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./ollama")>();
+  return { ...actual, structuredChat: vi.fn(actual.structuredChat) };
+});
+
+import { structuredChat } from "./ollama";
+
+function block(id: string, order: number, text: string): SourceBlock {
+  const startCodePoint = order * 1_000;
+  return {
+    id,
+    order,
+    kind: "paragraph",
+    text,
+    startCodePoint,
+    endCodePoint: startCodePoint + [...text].length,
+  };
+}
+
+const blocks: SourceBlock[] = [
+  block("b1", 1, "Daly Simone examined the corpse beside the chapel."),
+  block(
+    "b2",
+    2,
+    "His father was a sergeant in the Imperial Army for a decade.",
+  ),
+  block("b3", 3, "The Nighthawks handled every supernatural incident."),
+];
+
+function assignment(input: {
+  candidateId: string;
+  ref: string;
+  preferredName: string;
+  blockId: string;
+  evidenceQuote: string;
+  nameKind?: "name" | "alias" | "title" | "translation" | "provisional";
+  kind?: ExtractionOutput["entities"][number]["kind"];
+  initialDecision?: ResolutionReviewAssignment["initialDecision"];
+  priorCandidates?: ResolutionReviewAssignment["priorCandidates"];
+}): ResolutionReviewAssignment {
+  return {
+    entity: {
+      candidateId: input.candidateId,
+      ref: input.ref,
+      preferredName: input.preferredName,
+      kind: input.kind ?? "person",
+      nameKind: input.nameKind ?? "name",
+      blockId: input.blockId,
+      evidenceQuote: input.evidenceQuote,
+    },
+    context: blocks.map((value) => value.text).join("\n"),
+    priorCandidateSetId: `set:${input.candidateId}`,
+    priorCandidates: input.priorCandidates ?? [],
+    initialDecision:
+      input.initialDecision ?? {
+        referentId: input.candidateId,
+        decision: "new",
+        candidateHandle: null,
+        designationKind: null,
+      },
+    initialTarget: null,
+    initialPriorReference: null,
+  };
+}
+
+function priorCandidate(input: {
+  candidateHandle: string;
+  name: string;
+  kind: string;
+}): ResolutionReviewAssignment["priorCandidates"][number] {
+  return {
+    candidateHandle: input.candidateHandle,
+    name: input.name,
+    nameKind: "name",
+    matchedDesignation: input.name,
+    kind: input.kind,
+    firstKnownChapter: 1,
+    exactMatch: true,
+    lexicalMatch: true,
+    semanticDistance: null,
+    excerpt: `${input.name} excerpt`,
+  };
+}
+
+const historian = {
+  resolutionCandidateEntityId: () =>
+    "11111111-1111-4111-8111-111111111111",
+} as unknown as Historian;
+
+const priorObjectHandle = () => "prior-object:fixture";
+
+describe("kind review eligibility and packet projection", () => {
+  it("routes new roots, generic priors, and kind conflicts; skips settled priors", () => {
+    const assignments = [
+      // New root with one specific member kind: baseline collapses to person.
+      assignment({
+        candidateId: "c:daly",
+        ref: "new:daly",
+        preferredName: "Daly Simone",
+        blockId: "b1",
+        evidenceQuote: "Daly Simone",
+        kind: "person",
+      }),
+      // Prior root with a settled specific kind and agreeing candidate kind.
+      assignment({
+        candidateId: "c:army",
+        ref: "new:army",
+        preferredName: "Imperial Army",
+        blockId: "b2",
+        evidenceQuote: "Imperial Army",
+        kind: "organization",
+        initialDecision: {
+          referentId: "c:army",
+          decision: "existing",
+          candidateHandle: "prior:army",
+          designationKind: "name",
+        },
+        priorCandidates: [
+          priorCandidate({
+            candidateHandle: "prior:army",
+            name: "Imperial Army",
+            kind: "organization",
+          }),
+        ],
+      }),
+      // Prior root stuck generic: always re-reviewed.
+      assignment({
+        candidateId: "c:nighthawks",
+        ref: "new:nighthawks",
+        preferredName: "Nighthawks",
+        blockId: "b3",
+        evidenceQuote: "Nighthawks",
+        kind: "organization",
+        initialDecision: {
+          referentId: "c:nighthawks",
+          decision: "existing",
+          candidateHandle: "prior:nighthawks",
+          designationKind: "name",
+        },
+        priorCandidates: [
+          priorCandidate({
+            candidateHandle: "prior:nighthawks",
+            name: "Nighthawks",
+            kind: "unknown",
+          }),
+        ],
+      }),
+    ];
+    const items = buildChapterAssignmentReviewItems(assignments, blocks);
+    const decisions = buildDraftChapterAssignmentDecisions(items);
+    const components = kindReviewPartitionComponents(
+      items,
+      decisions,
+      (target) => `prior-object:${target.candidateHandle}`,
+    );
+    const byHandle = new Map(
+      components.map((component) => {
+        const member = component.members[0]!;
+        return [member.designation, component] as const;
+      }),
+    );
+    expect(byHandle.get("Daly Simone")?.kindState).toMatchObject({
+      priorOrInitialKind: "person",
+      reviewEligible: true,
+    });
+    expect(byHandle.get("Imperial Army")?.kindState).toMatchObject({
+      priorOrInitialKind: "organization",
+      reviewEligible: false,
+    });
+    expect(byHandle.get("Nighthawks")?.kindState).toMatchObject({
+      priorOrInitialKind: "unknown",
+      reviewEligible: true,
+    });
+  });
+
+  it("collapses conflicting member kinds to unknown (the Daly person/identity case)", () => {
+    const assignments = [
+      assignment({
+        candidateId: "c:daly-person",
+        ref: "new:daly-person",
+        preferredName: "Daly Simone",
+        blockId: "b1",
+        evidenceQuote: "Daly Simone",
+        kind: "person",
+      }),
+      assignment({
+        candidateId: "c:daly-identity",
+        ref: "new:daly-identity",
+        preferredName: "the corpse",
+        blockId: "b1",
+        evidenceQuote: "the corpse",
+        kind: "identity",
+        nameKind: "provisional",
+      }),
+    ];
+    const items = buildChapterAssignmentReviewItems(assignments, blocks);
+    // Join both referents into one new component.
+    const decisions = buildDraftChapterAssignmentDecisions(items).map(
+      (decision, index) =>
+        index === 1
+          ? {
+              ...decision,
+              decision: "existing" as const,
+              targetHandle: items[0]!.handle,
+              designationKind: "provisional" as const,
+            }
+          : decision,
+    );
+    const components = kindReviewPartitionComponents(
+      items,
+      decisions,
+      priorObjectHandle,
+    );
+    expect(components).toHaveLength(1);
+    expect(components[0]!.kindState).toMatchObject({
+      priorOrInitialKind: "unknown",
+      candidateKinds: ["person", "identity"],
+      reviewEligible: true,
+    });
+  });
+
+  it("projects an island-valid packet with the ±3 source window", () => {
+    const assignments = [
+      assignment({
+        candidateId: "c:army",
+        ref: "new:army",
+        preferredName: "Imperial Army",
+        blockId: "b2",
+        evidenceQuote: "Imperial Army",
+        kind: "unknown",
+      }),
+    ];
+    const items = buildChapterAssignmentReviewItems(assignments, blocks);
+    const decisions = buildDraftChapterAssignmentDecisions(items);
+    const partition = projectComponentKindReviewPartition({
+      items,
+      decisions,
+      draftDecisions: decisions,
+      blocks,
+      priorObjectHandle,
+    });
+    // The projected packet must satisfy the island's own strict contract.
+    assertAcceptedComponentKindBoundary(
+      acceptedComponentKindReviewPartitionSchema.parse(partition),
+    );
+    expect(partition.requiredComponents).toHaveLength(1);
+    const packet = partition.requiredComponents[0]!;
+    expect(packet.identityRoot).toMatchObject({
+      source: "new",
+      preferredName: "Imperial Army",
+    });
+    expect(packet.priorOrInitialKind).toBe("unknown");
+    const member = packet.members[0]!;
+    expect(member.candidateKind).toBe("unknown");
+    expect(member.designationEvidenceQuote).toBe("Imperial Army");
+    expect(member.targetBlockId).toBe("b2");
+    // All three chapter blocks fall inside the ±3 window around b2.
+    expect(member.sourceBlocks.map((value) => value.blockId)).toEqual([
+      "b1",
+      "b2",
+      "b3",
+    ]);
+  });
+
+  it("holds the cross-component boundary invariants on a full projection", () => {
+    // Production reviews one component per island call, so the donor's
+    // cross-component arms (duplicate component/root/referent/evidence
+    // handles, shared-block consistency) never execute there — they hold by
+    // construction of the projection. This full-partition pin is the net that
+    // catches a future projection edit breaking that construction.
+    const assignments = [
+      assignment({
+        candidateId: "c:daly-person",
+        ref: "new:daly-person",
+        preferredName: "Daly Simone",
+        blockId: "b1",
+        evidenceQuote: "Daly Simone",
+        kind: "person",
+      }),
+      assignment({
+        candidateId: "c:daly-identity",
+        ref: "new:daly-identity",
+        preferredName: "the corpse",
+        blockId: "b1",
+        evidenceQuote: "the corpse",
+        kind: "identity",
+        nameKind: "provisional",
+      }),
+      assignment({
+        candidateId: "c:army",
+        ref: "new:army",
+        preferredName: "Imperial Army",
+        blockId: "b2",
+        evidenceQuote: "Imperial Army",
+        kind: "unknown",
+      }),
+      assignment({
+        candidateId: "c:nighthawks",
+        ref: "new:nighthawks",
+        preferredName: "Nighthawks",
+        blockId: "b3",
+        evidenceQuote: "Nighthawks",
+        kind: "organization",
+        initialDecision: {
+          referentId: "c:nighthawks",
+          decision: "existing",
+          candidateHandle: "prior:nighthawks",
+          designationKind: "name",
+        },
+        priorCandidates: [
+          priorCandidate({
+            candidateHandle: "prior:nighthawks",
+            name: "Nighthawks",
+            kind: "unknown",
+          }),
+        ],
+      }),
+    ];
+    const items = buildChapterAssignmentReviewItems(assignments, blocks);
+    // Join the corpse referent into Daly's component so one component carries
+    // two members whose ±3 windows share every chapter block with the others.
+    const decisions = buildDraftChapterAssignmentDecisions(items).map(
+      (decision, index) =>
+        index === 1
+          ? {
+              ...decision,
+              decision: "existing" as const,
+              targetHandle: items[0]!.handle,
+              designationKind: "provisional" as const,
+            }
+          : decision,
+    );
+    const partition = projectComponentKindReviewPartition({
+      items,
+      decisions,
+      draftDecisions: decisions,
+      blocks,
+      priorObjectHandle: (target) =>
+        `prior-object:${target.candidateHandle}`,
+    });
+    expect(partition.requiredComponents).toHaveLength(3);
+    expect(
+      partition.requiredComponents.flatMap((component) =>
+        component.members.map((member) => member.referentHandle),
+      ),
+    ).toHaveLength(4);
+    assertAcceptedComponentKindBoundary(
+      acceptedComponentKindReviewPartitionSchema.parse(partition),
+    );
+  });
+});
+
+describe("component kind degrade wrapper", () => {
+  const partitionFor = (
+    ...names: string[]
+  ): AcceptedComponentKindReviewPartition => ({
+    status: "accepted",
+    partitionHash: "partition:degrade-fixture",
+    requiredComponents: names.map((name, index) => ({
+      partitionHash: "partition:degrade-fixture",
+      componentHandle: `component:${name}`,
+      kindReviewHandle: `referent:${name}`,
+      identityRoot: {
+        source: "new" as const,
+        reference: `new:${name}`,
+        preferredName: name,
+      },
+      priorOrInitialKind: "person" as const,
+      members: [
+        {
+          referentHandle: `referent:${name}`,
+          sourceOrder: index,
+          evidenceCandidateId: `candidate:${name}`,
+          designation: name,
+          designationKind: "name" as const,
+          candidateKind: "person" as const,
+          targetBlockId: "b1",
+          designationEvidenceQuote: "Daly Simone",
+          sourceBlocks: [
+            {
+              blockId: "b1",
+              order: 1,
+              text: blocks[0]!.text,
+              startCodePoint: blocks[0]!.startCodePoint,
+              endCodePoint: blocks[0]!.endCodePoint,
+            },
+          ],
+        },
+      ],
+    })),
+  });
+
+  it("keeps succeeded components and degrades only the failed one, loudly", async () => {
+    const lines: string[] = [];
+    const writeSpy = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation(((chunk: unknown) => {
+        lines.push(String(chunk));
+        return true;
+      }) as typeof process.stdout.write);
+    try {
+      vi.mocked(structuredChat).mockImplementation(
+        async (_config, _schema, messages) => {
+          const request = JSON.parse(
+            String(messages[1]!.content),
+          ) as { componentHandle: string };
+          if (request.componentHandle === "component:Broken") {
+            // Terminal invalid output: a changed kind without evidence fails
+            // deterministic validation on every retry of the ladder.
+            return { kind: "organization", rationale: "invalid change" };
+          }
+          return { kind: "person", rationale: "kept" };
+        },
+      );
+      const result = await reviewComponentKindsWithDegrade({
+        config: identityReviewTestConfig,
+        chapter: 7,
+        partition: partitionFor("Daly", "Broken"),
+      });
+      expect(result.decisions).toHaveLength(1);
+      expect(result.decisions[0]).toMatchObject({
+        componentHandle: "component:Daly",
+        disposition: "keep",
+        kind: "person",
+      });
+      expect(result.degradedComponentHandles).toEqual(
+        new Set(["component:Broken"]),
+      );
+      // A run with any degraded component is never a cache hit, even when
+      // every returned decision replayed from the island cache (or, at the
+      // vacuous extreme, every component degraded and decisions is empty).
+      expect(result.cacheHit).toBe(false);
+      const degradeLine = lines
+        .map((line) => {
+          try {
+            return JSON.parse(line) as Record<string, unknown>;
+          } catch {
+            return null;
+          }
+        })
+        .find(
+          (line) => line?.stage === "component_kind_review_degraded",
+        );
+      expect(degradeLine).toMatchObject({
+        chapter: 7,
+        componentHandle: "component:Broken",
+        failureCode: "COMPONENT_KIND_REVIEW_CHANGED_KIND_EVIDENCE_REQUIRED",
+      });
+    } finally {
+      writeSpy.mockRestore();
+      vi.mocked(structuredChat).mockReset();
+    }
+  });
+
+  it("rethrows a non-degradable failure instead of degrading", async () => {
+    vi.mocked(structuredChat).mockRejectedValue(
+      new Error("TEST_DETERMINISTIC_BUG"),
+    );
+    try {
+      await expect(
+        reviewComponentKindsWithDegrade({
+          config: identityReviewTestConfig,
+          chapter: 7,
+          partition: partitionFor("Daly"),
+        }),
+      ).rejects.toThrow("TEST_DETERMINISTIC_BUG");
+    } finally {
+      vi.mocked(structuredChat).mockReset();
+    }
+  });
+});
+
+describe("kind decisions at materialization", () => {
+  const newObjectFixture = () => {
+    const assignments = [
+      assignment({
+        candidateId: "c:army",
+        ref: "new:army",
+        preferredName: "Imperial Army",
+        blockId: "b2",
+        evidenceQuote: "Imperial Army",
+        kind: "unknown",
+      }),
+    ];
+    const items = buildChapterAssignmentReviewItems(assignments, blocks);
+    const decisions = buildDraftChapterAssignmentDecisions(items);
+    return { items, decisions };
+  };
+
+  it("flag-off arm: no kind decisions leaves entity values byte-identical and emits no assignments", async () => {
+    const { items, decisions } = newObjectFixture();
+    const materialized = await materializeChapterAssignments({
+      items,
+      decisions,
+      blocks,
+      historian,
+      priorReferenceOffset: 0,
+    });
+    expect(materialized.output.entities[0]).toMatchObject({
+      ref: "new:army",
+      kind: "unknown",
+    });
+    expect(materialized.kindAssignments).toEqual([]);
+  });
+
+  it("an evidence-backed reviewed change replaces the new entity kind and emits a publishable assignment", async () => {
+    const { items, decisions } = newObjectFixture();
+    const referentHandle = items[0]!.handle;
+    const materialized = await materializeChapterAssignments({
+      items,
+      decisions,
+      blocks,
+      historian,
+      priorReferenceOffset: 0,
+      kindDecisions: [
+        {
+          referentHandle,
+          kind: "organization",
+          evidenceReferentHandle: referentHandle,
+          evidenceBlockId: "b2",
+          evidenceQuote: "a sergeant in the Imperial Army",
+          supportingEvidence: [
+            {
+              referentHandle,
+              blockId: "b2",
+              exactQuote: "for a decade",
+            },
+          ],
+          rationale: "The source establishes a military organization.",
+        },
+      ],
+    });
+    expect(materialized.output.entities[0]).toMatchObject({
+      ref: "new:army",
+      kind: "organization",
+    });
+    expect(materialized.kindAssignments).toEqual([
+      {
+        entityRef: "new:army",
+        kind: "organization",
+        evidenceCandidateId: "c:army",
+        blockId: "b2",
+        evidenceQuote: "a sergeant in the Imperial Army",
+        supportingEvidence: [
+          {
+            referentHandle,
+            evidenceCandidateId: "c:army",
+            blockId: "b2",
+            exactQuote: "for a decade",
+          },
+        ],
+        rationale: "The source establishes a military organization.",
+        source: "new_object",
+      },
+    ]);
+  });
+
+  it("a keep decision changes nothing and emits no assignment", async () => {
+    const { items, decisions } = newObjectFixture();
+    const materialized = await materializeChapterAssignments({
+      items,
+      decisions,
+      blocks,
+      historian,
+      priorReferenceOffset: 0,
+      kindDecisions: [
+        {
+          referentHandle: items[0]!.handle,
+          kind: "unknown",
+          evidenceReferentHandle: null,
+          evidenceBlockId: null,
+          evidenceQuote: null,
+          supportingEvidence: [],
+          rationale: "The source does not establish a category.",
+        },
+      ],
+    });
+    expect(materialized.output.entities[0]).toMatchObject({
+      kind: "unknown",
+    });
+    expect(materialized.kindAssignments).toEqual([]);
+  });
+
+  it("a prior refinement emits an assignment and updates the chapter-visible prior kind", async () => {
+    const assignments = [
+      assignment({
+        candidateId: "c:nighthawks",
+        ref: "new:nighthawks",
+        preferredName: "Nighthawks",
+        blockId: "b3",
+        evidenceQuote: "Nighthawks",
+        kind: "organization",
+        initialDecision: {
+          referentId: "c:nighthawks",
+          decision: "existing",
+          candidateHandle: "prior:nighthawks",
+          designationKind: "name",
+        },
+        priorCandidates: [
+          priorCandidate({
+            candidateHandle: "prior:nighthawks",
+            name: "Nighthawks",
+            kind: "unknown",
+          }),
+        ],
+      }),
+    ];
+    const items = buildChapterAssignmentReviewItems(assignments, blocks);
+    const decisions = buildDraftChapterAssignmentDecisions(items);
+    const referentHandle = items[0]!.handle;
+    const materialized = await materializeChapterAssignments({
+      items,
+      decisions,
+      blocks,
+      historian: {
+        ...historian,
+        issueResolutionReceipt: async () => "receipt:nighthawks",
+        bindReferenceAlias: () => undefined,
+      } as unknown as Historian,
+      priorReferenceOffset: 0,
+      kindDecisions: [
+        {
+          referentHandle,
+          kind: "organization",
+          evidenceReferentHandle: referentHandle,
+          evidenceBlockId: "b3",
+          evidenceQuote: "The Nighthawks handled every supernatural incident.",
+          supportingEvidence: [],
+          rationale: "The source establishes an organized group.",
+        },
+      ],
+    });
+    expect(materialized.kindAssignments).toEqual([
+      expect.objectContaining({
+        kind: "organization",
+        source: "prior_refinement",
+        blockId: "b3",
+      }),
+    ]);
+    expect(materialized.priorReferences[0]).toMatchObject({
+      knownKind: "organization",
+    });
+  });
+});
+
+describe("publish evidence citation keys", () => {
+  it("enumerates primary and supporting citations in evidence order", () => {
+    const citations = entityKindEvidenceCitations([
+      {
+        entityRef: "new:army",
+        kind: "organization",
+        evidenceCandidateId: "c:army",
+        blockId: "b2",
+        evidenceQuote: "a sergeant in the Imperial Army",
+        supportingEvidence: [
+          {
+            referentHandle: "r0",
+            evidenceCandidateId: "c:army",
+            blockId: "b2",
+            exactQuote: "for a decade",
+          },
+        ],
+        rationale: "fixture",
+        source: "new_object",
+      },
+    ]);
+    expect(citations).toEqual([
+      {
+        candidateId: entityKindEvidenceKey("new:army", 0),
+        blockId: "b2",
+        evidenceQuote: "a sergeant in the Imperial Army",
+      },
+      {
+        candidateId: entityKindEvidenceKey("new:army", 1),
+        blockId: "b2",
+        evidenceQuote: "for a decade",
+      },
+    ]);
+    // Kind keys live outside the `<chunk>:<phase>:<id>` claim namespace.
+    expect(citations[0]!.candidateId).toContain("\0");
+  });
+});
+
+describe("review seam flag arms", () => {
+  const seamFixture = () => {
+    const assignments = [
+      assignment({
+        candidateId: "c:daly",
+        ref: "new:daly",
+        preferredName: "Daly Simone",
+        blockId: "b1",
+        evidenceQuote: "Daly Simone",
+        kind: "person",
+      }),
+    ];
+    let call = 0;
+    const identityResponses = [
+      {
+        message: {
+          role: "assistant",
+          content: "",
+          tool_calls: [
+            {
+              function: {
+                name: "inspect_chapter_referents",
+                arguments: { offset: 0, limit: 8 },
+              },
+            },
+          ],
+        },
+        done_reason: "stop",
+      },
+      {
+        message: {
+          role: "assistant",
+          content: "",
+          tool_calls: [
+            {
+              function: {
+                name: "review_identity_draft",
+                arguments: {},
+              },
+            },
+          ],
+        },
+        done_reason: "stop",
+      },
+      {
+        message: {
+          role: "assistant",
+          content: "",
+          tool_calls: [
+            {
+              function: {
+                name: "accept_identity_partition",
+                arguments: {},
+              },
+            },
+          ],
+        },
+        done_reason: "stop",
+      },
+      {
+        message: {
+          role: "assistant",
+          content: '{"status":"complete"}',
+          tool_calls: [],
+        },
+        done_reason: "stop",
+      },
+    ];
+    const fetchMock = vi.fn(async () => {
+      const response =
+        identityResponses[call] ??
+        (() => {
+          throw new Error("TEST_UNEXPECTED_MODEL_CALL");
+        })();
+      call += 1;
+      return { ok: true, json: async () => response };
+    });
+    return { assignments, fetchMock };
+  };
+
+  it("flag '0': no island calls, no kind assignments, unchanged entity values", async () => {
+    const { assignments, fetchMock } = seamFixture();
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const reviewed = await reviewChapterAssignments({
+        config: {
+          ...identityReviewTestConfig,
+          COMPONENT_KIND_REVIEW: "0",
+        },
+        historian: {} as Historian,
+        chapter: 1,
+        blocks,
+        assignments,
+        priorReferenceOffset: 0,
+      });
+      // Exactly the four identity-agent calls; the island was never invoked.
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(reviewed.kindAssignments).toEqual([]);
+      expect(reviewed.output.entities[0]).toMatchObject({
+        ref: "new:daly",
+        kind: "person",
+        nameKind: "name",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("flag on (default): the island reviews the eligible component and a keep changes nothing", async () => {
+    const { assignments, fetchMock } = seamFixture();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.mocked(structuredChat).mockResolvedValueOnce({
+      kind: "person",
+      rationale: "The source keeps the extractor kind.",
+    });
+    try {
+      const reviewed = await reviewChapterAssignments({
+        config: identityReviewTestConfig,
+        historian: {} as Historian,
+        chapter: 1,
+        blocks,
+        assignments,
+        priorReferenceOffset: 0,
+      });
+      expect(vi.mocked(structuredChat)).toHaveBeenCalledTimes(1);
+      expect(reviewed.kindAssignments).toEqual([]);
+      expect(reviewed.output.entities[0]).toMatchObject({
+        ref: "new:daly",
+        kind: "person",
+        nameKind: "name",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.mocked(structuredChat).mockReset();
+    }
+  });
+
+  it("flag on: an evidence-backed island change reaches the materialized entity and assignments", async () => {
+    const { assignments, fetchMock } = seamFixture();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.mocked(structuredChat).mockImplementationOnce(
+      async (_config, _schema, messages) => {
+        const request = JSON.parse(String(messages[1]!.content)) as {
+          members: Array<{
+            sourceBlocks: Array<{ citationRef: string; blockId: string }>;
+          }>;
+        };
+        const citation = request.members[0]!.sourceBlocks.find(
+          (candidate) => candidate.blockId === "b1",
+        )!;
+        return {
+          kind: "deity",
+          evidence: [
+            {
+              role: "primary",
+              citationRef: citation.citationRef,
+              exactQuote: "the chapel",
+            },
+          ],
+          rationale: "Fixture: the source establishes a deity.",
+        };
+      },
+    );
+    try {
+      const reviewed = await reviewChapterAssignments({
+        config: identityReviewTestConfig,
+        historian: {} as Historian,
+        chapter: 1,
+        blocks,
+        assignments,
+        priorReferenceOffset: 0,
+      });
+      expect(reviewed.output.entities[0]).toMatchObject({
+        ref: "new:daly",
+        kind: "deity",
+      });
+      expect(reviewed.kindAssignments).toEqual([
+        expect.objectContaining({
+          entityRef: "new:daly",
+          kind: "deity",
+          blockId: "b1",
+          evidenceQuote: "the chapel",
+          source: "new_object",
+        }),
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.mocked(structuredChat).mockReset();
+    }
+  });
+});

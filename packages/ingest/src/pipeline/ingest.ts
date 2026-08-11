@@ -9,6 +9,8 @@ import {
   createDatabase,
   documents,
   entities,
+  entityKindAssignmentEvidence,
+  entityKindAssignments,
   entityNames,
   evidenceSpans,
   extractionWorkItems,
@@ -52,6 +54,7 @@ import {
 } from "./extract";
 import type { ChapterCoverageManifest } from "./coverage";
 import { Historian } from "./historian";
+import type { ReviewedEntityKindAssignment } from "./identity-review-kind";
 import { publishChapterImages } from "./images";
 import { modelUsageLedger } from "./model-usage";
 import {
@@ -459,8 +462,36 @@ async function buildSearchDocuments(input: {
   }));
 }
 
+/**
+ * Synthetic evidence keys for reviewed kind-assignment citations. They live in
+ * the same span-resolution namespace as claim candidateIds, so an identical
+ * quote shares its span row; the prefix cannot collide with the namespaced
+ * `<chunk>:<phase>:<id>` candidate keys.
+ */
+export function entityKindEvidenceKey(entityRef: string, order: number) {
+  return `entity_kind\0${entityRef}\0${order}`;
+}
+
+export function entityKindEvidenceCitations(
+  assignments: readonly ReviewedEntityKindAssignment[],
+) {
+  return assignments.flatMap((assignment) => [
+    {
+      candidateId: entityKindEvidenceKey(assignment.entityRef, 0),
+      blockId: assignment.blockId,
+      evidenceQuote: assignment.evidenceQuote,
+    },
+    ...assignment.supportingEvidence.map((support, index) => ({
+      candidateId: entityKindEvidenceKey(assignment.entityRef, index + 1),
+      blockId: support.blockId,
+      evidenceQuote: support.exactQuote,
+    })),
+  ]);
+}
+
 function resolveEvidenceSpans(input: {
   output: ExtractionOutput;
+  kindAssignments: readonly ReviewedEntityKindAssignment[];
   blocks: PersistedSourceBlock[];
   bookId: string;
   documentId: string;
@@ -490,6 +521,7 @@ function resolveEvidenceSpans(input: {
     ...input.output.observations,
     ...input.output.relationships,
     ...input.output.details,
+    ...entityKindEvidenceCitations(input.kindAssignments),
   ];
 
   for (const candidate of allCandidates) {
@@ -613,6 +645,7 @@ async function publishChapter(input: {
   documentContentHash: string;
   blocks: PersistedSourceBlock[];
   output: ExtractionOutput;
+  kindAssignments: readonly ReviewedEntityKindAssignment[];
   claimGroundingAudits: readonly ClaimGroundingAudit[];
   historian: Historian;
 }) {
@@ -820,6 +853,7 @@ async function publishChapter(input: {
   }
   const resolvedEvidence = resolveEvidenceSpans({
     output: input.output,
+    kindAssignments: input.kindAssignments,
     blocks: input.blocks,
     bookId: input.bookId,
     documentId: input.documentId,
@@ -889,6 +923,65 @@ async function publishChapter(input: {
         bookId: input.bookId,
         claimKind: "entity_name",
         claimId: claimId(entity.candidateId),
+        ingestionRunId: input.runId,
+      }));
+    }
+
+    // Reviewed kind assignments: assemble each as a private candidate with its
+    // complete ordered evidence set, then publish. The evidence links must be
+    // inserted while the assignment is still 'candidate' (publication seals
+    // the set) and the deferred set triggers validate the whole group at
+    // commit. The entity rows above must already exist for the FK.
+    for (const assignment of input.kindAssignments) {
+      const entityId =
+        refToEntityId.get(assignment.entityRef) ??
+        (assignment.entityRef.startsWith("new:")
+          ? undefined
+          : input.historian.resolveReference(assignment.entityRef));
+      if (!entityId) {
+        throw new Error("INGEST_KIND_ENTITY_MAPPING_MISSING");
+      }
+      const assignmentId = randomUUID();
+      await transaction.insert(entityKindAssignments).values({
+        id: assignmentId,
+        bookId: input.bookId,
+        entityId,
+        evidenceSpanId: evidenceSpanId(
+          entityKindEvidenceKey(assignment.entityRef, 0),
+        ),
+        sourceDocumentId: input.documentId,
+        originChapter: input.chapter,
+        visibleFromChapter: input.chapter,
+        kind: assignment.kind,
+        publicationState: "candidate",
+        extractionRunId: input.runId,
+      });
+      await transaction.insert(entityKindAssignmentEvidence).values([
+        {
+          entityKindAssignmentId: assignmentId,
+          evidenceSpanId: evidenceSpanId(
+            entityKindEvidenceKey(assignment.entityRef, 0),
+          ),
+          evidenceRole: "primary" as const,
+          evidenceOrder: 0,
+        },
+        ...assignment.supportingEvidence.map((_, index) => ({
+          entityKindAssignmentId: assignmentId,
+          evidenceSpanId: evidenceSpanId(
+            entityKindEvidenceKey(assignment.entityRef, index + 1),
+          ),
+          evidenceRole: "supporting" as const,
+          evidenceOrder: index + 1,
+        })),
+      ]);
+      await transaction
+        .update(entityKindAssignments)
+        .set({ publicationState: "published" })
+        .where(eq(entityKindAssignments.id, assignmentId));
+      publicationEvents.push(validatedPublication({
+        bookId: input.bookId,
+        claimKind: "entity_kind",
+        claimId: assignmentId,
         ingestionRunId: input.runId,
       }));
     }
@@ -1294,6 +1387,7 @@ export async function ingestChapterRange(
             documentContentHash: document.contentHash,
             blocks: persistedBlocks,
             output: grounded.output,
+            kindAssignments: extracted.kindAssignments,
             claimGroundingAudits: grounded.audits,
             historian,
           }),

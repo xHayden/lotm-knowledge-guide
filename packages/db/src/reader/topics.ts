@@ -14,6 +14,7 @@ import {
 } from "../schema";
 import type { ReaderTopic } from "./contracts";
 import { activeClaimSql } from "./eligibility";
+import { visibleEntityKindSql } from "./entity-kinds";
 import { presentReaderTopics } from "./identity";
 import { selectReaderDesignation } from "./policies";
 import type { ReaderScope } from "./scope";
@@ -74,7 +75,7 @@ export async function loadVisiblePreferredNameRows(
       name: entityNames.displayName,
       normalizedName: entityNames.normalizedName,
       firstKnownChapter: entityNames.visibleFromChapter,
-      kind: entities.internalKindHint,
+      kind: visibleEntityKindSql(scope),
       nameId: entityNames.id,
       nameKind: entityNames.nameKind,
       sourceOrder: sourceBlocks.order,

@@ -204,6 +204,30 @@ kinds remain `unknown`. Root direction therefore cannot alter object
 classification. The final assignments are materialized before claims exist.
 There is therefore no downstream merge cleanup or second identity authority.
 
+#### Component-kind review (`COMPONENT_KIND_REVIEW`, default on)
+
+After the accepted partition and before materialization, a focused
+constrained-format model call (never a tool turn) reviews the object kind of
+each eligible component: every new root, plus prior roots whose stored kind is
+generic (`unknown`/`other`), conflicts with a member candidate kind, or whose
+component was revision-routed. The deterministic member-kind collapse above is
+the review baseline for new roots, so a keep decision preserves today's
+extractor-derived kind; only a decision citing exact supplied-source evidence
+(one primary plus at most eight supporting spans from the ±3-block window
+around each member's evidence) can change it. An evidence-backed change
+replaces the new entity's kind at insert and publishes an
+`entity_kind_assignments` claim (candidate → ordered evidence links → publish
+adjudication, sealed at publication); a prior-root change publishes only the
+chapter-stamped assignment while the prior entity's immutable
+`internal_kind_hint` stays the reader fallback floor under
+`visibleEntityKindSql`. Later supersession goes through the
+`claim_adjudications` ledger (`entity_kind`). A terminal model failure on one
+component degrades loudly (`component_kind_review_degraded`) to the
+keep-prior/extractor kind, never fails the chapter, and is never cached, so a
+re-run retries it; succeeded components replay from the island's own
+byte-keyed per-component cache. `COMPONENT_KIND_REVIEW=0` restores the
+pre-review pipeline byte-for-byte.
+
 ### 5. Freeze one claim registry
 
 Only the reviewed `existing` assignments materialize designations on another

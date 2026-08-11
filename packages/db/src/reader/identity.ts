@@ -22,6 +22,7 @@ import {
   activeClaimSql,
   identityPredicateSql,
 } from "./eligibility";
+import { visibleEntityKindSql } from "./entity-kinds";
 import {
   selectReaderDesignation,
   type EligibleReaderDesignation,
@@ -310,7 +311,7 @@ async function loadNameUnionRows(
       normalizedName: entityNames.normalizedName,
       displayName: entityNames.displayName,
       visibleFromChapter: entityNames.visibleFromChapter,
-      kind: entities.internalKindHint,
+      kind: visibleEntityKindSql(scope),
     })
     .from(entityNames)
     .innerJoin(entities, eq(entities.id, entityNames.entityId))
@@ -519,7 +520,7 @@ export async function presentReaderTopics(
         slug: entityNames.slug,
         name: entityNames.displayName,
         firstKnownChapter: entityNames.visibleFromChapter,
-        kind: entities.internalKindHint,
+        kind: visibleEntityKindSql(scope),
         nameKind: entityNames.nameKind,
         sourceOrder: sourceBlocks.order,
         evidenceStartCodePoint: evidenceSpans.startCodePoint,
