@@ -1,0 +1,350 @@
+{
+  "generatedAt": "2026-08-12T02:21:15.034Z",
+  "phase": "entities_recall",
+  "model": "gemma4:26b-mlx",
+  "runLog": "logs/rebuild-v3-20260811-kindport.log",
+  "compilerFingerprint": "e31299c89d1e3b2e512ab6230398e0bf21ece71b98a6258ef0e1ae6d1e2d3190",
+  "cacheDirectory": "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/.data/ingest-cache",
+  "packets": [
+    {
+      "chapter": 2,
+      "chunkIndex": 0,
+      "gapCount": 39,
+      "melissaGapIds": [],
+      "inputHash": "0ade1c45eb69543bae7bd79d4fa658395ed6a4e20c65f2347c19f119ca31a218",
+      "workItemInputHash": "0ade1c45eb69543bae7bd79d4fa658395ed6a4e20c65f2347c19f119ca31a218",
+      "inputHashMatch": true,
+      "gapsMatchAudit": true,
+      "cacheKey": "fa4fc2bccd64d8df6bd2796a10d14b7549cc2197dd51a3c99d75e697e271d3e5",
+      "cacheHit": true,
+      "cachedSummary": {
+        "entities": 7,
+        "aliases": 0,
+        "entityNames": [
+          "Zhou Mingrui",
+          "Klein Moretti",
+          "Khoy University",
+          "Benson",
+          "Klein",
+          "Loen Kingdom",
+          "King George III"
+        ],
+        "gapResolutions": {
+          "referent_proposed": 20,
+          "no_durable_referent": 19
+        },
+        "correspondenceFailureCount": 1,
+        "correspondenceFailures": [
+          "referent_proposed for gapId referent-gap:b14:1378:1396 requires a matching entity candidate for \"With Klein Moretti\": emit an entity candidate whose preferredName (or an alias whose name) is exactly \"With Klein Moretti\", or whose evidenceQuote contains \"With Klein Moretti\" — or adjudicate that gap no_durable_referent instead."
+        ],
+        "melissaGapCount": 0,
+        "melissaOutcomes": []
+      },
+      "byteFidelityProven": true
+    },
+    {
+      "chapter": 2,
+      "chunkIndex": 1,
+      "gapCount": 43,
+      "melissaGapIds": [
+        "referent-gap:b37:6020:6027"
+      ],
+      "inputHash": "aade44cd0949e538107657ed3624a9d81e0b0413e71b0796bd5259c5f334135a",
+      "workItemInputHash": "aade44cd0949e538107657ed3624a9d81e0b0413e71b0796bd5259c5f334135a",
+      "inputHashMatch": true,
+      "gapsMatchAudit": true,
+      "cacheKey": "b57c3494fe962af2b072233a2d9e9290641a9dbef560fbebb83552a329c60bab",
+      "cacheHit": true,
+      "cachedSummary": {
+        "entities": 6,
+        "aliases": 0,
+        "entityNames": [
+          "Melissa",
+          "Zhou Mingrui",
+          "Mr. Franky",
+          "Tingen City",
+          "Klein",
+          "Quintessential Divination and Arcane Arts of the Qin and Han Dynasty"
+        ],
+        "gapResolutions": {
+          "referent_proposed": 22,
+          "no_durable_referent": 21
+        },
+        "correspondenceFailureCount": 2,
+        "correspondenceFailures": [
+          "referent_proposed for gapId referent-gap:b48:7912:7930 requires a matching entity candidate for \"After Zhou Mingrui\": emit an entity candidate whose preferredName (or an alias whose name) is exactly \"After Zhou Mingrui\", or whose evidenceQuote contains \"After Zhou Mingrui\" — or adjudicate that gap no_durable_referent instead.",
+          "referent_proposed for gapId referent-gap:b67:10749:10767 requires a matching entity candidate for \"Chinese Divination\": emit an entity candidate whose preferredName (or an alias whose name) is exactly \"Chinese Divination\", or whose evidenceQuote contains \"Chinese Divination\" — or adjudicate that gap no_durable_referent instead."
+        ],
+        "melissaGapCount": 1,
+        "melissaOutcomes": [
+          {
+            "gapId": "referent-gap:b37:6020:6027",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          }
+        ]
+      },
+      "byteFidelityProven": true
+    },
+    {
+      "chapter": 2,
+      "chunkIndex": 2,
+      "gapCount": 14,
+      "melissaGapIds": [],
+      "inputHash": "810a7487bf7e50510c8267b007f026cd4aaa0e45693fbc8864abbc4b20f0d5b6",
+      "workItemInputHash": "810a7487bf7e50510c8267b007f026cd4aaa0e45693fbc8864abbc4b20f0d5b6",
+      "inputHashMatch": true,
+      "gapsMatchAudit": true,
+      "cacheKey": "b9199374fb57dce769f35da426d4f6ffb480483687f44ebe64f84296ae7832a5",
+      "cacheHit": true,
+      "cachedSummary": {
+        "entities": 5,
+        "aliases": 0,
+        "entityNames": [
+          "The Immortal Lord of Heaven and Earth",
+          "The Sky Lord of Heaven and Earth",
+          "The Exalted Thearch of Heaven and Earth",
+          "The Celestial Worthy of Heaven and Earth",
+          "Zhou Mingrui"
+        ],
+        "gapResolutions": {
+          "referent_proposed": 5,
+          "no_durable_referent": 9
+        },
+        "correspondenceFailureCount": 0,
+        "correspondenceFailures": [],
+        "melissaGapCount": 0,
+        "melissaOutcomes": []
+      },
+      "byteFidelityProven": true
+    },
+    {
+      "chapter": 3,
+      "chunkIndex": 0,
+      "gapCount": 48,
+      "melissaGapIds": [
+        "referent-gap:b10:2097:2104",
+        "referent-gap:b10:2205:2212",
+        "referent-gap:b12:2352:2359",
+        "referent-gap:b15:3422:3429",
+        "referent-gap:b17:3952:3959",
+        "referent-gap:b25:5662:5674",
+        "referent-gap:b26:5846:5853"
+      ],
+      "inputHash": "960d6aa2cbbba03d131365af94ef14c1d10de8949cad2bc33787af38ecb85b5d",
+      "workItemInputHash": "960d6aa2cbbba03d131365af94ef14c1d10de8949cad2bc33787af38ecb85b5d",
+      "inputHashMatch": true,
+      "gapsMatchAudit": true,
+      "cacheKey": "ca5486907e287699f05ed8303e1cf8f0f838d92b43c92290988df3c2464addb6",
+      "cacheHit": true,
+      "cachedSummary": {
+        "entities": 15,
+        "aliases": 0,
+        "entityNames": [
+          "Zhou Mingrui",
+          "Klein",
+          "Loen Kingdom",
+          "Tingen University and Backlund University",
+          "Melissa",
+          "Benson",
+          "Tingen Technical School",
+          "Southern Continent",
+          "Northern Continent",
+          "Feysac",
+          "Church of Evernight",
+          "Basic Education Law",
+          "Lord of Storms",
+          "Evernight Goddess",
+          "God of Steam and Machinery"
+        ],
+        "gapResolutions": {
+          "referent_proposed": 37,
+          "no_durable_referent": 11
+        },
+        "correspondenceFailureCount": 2,
+        "correspondenceFailures": [
+          "referent_proposed for gapId referent-gap:b12:2379:2395 requires a matching entity candidate for \"Benson and Klein\": emit an entity candidate whose preferredName (or an alias whose name) is exactly \"Benson and Klein\", or whose evidenceQuote contains \"Benson and Klein\" — or adjudicate that gap no_durable_referent instead.",
+          "referent_proposed for gapId referent-gap:b25:5662:5674 requires a matching entity candidate for \"With Melissa\": emit an entity candidate whose preferredName (or an alias whose name) is exactly \"With Melissa\", or whose evidenceQuote contains \"With Melissa\" — or adjudicate that gap no_durable_referent instead."
+        ],
+        "melissaGapCount": 7,
+        "melissaOutcomes": [
+          {
+            "gapId": "referent-gap:b10:2097:2104",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b10:2205:2212",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b12:2352:2359",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b15:3422:3429",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b17:3952:3959",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b25:5662:5674",
+            "exactText": "With Melissa",
+            "outcome": "hallucinated_proposal"
+          },
+          {
+            "gapId": "referent-gap:b26:5846:5853",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          }
+        ]
+      },
+      "byteFidelityProven": true
+    },
+    {
+      "chapter": 3,
+      "chunkIndex": 1,
+      "gapCount": 55,
+      "melissaGapIds": [
+        "referent-gap:b31:6942:6949",
+        "referent-gap:b35:7542:7549",
+        "referent-gap:b39:8013:8020",
+        "referent-gap:b42:8342:8349",
+        "referent-gap:b47:8992:8999",
+        "referent-gap:b49:9206:9213",
+        "referent-gap:b53:9896:9903",
+        "referent-gap:b55:10200:10207",
+        "referent-gap:b59:10831:10838",
+        "referent-gap:b61:11420:11427"
+      ],
+      "inputHash": "4001205712e727b07b41a37272a88883383552b1e2afad4291f4680af916dd8a",
+      "workItemInputHash": "4001205712e727b07b41a37272a88883383552b1e2afad4291f4680af916dd8a",
+      "inputHashMatch": true,
+      "gapsMatchAudit": true,
+      "cacheKey": "094cc58ac8588162f515c99af10eaf534639ddb636ff7d8387d594881f53532c",
+      "cacheHit": true,
+      "cachedSummary": {
+        "entities": 8,
+        "aliases": 0,
+        "entityNames": [
+          "Zhou Mingrui",
+          "Imperial Army",
+          "Benson",
+          "Melissa",
+          "Technical School",
+          "Klein",
+          "Loen Kingdom",
+          "Tingen Technical School"
+        ],
+        "gapResolutions": {
+          "referent_proposed": 33,
+          "no_durable_referent": 22
+        },
+        "correspondenceFailureCount": 2,
+        "correspondenceFailures": [
+          "referent_proposed for gapId referent-gap:b28:6113:6130 requires a matching entity candidate for \"When Zhou Mingrui\": emit an entity candidate whose preferredName (or an alias whose name) is exactly \"When Zhou Mingrui\", or whose evidenceQuote contains \"When Zhou Mingrui\" — or adjudicate that gap no_durable_referent instead.",
+          "referent_proposed for gapId referent-gap:b58:10667:10693 requires a matching entity candidate for \"Regarding the Loen Kingdom\": emit an entity candidate whose preferredName (or an alias whose name) is exactly \"Regarding the Loen Kingdom\", or whose evidenceQuote contains \"Regarding the Loen Kingdom\" — or adjudicate that gap no_durable_referent instead."
+        ],
+        "melissaGapCount": 10,
+        "melissaOutcomes": [
+          {
+            "gapId": "referent-gap:b31:6942:6949",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b35:7542:7549",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b39:8013:8020",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b42:8342:8349",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b47:8992:8999",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b49:9206:9213",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b53:9896:9903",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b55:10200:10207",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b59:10831:10838",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          },
+          {
+            "gapId": "referent-gap:b61:11420:11427",
+            "exactText": "Melissa",
+            "outcome": "candidate_accounted"
+          }
+        ]
+      },
+      "byteFidelityProven": true
+    },
+    {
+      "chapter": 3,
+      "chunkIndex": 2,
+      "gapCount": 17,
+      "melissaGapIds": [],
+      "inputHash": "4a0f092da1b573e47a55850a23176e794502b79a306523d3fa8ef85efc12f0e6",
+      "workItemInputHash": "4a0f092da1b573e47a55850a23176e794502b79a306523d3fa8ef85efc12f0e6",
+      "inputHashMatch": true,
+      "gapsMatchAudit": true,
+      "cacheKey": "b21fd75f6cdc3e9ba3e9ea1f9dd31b6b3c3a1332cd89f4805568d443b161a939",
+      "cacheHit": true,
+      "cachedSummary": {
+        "entities": 10,
+        "aliases": 0,
+        "entityNames": [
+          "Northern Continent",
+          "Zhou Mingrui",
+          "Eternal Blazing Sun",
+          "Lord of Storms",
+          "God of Knowledge and Wisdom",
+          "Evernight Goddess",
+          "Earth Mother",
+          "God of Combat",
+          "God of Steam and Machinery",
+          "Zhou Mingrui"
+        ],
+        "gapResolutions": {
+          "referent_proposed": 11,
+          "no_durable_referent": 6
+        },
+        "correspondenceFailureCount": 1,
+        "correspondenceFailures": [
+          "referent_proposed for gapId referent-gap:b65:11845:11870 requires a matching entity candidate for \"In the Northern Continent\": emit an entity candidate whose preferredName (or an alias whose name) is exactly \"In the Northern Continent\", or whose evidenceQuote contains \"In the Northern Continent\" — or adjudicate that gap no_durable_referent instead."
+        ],
+        "melissaGapCount": 0,
+        "melissaOutcomes": []
+      },
+      "byteFidelityProven": true
+    }
+  ]
+}

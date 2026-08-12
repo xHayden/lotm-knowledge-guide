@@ -21,7 +21,7 @@
 //   bun .replay-persona-claims.mjs run <case> [--arm fixed|baseline] [--runs N]
 // Cases: ch7-adoption (FIX), ch6-fool (FIX), ch5-cards (CONTROL),
 //        ch6-epithet (CONTROL)
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { createDatabase } from "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/packages/db/src/index.ts";
@@ -29,19 +29,27 @@ import {
   chunkBlocks,
   buildChapterObjectRegistry,
   withExactClaimReferences,
+  withExactGapResolutionIds,
   extractionPhaseTasks,
   extractionProtocol,
   extractionGenerationContract,
   getExtractionProposalPipelineFingerprint,
+  claimsForRecall,
+  relationshipsDetailsPersonaTask,
 } from "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/packages/ingest/src/pipeline/extract.ts";
 import {
   wireRelationshipDetailOutputSchema,
   tolerantRelationshipDetailOutputSchema,
+  wireObservationOutputSchema,
+  tolerantObservationOutputSchema,
+  wireClaimOutputSchema,
+  wireTargetedGleaningOutputSchema,
   entityKindValues,
   detailKindValues,
   epistemicValues,
   importanceValues,
 } from "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/packages/ingest/src/pipeline/contracts.ts";
+import { relationshipsDetailsPersonaDemonstration } from "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/packages/ingest/src/prompts/demonstrations.ts";
 import {
   chatModelIdentity,
   structuredOutputProtocolVersion,
@@ -477,6 +485,7 @@ const cases = {
     pairs: [
       { left: "Alger Wilson", right: "The Hanged Man", required: true },
     ],
+    gapDesignations: ["The Hanged Man"],
   },
   "ch6-fool": {
     chapter: 6,
@@ -485,6 +494,7 @@ const cases = {
     label:
       "FIX ch6 chunk2 (b71-b77): Zhou Mingrui adopts 'The Fool' (b74)",
     pairs: [{ left: "Zhou Mingrui", right: "The Fool", required: true }],
+    gapDesignations: ["The Fool"],
   },
   "ch5-cards": {
     chapter: 5,
@@ -498,6 +508,7 @@ const cases = {
     allowedPairs: [
       { left: "woman who is an animal trainer", right: "circus fortune-teller" },
     ],
+    gapDesignations: ["The Hanged Man", "The Fool"],
   },
   "ch6-epithet": {
     chapter: 6,
@@ -746,6 +757,551 @@ async function run(caseKey, armName, runs) {
   await connection.end();
 }
 
+// ================= RECALL-LANE PERSONA MIRRORS =================
+// claim_recall / targeted_gleaning replays of the persona cases through the
+// production recall packet shapes (key order per extract.ts runPhase:
+// basePacket spread, task, outputContract, currentChapterRegistry, then
+// additionalContext appends — existingClaims last for claim_recall;
+// coverageGaps then existingClaims for targeted_gleaning). Fix-arm task bytes
+// come from the WORKTREE contractSymmetryPhaseTasks; baseline from this LIVE
+// repo. existingClaims are the CURRENT run's cached primary-phase outputs for
+// the same chunk (observations + relationships_details persona task),
+// namespaced with the production c{chunk}: candidateId prefix; for fix-kind
+// cases any identity-shaped relationship is removed and logged (the
+// missed-adoption scenario the audit flagged). No byte-proof is claimed for
+// the recall packets themselves: the recall lanes' production existingClaims
+// depend on post-filter outputs this harness reproduces mechanically but does
+// not hash-verify.
+const WORKTREE = "/Users/haydencarpenter/Books/LOTM/kt-provisional-title";
+
+// coverage.ts normalizeMention (module-private; copied verbatim)
+function normalizeMention(value) {
+  return value
+    .normalize("NFKC")
+    .toLocaleLowerCase()
+    .replace(/[^\p{Letter}\p{Number}]+/gu, " ")
+    .trim();
+}
+
+const claimRecallOutputContract = {
+  observations:
+    "array of {candidateId, entityRef, readerText, importance, epistemicStatus, blockId, evidenceQuote}",
+  relationships: outputContract.relationships,
+  details: outputContract.details,
+};
+const gleaningOutputContract = {
+  gapResolutions:
+    "Exactly one { gapId, disposition: claim_proposed | no_material_claim, rationale } for each supplied coverage gap.",
+  observations: claimRecallOutputContract.observations,
+  relationships: outputContract.relationships,
+  details: outputContract.details,
+};
+
+async function phaseCacheOutput(packet, phase, task, contract, demo, schemas) {
+  const { wireSchema, responseSchema } = (() => {
+    const wire = withExactClaimReferences(
+      schemas.wire,
+      packetClaimReferences(packet),
+    );
+    return {
+      wireSchema: z.toJSONSchema(wire),
+      responseSchema: z.toJSONSchema(schemas.tolerant, {
+        unrepresentable: "any",
+      }),
+    };
+  })();
+  const key = {
+    phase,
+    compilerFingerprint: await getExtractionProposalPipelineFingerprint(),
+    structuredOutputProtocolVersion,
+    model: MODEL,
+    promptContext: { systemPrompt, demonstration: demo },
+    responseSchema,
+    formatSchema: wireSchema,
+    generation: extractionGenerationContract,
+    requestPacket: packet,
+  };
+  const hash = sha256(JSON.stringify(key));
+  const cacheFile = `${CACHE_DIR}/${hash}.json`;
+  if (!existsSync(cacheFile)) return { hash, output: null };
+  return { hash, output: JSON.parse(readFileSync(cacheFile, "utf8")) };
+}
+
+// Mechanical mirror of namespaceChunkOutput for claim rows (candidateId
+// prefix only; refs are already current:N registry handles).
+function namespaceClaims(output, chunkIndex) {
+  const candidateId = (value) => `c${chunkIndex}:${value}`;
+  return {
+    observations: (output.observations ?? []).map((row) => ({
+      ...row,
+      candidateId: candidateId(String(row.candidateId ?? "")),
+    })),
+    relationships: (output.relationships ?? []).map((row) => ({
+      ...row,
+      candidateId: candidateId(String(row.candidateId ?? "")),
+    })),
+    details: (output.details ?? []).map((row) => ({
+      ...row,
+      candidateId: candidateId(String(row.candidateId ?? "")),
+    })),
+  };
+}
+
+const identityShapedPredicate =
+  /same_identity_as|has_designation|is_known_as|is_designated|is_called/;
+
+// Generic production-shaped chat call (system prompt + final-response
+// contract, demo pair, packet; format-constrained; temp 0). Two attempts on
+// an unparseable stop response, mirroring production's whole-operation retry.
+async function callWire(wireSchema, demo, packet, seed = 42) {
+  const contract = [
+    "FINAL RESPONSE CONTRACT:",
+    "When no more tools are needed, return only one JSON object that exactly matches this JSON Schema. Do not rename keys, omit required fields, add prose, or use Markdown fences.",
+    JSON.stringify(wireSchema),
+  ].join("\n");
+  const messages = [
+    { role: "system", content: [systemPrompt, contract].join("\n\n") },
+    { role: "user", content: JSON.stringify(demo.user) },
+    { role: "assistant", content: JSON.stringify(demo.assistant) },
+    { role: "user", content: JSON.stringify(packet) },
+  ];
+  let lastContent = "";
+  for (let budgetAttempt = 1; budgetAttempt <= 2; budgetAttempt += 1) {
+    const response = await fetch(`${OLLAMA}/api/chat`, {
+      method: "POST",
+      body: JSON.stringify({
+        model: MODEL,
+        stream: false,
+        think: false,
+        format: wireSchema,
+        options: {
+          temperature: 0,
+          seed,
+          num_predict: extractionGenerationContract.structuredOutputBudgets[0],
+        },
+        messages,
+      }),
+    });
+    const payload = await response.json();
+    lastContent = payload.message?.content ?? JSON.stringify(payload);
+    if (payload.done_reason && payload.done_reason !== "stop") {
+      console.log(
+        `  [done_reason=${payload.done_reason} contentChars=${lastContent.length}]`,
+      );
+      return lastContent;
+    }
+    try {
+      JSON.parse(lastContent);
+      return lastContent;
+    } catch {
+      // Mechanical markdown-fence strip (the model occasionally wraps an
+      // otherwise-valid object despite the format constraint; production's
+      // tolerant parse path absorbs this shape).
+      const fenced = lastContent.match(/^\s*```(?:json)?\s*([\s\S]*?)\s*```\s*$/);
+      if (fenced) {
+        try {
+          JSON.parse(fenced[1]);
+          console.log(`  [markdown fences stripped attempt=${budgetAttempt}]`);
+          return fenced[1];
+        } catch {
+          // fall through to retry
+        }
+      }
+      console.log(`  [unparseable attempt=${budgetAttempt}]`);
+    }
+  }
+  return lastContent;
+}
+
+// Live-baseline primary outputs are persisted per (chapter, chunk) so every
+// lane and arm replays against IDENTICAL existingClaims (temp-0 same-seed
+// generation is nondeterministic on marginal packets; regeneration would
+// change the input under test between lanes).
+const SCRATCH =
+  "/private/tmp/claude-501/-Users-haydencarpenter-Books-LOTM-knowledge-tracker/81ef6fc6-380c-449d-ad74-e25ac541d9f5/scratchpad";
+
+async function buildExistingClaims(reconstruction, spec, caseKind) {
+  // Primary-phase packets for this chunk under the CURRENT live-run flags
+  // (persona contract default-on for relationships_details).
+  const observationsPacket = {
+    ...packetForChunk(reconstruction, spec.chunkIndex, extractionPhaseTasks.observations),
+    outputContract: { observations: claimRecallOutputContract.observations },
+  };
+  // packetForChunk writes task/outputContract/currentChapterRegistry in
+  // production order; fix outputContract for the observations phase while
+  // preserving key order (task then outputContract then registry).
+  const orderedObservationsPacket = {
+    currentChapter: observationsPacket.currentChapter,
+    controlledValues: observationsPacket.controlledValues,
+    priorReferences: observationsPacket.priorReferences,
+    contextOnlyBlocks: observationsPacket.contextOnlyBlocks,
+    targetBlocks: observationsPacket.targetBlocks,
+    task: extractionPhaseTasks.observations,
+    outputContract: { observations: claimRecallOutputContract.observations },
+    currentChapterRegistry: observationsPacket.currentChapterRegistry,
+  };
+  const observationsCache = await phaseCacheOutput(
+    orderedObservationsPacket,
+    "observations",
+    extractionPhaseTasks.observations,
+    null,
+    extractionPhaseDemonstrations.observations,
+    { wire: wireObservationOutputSchema, tolerant: tolerantObservationOutputSchema },
+  );
+  const relationshipsPacket = packetForChunk(
+    reconstruction,
+    spec.chunkIndex,
+    relationshipsDetailsPersonaTask,
+  );
+  const relationshipsCache = await phaseCacheOutput(
+    relationshipsPacket,
+    "relationships_details",
+    relationshipsDetailsPersonaTask,
+    null,
+    relationshipsDetailsPersonaDemonstration,
+    {
+      wire: wireRelationshipDetailOutputSchema,
+      tolerant: tolerantRelationshipDetailOutputSchema,
+    },
+  );
+  console.log(
+    `existingClaims provenance: observations cache ${observationsCache.output ? `HIT ${observationsCache.hash.slice(0, 12)}` : `MISS ${observationsCache.hash.slice(0, 12)}`}, relationships(persona) cache ${relationshipsCache.output ? `HIT ${relationshipsCache.hash.slice(0, 12)}` : `MISS ${relationshipsCache.hash.slice(0, 12)}`}`,
+  );
+  let observationsOutput = observationsCache.output;
+  let relationshipsOutput = relationshipsCache.output;
+  // The live run may not have reached this chunk's claims phases (its cache
+  // then has no entry). Fall back to generating the primary-phase outputs
+  // live through the SAME production request path (temp 0, seed 42) —
+  // documented as live-baseline provenance, not cache-verified — persisted in
+  // the scratchpad so every lane/arm sees identical existingClaims.
+  const scratchFile = `${SCRATCH}/persona-recall-existing-${spec.chapter}-${spec.chunkIndex}.json`;
+  if ((!observationsOutput || !relationshipsOutput) && existsSync(scratchFile)) {
+    const persisted = JSON.parse(readFileSync(scratchFile, "utf8"));
+    observationsOutput = observationsOutput ?? persisted.observationsOutput;
+    relationshipsOutput = relationshipsOutput ?? persisted.relationshipsOutput;
+    console.log("  reusing persisted live-baseline primary outputs");
+  }
+  if (!observationsOutput) {
+    console.log(
+      "  observations cache MISS — generating live-baseline primary output (production path, temp 0, seed 42)",
+    );
+    const wire = withExactClaimReferences(
+      wireObservationOutputSchema,
+      packetClaimReferences(orderedObservationsPacket),
+    );
+    const raw = await callWire(
+      z.toJSONSchema(wire),
+      extractionPhaseDemonstrations.observations,
+      orderedObservationsPacket,
+      42,
+    );
+    try {
+      observationsOutput = JSON.parse(raw);
+    } catch {
+      console.log("  live-baseline observations output unparseable");
+      return null;
+    }
+  }
+  if (!relationshipsOutput) {
+    console.log(
+      "  relationships(persona) cache MISS — generating live-baseline primary output (production path, temp 0, seed 42)",
+    );
+    const wire = withExactClaimReferences(
+      wireRelationshipDetailOutputSchema,
+      packetClaimReferences(relationshipsPacket),
+    );
+    const raw = await callWire(
+      z.toJSONSchema(wire),
+      relationshipsDetailsPersonaDemonstration,
+      relationshipsPacket,
+      42,
+    );
+    try {
+      relationshipsOutput = JSON.parse(raw);
+    } catch {
+      console.log("  live-baseline relationships output unparseable");
+      return null;
+    }
+  }
+  writeFileSync(
+    scratchFile,
+    JSON.stringify({ observationsOutput, relationshipsOutput }, null, 2),
+  );
+  const chunkOutput = namespaceClaims(
+    {
+      observations: observationsOutput.observations ?? [],
+      relationships: relationshipsOutput.relationships ?? [],
+      details: relationshipsOutput.details ?? [],
+    },
+    spec.chunkIndex,
+  );
+  let removedIdentity = [];
+  if (caseKind === "fix") {
+    removedIdentity = chunkOutput.relationships.filter((row) =>
+      identityShapedPredicate.test(row.predicate ?? ""),
+    );
+    chunkOutput.relationships = chunkOutput.relationships.filter(
+      (row) => !identityShapedPredicate.test(row.predicate ?? ""),
+    );
+    if (removedIdentity.length > 0) {
+      console.log(
+        `missed-adoption scenario: removed ${removedIdentity.length} identity-shaped existing claim(s): ${JSON.stringify(removedIdentity.map((row) => `${row.subjectRef} ${row.predicate} ${row.objectRef}`))}`,
+      );
+    }
+  }
+  return claimsForRecall({
+    entities: [],
+    aliases: [],
+    ...chunkOutput,
+  });
+}
+
+function codePointOffsets(text, exactText) {
+  const index = text.indexOf(exactText);
+  if (index === -1) return null;
+  const startCodePoint = [...text.slice(0, index)].length;
+  return {
+    startCodePoint,
+    endCodePoint: startCodePoint + [...exactText].length,
+  };
+}
+
+function buildCoverageGaps(reconstruction, spec) {
+  // known_entity_occurrence gaps on the persona/card designations named by
+  // the case (production gap shape, targetedCoverageGapSchema field order).
+  const handles = handleIndex(reconstruction);
+  const chunk = reconstruction.chunks[spec.chunkIndex];
+  const gaps = [];
+  for (const designation of spec.gapDesignations ?? []) {
+    const ref = handles.get(designation);
+    if (!ref) {
+      console.log(`  gap designation "${designation}" has no registry handle — skipped`);
+      continue;
+    }
+    const byHandle = new Map(
+      reconstruction.registry.map((entry) => [entry.ref, entry]),
+    );
+    for (const block of chunk.target) {
+      const offsets = codePointOffsets(block.text, designation);
+      if (!offsets) continue;
+      gaps.push({
+        gapId: ["gap", block.id, offsets.startCodePoint, offsets.endCodePoint].join(":"),
+        kind: "known_entity_occurrence",
+        required: false,
+        blockId: block.id,
+        startCodePoint: offsets.startCodePoint,
+        endCodePoint: offsets.endCodePoint,
+        exactText: designation,
+        normalizedText: normalizeMention(designation),
+        candidateRefs: [
+          { ref, preferredName: byHandle.get(ref)?.preferredName ?? designation },
+        ],
+      });
+      break; // one gap per designation (first occurrence in the chunk)
+    }
+  }
+  return gaps;
+}
+
+function recallPacket(reconstruction, spec, task, existingClaims) {
+  const base = packetForChunk(reconstruction, spec.chunkIndex, task);
+  return {
+    currentChapter: base.currentChapter,
+    controlledValues: base.controlledValues,
+    priorReferences: base.priorReferences,
+    contextOnlyBlocks: base.contextOnlyBlocks,
+    targetBlocks: base.targetBlocks,
+    task,
+    outputContract: claimRecallOutputContract,
+    currentChapterRegistry: base.currentChapterRegistry,
+    existingClaims,
+  };
+}
+
+function gleaningPacket(reconstruction, spec, task, existingClaims, coverageGaps) {
+  const chunk = reconstruction.chunks[spec.chunkIndex];
+  const gapBlockIds = new Set(coverageGaps.map((gap) => gap.blockId));
+  const gleaningChunk = {
+    context: chunk.context,
+    target: chunk.target.filter((block) => gapBlockIds.has(block.id)),
+  };
+  const chunkBlockIds = new Set(
+    [...gleaningChunk.context, ...gleaningChunk.target].map((block) => block.id),
+  );
+  const priorContext = reconstruction.priorReferences
+    .filter((reference) => chunkBlockIds.has(reference.blockId))
+    .flatMap((reference) => {
+      const registryRef = reconstruction.claimHandleByResolvedRef.get(
+        reference.receiptId,
+      );
+      return registryRef
+        ? [{
+            registryRef,
+            currentMention: reference.currentMention,
+            blockId: reference.blockId,
+            knownName: reference.knownName,
+            knownKind: reference.knownKind,
+            knownNameKind: reference.knownNameKind,
+          }]
+        : [];
+    });
+  return {
+    currentChapter: reconstruction.chapter,
+    controlledValues: {
+      entityKinds: entityKindValues,
+      importance: importanceValues,
+      epistemicStatus: epistemicValues,
+      detailKinds: detailKindValues,
+      nameKinds: ["name", "alias", "title", "translation", "provisional"],
+    },
+    priorReferences: priorContext,
+    contextOnlyBlocks: gleaningChunk.context.map((block) => ({
+      blockId: block.id,
+      kind: block.kind,
+      text: block.text,
+    })),
+    targetBlocks: gleaningChunk.target.map((block) => ({
+      blockId: block.id,
+      kind: block.kind,
+      text: block.text,
+    })),
+    task,
+    outputContract: gleaningOutputContract,
+    currentChapterRegistry: reconstruction.registry,
+    coverageGaps,
+    existingClaims,
+  };
+}
+
+async function callRecallModel(packet, lane, demo, seed = 42) {
+  const refs = packetClaimReferences(packet);
+  const wire =
+    lane === "claim_recall"
+      ? withExactClaimReferences(wireClaimOutputSchema, refs)
+      : withExactGapResolutionIds(
+          withExactClaimReferences(wireTargetedGleaningOutputSchema, refs),
+          (packet.coverageGaps ?? []).map((gap) => gap.gapId),
+        );
+  return callWire(z.toJSONSchema(wire), demo, packet, seed);
+}
+
+async function runRecall(caseKey, lane, armName, runs) {
+  const spec = cases[caseKey];
+  if (!spec) throw new Error(`unknown case ${caseKey}`);
+  if (!["claim_recall", "targeted_gleaning"].includes(lane)) {
+    throw new Error(`unknown lane ${lane}`);
+  }
+  let task;
+  if (armName === "baseline") {
+    task = extractionPhaseTasks[lane];
+  } else {
+    const worktreeExtract = await import(
+      `${WORKTREE}/packages/ingest/src/pipeline/extract.ts`
+    );
+    task = worktreeExtract.contractSymmetryPhaseTasks[lane];
+    const baseMatches =
+      worktreeExtract.extractionPhaseTasks[lane] === extractionPhaseTasks[lane];
+    console.log(
+      `worktree ${lane} symmetric task loaded (${task.length} chars vs baseline ${extractionPhaseTasks[lane].length}); base byte-identical across trees: ${baseMatches}`,
+    );
+    if (!baseMatches) throw new Error("base task drift between trees");
+  }
+  const reconstruction = await reconstructChapter(spec.chapter, {
+    nameKindVariants: nameKindVariants[spec.chapter],
+  });
+  if (reconstruction.registry.length === 0) {
+    console.log(
+      `BLOCKED: chapter ${spec.chapter} has no entity_resolution_decisions in the current DB (the 2026-08-11 rebuild wiped the 0805 audit rows and the live run has not reached this chapter). Case cannot be reconstructed with production provenance.`,
+    );
+    await connection.end();
+    process.exitCode = 2;
+    return;
+  }
+  const existingClaims = await buildExistingClaims(reconstruction, spec, spec.kind);
+  if (existingClaims === null) {
+    console.log(
+      "BLOCKED: primary-phase cache outputs unavailable for this chunk — existingClaims cannot be reproduced with production provenance.",
+    );
+    await connection.end();
+    process.exitCode = 2;
+    return;
+  }
+  console.log(
+    `existingClaims: ${existingClaims.length} rows (${existingClaims.filter((row) => row.claimType === "relationship").length} relationships)`,
+  );
+  let packet;
+  const demo = extractionPhaseDemonstrations[lane];
+  if (lane === "claim_recall") {
+    packet = recallPacket(reconstruction, spec, task, existingClaims);
+  } else {
+    const gaps = buildCoverageGaps(reconstruction, spec);
+    if (gaps.length === 0) {
+      console.log("BLOCKED: no coverage gaps constructible for this case");
+      await connection.end();
+      process.exitCode = 2;
+      return;
+    }
+    console.log(`coverageGaps: ${JSON.stringify(gaps.map((gap) => `${gap.gapId} ${gap.exactText} -> ${gap.candidateRefs[0].ref}`))}`);
+    packet = gleaningPacket(reconstruction, spec, task, existingClaims, gaps);
+  }
+  console.log(`${spec.label}\nlane=${lane} arm=${armName} runs=${runs}`);
+  const verdicts = [];
+  for (let attempt = 1; attempt <= runs; attempt += 1) {
+    const started = Date.now();
+    const raw = await callRecallModel(packet, lane, demo, 42);
+    let output;
+    try {
+      output = JSON.parse(raw);
+    } catch {
+      console.log(`run${attempt}: UNPARSEABLE ${raw.slice(0, 300)}`);
+      verdicts.push("UNPARSEABLE");
+      continue;
+    }
+    const grade = gradeOutput(spec, reconstruction, output);
+    // Recall-lane pass additionally requires ZERO invented-predicate identity
+    // edges (the class the persona contract bans).
+    let verdict = grade.verdict;
+    if (grade.inventedIdentity.length > 0) {
+      verdict = `FAIL(invented-predicate:${grade.inventedIdentity.join(",")})`;
+    }
+    verdicts.push(verdict);
+    const gapResolutions = output.gapResolutions ?? null;
+    console.log(
+      `run${attempt}: ${verdict} (${grade.relationshipCount} rels, ${output.observations?.length ?? 0} obs, ${grade.detailCount} details${gapResolutions ? `, ${gapResolutions.length} gapResolutions` : ""}, ${((Date.now() - started) / 1000).toFixed(0)}s)`,
+    );
+    if (grade.identityEdges.length > 0) {
+      console.log(`  same_identity_as: ${JSON.stringify(grade.identityEdges)}`);
+    }
+    if (grade.inventedIdentity.length > 0) {
+      console.log(`  invented-predicate identity: ${JSON.stringify(grade.inventedIdentity)}`);
+    }
+    if (gapResolutions) {
+      console.log(`  gapResolutions: ${JSON.stringify(gapResolutions)}`);
+    }
+    if (process.argv.includes("--verbose")) {
+      const byHandle = new Map(
+        reconstruction.registry.map((entry) => [entry.ref, entry]),
+      );
+      const nameOf = (ref) => byHandle.get(ref)?.preferredName ?? ref;
+      for (const row of output.relationships ?? []) {
+        console.log(
+          `    rel: ${nameOf(row.subjectRef)} ${row.predicate} ${nameOf(row.objectRef)} [${row.durability ?? "?"}/${row.epistemicStatus}] "${(row.readerText ?? "").slice(0, 70)}"`,
+        );
+      }
+      for (const row of output.observations ?? []) {
+        console.log(
+          `    obs: ${nameOf(row.entityRef)} <- "${(row.readerText ?? "").slice(0, 70)}"`,
+        );
+      }
+    }
+  }
+  console.log(
+    `SUMMARY ${caseKey} ${lane} ${armName}: ${verdicts.join(" / ")}${verdicts.every((verdict) => verdict.startsWith("PASS")) ? "  [CONVERGED]" : "  [NOT CONVERGED]"}`,
+  );
+  await connection.end();
+  process.exitCode = verdicts.every((verdict) => verdict.startsWith("PASS")) ? 0 : 1;
+}
+
 const mode = process.argv[2] ?? "build";
 if (mode === "build") {
   await build();
@@ -757,6 +1313,16 @@ if (mode === "build") {
   const runs = runsFlag >= 0 ? Number(rest[runsFlag + 1]) : 3;
   const caseKey = rest.find((argument) => !argument.startsWith("--"));
   await run(caseKey, armName, runs);
+} else if (mode === "run-recall") {
+  const rest = process.argv.slice(3);
+  const armFlag = rest.indexOf("--arm");
+  const armName = armFlag >= 0 ? rest[armFlag + 1] : "fixed";
+  const runsFlag = rest.indexOf("--runs");
+  const runs = runsFlag >= 0 ? Number(rest[runsFlag + 1]) : 3;
+  const laneFlag = rest.indexOf("--lane");
+  const lane = laneFlag >= 0 ? rest[laneFlag + 1] : "claim_recall";
+  const caseKey = rest.find((argument) => !argument.startsWith("--"));
+  await runRecall(caseKey, lane, armName, runs);
 } else {
   throw new Error(`unknown mode ${mode}`);
 }
