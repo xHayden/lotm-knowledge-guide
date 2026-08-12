@@ -39,6 +39,7 @@ import {
   isPresentationNameMissingFailure,
   maximumEditorialPlanSelections,
   needsGeneratedEntityPresentation,
+  presentationEligibleClaims,
   readerTextMentionsName,
   publishedSnapshotBuildActivatesReaderBoundary,
   resolvePublishedSnapshotBuildRange,
@@ -1179,6 +1180,59 @@ describe("chapter-versioned entity presentations", () => {
       sourceNameIds: ["name-heading"],
       claimIds: [],
     });
+  });
+
+  it("gates the writer's claim slate through the planner's ownable rule", () => {
+    const base = {
+      kind: "observation" as const,
+      quote: null,
+      status: "confirmed",
+      importance: "notable",
+    };
+    // Genuinely foreign: the subject is merely listed inside another topic's
+    // fact — exactly the claim shape that must never supply a contextual
+    // title's "distinguishing attribute".
+    const foreign = {
+      ...base,
+      id: "foreign",
+      chapter: 3,
+      contextual: true,
+      statement: "Mara: Mara kept her letters beside a brass key.",
+      mentionSourceName: "Mara",
+    };
+    const ownedEarly = {
+      ...base,
+      id: "owned-early",
+      chapter: 1,
+      statement: "The brass key opens the sailor's chest.",
+    };
+    const ownedLate = {
+      ...base,
+      id: "owned-late",
+      chapter: 3,
+      statement: "The brass key is engraved with an anchor.",
+    };
+    const claims = [foreign, ownedEarly, ownedLate];
+    // Foreign-subject claims are filtered out; list order is preserved.
+    expect(presentationEligibleClaims(claims, "brass key", true)).toEqual([
+      ownedEarly,
+      ownedLate,
+    ]);
+    // An owned slate passes unchanged.
+    expect(
+      presentationEligibleClaims([ownedEarly, ownedLate], "brass key", true),
+    ).toEqual([ownedEarly, ownedLate]);
+    // Empty-after-filter falls back to the unfiltered slate: a contextual
+    // title with a weak (foreign-perspective) attribute beats the writer
+    // failing its contract against zero eligible claims and collapsing to
+    // the generic deterministic fallback title.
+    expect(presentationEligibleClaims([foreign], "brass key", true)).toEqual([
+      foreign,
+    ]);
+    // "0" A/B arm is byte-identical: the exact input array, untouched.
+    expect(presentationEligibleClaims(claims, "brass key", false)).toBe(
+      claims,
+    );
   });
 
   it("curated directive fires for a provisional-only names list", () => {

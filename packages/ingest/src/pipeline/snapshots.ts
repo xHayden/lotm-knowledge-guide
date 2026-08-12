@@ -858,6 +858,36 @@ export function isOwnableEditorialClaim(
   return statementDefinesSubject(claim.statement, subjectName);
 }
 
+/**
+ * The presentation writer's claim slate, filtered through the SAME
+ * isOwnableEditorialClaim gate its planner sibling uses
+ * (EDITORIAL_PRESENTATION_OWNED_ONLY; "0" restores the unfiltered slate).
+ * Without it a foreign contextual claim — whose contextual/mentionSourceName
+ * fields the writer packet strips, so the model cannot detect foreignness —
+ * can supply the "stable distinguishing attribute" a contextual title
+ * requires, qualifying a generic-named topic with another topic's fact
+ * (the Lanti Wine fabrication class, presentation-title flavor). Selection
+ * only, order preserved: the model still judges the title wording.
+ *
+ * When filtering would empty the slate, the unfiltered slate is returned
+ * deliberately: a contextual title distinguished by a weak (foreign-
+ * perspective) attribute still beats the writer failing its own contract —
+ * contextual titles and shortDescriptions REQUIRE at least one cited claim,
+ * so a zero-claim slate can only collapse to the generic deterministic
+ * fallback title, which is worse for the reader than a weakly-qualified one.
+ */
+export function presentationEligibleClaims(
+  claims: EditorialClaim[],
+  subjectName: string,
+  ownedOnlyGate: boolean,
+): EditorialClaim[] {
+  if (!ownedOnlyGate) return claims;
+  const ownable = claims.filter((claim) =>
+    isOwnableEditorialClaim(claim, subjectName),
+  );
+  return ownable.length > 0 ? ownable : claims;
+}
+
 export function validatedEditorialClaimForWriter(
   claim: EditorialClaim,
 ) {
@@ -1318,6 +1348,19 @@ async function generateEntityPresentation(
     });
     return fallback;
   };
+  // EDITORIAL_PRESENTATION_OWNED_ONLY is registered in config.ts by the
+  // flag-registration change; the widened read is byte-equivalent to the
+  // plain `config.EDITORIAL_PRESENTATION_OWNED_ONLY` access once that lands
+  // and keeps this module compiling (default ON) beforehand.
+  const presentationOwnedOnlyGate =
+    (config as IngestionConfig & {
+      EDITORIAL_PRESENTATION_OWNED_ONLY?: "0" | "1";
+    }).EDITORIAL_PRESENTATION_OWNED_ONLY !== "0";
+  const presentationClaims = presentationEligibleClaims(
+    input.claims,
+    input.name,
+    presentationOwnedOnlyGate,
+  );
   const writerPacket = {
     task: editorialPresentationWriterTask,
     subject: {
@@ -1329,7 +1372,7 @@ async function generateEntityPresentation(
         kind: name.kind,
         firstKnownChapter: name.chapter,
       })),
-      eligibleClaims: input.claims.map((claim, index) => ({
+      eligibleClaims: presentationClaims.map((claim, index) => ({
         index,
         kind: claim.kind,
         chapter: claim.chapter,
@@ -1381,14 +1424,14 @@ async function generateEntityPresentation(
   );
   const claimIndexes = normalizePresentationIndexes(
     candidate.claimIndexes,
-    input.claims.length,
+    presentationClaims.length,
   );
   const selectedNames = sourceNameIndexes.flatMap((index) => {
     const name = input.names[index];
     return name ? [name] : [];
   });
   const selectedClaims = claimIndexes.flatMap((index) => {
-    const claim = input.claims[index];
+    const claim = presentationClaims[index];
     return claim ? [claim] : [];
   });
   const title = readerTitleFallback(
