@@ -206,7 +206,13 @@ const sentenceInitialFunctionWords = new Set([
 const capitalizedMentionPattern =
   /(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}\p{N}'’-]*(?:\s+(?:(?:of|the|and|de|von|van|la|le)\s+)?\p{Lu}[\p{L}\p{M}\p{N}'’-]*){0,5}/gu;
 
-function normalizeMention(value: string) {
+/**
+ * Shared mention-text normalizer. Exported so the deterministic recall-
+ * proposal correspondence check in extract.ts (EXTRACT_RECALL_PROPOSAL_
+ * VERIFIED) judges candidate/gap string identity with exactly the normalizer
+ * that produced the gap's normalizedText.
+ */
+export function normalizeMention(value: string) {
   return value
     .normalize("NFKC")
     .toLocaleLowerCase()
@@ -503,6 +509,22 @@ function deduplicateMentions(
   );
 }
 
+/**
+ * Effective COVERAGE_CLAIM_DESIGNATION_MATCH state (default ON; "0" restores
+ * the prior covered-by-claim adjudication byte-identically). The registered
+ * IngestionConfig is structurally assignable once the flag lands in
+ * config.ts; absent an explicit config the flag is read from process.env,
+ * which the config module's dotenv load populates from .env.local.
+ */
+export function coverageClaimDesignationMatchEnabled(config?: {
+  COVERAGE_CLAIM_DESIGNATION_MATCH?: string;
+}) {
+  return (
+    (config?.COVERAGE_CLAIM_DESIGNATION_MATCH ??
+      process.env.COVERAGE_CLAIM_DESIGNATION_MATCH) !== "0"
+  );
+}
+
 export function reconcileMentionCoverage(input: {
   blocks: readonly SourceBlock[];
   scaffold: readonly MentionCoverageCandidate[];
@@ -511,11 +533,22 @@ export function reconcileMentionCoverage(input: {
     currentMention: string;
     blockId: string;
     receiptId: string;
+    /** Prior-corpus canonical designation carried on the resolver receipt.
+     * Optional so existing callers/tests that pass the minimal reference
+     * shape keep compiling; extract.ts passes full ResolvedPriorReference
+     * rows, which carry it. */
+    knownName?: string;
   }[];
   targetedGaps?: readonly TargetedCoverageGap[];
   noMaterialClaimGapIds?: readonly string[];
   referentGaps?: readonly ReferentCoverageGap[];
   noDurableReferentGapIds?: readonly string[];
+  /** Flag source for COVERAGE_CLAIM_DESIGNATION_MATCH. The registered
+   * IngestionConfig is structurally assignable here once the flag lands in
+   * config.ts; when no config is supplied the flag is read from process.env
+   * (populated from .env.local by the config module's dotenv load), keeping
+   * the default-ON / "0"-restores idiom available at every call site. */
+  config?: { COVERAGE_CLAIM_DESIGNATION_MATCH?: string };
 }) {
   const blocksById = new Map(input.blocks.map((block) => [block.id, block]));
   const acceptedMentions: MentionCoverageCandidate[] = [];
@@ -556,11 +589,100 @@ export function reconcileMentionCoverage(input: {
   input.output.aliases.forEach((candidate) =>
     addAccepted(candidate, candidate.name, "accepted_alias"),
   );
+  // MATCHED_ACCEPTED_CLAIM designation check (COVERAGE_CLAIM_DESIGNATION_MATCH,
+  // default ON; "0" restores the prior adjudication byte-identically). The
+  // audited ch3 shape: observations ABOUT Melissa were bound to Klein/Benson/
+  // Klein's-mother refs, and because reader-text overlap alone matched the
+  // "Melissa" mentions, every Melissa mention was adjudicated
+  // covered|MATCHED_ACCEPTED_CLAIM. Under the flag a claim may cover a mention
+  // only when the mention text is an active designation (exact normalized
+  // string match) of an entity the claim is actually bound to
+  // (subject/object/related).
+  //
+  // SCOPE (verified against the code path and the live ch3 corpus): this is an
+  // audit-manifest HONESTY fix plus a gleaning-gap requiredness upgrade — NOT
+  // a referent-recall forcing mechanism. The referent lane is claim-
+  // independent: selectReferentCoverageGaps runs on the raw pre-phase scaffold
+  // before any claims exist, so a misbound claim never silenced that lane and
+  // un-covering a mention here cannot re-open it (live ch3 shows entity_recall
+  // adjudicated every Melissa gap referent_proposed even while her mentions
+  // were falsely covered). What the check actually changes: (1) the coverage
+  // manifest records the truthful REFERENT_RECALL_UNRESOLVED / targeted-lane
+  // disposition instead of a false covered|MATCHED_ACCEPTED_CLAIM, and (2) a
+  // registry-matched mention a misbound claim used to cover now reaches
+  // selectTargetedCoverageGaps, which can emit REQUIRED gleaning work. The
+  // proposal-side ch3 fix lives in extract.ts's deterministic filters
+  // (EXTRACT_EVIDENCE_FIRST_OCCURRENCE / EXTRACT_REF_COLLISION_KEEP_VALID —
+  // the byte-proven cache showed the recall responses DID emit the Melissa
+  // candidate and post-processing dropped it; EXTRACT_RECALL_PROPOSAL_VERIFIED
+  // is correspondence telemetry only). Purely mechanical string equality
+  // either way: no disposition is invented; a failing mention falls through to
+  // the same lanes an unmatched mention uses.
+  const claimDesignationMatchEnabled = coverageClaimDesignationMatchEnabled(
+    input.config,
+  );
+  const designationsByRef = new Map<string, Set<string>>();
+  const addDesignation = (ref: string, text: string) => {
+    const normalized = normalizeMention(text);
+    if (!normalized) return;
+    const values = designationsByRef.get(ref) ?? new Set<string>();
+    values.add(normalized);
+    designationsByRef.set(ref, values);
+  };
+  if (claimDesignationMatchEnabled) {
+    for (const entity of input.output.entities) {
+      addDesignation(entity.ref, entity.preferredName);
+    }
+    for (const alias of input.output.aliases) {
+      addDesignation(alias.entityRef, alias.name);
+    }
+    // Prior-corpus designations resolvable at this boundary: the resolver
+    // receipt's canonical known name plus every current-chapter mention the
+    // resolver bound to that receipt. Claims cite prior objects by receiptId
+    // after reference remapping, so these are the designation sets those
+    // bound refs can prove here without database access.
+    for (const reference of input.priorReferences) {
+      addDesignation(reference.receiptId, reference.currentMention);
+      if (reference.knownName) {
+        addDesignation(reference.receiptId, reference.knownName);
+      }
+    }
+  }
+  const claimBindsMentionDesignation = (
+    boundRefs: readonly string[],
+    normalizedMention: string,
+  ) => {
+    let sawResolvableRef = false;
+    for (const ref of boundRefs) {
+      const designations = designationsByRef.get(ref);
+      if (!designations) continue;
+      sawResolvableRef = true;
+      if (designations.has(normalizedMention)) return true;
+    }
+    // A bound ref with no designation resolvable at this boundary cannot be
+    // disproven mechanically; production claims always cite refs that carry
+    // at least one designation (entity preferredName, alias, or receipt
+    // knownName/currentMention), so failing open here only preserves the
+    // prior behavior for synthetic shapes this boundary cannot judge.
+    return !sawResolvableRef;
+  };
   const acceptedClaims = [
-    ...input.output.observations,
-    ...input.output.relationships,
-    ...input.output.details,
-  ].flatMap((candidate) => {
+    ...input.output.observations.map((candidate) => ({
+      candidate,
+      boundRefs: [candidate.entityRef],
+    })),
+    ...input.output.relationships.map((candidate) => ({
+      candidate,
+      boundRefs: [candidate.subjectRef, candidate.objectRef],
+    })),
+    ...input.output.details.map((candidate) => ({
+      candidate,
+      boundRefs:
+        candidate.relatedRef === null
+          ? [candidate.subjectRef]
+          : [candidate.subjectRef, candidate.relatedRef],
+    })),
+  ].flatMap(({ candidate, boundRefs }) => {
     const evidenceBlock = blocksById.get(candidate.blockId);
     const evidenceLocation = evidenceBlock
       ? locateExactEvidenceSpan(evidenceBlock, candidate.evidenceQuote)
@@ -571,6 +693,7 @@ export function reconcileMentionCoverage(input: {
             candidateId: candidate.candidateId,
             blockId: candidate.blockId,
             normalizedReaderText: normalizeMention(candidate.readerText),
+            boundRefs,
             ...evidenceLocation,
           },
         ]
@@ -608,7 +731,12 @@ export function reconcileMentionCoverage(input: {
         namesOverlap(
           accepted.normalizedReaderText,
           mention.normalizedText,
-        ),
+        ) &&
+        (!claimDesignationMatchEnabled ||
+          claimBindsMentionDesignation(
+            accepted.boundRefs,
+            mention.normalizedText,
+          )),
     );
     const matches = [
       ...nameMatches.map((match) => ({

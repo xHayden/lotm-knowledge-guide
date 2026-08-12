@@ -52,7 +52,10 @@ import {
   extractionTargetCharacters,
   getExtractionPipelineFingerprint,
 } from "./extract";
-import type { ChapterCoverageManifest } from "./coverage";
+import {
+  type ChapterCoverageManifest,
+  coverageClaimDesignationMatchEnabled,
+} from "./coverage";
 import { Historian } from "./historian";
 import type { ReviewedEntityKindAssignment } from "./identity-review-kind";
 import { publishChapterImages } from "./images";
@@ -150,6 +153,233 @@ function slugify(value: string) {
 interface PersistedSourceBlock extends SourceBlock {
   databaseId: string;
   textHash: string;
+}
+
+/**
+ * PUBLISH_DUPLICATE_SKIP flag read (default ON; "0" restores the previous
+ * publish-everything behavior byte-identically). The flag is registered in
+ * config.ts separately; the structural read plus process.env fallback keeps
+ * this call site correct regardless of registration order, since the config
+ * module's dotenv load populates process.env from .env.local.
+ */
+export function publishDuplicateSkipEnabled(config: IngestionConfig) {
+  const flags = config as IngestionConfig & {
+    PUBLISH_DUPLICATE_SKIP?: string;
+  };
+  return (
+    (flags.PUBLISH_DUPLICATE_SKIP ??
+      process.env.PUBLISH_DUPLICATE_SKIP) !== "0"
+  );
+}
+
+type PublishedClaimKind =
+  | "observation"
+  | "relationship"
+  | "structured_detail";
+
+export interface DuplicateClaimSkip {
+  keptClaimKind: PublishedClaimKind;
+  keptCandidateId: string;
+  skippedClaimKind: PublishedClaimKind;
+  skippedCandidateId: string;
+}
+
+/**
+ * Byte-identical duplicate suppression at the publication boundary
+ * (PUBLISH_DUPLICATE_SKIP). A claim is skipped only when an already-inserted
+ * claim of the same or a sibling claim table in the SAME chapter batch has a
+ * byte-identical claim-shape tuple — pure string equality over values trusted
+ * code already computed; no model judgment and no similarity measure. The
+ * tuple is (normalized reader_text, evidence span, bound entities) plus the
+ * claim-shape fields that carry knowledge of their own:
+ *
+ * - relationships additionally key on the predicate, the durability label
+ *   (when present on the row), and the ORDERED (subject, object) endpoints —
+ *   two same-text edges with different predicates, or an A->B vs B->A pair of
+ *   an asymmetric predicate, are different knowledge and both publish;
+ * - a structured detail that carries structured content (a detailKind other
+ *   than null/'other', or any non-null amount/unit/position) keys on that
+ *   content too, so a text-identical observation can never absorb a struct
+ *   row whose typed fields the observation does not carry. Only a contentless
+ *   detail (detailKind null/'other' AND amount/unit/position all null) shares
+ *   the observation key — exactly the audited mother-devotee obs+struct
+ *   shape, where the struct row adds nothing the observation lacks.
+ *
+ * Near-duplicates, paraphrases, and any pair differing in evidence span or
+ * bound entities are untouched: in particular the targeted-gleaning mandate
+ * that a relationship edge coexists with an observation paraphrasing it
+ * survives by construction (the relationship key carries predicate segments
+ * no observation key has, in addition to the differing endpoints).
+ *
+ * Never-drop is unaffected: nothing published is removed, and the skipped
+ * candidate remains in the extraction work-item audit trail — an unpublished
+ * exact duplicate is simply not inserted twice. Evidence: 6 verified
+ * identical-span duplicate pairs in the ch1-3 corpus audit (byte-identical
+ * reader_text across sibling tables, e.g. the mother-devotee obs+struct
+ * pair).
+ *
+ * A claim whose span or reference cannot be resolved here is NEVER skipped:
+ * the existing publication error paths (INGEST_EVIDENCE_SPAN_NOT_UNIQUE,
+ * INGEST_*_MAPPING_MISSING) must surface exactly as before.
+ */
+export function skipByteIdenticalDuplicateClaims(input: {
+  output: ExtractionOutput;
+  blocks: readonly (SourceBlock & { databaseId: string })[];
+  refToEntityId: ReadonlyMap<string, string>;
+}): { output: ExtractionOutput; skipped: DuplicateClaimSkip[] } {
+  const blocksById = new Map(
+    input.blocks.map((block) => [block.id, block]),
+  );
+  // Deliberate mirror of extract.ts's claim-identity normalization
+  // (normalizedClaimIdentityText): NFKC, case fold, non-alphanumerics to
+  // single spaces. Byte-identity is judged on this normalized value.
+  const normalizedReaderText = (value: string) =>
+    value
+      .normalize("NFKC")
+      .toLocaleLowerCase()
+      .replace(/[^\p{Letter}\p{Number}]+/gu, " ")
+      .trim();
+  const duplicateKey = (
+    claim: { blockId: string; evidenceQuote: string; readerText: string },
+    boundRefs: readonly string[],
+    options: {
+      // Relationships keep (subject, object) order so an A->B vs B->A pair
+      // of an asymmetric predicate never collapses; observations and details
+      // keep the original unordered-set identity.
+      orderedEndpoints: boolean;
+      // Claim-shape fields (predicate/durability, detail content) that make
+      // otherwise text-identical rows different knowledge.
+      shapeSegments: readonly string[];
+    },
+  ) => {
+    const block = blocksById.get(claim.blockId);
+    if (!block) return null;
+    const location = locateExactEvidenceSpan(block, claim.evidenceQuote);
+    if (!location) return null;
+    const boundEntityIds: string[] = [];
+    for (const reference of boundRefs) {
+      const entityId = input.refToEntityId.get(reference);
+      if (!entityId) return null;
+      boundEntityIds.push(entityId);
+    }
+    return [
+      normalizedReaderText(claim.readerText),
+      // Same span identity resolveEvidenceSpans uses: identical quotes at the
+      // same offsets share one evidence-span row.
+      block.databaseId,
+      String(location.startCodePoint),
+      String(location.endCodePoint),
+      sha256(claim.evidenceQuote),
+      ...(options.orderedEndpoints
+        ? boundEntityIds
+        : [...new Set(boundEntityIds)].sort()),
+      ...options.shapeSegments,
+    ].join("\0");
+  };
+  const seen = new Map<
+    string,
+    { claimKind: PublishedClaimKind; candidateId: string }
+  >();
+  const skipped: DuplicateClaimSkip[] = [];
+  const keepFirstByteIdentical = <
+    Claim extends {
+      candidateId: string;
+      blockId: string;
+      evidenceQuote: string;
+      readerText: string;
+    },
+  >(
+    claims: readonly Claim[],
+    claimKind: PublishedClaimKind,
+    keyFor: (claim: Claim) => string | null,
+  ) =>
+    claims.filter((claim) => {
+      const key = keyFor(claim);
+      if (key === null) return true;
+      const existing = seen.get(key);
+      if (existing) {
+        skipped.push({
+          keptClaimKind: existing.claimKind,
+          keptCandidateId: existing.candidateId,
+          skippedClaimKind: claimKind,
+          skippedCandidateId: claim.candidateId,
+        });
+        return false;
+      }
+      seen.set(key, { claimKind, candidateId: claim.candidateId });
+      return true;
+    });
+  // Publication insertion order: observations, then relationships, then
+  // structured details — the earlier-inserted claim of a byte-identical pair
+  // is the one kept.
+  const observationRows = keepFirstByteIdentical(
+    input.output.observations,
+    "observation",
+    (claim) =>
+      duplicateKey(claim, [claim.entityRef], {
+        orderedEndpoints: false,
+        shapeSegments: [],
+      }),
+  );
+  const relationshipRows = keepFirstByteIdentical(
+    input.output.relationships,
+    "relationship",
+    (claim) =>
+      duplicateKey(claim, [claim.subjectRef, claim.objectRef], {
+        orderedEndpoints: true,
+        shapeSegments: [
+          "relationship",
+          claim.predicate,
+          // Durability is normalized off ExtractionOutput relationships today
+          // (an explicit episodic label demotes the edge to an observation at
+          // wire normalization), so this reads "" — kept in the key
+          // structurally so a future row that does carry the label never
+          // collapses across durability values.
+          (claim as { durability?: string }).durability ?? "",
+        ],
+      }),
+  );
+  const detailRows = keepFirstByteIdentical(
+    input.output.details,
+    "structured_detail",
+    (claim) => {
+      const carriesStructuredContent =
+        (claim.detailKind != null && claim.detailKind !== "other") ||
+        claim.amount != null ||
+        claim.unit != null ||
+        claim.position != null;
+      return duplicateKey(
+        claim,
+        claim.relatedRef === null
+          ? [claim.subjectRef]
+          : [claim.subjectRef, claim.relatedRef],
+        {
+          orderedEndpoints: false,
+          // A contentless detail shares the observation key shape so the
+          // audited cross-kind obs+struct duplicate still collapses; a
+          // detail with real typed content never does.
+          shapeSegments: carriesStructuredContent
+            ? [
+                "structured_detail",
+                String(claim.detailKind),
+                claim.amount == null ? "" : String(claim.amount),
+                claim.unit ?? "",
+                claim.position == null ? "" : String(claim.position),
+              ]
+            : [],
+        },
+      );
+    },
+  );
+  return {
+    output: {
+      ...input.output,
+      observations: observationRows,
+      relationships: relationshipRows,
+      details: detailRows,
+    },
+    skipped,
+  };
 }
 
 async function persistChapterCoverage(input: {
@@ -261,6 +491,14 @@ export async function ensureProvenanceVersions(
     // byte-for-byte valid.
     claimGroundingGate: config.CLAIM_GROUNDING_GATE !== "0",
     claimGroundingFingerprint: await claimGroundingModuleFingerprint(),
+    // Deterministic safety-net flags recorded on the same precedent as
+    // claimGroundingGate: both change what a chapter adjudicates/publishes and
+    // neither is hashed by any extraction cache key, so their state is chapter
+    // provenance rather than cache identity.
+    coverageClaimDesignationMatch: coverageClaimDesignationMatchEnabled(
+      config as { COVERAGE_CLAIM_DESIGNATION_MATCH?: string },
+    ),
+    publishDuplicateSkip: publishDuplicateSkipEnabled(config),
   };
   const model = await ensureModelConfiguration({
     db,
@@ -732,6 +970,33 @@ async function publishChapter(input: {
   const blockById = new Map(
     input.blocks.map((block) => [block.id, block]),
   );
+  // Byte-identical duplicate skip (PUBLISH_DUPLICATE_SKIP, default ON). Runs
+  // after every claim reference is resolved to a concrete entity id and
+  // before claim ids, search documents, and evidence spans are derived, so
+  // every downstream artifact sees only the claims that actually publish.
+  const duplicateSkip = publishDuplicateSkipEnabled(input.config)
+    ? skipByteIdenticalDuplicateClaims({
+        output: input.output,
+        blocks: input.blocks,
+        refToEntityId,
+      })
+    : { output: input.output, skipped: [] };
+  const publishableOutput = duplicateSkip.output;
+  const skippedDuplicateCandidateIds = new Set(
+    duplicateSkip.skipped.map((skip) => skip.skippedCandidateId),
+  );
+  for (const skip of duplicateSkip.skipped) {
+    process.stdout.write(
+      `${JSON.stringify({
+        stage: "duplicate_claim_skipped",
+        chapter: input.chapter,
+        keptClaimKind: skip.keptClaimKind,
+        keptCandidateId: skip.keptCandidateId,
+        skippedClaimKind: skip.skippedClaimKind,
+        skippedCandidateId: skip.skippedCandidateId,
+      })}\n`,
+    );
+  }
   interface PublicationDesignationCandidate {
     id: string;
     candidateId: string | null;
@@ -813,11 +1078,11 @@ async function publishChapter(input: {
 
   const claimIdsByCandidate = new Map(
     [
-      ...input.output.entities,
-      ...input.output.aliases,
-      ...input.output.observations,
-      ...input.output.relationships,
-      ...input.output.details,
+      ...publishableOutput.entities,
+      ...publishableOutput.aliases,
+      ...publishableOutput.observations,
+      ...publishableOutput.relationships,
+      ...publishableOutput.details,
     ].map((candidate) => [candidate.candidateId, randomUUID()]),
   );
   const claimId = (candidateId: string) => {
@@ -830,7 +1095,7 @@ async function publishChapter(input: {
   try {
     searchable = await buildSearchDocuments({
       config: input.config,
-      output: input.output,
+      output: publishableOutput,
       refToEntityId,
       namesByEntity,
       documentId: input.documentId,
@@ -852,7 +1117,7 @@ async function publishChapter(input: {
     throw new Error(`INGEST_SEARCH_BUILD_FAILED:${safeFailureCode(error)}`);
   }
   const resolvedEvidence = resolveEvidenceSpans({
-    output: input.output,
+    output: publishableOutput,
     kindAssignments: input.kindAssignments,
     blocks: input.blocks,
     bookId: input.bookId,
@@ -1024,7 +1289,7 @@ async function publishChapter(input: {
       }));
     }
 
-    for (const [sequence, observation] of input.output.observations.entries()) {
+    for (const [sequence, observation] of publishableOutput.observations.entries()) {
       const entityId = refToEntityId.get(observation.entityRef);
       if (!entityId) throw new Error("INGEST_OBSERVATION_MAPPING_MISSING");
       const observationClaimId = claimId(observation.candidateId);
@@ -1054,7 +1319,7 @@ async function publishChapter(input: {
       }));
     }
 
-    for (const [sequence, relationship] of input.output.relationships.entries()) {
+    for (const [sequence, relationship] of publishableOutput.relationships.entries()) {
       const subjectEntityId = refToEntityId.get(relationship.subjectRef);
       const objectEntityId = refToEntityId.get(relationship.objectRef);
       if (!subjectEntityId || !objectEntityId) {
@@ -1089,7 +1354,7 @@ async function publishChapter(input: {
       }));
     }
 
-    for (const [sequence, detail] of input.output.details.entries()) {
+    for (const [sequence, detail] of publishableOutput.details.entries()) {
       const subjectEntityId = refToEntityId.get(detail.subjectRef);
       const relatedEntityId = detail.relatedRef
         ? refToEntityId.get(detail.relatedRef)
@@ -1134,6 +1399,12 @@ async function publishChapter(input: {
     // latest action stays "publish", so claim activeness is unchanged; the
     // rows exist for the audit/repair passes.
     for (const audit of input.claimGroundingAudits) {
+      // A grounding audit for a claim skipped as a byte-identical duplicate
+      // has no published claim row to adjudicate. Scoped to the actually
+      // skipped candidates so any OTHER unknown candidateId still fails the
+      // publication with INGEST_CLAIM_ID_MISSING exactly as before; under
+      // PUBLISH_DUPLICATE_SKIP "0" nothing is skipped and this never fires.
+      if (skippedDuplicateCandidateIds.has(audit.candidateId)) continue;
       publicationEvents.push(
         publicationEvent({
           bookId: input.bookId,
@@ -1201,7 +1472,10 @@ async function publishChapter(input: {
       .update(ingestionRuns)
       .set({
         state: "succeeded",
-        outputHash: sha256(JSON.stringify(input.output)),
+        // Hash what actually published: with PUBLISH_DUPLICATE_SKIP active the
+        // skipped duplicates are not part of the chapter's published output;
+        // with the flag at "0" this is byte-identical to hashing input.output.
+        outputHash: sha256(JSON.stringify(publishableOutput)),
         finishedAt: new Date(),
       })
       .where(eq(ingestionRuns.id, input.runId));

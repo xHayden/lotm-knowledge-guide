@@ -3,6 +3,7 @@ import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { cachedJsonArtifact } from "../lib/cache";
 import { moduleSourceFingerprint, sha256 } from "../lib/hash";
+import { claimGroundingSubjectCheckEnabled } from "./claim-grounding";
 import {
   extractionOutputSchema,
   type ExtractionOutput,
@@ -168,7 +169,9 @@ export interface ComponentReviewRegistryEntry {
   blockId?: string;
 }
 
-const componentReviewSystemPrompt = `
+const componentReviewSystemPromptTemplate = (
+  subjectBindingSentence: string,
+) => `
 You are the terminal semantic reviewer for one resolved knowledge component.
 Candidate generation has no publication authority. You own exact source
 support, claim ownership, relationship endpoints, and epistemic fit for the
@@ -176,7 +179,7 @@ supplied component. Identity review has already frozen designation identity
 and kind. You may accept, reject, or defer a designation candidate, but you
 must not reclassify it. Relationship endpoint correctness is yours: verify the
 subject and object are the actual participants the evidence asserts, not a
-causer, a collective list member, or a merely co-occurring topic. A
+causer, a collective list member, or a merely co-occurring topic.${subjectBindingSentence} A
 momentary-event predicate (a one-off action, motion, perception, or speech
 act) belongs in an observation rather than a graph relationship.
 
@@ -203,6 +206,44 @@ in rationale. Use defer when local evidence cannot safely resolve the
 candidate. Do not use story memory or invent IDs, candidates, names, facts, or
 source text. Rationale is audit metadata and may be concise.
 `.trim();
+
+/**
+ * Observation/structured-detail mirror of the relationship endpoint clause
+ * (CLAIM_GROUNDING_SUBJECT_CHECK arm). The manifest already shows the bound
+ * subject's registry name beside readerText for these candidate kinds; the
+ * audited ch3 misbindings (Melissa facts filed under Klein/Benson/mother)
+ * were all accepted because no instruction directed that comparison. One
+ * sentence, mirrored phrasing — the reviewer judges, the sentence only names
+ * the check. The leading space splices it after "co-occurring topic.".
+ */
+export const componentReviewSubjectBindingSentence =
+  " Observation and structured-detail subject correctness is equally yours: the manifest subject is the entity this fact will publish under, so when the readerText or the evidence names its subject and that subject is a different registry entity than the manifest subject, the fact belongs to another referent — reject.";
+
+const componentReviewSystemPromptLegacy =
+  componentReviewSystemPromptTemplate("");
+const componentReviewSystemPromptSubjectCheck =
+  componentReviewSystemPromptTemplate(
+    componentReviewSubjectBindingSentence,
+  );
+
+/**
+ * Prompt selection for the terminal reviewer. The "0" arm reproduces the
+ * previous prompt byte-for-byte — the model-facing REQUEST is identical —
+ * but review cache keys still rotate on either arm: the cache key includes
+ * this module's compilerFingerprint (moduleSourceFingerprint of this file),
+ * and any edit to this file rotates it. "0" restores request bytes, not
+ * cache keys, and regeneration at temp 0 is measurably nondeterministic on
+ * marginal packets, so the "0" A/B arm is request-identical rather than
+ * corpus-identical. The default arm adds only the subject-binding sentence
+ * above.
+ */
+export function componentReviewSystemPromptFor(
+  config: IngestionConfig,
+): string {
+  return claimGroundingSubjectCheckEnabled(config)
+    ? componentReviewSystemPromptSubjectCheck
+    : componentReviewSystemPromptLegacy;
+}
 
 function jsonSchemaParameters(schema: z.ZodType) {
   const { $schema: _schema, ...parameters } = z.toJSONSchema(schema);
@@ -444,6 +485,9 @@ async function reviewOneComponent(input: {
   component: ReviewComponent;
   registry: ReadonlyMap<string, ComponentReviewRegistryEntry>;
 }) {
+  const componentReviewSystemPrompt = componentReviewSystemPromptFor(
+    input.config,
+  );
   const cacheOutputSchema = componentReviewOutputSchema(
     input.component.candidates.length,
   );
@@ -499,6 +543,16 @@ async function reviewOneComponent(input: {
         parameters: jsonSchemaParameters(sourceArgumentsSchema),
       },
     },
+    // TODO(prior-context-is-not-evidence): the 2026-08 contract audit found
+    // these two prior-tool descriptions lack the "prior state is context,
+    // never evidence for a new claim" sentence their historian siblings carry
+    // — and THIS surface has claim authority (the reviewer accepts/rejects on
+    // what these tools return, and the prompt participates in review cache
+    // keys and accept decisions). Deliberately DEFERRED, not fixed here: a
+    // description change on this surface is model-facing and must be
+    // validated with component-review replay battery controls (accept/reject
+    // fixtures nearest the prior-context shape) before it ships. Do not close
+    // this TODO with an unbatteried wording edit.
     {
       type: "function" as const,
       function: {
