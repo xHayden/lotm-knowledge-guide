@@ -1,38 +1,30 @@
 ---
 import type { ReaderTopic } from "@lotm/db";
+import { buildProseSegments } from "@/lib/prose-links";
 
 interface Props {
   text: string;
   topics: ReaderTopic[];
+  /**
+   * The page's own designation strings. They join the longest-first match
+   * alternation as NON-linking shield segments, so a shorter linkable name
+   * ("Lord") can never hyperlink part of the page's own longer name
+   * ("Lord of Storms") — see buildProseSegments.
+   */
+  selfNames?: string[];
 }
 
-const { text, topics } = Astro.props;
-const safeTopics = topics
-  .filter((topic) => topic.name.trim().length > 1)
-  .sort((left, right) => right.name.length - left.name.length);
-const pattern = safeTopics
-  .map((topic) => topic.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-  .join("|");
-const matcher = pattern
-  ? new RegExp(
-      `(?<![\\p{Letter}\\p{Number}])(${pattern})(?![\\p{Letter}\\p{Number}])`,
-      "giu",
-    )
-  : null;
-const topicsByName = new Map(
-  safeTopics.map((topic) => [topic.name.toLocaleLowerCase(), topic]),
-);
-const segments = matcher
-  ? text.split(matcher).filter((segment) => segment.length > 0)
-  : [text];
+const { text, topics, selfNames = [] } = Astro.props;
+const segments = buildProseSegments(text, topics, selfNames);
 const linkedEntityIds = new Set<string>();
 ---
 
 {
   segments.map((segment) => {
-    const topic = topicsByName.get(segment.toLocaleLowerCase());
-    if (!topic || linkedEntityIds.has(topic.entityId)) return segment;
-    linkedEntityIds.add(topic.entityId);
-    return <a href={`/entity/${topic.slug}`}>{segment}</a>;
+    if (!segment.topic || linkedEntityIds.has(segment.topic.entityId)) {
+      return segment.text;
+    }
+    linkedEntityIds.add(segment.topic.entityId);
+    return <a href={`/entity/${segment.topic.slug}`}>{segment.text}</a>;
   })
 }

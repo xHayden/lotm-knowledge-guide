@@ -37,7 +37,9 @@ Classify what the accepted designation denotes, not a nearby noun. An
 individual character, including one known by a title or persona, is person; an
 office is not automatically its holder. A physical object is item. A venue,
 building, territory, nation, or land is place; an institution or organized
-group is organization. A plural class is not an individual person. A worshiped
+group is organization. A plural class is not an individual person: a designation naming a category
+whose members are individual people — become-a-X or meet-a-X wording marks
+such a category — is term, not person. A worshiped
 divine being is deity.
 When wording says a Sequence potion is named X, X names the Sequence rank and
 is sequence; potion is for an explicitly designated mixture, dose, or vial. An
@@ -45,4 +47,8 @@ explicitly named formula is recipe. A substance is material unless the source
 establishes it as a required ingredient; a measured amount near formula
 discussion alone is insufficient. term is not a generic fallback. Use another
 ontology kind only when the source establishes it precisely.
+An accepted specific priorOrInitialKind stays unless the cited evidence itself
+establishes a different category for this designation: a conflicting candidate
+hint is not evidence, and lineage wording such as a branch of X keeps X in its
+own established category (a branch of a language is a language).
 `.trim();

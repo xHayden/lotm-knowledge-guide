@@ -78,6 +78,13 @@ const selfNames = new Set(
       ].map(normalizeReaderTopicKey)
     : [],
 );
+// The same designation strings, unnormalized, feed LinkedText's shield: they
+// participate in the longest-first match alternation as non-linking segments,
+// so a shorter linked designation (Aguesid's "Lord") can never hyperlink part
+// of this page's own longer name ("Lord of Storms").
+const selfShieldNames = entity
+  ? [entity.topic.name, ...selfDesignationRows.map((row) => row.name)]
+  : [];
 const articleRelationships = entity
   ? entity.relationships.filter(
       (relationship) =>
@@ -189,7 +196,11 @@ const claimsById = entity
           <h1>{entity.topic.name}</h1>
           {article?.lead && (
             <p class="article-lead">
-              <LinkedText text={article.lead} topics={linkedTopics} />
+              <LinkedText
+                text={article.lead}
+                topics={linkedTopics}
+                selfNames={selfShieldNames}
+              />
             </p>
           )}
         </header>
@@ -216,7 +227,11 @@ const claimsById = entity
                         {/* One element child: the marker sits in column 1 and
                             the prose must stay a single grid item. */}
                         <span>
-                          <LinkedText text={point} topics={linkedTopics} />
+                          <LinkedText
+                            text={point}
+                            topics={linkedTopics}
+                            selfNames={selfShieldNames}
+                          />
                         </span>
                       </li>
                     ))}
@@ -234,7 +249,11 @@ const claimsById = entity
                     <div class="article-prose">
                       {section.facts.map((fact) => (
                         <p>
-                          <LinkedText text={fact.text} topics={linkedTopics} />
+                          <LinkedText
+                            text={fact.text}
+                            topics={linkedTopics}
+                            selfNames={selfShieldNames}
+                          />
                           {!["observed", "confirmed"].includes(fact.status) && (
                             <small class="epistemic-label">{fact.status}</small>
                           )}
@@ -290,6 +309,7 @@ const claimsById = entity
                                     "",
                                   )}
                                   topics={linkedTopics}
+                                  selfNames={selfShieldNames}
                                 />
                                 {itemSources.length > 0 && (
                                   <Citation

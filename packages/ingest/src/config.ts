@@ -154,6 +154,23 @@ const environmentSchema = z.object({
   // the real Fool/Hanged Man adoption scenes; epithet controls clean. "0"
   // restores the prior task+demonstration.
   EXTRACT_PERSONA_IDENTITY_CONTRACT: z.enum(["0", "1"]).optional(),
+  // Persona-adoption identity contract for the terminal component reviewer
+  // (component-review.ts): mirrors the replay-validated extraction sentence
+  // above into the review system prompt, whose momentary-event/speech-act
+  // doctrine plus quote-entailment mandate otherwise REVERSE the extraction
+  // fix — on the audited ch1-10 corpus the reviewer rejected every adopted-
+  // persona confirmed same_identity_as edge extraction emitted (ch6/ch7 Fool
+  // and Hanged Man adoptions, recorded rationales citing "speech act"),
+  // leaving zero identity rows for the reader union. Replay-validated 3/3
+  // against the RECORDED, byte-proven review packets with controls
+  // (.replay-persona-review.mjs): the Fool adoption edges accept and the
+  // analogy/endpoint/collective rejections hold; the ch7 Hanged Man packets
+  // (adoption formula outside the reviewer's adjacent-block window) and the
+  // persona ENTITY candidates remain documented residuals — see the sentence
+  // comment in component-review.ts. "0" restores the prior system prompt
+  // byte-for-byte (request-identical; review cache keys still rotate on the
+  // module fingerprint).
+  COMPONENT_REVIEW_PERSONA_CONTRACT: z.enum(["0", "1"]).optional(),
   // Extraction task-string contract symmetry (extract.ts): mirrors contract
   // clauses that existed in only one sibling task into the RECALL claim
   // channels (claim_recall, targeted_gleaning) that emit the same claim
@@ -245,6 +262,38 @@ const environmentSchema = z.object({
   // designation of neither conjunct - return unresolved. Replay-validated
   // 6/6 at 3/3. "0" restores the plain concept prompt.
   RESOLVER_CONJUNCTION_GUARD: z.enum(["0", "1"]).optional(),
+  // TODO(resolver arms, 2026-08-12): three further resolver arms were
+  // candidate-built and replay-validated against byte-proven ch1-10 audit
+  // packets (.replay-resolver-arms.mjs, 11-case fixture, all packets cache-
+  // HIT the production resolver cache) and NONE converged 3/3 with controls,
+  // so no flag is registered and no prompt/demonstration bytes changed:
+  // - RESOLVER_TITLE_APPOSITION ("TITLE, ProperName" apposition continues
+  //   the just-minted title referent; ch8 Pallas/Duke of Negan split): eight
+  //   configurations (clause v1-v3 wordings, two demonstrations in four
+  //   orderings/placements) show a strict trade-off — every configuration
+  //   that fixes the proper-name side (pallas existing->Duke 3/3) regresses
+  //   the title-mention side (duke merges into the brother or parrots a
+  //   demonstration handle 3/3), and vice versa.
+  // - RESOLVER_PAST_DESIGNATION ("it was called X in the past" continues the
+  //   renamed referent; ch6 Keepers of the Seas/Sailor split): clause v1,
+  //   dialogue-aware v2, and v2 plus an exact-shape demonstration all left
+  //   the decision at new 3/3 even though the Sailor card's excerpt shows
+  //   the complete b53-b55 naming/question/confirmation window — the packet
+  //   information is proven visible (the card is shown last of 37; the
+  //   in-loop prompt/demo channels do not move it).
+  // - cross-kind aka magnet (ch9 "Age of the Gods" onto the Feysac
+  //   language): the equivalence clause v1 converts the wrong MERGE into a
+  //   split (new 3/3, controls hold) but never reaches the same-window
+  //   Fourth Epoch card (shown 35/39, all-false signals, excerpt without
+  //   the apposition sentence); a handle-namespace sentence and a
+  //   search-directing v2 clause failed (v2 restored the magnet merge 3/3).
+  // Full per-iteration logs live beside the harness; residual candidate
+  // levers are candidate REPRESENTATION (excerpt windows/ordering of deep-
+  // tail same-chapter cards), which is Historian retrieval mechanics with
+  // its own blast radius, not another prompt clause. The TODO lives here
+  // rather than identity-resolution.ts because any byte change there
+  // rotates every resolver cache entry via the module fingerprint and
+  // breaks byte-proof recomputation against the recorded production caches.
   // Component-kind review (ported codex island): after the accepted identity
   // partition, a focused constrained-format model call reviews the object kind
   // of each eligible component (new roots; prior roots with a generic kind, a

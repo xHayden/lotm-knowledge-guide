@@ -389,8 +389,306 @@ const replaySpecs: readonly ReplayCaseSpec[] = [
   },
 ] as const;
 
+/**
+ * Exact reconstruction of the audited ch6 Beyonder component-kind request
+ * (rebuild-v3-20260812-full run, HEAD 8e51e91). Reconstructed from the
+ * knowledge.entity_resolution_decisions rows (referents
+ * c0/c1:entity:recall:entity:beyonder), the ch6 semantic_validation
+ * identityReview working decisions (r6 new / r12 existing->r6, both name),
+ * and the source.source_blocks windows the projection slices (±3 adjacent
+ * blocks around b25 and b40). Byte-proven: under the production prompt bytes
+ * (HEAD 8e51e91) this packet's island cache key hashes exactly to the
+ * production cache entry 94287a0f… (recompute the compiler fingerprint with
+ * the production file URLs — it embeds absolute paths, so a relocated
+ * worktree never cache-hits). That entry recorded the wrong decision this
+ * case pins — SET person (published assignment 9b6e4893) for a designation
+ * naming a category whose members are people. Both recall lanes honestly
+ * proposed kind "other"; the new-root baseKind collapsed to unknown.
+ */
+function beyonderAuditedReplayCase(): ComponentKindReplayCase {
+  const partitionHash = "audited-replay:ch6-beyonder";
+  const members = [
+    {
+      referentHandle: "r6",
+      sourceOrder: 6,
+      evidenceCandidateId: "c0:entity:recall:entity:beyonder",
+      designation: "Beyonder",
+      designationKind: "name",
+      candidateKind: "other",
+      targetBlockId: "b25",
+      designationEvidenceQuote: "Beyonder",
+      sourceBlocks: [
+        {
+          blockId: "b22",
+          order: 22,
+          text: "The projection would disappear once the connection is cut, and the couple would then return… Zhou Mingrui nodded mildly and looked at the blond, chuckling. “Of course, if you make a formal request, you can return this very moment.”",
+          startCodePoint: 3626,
+          endCodePoint: 3857,
+        },
+        {
+          blockId: "b23",
+          order: 23,
+          text: "When she did not identify any ill intention from his tone, Audrey heaved a sigh of relief. She believed that since a gentleman who was capable of such miraculous things had given his word, he would definitely abide by it stringently.",
+          startCodePoint: 3859,
+          endCodePoint: 4092,
+        },
+        {
+          blockId: "b24",
+          order: 24,
+          text: "With her mind somewhat mollified, she surprisingly was in no hurry to request her leave. She rolled her virid eyes left and right, which sparkled with an abnormal radiance.",
+          startCodePoint: 4094,
+          endCodePoint: 4266,
+        },
+        {
+          blockId: "b25",
+          order: 25,
+          text: "She said in an anxious, anticipative and tempted manner, “This is such a wonderful experience… Yes, I have always been hoping that something like this would happen. I mean—I like mysteries and supernatural miracles. No, my point is—what I mean is that, Sir, what can I do to become a Beyonder?”",
+          startCodePoint: 4268,
+          endCodePoint: 4562,
+        },
+        {
+          blockId: "b26",
+          order: 26,
+          text: "She got more excited as she spoke, so much so that she was fumbling over her words. The dream that sprouted in her as a result of listening to thrilling fantasies as told by her elders finally saw the possibility of being materialized.",
+          startCodePoint: 4564,
+          endCodePoint: 4799,
+        },
+        {
+          blockId: "b27",
+          order: 27,
+          text: "However, with just a few words, she had already forgotten all her previous fears and horrors.",
+          startCodePoint: 4801,
+          endCodePoint: 4894,
+        },
+        {
+          blockId: "b28",
+          order: 28,
+          text: "Good question! I would also like to know the answer… Zhou Mingrui complained inwardly.",
+          startCodePoint: 4896,
+          endCodePoint: 4982,
+        },
+      ],
+    },
+    {
+      referentHandle: "r12",
+      sourceOrder: 12,
+      evidenceCandidateId: "c1:entity:recall:entity:beyonder",
+      designation: "Beyonder",
+      designationKind: "name",
+      candidateKind: "other",
+      targetBlockId: "b40",
+      designationEvidenceQuote: "Beyonder",
+      sourceBlocks: [
+        {
+          blockId: "b37",
+          order: 37,
+          text: "It is certainly fascinating… Zhou Mingrui extended his right hand and caressed the edge of the bronze table a little while maintaining an unperturbed expression.",
+          startCodePoint: 6166,
+          endCodePoint: 6327,
+        },
+        {
+          blockId: "b38",
+          order: 38,
+          text: "Alger inspected the surroundings, and after a few seconds of silence, he suddenly opened his mouth, and answered Audrey’s question in place of Zhou Mingrui.",
+          startCodePoint: 6329,
+          endCodePoint: 6485,
+        },
+        {
+          blockId: "b39",
+          order: 39,
+          text: "“Are you from Loen?",
+          startCodePoint: 6487,
+          endCodePoint: 6506,
+        },
+        {
+          blockId: "b40",
+          order: 40,
+          text: "“If you want to become a Beyonder, join the Churches of either the Evernight Goddess, the Lord of Storms, or the God of Steam and Machinery.",
+          startCodePoint: 6508,
+          endCodePoint: 6648,
+        },
+        {
+          blockId: "b41",
+          order: 41,
+          text: "“The majority of us will not meet a Beyonder our entire lives. This has caused Churches, and even some clergymen within some of the biggest Churches, to suspect the same. While this is the case, I am certain to tell you that Beyonders still exist in courts, tribunals, and execution agencies. They are still fighting against the dangers that grow in the dark, only that their numbers are much fewer as compared to before and during the early days of the Iron Age.”",
+          startCodePoint: 6650,
+          endCodePoint: 7114,
+        },
+        {
+          blockId: "b42",
+          order: 42,
+          text: "Zhou Mingrui listened attentively, but he tried his best to present himself as paying little attention to Alger’s words, much like how he was listening to kids telling stories.",
+          startCodePoint: 7116,
+          endCodePoint: 7292,
+        },
+        {
+          blockId: "b43",
+          order: 43,
+          text: "Relying on Klein’s fragmented general knowledge of history, Zhou Mingrui knew clearly that the “Iron Age” referred to the current epoch, which was the Fifth Epoch that began 1349 years ago.",
+          startCodePoint: 7294,
+          endCodePoint: 7483,
+        },
+      ],
+    },
+  ] as const satisfies AcceptedIdentityComponentKindPacket["members"];
+  return {
+    key: "beyonder-term-not-person",
+    description:
+      "Beyonder names a class whose members are people, not an individual person.",
+    partition: {
+      status: "accepted",
+      partitionHash,
+      requiredComponents: [
+        {
+          partitionHash,
+          componentHandle: "r6",
+          kindReviewHandle: "r6",
+          identityRoot: {
+            source: "new",
+            reference: "r6",
+            preferredName: "Beyonder",
+          },
+          priorOrInitialKind: "unknown",
+          members,
+        },
+      ],
+    },
+    expected: {
+      disposition: "set",
+      kind: "term",
+      acceptedPrimaryEvidence: [
+        {
+          referentHandle: "r6",
+          evidenceCandidateId: "c0:entity:recall:entity:beyonder",
+          blockId: "b25",
+          acceptableSemanticFragmentSets: [["become a Beyonder"]],
+        },
+        {
+          referentHandle: "r12",
+          evidenceCandidateId: "c1:entity:recall:entity:beyonder",
+          blockId: "b40",
+          acceptableSemanticFragmentSets: [["become a Beyonder"]],
+        },
+      ],
+    },
+  };
+}
+
+/**
+ * Exact reconstruction of the audited ch9 Jotun component-kind request
+ * (rebuild-v3-20260812-full run, HEAD 8e51e91). Reconstructed from the ch9
+ * knowledge.entity_resolution_decisions row (c1:entity:primary:entity:jotun,
+ * existing -> prior candidate:0 = entity 18a907d6, prior kind "language" kept
+ * at ch6 by the island itself, cache 714eee2a…), the ch9 semantic_validation
+ * identityReview working decision (r15 existing->p0, name), and the b50-b56
+ * source window. Byte-proven: under the production prompt bytes (HEAD
+ * 8e51e91) this packet's island cache key hashes exactly to the production
+ * cache entry 5f320c20…, which recorded the wrong decision this case pins —
+ * SET species (published assignment d78b4e27) from the b53 language-ancestry
+ * clause ("Ancient Feysac, a branch of Jotun") plus an uncited giants
+ * association, endorsing a primary-lane "species" hint whose evidence
+ * establishes no category change.
+ */
+function jotunAuditedReplayCase(): ComponentKindReplayCase {
+  const partitionHash = "audited-replay:ch9-jotun";
+  // sha256("18a907d6-d777-4ece-8acc-f382d8443ed8").slice(0, 20), the
+  // production prior-object review handle for the Jotun entity.
+  const priorHandle = "prior-object:35836f0ac28b64a965fc";
+  return {
+    key: "jotun-language-retained",
+    description:
+      "An accepted language keeps its kind; branch-of ancestry with a species hint does not establish species.",
+    partition: {
+      status: "accepted",
+      partitionHash,
+      requiredComponents: [
+        {
+          partitionHash,
+          componentHandle: priorHandle,
+          kindReviewHandle: "r15",
+          identityRoot: {
+            source: "prior",
+            reference: priorHandle,
+            preferredName: "Jotun",
+          },
+          priorOrInitialKind: "language",
+          members: [
+            {
+              referentHandle: "r15",
+              sourceOrder: 15,
+              evidenceCandidateId: "c1:entity:primary:entity:jotun",
+              designation: "Jotun",
+              designationKind: "name",
+              candidateKind: "species",
+              targetBlockId: "b53",
+              designationEvidenceQuote: "Jotun",
+              sourceBlocks: [
+                {
+                  blockId: "b50",
+                  order: 50,
+                  text: "The original Klein obviously had the habit of taking notes. He also liked to write diaries.",
+                  startCodePoint: 7085,
+                  endCodePoint: 7176,
+                },
+                {
+                  blockId: "b51",
+                  order: 51,
+                  text: "Klein was fully aware that the cabinet that supported the desk on the right stored a whole stack of completed notebooks.",
+                  startCodePoint: 7178,
+                  endCodePoint: 7298,
+                },
+                {
+                  blockId: "b52",
+                  order: 52,
+                  text: "The book he had began on the 10th of May. Matters regarding his school, and mentor, as well as content pertaining to knowledge were at the beginning.",
+                  startCodePoint: 7300,
+                  endCodePoint: 7449,
+                },
+                {
+                  blockId: "b53",
+                  order: 53,
+                  text: "“12th May. Mr. Azik mentioned that the common language used by the Balam Empire in the Southern Continent also developed from Ancient Feysac, a branch of Jotun. Why is this so? Does this mean that every sentient living being once spoke the same language? No, there has to be a mistake. According to ‘The Revelation of Evernight’ and ‘The Book of Storms’, giants were not the only hegemons of the world in primordial times. There were also elves, mutants, and dragons. Anyways, these are just myths and fantasies.”",
+                  startCodePoint: 7451,
+                  endCodePoint: 7964,
+                },
+                {
+                  blockId: "b54",
+                  order: 54,
+                  text: "“16th May. Senior Associate Professor Cohen and Mr. Azik discussed the inevitability of the Age of Steam. Mr. Azik opined that it was just a coincidence because if it wasn’t for Emperor Roselle, the Northern Continent would still be wielding swords like the Southern Continent. Mentor argued that Mr. Azik had placed too much emphasis on the contribution of an individual. He believes that with progress, even if there wasn’t an Emperor Roselle, there would be an Emperor Robert. Therefore, the Age of Steam might come late, but eventually come nevertheless. I found little meaning in their discussion. I prefer discovering new things and unraveling the hidden past. Perhaps I am more suited to study archeology than history.”",
+                  startCodePoint: 7966,
+                  endCodePoint: 8692,
+                },
+                {
+                  blockId: "b55",
+                  order: 55,
+                  text: "“29th May. Welch found me and told me that he had acquired a notebook from the Fourth Epoch. Oh my Goddess! A notebook from the Fourth Epoch! He didn’t want to ask the archeology department’s students for help so he came to Naya and me to help him decode the contents. How can I refuse? Of course, I can only do it after my graduation defense. I can’t afford diverting my attention at this stage.”",
+                  startCodePoint: 8694,
+                  endCodePoint: 9091,
+                },
+                {
+                  blockId: "b56",
+                  order: 56,
+                  text: "This caught Klein’s attention. Compared to the notes about history and viewpoint disagreements, the appearance of a notebook from the Fourth Epoch might have led to Klein’s suicide.",
+                  startCodePoint: 9093,
+                  endCodePoint: 9274,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    expected: { disposition: "keep", kind: "language" },
+  };
+}
+
 export function componentKindReplayCases() {
-  return [componentKindProductionReplayCase(), ...replaySpecs.map(replayCase)];
+  return [
+    componentKindProductionReplayCase(),
+    ...replaySpecs.map(replayCase),
+    beyonderAuditedReplayCase(),
+    jotunAuditedReplayCase(),
+  ];
 }
 
 export function assertComponentKindReplayCase(replay: ComponentKindReplayCase) {

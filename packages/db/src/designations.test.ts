@@ -3,6 +3,7 @@ import {
   hasProperNounToken,
   isCollectiveDescriptor,
   isCommonWordNoise,
+  isConjunctionPairDesignation,
   isDescriptorDesignation,
 } from "./designations";
 
@@ -132,6 +133,58 @@ describe("isCollectiveDescriptor", () => {
     "Body of Heart and Mind",
   ])("keeps a single named thing that merely contains 'and': %s", (text) => {
     expect(isCollectiveDescriptor(text)).toBe(false);
+  });
+});
+
+describe("wrapping quotation marks", () => {
+  // The exact corpus shape that bypassed every guard: the ch5 alias write
+  // persisted the display name "‘Lettuce and Meat’" (typographic quotes kept
+  // from the source prose). startsUppercase read the raw first code point
+  // ("‘Lettuce"), so the conjunction guard, the write-side collective
+  // downgrade, and article-eligibility's zero-connection hide all missed it.
+  it.each([
+    "‘Lettuce and Meat’", // U+2018/U+2019 — the persisted corpus row
+    "'Lettuce and Meat'", // ASCII
+    "“Lettuce and Meat”", // double typographic
+    "‘Lettuce and Meat'", // mismatched pair still counts as wrapped
+  ])("conjunction/collective guards see through wrapping quotes: %s", (text) => {
+    expect(isConjunctionPairDesignation(text)).toBe(true);
+    expect(isCollectiveDescriptor(text)).toBe(true);
+  });
+
+  // Existing-behavior controls: the unquoted forms classify exactly as before.
+  it("bare conjunction pair is unchanged", () => {
+    expect(isConjunctionPairDesignation("Lettuce and Meat")).toBe(true);
+    expect(isConjunctionPairDesignation("Lettuce and Meat market")).toBe(false);
+  });
+
+  // A quoted REAL name must stay a name (the quotes are the only thing
+  // stripped; no new descriptor rule fires on the core).
+  it.each(["‘Sailor’", "“The Fool”", "'Keepers of the Seas'"])(
+    "a quoted real name is still a name: %s",
+    (text) => {
+      expect(isDescriptorDesignation(text)).toBe(false);
+      expect(hasProperNounToken(text)).toBe(true);
+    },
+  );
+
+  it("a quoted single named thing that merely contains 'and' survives", () => {
+    expect(isCollectiveDescriptor("‘Wilker Clothing and Hats’")).toBe(false);
+  });
+
+  it("a quoted descriptor is still a descriptor", () => {
+    expect(isDescriptorDesignation("‘the mysterious man’")).toBe(true);
+  });
+
+  it("a quoted denomination is still delete-class noise", () => {
+    expect(isCommonWordNoise("‘seven pence’")).toBe(true);
+  });
+
+  // Pair-required: an internal/terminal possessive apostrophe is NOT a
+  // wrapping quote, so possessive-relational detection is untouched.
+  it("an internal possessive apostrophe is not wrapping", () => {
+    expect(isDescriptorDesignation("the siblings’ father")).toBe(true);
+    expect(isCollectiveDescriptor("the siblings’ father")).toBe(false);
   });
 });
 

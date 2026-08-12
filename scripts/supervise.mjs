@@ -18,18 +18,24 @@
  *    extraction, resolver-draft identity fallback, accept-all component and
  *    grounding fallbacks, relationship demotions, summary-quality warns). Each
  *    type gets a per-session soft budget parsed mechanically from the child
- *    log (SUPERVISE_DEGRADE_BUDGET_* envs, generous 50/50-baseline defaults).
- *    Exceeding one logs supervisor_degrade_budget_exceeded + notifies, then
- *    SOFT-halts: the child is stopped only after the published cursor next
- *    advances (the in-flight chapter completes — never a mid-chapter kill,
- *    and a stop just after a boundary is exactly the crash-resume path the
- *    run already survives) and is not relaunched.
+ *    log. Defaults are the measured 50/50-baseline PER-CHAPTER rates scaled by
+ *    SUPERVISE_TARGET, so retargeting a session never invalidates the
+ *    constants; a SUPERVISE_DEGRADE_BUDGET_* env override stays an ABSOLUTE
+ *    per-session count. Exceeding one logs
+ *    supervisor_degrade_budget_exceeded + notifies, then SOFT-halts: the
+ *    child is stopped only after the published cursor next advances AND the
+ *    reader cursor (reader_through_chapter) catches up to it — the complete
+ *    loop runs reader editorial/snapshots AFTER the publish cursor advance,
+ *    so cutting at cursor-advance alone truncates the chapter's snapshot
+ *    batch (resume-safe, but dirty). A stop at that boundary is exactly the
+ *    crash-resume path the run already survives, and the child is not
+ *    relaunched.
  *
  * One supervised session appends to ONE log file so the maintenance stream and
  * pace/ETA telemetry stay continuous across relaunches. The child PID is
  * written to .data/ingest.pid so existing liveness checks keep working.
- * Overridable commands (SUPERVISE_CMD / SUPERVISE_CURSOR_CMD) and
- * SUPERVISE_POLL_MS exist for tests.
+ * Overridable commands (SUPERVISE_CMD / SUPERVISE_CURSOR_CMD /
+ * SUPERVISE_READER_CURSOR_CMD) and SUPERVISE_POLL_MS exist for tests.
  */
 import { spawn, execFileSync } from "node:child_process";
 import {
@@ -52,23 +58,65 @@ const maxStuckAttempts = Number(
 );
 const backoffSeconds = [60, 300, 900];
 const pollMs = Number(process.env.SUPERVISE_POLL_MS ?? "30000");
-// Soft per-session degrade budgets. Defaults are generous readings of the
-// 50/50 supervised baseline; a healthy run stays well under them, a run whose
-// degrade rate says the model runtime or corpus has gone wrong trips one.
-const degradeBudgets = {
-  extract: Number(process.env.SUPERVISE_DEGRADE_BUDGET_EXTRACT ?? "5"),
-  identity: Number(process.env.SUPERVISE_DEGRADE_BUDGET_IDENTITY ?? "12"),
-  component: Number(process.env.SUPERVISE_DEGRADE_BUDGET_COMPONENT ?? "8"),
+// Soft per-session degrade budgets. Defaults are the 50/50 supervised
+// baseline's measured PER-CHAPTER rates (plus headroom) scaled by the session
+// target, so changing SUPERVISE_TARGET never invalidates the constants. The
+// previous absolute defaults were below the baseline's own totals
+// (relationship 100 vs the baseline's 480/50ch; summary 40 vs 92/50ch), so a
+// healthy to-50 session mathematically halted near ch10. A healthy run stays
+// well under these rates; a run whose degrade rate says the model runtime or
+// corpus has gone wrong trips one. Measured rates: relationship 9.6/ch
+// demotions (baseline) at 10.4/ch observed → 12; summary warns 1.8-2.3/ch →
+// 3; identity 0.18-0.4/ch → 0.5; componentKind 0.3/ch observed → 0.6;
+// extract/grounding ~0 observed → 0.1; component 0.16 (the old 8/50
+// reading).
+const degradeRatesPerChapter = {
+  extract: 0.1,
+  identity: 0.5,
+  component: 0.16,
   // Component-kind review keep-fallbacks are cheap per component, but a
   // sustained rate means the packet seam or model runtime broke.
-  componentKind: Number(
-    process.env.SUPERVISE_DEGRADE_BUDGET_COMPONENT_KIND ?? "16",
+  componentKind: 0.6,
+  grounding: 0.1,
+  relationship: 12,
+  summary: 3,
+};
+// An env override keeps the original ABSOLUTE per-session semantics (a count,
+// not a rate); only the built-in defaults scale with the target.
+const degradeBudget = (envName, ratePerChapter) => {
+  const raw = process.env[envName];
+  if (raw !== undefined && raw !== "") return Number(raw);
+  return Math.max(1, Math.ceil(ratePerChapter * target));
+};
+const degradeBudgets = {
+  extract: degradeBudget(
+    "SUPERVISE_DEGRADE_BUDGET_EXTRACT",
+    degradeRatesPerChapter.extract,
   ),
-  grounding: Number(process.env.SUPERVISE_DEGRADE_BUDGET_GROUNDING ?? "5"),
-  relationship: Number(
-    process.env.SUPERVISE_DEGRADE_BUDGET_RELATIONSHIP ?? "100",
+  identity: degradeBudget(
+    "SUPERVISE_DEGRADE_BUDGET_IDENTITY",
+    degradeRatesPerChapter.identity,
   ),
-  summary: Number(process.env.SUPERVISE_DEGRADE_BUDGET_SUMMARY ?? "40"),
+  component: degradeBudget(
+    "SUPERVISE_DEGRADE_BUDGET_COMPONENT",
+    degradeRatesPerChapter.component,
+  ),
+  componentKind: degradeBudget(
+    "SUPERVISE_DEGRADE_BUDGET_COMPONENT_KIND",
+    degradeRatesPerChapter.componentKind,
+  ),
+  grounding: degradeBudget(
+    "SUPERVISE_DEGRADE_BUDGET_GROUNDING",
+    degradeRatesPerChapter.grounding,
+  ),
+  relationship: degradeBudget(
+    "SUPERVISE_DEGRADE_BUDGET_RELATIONSHIP",
+    degradeRatesPerChapter.relationship,
+  ),
+  summary: degradeBudget(
+    "SUPERVISE_DEGRADE_BUDGET_SUMMARY",
+    degradeRatesPerChapter.summary,
+  ),
 };
 
 const logPath = resolve(
@@ -104,10 +152,7 @@ function notify(title, message) {
   }
 }
 
-function readCursor() {
-  const command =
-    process.env.SUPERVISE_CURSOR_CMD ??
-    `PGPASSWORD=postgres psql -h 127.0.0.1 -p 55322 -U postgres -d postgres -tAc "select coalesce(max(published_through_chapter),0) from source.books;"`;
+function readCursorValue(command) {
   try {
     const out = execFileSync("bash", ["-c", command], {
       encoding: "utf8",
@@ -118,6 +163,24 @@ function readCursor() {
   } catch {
     return null;
   }
+}
+
+function readCursor() {
+  return readCursorValue(
+    process.env.SUPERVISE_CURSOR_CMD ??
+      `PGPASSWORD=postgres psql -h 127.0.0.1 -p 55322 -U postgres -d postgres -tAc "select coalesce(max(published_through_chapter),0) from source.books;"`,
+  );
+}
+
+// The complete loop runs reader editorial/snapshots AFTER the publish cursor
+// advances, so a chapter's reader work is only known committed once
+// reader_through_chapter reaches the published cursor. The soft-halt boundary
+// waits on this to avoid truncating the snapshot batch mid-flight.
+function readReaderCursor() {
+  return readCursorValue(
+    process.env.SUPERVISE_READER_CURSOR_CMD ??
+      `PGPASSWORD=postgres psql -h 127.0.0.1 -p 55322 -U postgres -d postgres -tAc "select coalesce(max(reader_through_chapter),0) from source.books;"`,
+  );
 }
 
 mkdirSync(dirname(logPath), { recursive: true });
@@ -330,14 +393,42 @@ async function superviseOnce(stuckAttempts, tracker, haltState) {
             // boundary wait.
             haltState.cursorAtBreach = cursor;
           } else if (cursor > haltState.cursorAtBreach) {
-            // The in-flight chapter published. Stopping here is the same
-            // resume-safe cut as a crash relaunch, minus the relaunch.
-            log("budget_halt_boundary", {
-              cursor,
-              counts: tracker.counts,
-            });
-            await killChildGroup();
-            return;
+            // The in-flight chapter published, but reader editorial/snapshots
+            // run AFTER the cursor advance — cutting now truncates the
+            // chapter's snapshot batch (the ch10 halt left published=10,
+            // reader_through=9: resume-safe, but dirty). Wait until the
+            // reader cursor catches up to the published boundary. An
+            // unreadable reader cursor must not turn a soft halt into a
+            // never-halt: fall back to the plain published-boundary cut.
+            const readerCursor = readReaderCursor();
+            // A permanently lagging reader (private_ready_reader_blocked: the
+            // complete loop records the block and KEEPS publishing) must not
+            // turn the wait into a never-halt either: once the published
+            // cursor advances a SECOND time past the breach while the reader
+            // still lags, the truncation the wait exists to avoid has already
+            // happened — cut at the plain published boundary.
+            const readerProvablyBlocked =
+              cursor > haltState.cursorAtBreach + 1;
+            if (
+              readerCursor !== null &&
+              readerCursor < cursor &&
+              !readerProvablyBlocked
+            ) {
+              if (!haltState.readerWaitLogged) {
+                haltState.readerWaitLogged = true;
+                log("budget_halt_waiting_reader", { cursor, readerCursor });
+              }
+            } else {
+              // Stopping here is the same resume-safe cut as a crash
+              // relaunch, minus the relaunch.
+              log("budget_halt_boundary", {
+                cursor,
+                readerCursor,
+                counts: tracker.counts,
+              });
+              await killChildGroup();
+              return;
+            }
           }
         }
       }
@@ -364,7 +455,11 @@ async function main() {
   });
   let stuckAttempts = 0;
   const tracker = createDegradeTracker();
-  const haltState = { requested: false, cursorAtBreach: null };
+  const haltState = {
+    requested: false,
+    cursorAtBreach: null,
+    readerWaitLogged: false,
+  };
   for (;;) {
     const { startCursor, endCursor, stalled } =
       await superviseOnce(stuckAttempts, tracker, haltState);

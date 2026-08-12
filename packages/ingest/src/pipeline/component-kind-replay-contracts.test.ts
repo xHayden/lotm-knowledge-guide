@@ -89,6 +89,8 @@ describe("component kind semantic replay contracts", () => {
       "hound-pub-retains-place",
       "bare-anchor-retains-other",
       "bare-anchor-unknown",
+      "beyonder-term-not-person",
+      "jotun-language-retained",
     ]);
     expect(
       cases.every(

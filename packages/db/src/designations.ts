@@ -10,8 +10,48 @@
 // ("Sefirah Castle", "Nighthawks") is frequently provisional. Filtering on the
 // tag would drop real names; these predicates inspect the *string* instead.
 
+// Quotation marks that can WRAP a captured designation ("‘Lettuce and Meat’",
+// "'Sailor'"). A wrapped capture is a rendering artifact of the source prose,
+// not name content, and the leading quote defeats every raw-first-code-point
+// check downstream (startsUppercase saw "‘Lettuce" and the conjunction /
+// collective guards misfired). NFKC does not fold curly quotes to ASCII, so
+// they are handled explicitly.
+const WRAPPING_QUOTES = new Set([
+  "'",
+  '"',
+  "‘", // ‘
+  "’", // ’
+  "“", // “
+  "”", // ”
+  "‚", // ‚
+  "„", // „
+  "‹", // ‹
+  "›", // ›
+  "«", // «
+  "»", // »
+]);
+
+// Strip wrapping quotation-mark pairs from a whole designation. Pair-required
+// on purpose: only when BOTH the first and last code points are quote marks is
+// the string treated as wrapped, so an internal possessive ("the siblings’
+// father") or an elision apostrophe is never touched.
+const stripWrappingQuotes = (value: string): string => {
+  let core = value;
+  while (
+    core.length >= 2 &&
+    WRAPPING_QUOTES.has(core[0]) &&
+    WRAPPING_QUOTES.has(core[core.length - 1])
+  ) {
+    core = core.slice(1, -1).trim();
+  }
+  return core;
+};
+
+// Single normalization funnel for every classifier in this module: all of them
+// tokenize via collapse, so wrapping quotes are removed before ANY casing or
+// lexicon rule sees the string.
 const collapse = (value: string) =>
-  value.normalize("NFKC").replace(/\s+/gu, " ").trim();
+  stripWrappingQuotes(value.normalize("NFKC").replace(/\s+/gu, " ").trim());
 
 // Strip surrounding/trailing punctuation from a token but keep an internal
 // apostrophe so possessives ("mara's", "siblings'") are still detectable.
