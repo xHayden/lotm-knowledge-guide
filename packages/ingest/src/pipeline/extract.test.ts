@@ -12,6 +12,7 @@ import {
   claimsForModelRecall,
   claimReferencesAreSupplied,
   deduplicateValidatedClaims,
+  deterministicEntityFilterOptions,
   expandContiguousEvidenceQuote,
   extractionPacketComponentCharacters,
   extractionPhaseTasks,
@@ -2261,5 +2262,218 @@ describe("persona-adoption identity contract", () => {
       extractionPhaseDemonstrations.relationships_details.assistant
         .relationships.length + 1,
     );
+  });
+});
+
+describe("deterministic entity filter flags (byte-proven ch3 Melissa drops)", () => {
+  const historian = { mayReference: () => false } as unknown as Historian;
+
+  // EXTRACT_EVIDENCE_FIRST_OCCURRENCE — the ch3 chunk 0 cached shape: the
+  // recall response DID emit a well-formed Melissa candidate, but its
+  // one-word designation quote occurs TWICE in target block b10, so
+  // hasUniqueExactEvidence rejected it deterministically.
+  const ambiguousBlockText =
+    "At the table, Melissa lowered her book. Benson laughed while Melissa glanced at Klein.";
+  const ambiguousQuoteOutput = (): ExtractionOutput => ({
+    entities: [
+      {
+        candidateId: "recall:melissa",
+        ref: "new:melissa",
+        preferredName: "Melissa",
+        kind: "person",
+        blockId: "chapter-3:b10",
+        evidenceQuote: "Melissa",
+      },
+    ],
+    aliases: [],
+    observations: [
+      {
+        // Claims-phase evidence is NOT disambiguated: a fact-supporting
+        // quote's position can matter, so an ambiguous claim quote still
+        // rejects even while the entity-designation quote is repaired.
+        candidateId: "observation:melissa-book",
+        entityRef: "new:melissa",
+        readerText: "Melissa lowered her book.",
+        importance: "context",
+        epistemicStatus: "observed",
+        confidence: 1,
+        blockId: "chapter-3:b10",
+        evidenceQuote: "Melissa",
+      },
+    ],
+    relationships: [],
+    details: [],
+  });
+  const ambiguousBlocks = [
+    {
+      id: "chapter-3:b10",
+      order: 0,
+      kind: "paragraph" as const,
+      text: ambiguousBlockText,
+      startCodePoint: 0,
+      endCodePoint: ambiguousBlockText.length,
+    },
+  ];
+
+  it("selects the FIRST occurrence of a twice-occurring designation quote under the flag", () => {
+    const filtered = filterIndependentEntityDiscoveries(
+      ambiguousQuoteOutput(),
+      ambiguousBlocks,
+      historian,
+      new Set(),
+      deterministicEntityFilterOptions({}),
+    );
+    expect(filtered.output.entities).toHaveLength(1);
+    const entity = filtered.output.entities[0]!;
+    expect(entity.candidateId).toBe("recall:melissa");
+    expect(entity.ref).toBe("new:melissa");
+    // The repaired quote still attests the designation and locates uniquely
+    // at the FIRST occurrence.
+    expect(entity.evidenceQuote.startsWith("Melissa")).toBe(true);
+    expect(ambiguousBlockText.indexOf(entity.evidenceQuote)).toBe(
+      ambiguousBlockText.indexOf("Melissa"),
+    );
+    expect(
+      ambiguousBlockText.indexOf(
+        entity.evidenceQuote,
+        ambiguousBlockText.indexOf(entity.evidenceQuote) + 1,
+      ),
+    ).toBe(-1);
+    // The ambiguous claims-phase quote is untouched and still rejected.
+    expect(filtered.output.observations).toEqual([]);
+  });
+
+  it('"0" restores rejection of the ambiguous designation quote', () => {
+    const filtered = filterIndependentEntityDiscoveries(
+      ambiguousQuoteOutput(),
+      ambiguousBlocks,
+      historian,
+      new Set(),
+      deterministicEntityFilterOptions({
+        EXTRACT_EVIDENCE_FIRST_OCCURRENCE: "0",
+      }),
+    );
+    expect(filtered.output.entities).toEqual([]);
+    expect(filtered.output.observations).toEqual([]);
+  });
+
+  // EXTRACT_REF_COLLISION_KEEP_VALID — the ch3 chunk 1 cached shape: the
+  // VALID recall candidate (unique evidence in target block b31) was killed
+  // by refCounts===1 because an INVALID primary candidate citing
+  // context-only block b25 shared ref new:melissa.
+  const collisionBlockText =
+    "Melissa nodded and promised to lock the door.";
+  const collisionOutput = (): ExtractionOutput => ({
+    entities: [
+      {
+        candidateId: "primary:melissa",
+        ref: "new:melissa",
+        preferredName: "Melissa",
+        kind: "person",
+        // Context-only block: not among the target blocks, so this
+        // candidate deterministically fails the exact-evidence check.
+        blockId: "chapter-3:b25",
+        evidenceQuote: "With Melissa",
+      },
+      {
+        candidateId: "recall:melissa",
+        ref: "new:melissa",
+        preferredName: "Melissa",
+        kind: "person",
+        blockId: "chapter-3:b31",
+        evidenceQuote: "Melissa",
+      },
+    ],
+    aliases: [],
+    observations: [],
+    relationships: [],
+    details: [],
+  });
+  const collisionBlocks = [
+    {
+      id: "chapter-3:b31",
+      order: 0,
+      kind: "paragraph" as const,
+      text: collisionBlockText,
+      startCodePoint: 0,
+      endCodePoint: collisionBlockText.length,
+    },
+  ];
+
+  it("keeps the valid candidate when its ref collides only with an invalid one, under the flag", () => {
+    const filtered = filterIndependentEntityDiscoveries(
+      collisionOutput(),
+      collisionBlocks,
+      historian,
+      new Set(),
+      deterministicEntityFilterOptions({}),
+    );
+    expect(filtered.output.entities).toEqual([
+      expect.objectContaining({
+        candidateId: "recall:melissa",
+        ref: "new:melissa",
+        evidenceQuote: "Melissa",
+      }),
+    ]);
+    expect(filtered.rejectedCount).toBe(1);
+  });
+
+  it('"0" restores the current behavior: the collision drops the valid candidate too', () => {
+    const filtered = filterIndependentEntityDiscoveries(
+      collisionOutput(),
+      collisionBlocks,
+      historian,
+      new Set(),
+      deterministicEntityFilterOptions({
+        EXTRACT_REF_COLLISION_KEEP_VALID: "0",
+      }),
+    );
+    expect(filtered.output.entities).toEqual([]);
+    expect(filtered.rejectedCount).toBe(2);
+  });
+
+  it("still drops BOTH members when two VALID candidates collide on one ref", () => {
+    const text =
+      "Melissa nodded once. Later the town of Melissa appeared on the map.";
+    const filtered = filterIndependentEntityDiscoveries(
+      {
+        entities: [
+          {
+            candidateId: "primary:melissa-person",
+            ref: "new:melissa",
+            preferredName: "Melissa",
+            kind: "person",
+            blockId: "chapter-3:b40",
+            evidenceQuote: "Melissa nodded",
+          },
+          {
+            candidateId: "recall:melissa-town",
+            ref: "new:melissa",
+            preferredName: "Melissa",
+            kind: "place",
+            blockId: "chapter-3:b40",
+            evidenceQuote: "town of Melissa",
+          },
+        ],
+        aliases: [],
+        observations: [],
+        relationships: [],
+        details: [],
+      },
+      [
+        {
+          id: "chapter-3:b40",
+          order: 0,
+          kind: "paragraph" as const,
+          text,
+          startCodePoint: 0,
+          endCodePoint: text.length,
+        },
+      ],
+      historian,
+      new Set(),
+      deterministicEntityFilterOptions({}),
+    );
+    expect(filtered.output.entities).toEqual([]);
   });
 });

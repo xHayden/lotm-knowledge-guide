@@ -59,6 +59,15 @@ const environmentSchema = z.object({
   // allowlist + the edge text naming the subject); the ownable-claims gate
   // itself is unchanged. "0" restores contextual-only rendering for A/B.
   EDITORIAL_SAFE_INVERSE: z.enum(["0", "1"]).optional(),
+  // Presentation-writer claim slate filtered through the SAME
+  // isOwnableEditorialClaim gate its planner sibling received after the
+  // fabricated-other-topic-summary failure (snapshots.ts). Without it a
+  // foreign contextual claim — whose ownership fields the writer packet
+  // strips — can supply the "stable distinguishing attribute" a contextual
+  // title requires, qualifying a generic-named topic with another topic's
+  // fact. Selection only; the model still judges wording. "0" restores the
+  // unfiltered slate for A/B.
+  EDITORIAL_PRESENTATION_OWNED_ONLY: z.enum(["0", "1"]).optional(),
   // Heading paratext guard: source blocks with kind "heading" (chapter titles
   // and similar paratext) stay visible as extraction context but are never
   // extraction targets or gap/recall cues, so a chapter title like
@@ -127,12 +136,111 @@ const environmentSchema = z.object({
   // (undefined -> enabled) so the gate is exercised during testing; "0"
   // bypasses it entirely for an old/new A/B.
   CLAIM_GROUNDING_GATE: z.enum(["0", "1"]).optional(),
+  // Inverse-binding arm of the grounding gate (claim-grounding.ts): the
+  // forward detector is structurally blind to a claim whose readerText is
+  // fully covered by its own quote but filed under the WRONG entity (the
+  // audited ch3 Melissa class published at confidence 1 with no
+  // adjudication). A second deterministic router flags claims whose
+  // readerText leads with another registry entity's exact attested
+  // designation while never naming the bound entity and routes them to a
+  // neutral subject-binding model verdict; a misbound verdict clamps
+  // confidence and records an audit adjudication — never a drop, never a
+  // deterministic rebinding. "0" restores the pre-subject-check gate
+  // byte-for-byte.
+  CLAIM_GROUNDING_SUBJECT_CHECK: z.enum(["0", "1"]).optional(),
   // Persona-adoption identity contract: teaches the claims phase that an
   // in-scene adoption ("Call me X") IS the confirmation same_identity_as
   // requires, banning invented identity predicates. Replay-validated 3/3 on
   // the real Fool/Hanged Man adoption scenes; epithet controls clean. "0"
   // restores the prior task+demonstration.
   EXTRACT_PERSONA_IDENTITY_CONTRACT: z.enum(["0", "1"]).optional(),
+  // Extraction task-string contract symmetry (extract.ts): mirrors contract
+  // clauses that existed in only one sibling task into the RECALL claim
+  // channels (claim_recall, targeted_gleaning) that emit the same claim
+  // shapes — pronoun/possessive binding, structured-detail participant
+  // endpoints, readerText self-containment, suspected-identity and
+  // persona-adoption identity contracts, durability definitions,
+  // epistemic-uncertainty preservation, undifferentiated-class endpoint and
+  // cause-fusion guards. Scope pruned to the recall lanes by the 2026-08
+  // replay battery: the observations binding-clause arm FAILED 3/3 (the
+  // misbound-Melissa class persists while the referent lacks a registry
+  // handle) and the observations sufficiency/span clauses caused multi-fact
+  // row consolidation (-31% gross count) plus a nondeterministic control
+  // flip, so observations, relationships_details, and entities_recall keep
+  // their production bytes on BOTH arms; the recall-lane clause sets passed
+  // their controls 3/3. Each clause is a separate appended or spliced
+  // sentence for per-clause bisection. "0" restores every task string
+  // byte-identically (pinned against extract-contract-symmetry.frozen.json).
+  EXTRACT_CONTRACT_SYMMETRY: z.enum(["0", "1"]).optional(),
+  // Recall-proposal correspondence TELEMETRY (extract.ts). Demoted from
+  // wire-schema enforcement by the 2026-08 replay battery: enforcement failed
+  // 0/3 (over-captured sentence-initial census gap strings such as "When Zhou
+  // Mingrui" can never be accounted by a well-formed candidate, so the repair
+  // ladder exhausted terminally and the whole recall pass degraded to empty —
+  // strictly worse than production), and the byte-proven ch3 cache
+  // contradicts the enforcement premise: both ch3 recall responses DID emit a
+  // well-formed Melissa candidate; her registry absence was caused downstream
+  // by the two deterministic drops now gated by
+  // EXTRACT_EVIDENCE_FIRST_OCCURRENCE and EXTRACT_REF_COLLISION_KEEP_VALID
+  // below. What remains here is post-parse observability only: one
+  // {stage:"recall_proposal_unaccounted"} log line per referent_proposed gap
+  // whose normalized mention text no emitted candidate accounts for
+  // mechanically (coverage.ts normalizeMention on both sides). It never fails
+  // validation, never repairs, never changes any output. "0" silences the
+  // telemetry.
+  EXTRACT_RECALL_PROPOSAL_VERIFIED: z.enum(["0", "1"]).optional(),
+  // Evidence-span ambiguity repair for ENTITY-designation candidates
+  // (extract.ts repairContiguousEvidenceQuotes): a designation-attesting
+  // quote that occurs MULTIPLE times in its target block used to be rejected
+  // outright by hasUniqueExactEvidence (the byte-proven ch3 drop: chunk 0's
+  // merged Melissa candidate died because b10 contains "Melissa" twice).
+  // Span choice for a designation-attesting quote is mechanical bookkeeping —
+  // every occurrence attests the designation equally — so the FIRST
+  // occurrence is selected deterministically by expanding the quote forward,
+  // code point by code point, until it locates uniquely in the block
+  // (mirroring the existing name-based quote repair, which already rewrites
+  // entity evidence pointers). Scoped strictly to entity candidates:
+  // claims-phase evidence is NOT changed, because a fact-supporting quote's
+  // position can matter to what the claim asserts. "0" restores rejection.
+  EXTRACT_EVIDENCE_FIRST_OCCURRENCE: z.enum(["0", "1"]).optional(),
+  // Ref-collision keep-valid (extract.ts filterDeterministicallySupported):
+  // the refCounts===1 cross-phase enforcement used to drop EVERY candidate
+  // sharing a ref, including a valid one colliding only with candidates that
+  // already fail the deterministic checks (the byte-proven ch3 drop: chunk
+  // 1's valid recall Melissa candidate — unique evidence in target block b31
+  // — was killed because an invalid primary candidate citing context-only
+  // block b25 shared ref new:melissa). When colliding candidates are
+  // distinguishable by validity (context-only citation, unlocatable quote,
+  // duplicate candidateId — all already deterministically computed), the ref
+  // count is taken over the valid candidates only, so the valid member
+  // survives under the ref. Two VALID candidates colliding still drop, as
+  // today. Pure mechanics: only which member survives changes, never any
+  // judgment. "0" restores current behavior.
+  EXTRACT_REF_COLLISION_KEEP_VALID: z.enum(["0", "1"]).optional(),
+  // Coverage adjudication designation check (coverage.ts): a mention is
+  // covered by MATCHED_ACCEPTED_CLAIM only when the mention text is an exact
+  // normalized designation of an entity the claim is actually bound to.
+  // Scope (verified against the code path and the live ch3 corpus): an
+  // audit-manifest honesty fix plus a gleaning-gap requiredness upgrade — the
+  // manifest stops recording false covered|MATCHED_ACCEPTED_CLAIM rows for
+  // misbound claims, and a registry-matched mention such a claim used to
+  // cover can now surface REQUIRED targeted-gleaning work. It does NOT force
+  // the referent-recall lane (that lane is claim-independent and runs before
+  // claims exist); the proposal-side ch3 fix is
+  // EXTRACT_RECALL_PROPOSAL_VERIFIED above. "0" restores the prior
+  // covered-by-claim adjudication byte-identically.
+  COVERAGE_CLAIM_DESIGNATION_MATCH: z.enum(["0", "1"]).optional(),
+  // Byte-identical duplicate suppression at the publication boundary
+  // (ingest.ts): a claim is skipped only when an already-inserted claim in
+  // the same chapter batch has a byte-identical claim-shape tuple —
+  // normalized reader_text, evidence span, and bound entities, plus the
+  // relationship predicate/durability with ORDERED endpoints and any
+  // structured-detail content fields (detailKind/amount/unit/position), so
+  // different predicates, asymmetric-edge directions, and typed detail
+  // content are never collapsed. Pure string equality, no model judgment,
+  // nothing published is removed. "0" restores the previous
+  // publish-everything behavior byte-identically.
+  PUBLISH_DUPLICATE_SKIP: z.enum(["0", "1"]).optional(),
   // Conjunction guard (concept arm): a conjoined "X and Y" mention is a
   // designation of neither conjunct - return unresolved. Replay-validated
   // 6/6 at 3/3. "0" restores the plain concept prompt.

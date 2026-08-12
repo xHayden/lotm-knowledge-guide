@@ -43,6 +43,7 @@ import {
   Historian,
 } from "./historian";
 import {
+  firstOccurrenceUniqueQuote,
   hasUniqueExactEvidence,
   locateExactEvidenceSpan,
 } from "./evidence";
@@ -55,6 +56,7 @@ import {
   chapterCoverageManifestSchema,
   completedCoverageWorkItem,
   inventoryDeterministicMentions,
+  normalizeMention,
   reconcileMentionCoverage,
   selectReferentCoverageGaps,
   selectTargetedCoverageGaps,
@@ -134,6 +136,231 @@ export const relationshipsDetailsPersonaTask =
     personaAnchorSentence,
     `${personaAnchorSentence} ${personaAdoptionSentence}`,
   );
+
+// ---------------------------------------------------------------------------
+// Extraction task-string contract symmetry (EXTRACT_CONTRACT_SYMMETRY,
+// default ON; "0" restores every task string byte-identically, pinned by
+// extract-contract-symmetry.test.ts against the frozen copies in
+// extract-contract-symmetry.frozen.json). The 2026-08 contract audit found
+// each guard clause below present in exactly one sibling task while the
+// recall claim channels emitting the same claim shapes lacked it; ch3
+// published misbound Melissa observations (facts about Melissa bound to
+// Klein/Benson/mother refs) partly through the unguarded
+// claim_recall/targeted_gleaning lanes. Every clause below is a SEPARATE
+// spliced or appended sentence applied in its own statement, so a future
+// per-clause bisection removes exactly one line. Wording mirrors the
+// validated sibling clauses or the audit's suggested texts; no new styles.
+//
+// SCOPE PRUNED BY THE 2026-08 REPLAY BATTERY: this flag now touches ONLY
+// claim_recall and targeted_gleaning, whose clause sets passed their ch5
+// enumeration controls 3/3 in both lanes. The observations,
+// relationships_details, and entities_recall splices originally shipped here
+// were REVERTED to production bytes after the battery: the observations
+// binding-clause arm FAILED 3/3 (with the referent absent from the registry
+// the model rebinds rather than omits — the forced entityRef enum plus recall
+// pressure defeats the omission instruction; the counterfactual arm with the
+// referent's handle present had ZERO misbindings, so registry presence is the
+// load-bearing fix), and the observations sufficiency/span clauses caused
+// multi-fact row CONSOLIDATION (-31% gross count, an atomicity regression)
+// plus a nondeterministic control flip on the transmigration-suspicion row.
+//
+// TODO(conjoined-participant distribution): "one predicate asserted of 'A and
+// B' yields one atomic claim per named participant" is a UNIFORM gap across
+// all claim tasks (not a sibling asymmetry) and needs its own validated
+// design and replay battery before any wording ships; deliberately NOT part
+// of this symmetry flag.
+
+/**
+ * Guarded exact-anchor replacement. A silent no-op or double splice would
+ * ship a task string missing (or duplicating) a validated clause, so a
+ * missing or ambiguous anchor throws at module load, where any test or
+ * import immediately surfaces it.
+ */
+function replaceTaskSentence(
+  task: string,
+  anchor: string,
+  replacement: string,
+): string {
+  const first = task.indexOf(anchor);
+  if (first === -1 || first !== task.lastIndexOf(anchor)) {
+    throw new Error(
+      `EXTRACT_CONTRACT_SYMMETRY_ANCHOR_${first === -1 ? "MISSING" : "AMBIGUOUS"}: ${anchor.slice(0, 72)}`,
+    );
+  }
+  return task.replace(anchor, replacement);
+}
+function spliceAfterSentence(
+  task: string,
+  anchor: string,
+  sentence: string,
+): string {
+  return replaceTaskSentence(task, anchor, `${anchor} ${sentence}`);
+}
+
+// Tier 1 (evidence-backed) clauses.
+//
+// pronoun/possessive binding: the fact attaches to the entity it is ABOUT.
+// Phrased around the proposition's subject-of-fact rather than the sentence's
+// grammatical subject, so legitimate rows like the ch2 "Zhou suspects the
+// ritual requires..." observation bound to the ritual do not flip.
+const recallBindingClause =
+  "When a sentence's subject is a pronoun or possessive, first resolve it: the claim's entityRef or subjectRef must be the registry entity the proposition is about, chosen only when the passage makes the referent unambiguous — a fact stated about 'Melissa's bag' belongs to Melissa (or the bag's topic), never to whoever is speaking or observing. When the entity a fact is about is ambiguous or has no registry ref, omit the candidate rather than bind a different entity.";
+const gleaningBindingGapSentence =
+  "A gap on a designation never licenses attaching another referent's fact to it: if the only recoverable proposition belongs to a different registry entity, bind it to that entity and adjudicate the gap no_material_claim rather than misbinding.";
+// "actual participant" endpoint wording extended to structured-detail
+// subjectRef/relatedRef (the sibling endpoint sentence is worded for edges
+// only, leaving detail endpoints unconstrained — ch3 7befc3e6 bound the
+// seven-gods list to the brass revolver).
+const detailParticipantClause =
+  "A structured detail's subjectRef and relatedRef obey the same participant rule: each must be an actual participant in the stated fact, never a nearby speaker, observer, or merely co-occurring registry topic; when the true participant has no registry ref, omit the detail rather than bind a different entity.";
+// readerText self-containment for the recall channels (audit's suggested
+// text, condensed from the observations sibling sentence).
+const recallSelfContainmentClause =
+  "readerText must be a concise, self-contained natural-language proposition that names its subject and preserves uncertainty; never return a dangling quote fragment, pronoun-dependent clause, compound list of unrelated facts, or commentary about what the text establishes, calls, or refers to.";
+// suspected-identity: mirrored VERBATIM from relationships_details (the
+// symmetry test asserts the mirror stays byte-identical to the sibling's
+// sentence).
+const suspectedIdentityClause =
+  "When a character asks, suspects, guesses, or claims that two entities may be identical, use the exact predicate same_identity_as with the matching uncertain epistemicStatus and uncertainty in readerText; never turn it into an alias or confirmed identity.";
+// persona-adoption contract mirrored into the recall channels: the sibling's
+// confirmed-identity anchor sentence, the replay-validated
+// personaAdoptionSentence VERBATIM, and the sibling's closing
+// separate-but-connected sentence. The original relationships_details splice
+// keeps its own EXTRACT_PERSONA_IDENTITY_CONTRACT flag; these mirrors ride
+// the symmetry flag.
+const recallPersonaContractClause = `${personaAnchorSentence} ${personaAdoptionSentence} Such topics remain separate but connected until source evidence confirms identity.`;
+
+// Tier 2 (principled mirror) clauses.
+//
+// durability definitions: mirrored VERBATIM from relationships_details, whose
+// wire schema otherwise defaults recall-phase relationships to durable and
+// makes the episodic-demotion guard unreachable.
+const durabilityDefinitionsClause =
+  "Label every relationship's durability: durable for a state or standing relation that outlasts the scene (kinship, membership, employment, residence, ownership, location, capability, identity); episodic for a one-off action, motion, perception, speech act, or momentary emotion (saw, walked_to, asked_question_to, regretted). An episodic event is better expressed as an observation on the actor; when emitted as a relationship it must still carry durability episodic.";
+const recallEpistemicUncertaintyClause =
+  "readerText and epistemicStatus must preserve the source's certainty: a guess, rumor, question, or single character's claim keeps its uncertain phrasing and the matching epistemicStatus; the quote must support the asserted certainty; never restate speculation as settled fact.";
+// undifferentiated-class endpoint guard, with the ending adapted for phases
+// that can emit the observation themselves ("express the fact as an
+// observation" instead of "leave the fact to an observation").
+const recallEndpointGuardClause =
+  "Never fill an endpoint with a registry entity that is not the actual participant: when the true endpoint is an undifferentiated class such as 'several nations' rather than a specific registry topic, omit the edge and express the fact as an observation on the real subject.";
+const gleaningEndpointGapSentence =
+  "A gap on a name inside a class phrase may be adjudicated no_material_claim when the passage asserts nothing about that specific topic.";
+// cause-fusion guard (audit text: adds let/ordered/compelled, the spellings
+// the mechanical matrixFusedPredicatePattern backstop misses).
+const recallCauseFusionClause =
+  "When the passage says one entity caused another to relate to a third — 'A made/forced/caused/had/let/ordered/compelled B <verb> C' — do not fuse the matrix verb into the predicate; emit the embedded relationship between the two real endpoints (B <verb> C) and name the causer in readerText only.";
+
+// Insertion anchor: an existing full sentence shared by both recall task
+// strings.
+const recallPriorReferencesAnchor =
+  "priorReferences is provenance context keyed by registryRef, not an additional reference namespace.";
+
+// claim_recall: binding follows the reference-namespace sentence; the
+// remaining mirrors append in contract order — readerText contracts first
+// (self-containment, uncertainty), then the identity contract (suspected,
+// persona), then the relationship guards (endpoint, detail participant,
+// cause fusion, durability).
+let symmetricClaimRecall: string = extractionPhaseTasks.claim_recall;
+symmetricClaimRecall = spliceAfterSentence(symmetricClaimRecall, recallPriorReferencesAnchor, recallBindingClause);
+symmetricClaimRecall = `${symmetricClaimRecall} ${recallSelfContainmentClause}`;
+symmetricClaimRecall = `${symmetricClaimRecall} ${recallEpistemicUncertaintyClause}`;
+symmetricClaimRecall = `${symmetricClaimRecall} ${suspectedIdentityClause}`;
+symmetricClaimRecall = `${symmetricClaimRecall} ${recallPersonaContractClause}`;
+symmetricClaimRecall = `${symmetricClaimRecall} ${recallEndpointGuardClause}`;
+symmetricClaimRecall = `${symmetricClaimRecall} ${detailParticipantClause}`;
+symmetricClaimRecall = `${symmetricClaimRecall} ${recallCauseFusionClause}`;
+symmetricClaimRecall = `${symmetricClaimRecall} ${durabilityDefinitionsClause}`;
+
+// targeted_gleaning: identical mirrors, with the gleaning-specific gap
+// adjuncts riding their parent clauses (one ranked clause each, so they
+// bisect as a unit with them).
+let symmetricTargetedGleaning: string = extractionPhaseTasks.targeted_gleaning;
+symmetricTargetedGleaning = spliceAfterSentence(symmetricTargetedGleaning, recallPriorReferencesAnchor, `${recallBindingClause} ${gleaningBindingGapSentence}`);
+symmetricTargetedGleaning = `${symmetricTargetedGleaning} ${recallSelfContainmentClause}`;
+symmetricTargetedGleaning = `${symmetricTargetedGleaning} ${recallEpistemicUncertaintyClause}`;
+symmetricTargetedGleaning = `${symmetricTargetedGleaning} ${suspectedIdentityClause}`;
+symmetricTargetedGleaning = `${symmetricTargetedGleaning} ${recallPersonaContractClause}`;
+symmetricTargetedGleaning = `${symmetricTargetedGleaning} ${recallEndpointGuardClause} ${gleaningEndpointGapSentence}`;
+symmetricTargetedGleaning = `${symmetricTargetedGleaning} ${detailParticipantClause}`;
+symmetricTargetedGleaning = `${symmetricTargetedGleaning} ${recallCauseFusionClause}`;
+symmetricTargetedGleaning = `${symmetricTargetedGleaning} ${durabilityDefinitionsClause}`;
+
+/**
+ * Symmetry-arm task strings. Only the recall claim channels differ between
+ * arms after the 2026-08 replay battery (recall clause sets exactly as
+ * battery-tested, PASS 3/3 with controls):
+ *
+ * - entities_aliases is the donor sibling and was never spliced.
+ * - entities_recall REVERTED to production bytes: the enumeration/ritual-kind
+ *   mirrors were never separately replayed, and the proposal-without-candidate
+ *   ch3 failure is now closed mechanically by the EXTRACT_RECALL_PROPOSAL_
+ *   VERIFIED correspondence validation instead of prompt wording.
+ * - observations REVERTED to production bytes: the battery FAILED the binding
+ *   clause 3/3 (with the referent missing from the registry the model rebinds
+ *   instead of omitting; with the referent's handle injected there were ZERO
+ *   misbindings — registry presence is the load-bearing fix), and the
+ *   sufficiency/span clauses consolidated multi-fact rows (-31% gross count)
+ *   and flipped a control row nondeterministically. TODO(observations-demo
+ *   distractor): the one untested prompt lever for the misbinding class is
+ *   the audit's demo-level change — a two-person registry demonstration with
+ *   a possessive block bound to the possessor — which needs its own replay
+ *   battery before it ships.
+ * - relationships_details REVERTED to production bytes (its splices rode the
+ *   same unvalidated primary-phase arm).
+ */
+export const contractSymmetryPhaseTasks = {
+  entities_aliases: extractionPhaseTasks.entities_aliases,
+  entities_recall: extractionPhaseTasks.entities_recall,
+  observations: extractionPhaseTasks.observations,
+  relationships_details: extractionPhaseTasks.relationships_details,
+  claim_recall: symmetricClaimRecall,
+  targeted_gleaning: symmetricTargetedGleaning,
+} as const;
+
+/**
+ * The applied symmetry clauses by name, for the symmetry test's exact-once
+ * placement assertions and for a future per-clause bisection (each name maps
+ * to exactly one composition statement above).
+ */
+export const contractSymmetryClauseTexts = {
+  pronounPossessiveBindingRecall: recallBindingClause,
+  pronounPossessiveBindingGleaningGap: gleaningBindingGapSentence,
+  structuredDetailParticipant: detailParticipantClause,
+  readerTextSelfContainmentRecall: recallSelfContainmentClause,
+  suspectedIdentity: suspectedIdentityClause,
+  personaAdoptionContractRecall: recallPersonaContractClause,
+  durabilityDefinitions: durabilityDefinitionsClause,
+  epistemicUncertaintyRecall: recallEpistemicUncertaintyClause,
+  undifferentiatedClassEndpointRecall: recallEndpointGuardClause,
+  undifferentiatedClassEndpointGleaningGap: gleaningEndpointGapSentence,
+  causeFusionRecall: recallCauseFusionClause,
+} as const;
+
+/**
+ * Task-string selection for one extraction phase under the layered task
+ * flags. Pure string selection, no judgment: EXTRACT_CONTRACT_SYMMETRY "0"
+ * restores every base string byte-identically (only the recall claim
+ * channels differ between arms), and the relationships_details persona
+ * splice keeps its own independent EXTRACT_PERSONA_IDENTITY_CONTRACT flag.
+ */
+export function extractionTaskForPhase(
+  phase: keyof typeof extractionPhaseTasks,
+  config: {
+    EXTRACT_CONTRACT_SYMMETRY?: "0" | "1";
+    EXTRACT_PERSONA_IDENTITY_CONTRACT?: "0" | "1";
+  },
+): string {
+  if (
+    phase === "relationships_details" &&
+    config.EXTRACT_PERSONA_IDENTITY_CONTRACT !== "0"
+  ) {
+    return relationshipsDetailsPersonaTask;
+  }
+  return config.EXTRACT_CONTRACT_SYMMETRY !== "0"
+    ? contractSymmetryPhaseTasks[phase]
+    : extractionPhaseTasks[phase];
+}
 
 export function isAdaptiveExtractionFailure(error: unknown) {
   return (
@@ -382,6 +609,142 @@ function packetGapIds(
     .array(z.object({ gapId: z.string().min(1) }))
     .parse(packet[worklistKey])
     .map((gap) => gap.gapId);
+}
+
+// ---------------------------------------------------------------------------
+// Recall-proposal correspondence TELEMETRY (EXTRACT_RECALL_PROPOSAL_VERIFIED;
+// "0" silences it). DEMOTED from wire-schema enforcement by the 2026-08
+// replay battery: enforcement failed its battery 0/3 — over-captured
+// sentence-initial census gap strings ("When Zhou Mingrui", "Regarding the
+// Loen Kingdom") can never be accounted by a well-formed candidate, the model
+// measurably never takes the no_durable_referent escape on them, so the
+// repair ladder exhausted terminally and the whole recall pass degraded to
+// empty, losing REAL candidates — strictly worse than production. The
+// byte-proven ch3 cache also contradicts the enforcement premise: both ch3
+// recall responses DID emit a well-formed Melissa candidate; her registry
+// absence was caused downstream by two deterministic drops now gated by
+// EXTRACT_EVIDENCE_FIRST_OCCURRENCE and EXTRACT_REF_COLLISION_KEEP_VALID.
+// The correspondence predicate survives as post-parse observability only: it
+// runs on the ACCEPTED (already parsed and schema-validated) recall output,
+// logs one {stage:"recall_proposal_unaccounted"} line per referent_proposed
+// gap no emitted candidate accounts for mechanically, and never fails
+// validation, never repairs, never changes any output.
+
+interface RecallProposalGapMention {
+  gapId: string;
+  exactText: string;
+}
+
+const readCandidateString = (
+  candidate: unknown,
+  key: string,
+): string | null => {
+  if (candidate === null || typeof candidate !== "object") return null;
+  const value = (candidate as Record<string, unknown>)[key];
+  return typeof value === "string" ? value : null;
+};
+
+/**
+ * One record per referent_proposed resolution whose gap no emitted candidate
+ * accounts for mechanically: an entity whose normalized preferredName (or an
+ * alias row whose normalized name) exactly equals the gap's normalized
+ * mention text, or an entity whose normalized evidenceQuote contains the
+ * normalized mention text on token boundaries. Defensive reads because this
+ * runs on the tolerant parse output, whose item fields the model may have
+ * mistyped; an unreadable field simply cannot prove correspondence.
+ */
+export function unaccountedReferentProposals(
+  output: unknown,
+  gaps: readonly RecallProposalGapMention[],
+): Array<{ gapId: string; mentionText: string }> {
+  if (output === null || typeof output !== "object") return [];
+  const shaped = output as {
+    entities?: unknown;
+    aliases?: unknown;
+    gapResolutions?: unknown;
+  };
+  const entities = Array.isArray(shaped.entities) ? shaped.entities : [];
+  const aliases = Array.isArray(shaped.aliases) ? shaped.aliases : [];
+  const resolutions = Array.isArray(shaped.gapResolutions)
+    ? shaped.gapResolutions
+    : [];
+  const gapsById = new Map(gaps.map((gap) => [gap.gapId, gap]));
+  const accountedFor = (normalizedMention: string) => {
+    // Nothing mechanical to compare: never fail a gap this boundary cannot
+    // judge.
+    if (!normalizedMention) return true;
+    for (const entity of entities) {
+      const preferredName = readCandidateString(entity, "preferredName");
+      if (
+        preferredName !== null &&
+        normalizeMention(preferredName) === normalizedMention
+      ) {
+        return true;
+      }
+      const evidenceQuote = readCandidateString(entity, "evidenceQuote");
+      if (
+        evidenceQuote !== null &&
+        ` ${normalizeMention(evidenceQuote)} `.includes(
+          ` ${normalizedMention} `,
+        )
+      ) {
+        return true;
+      }
+    }
+    for (const alias of aliases) {
+      const name = readCandidateString(alias, "name");
+      if (name !== null && normalizeMention(name) === normalizedMention) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const unaccounted: Array<{ gapId: string; mentionText: string }> = [];
+  for (const resolution of resolutions) {
+    if (
+      readCandidateString(resolution, "disposition") !== "referent_proposed"
+    ) {
+      continue;
+    }
+    const gapId = readCandidateString(resolution, "gapId");
+    if (gapId === null) continue;
+    const gap = gapsById.get(gapId);
+    // Unknown gapIds are withExactGapResolutionIds' contract, not this one's.
+    if (!gap) continue;
+    if (accountedFor(normalizeMention(gap.exactText))) continue;
+    unaccounted.push({ gapId: gap.gapId, mentionText: gap.exactText });
+  }
+  return unaccounted;
+}
+
+/**
+ * TELEMETRY ONLY (EXTRACT_RECALL_PROPOSAL_VERIFIED; "0" silences it): one
+ * {stage:"recall_proposal_unaccounted"} log line per referent_proposed gap
+ * the accepted recall output does not account for mechanically. Runs
+ * post-parse on the merged chunk output; never throws, never repairs, never
+ * changes any output.
+ */
+export function reportUnaccountedRecallProposals(
+  config: { EXTRACT_RECALL_PROPOSAL_VERIFIED?: "0" | "1" },
+  context: { chapter: number; window: number },
+  output: unknown,
+  gaps: readonly RecallProposalGapMention[],
+): void {
+  if (config.EXTRACT_RECALL_PROPOSAL_VERIFIED === "0") return;
+  for (const { gapId, mentionText } of unaccountedReferentProposals(
+    output,
+    gaps,
+  )) {
+    console.error(
+      JSON.stringify({
+        stage: "recall_proposal_unaccounted",
+        chapter: context.chapter,
+        window: context.window,
+        gapId,
+        mentionText,
+      }),
+    );
+  }
 }
 
 type ClaimReferenceOutput = {
@@ -1202,9 +1565,33 @@ export function expandContiguousEvidenceQuote(
     : evidenceQuote;
 }
 
+/**
+ * Deterministic-filter behavior flags, derived once from the environment
+ * config at the extraction call sites. Both default ON; each "0" restores the
+ * previous behavior for A/B.
+ */
+export type DeterministicEntityFilterOptions = {
+  /** EXTRACT_EVIDENCE_FIRST_OCCURRENCE (entity-designation candidates only). */
+  entityEvidenceFirstOccurrence?: boolean;
+  /** EXTRACT_REF_COLLISION_KEEP_VALID (refCounts over valid entities only). */
+  refCollisionKeepValid?: boolean;
+};
+
+export function deterministicEntityFilterOptions(config: {
+  EXTRACT_EVIDENCE_FIRST_OCCURRENCE?: "0" | "1";
+  EXTRACT_REF_COLLISION_KEEP_VALID?: "0" | "1";
+}): DeterministicEntityFilterOptions {
+  return {
+    entityEvidenceFirstOccurrence:
+      config.EXTRACT_EVIDENCE_FIRST_OCCURRENCE !== "0",
+    refCollisionKeepValid: config.EXTRACT_REF_COLLISION_KEEP_VALID !== "0",
+  };
+}
+
 function repairContiguousEvidenceQuotes(
   output: ExtractionOutput,
   blocks: SourceBlock[],
+  options: DeterministicEntityFilterOptions = {},
 ) {
   const blockText = new Map(
     blocks.map((block) => [block.id, block.text]),
@@ -1243,9 +1630,39 @@ function repairContiguousEvidenceQuotes(
         : repairedEvidence,
     };
   };
+  // EXTRACT_EVIDENCE_FIRST_OCCURRENCE ("0" restores rejection): an ENTITY
+  // candidate whose designation-attesting quote occurs multiple times in its
+  // target block selects the FIRST occurrence deterministically (the quote is
+  // expanded forward until it locates uniquely) instead of being rejected by
+  // hasUniqueExactEvidence — span choice for a designation-attesting quote is
+  // mechanical bookkeeping, because every occurrence attests the designation
+  // equally. Integrates exactly like the name-based pointer repair above:
+  // a deterministic evidence-pointer rewrite, never a semantic judgment.
+  // Scoped STRICTLY to entity-designation candidates — claims-phase evidence
+  // (observations/relationships/details, and the claim channels routed
+  // through this repair) is NOT changed, because a fact-supporting quote's
+  // position can matter to what the claim asserts.
+  const disambiguateEntityEvidence = <
+    Candidate extends { blockId: string; evidenceQuote: string },
+  >(
+    candidate: Candidate,
+  ) => {
+    if (!options.entityEvidenceFirstOccurrence) return candidate;
+    const source = blockText.get(candidate.blockId);
+    if (!source || hasUniqueExactEvidence(source, candidate.evidenceQuote)) {
+      return candidate;
+    }
+    const firstOccurrence = firstOccurrenceUniqueQuote(
+      source,
+      candidate.evidenceQuote,
+    );
+    return firstOccurrence === null
+      ? candidate
+      : { ...candidate, evidenceQuote: firstOccurrence };
+  };
   return extractionOutputSchema.parse({
     entities: output.entities.map((entity) =>
-      repair(entity, entity.preferredName),
+      disambiguateEntityEvidence(repair(entity, entity.preferredName)),
     ),
     aliases: output.aliases.map((alias) => repair(alias, alias.name)),
     observations: output.observations.map((observation) =>
@@ -1333,10 +1750,12 @@ function filterDeterministicallySupported(
   blocks: SourceBlock[],
   historian: Historian,
   currentChapterRefs: ReadonlySet<string> = new Set(),
+  options: DeterministicEntityFilterOptions = {},
 ) {
   const evidenceRepaired = repairContiguousEvidenceQuotes(
     output,
     blocks,
+    options,
   );
   const blockText = new Map(
     blocks.map((block) => [block.id, block.text]),
@@ -1362,15 +1781,35 @@ function filterDeterministicallySupported(
     );
   };
 
+  const entityPassesDeterministicChecks = (
+    entity: ExtractionOutput["entities"][number],
+  ) =>
+    candidateHasUniqueId(entity.candidateId) &&
+    candidateHasExactEvidence(entity) &&
+    entity.ref.startsWith("new:");
+  // EXTRACT_REF_COLLISION_KEEP_VALID ("0" restores current behavior): the
+  // refCounts===1 cross-phase enforcement below used to drop EVERY candidate
+  // sharing a ref — including a VALID candidate colliding only with
+  // candidates that already fail the deterministic checks (context-only
+  // citation, unlocatable quote, duplicate candidateId). Validity is already
+  // deterministically computed, so when colliding candidates are
+  // distinguishable by it, count only the valid ones and let the valid
+  // member survive under the ref. Two VALID candidates colliding still both
+  // drop, exactly as today. Pure mechanics: only which member survives
+  // changes, never any judgment.
   const refCounts = new Map<string, number>();
   for (const entity of evidenceRepaired.entities) {
+    if (
+      options.refCollisionKeepValid &&
+      !entityPassesDeterministicChecks(entity)
+    ) {
+      continue;
+    }
     refCounts.set(entity.ref, (refCounts.get(entity.ref) ?? 0) + 1);
   }
   const safeEntities = evidenceRepaired.entities.filter(
     (entity) =>
-      candidateHasUniqueId(entity.candidateId) &&
-      candidateHasExactEvidence(entity) &&
-      entity.ref.startsWith("new:") &&
+      entityPassesDeterministicChecks(entity) &&
       refCounts.get(entity.ref) === 1,
   );
   const newRefs = new Set(safeEntities.map((entity) => entity.ref));
@@ -1421,6 +1860,7 @@ export function filterIndependentEntityDiscoveries(
   blocks: SourceBlock[],
   historian: Historian,
   currentChapterRefs: ReadonlySet<string> = new Set(),
+  options: DeterministicEntityFilterOptions = {},
 ) {
   // Evidence repair must precede duplicate-emission cleanup. Otherwise two
   // passes describing the same source occurrence can retain different raw
@@ -1429,6 +1869,7 @@ export function filterIndependentEntityDiscoveries(
   const evidenceRepaired = repairContiguousEvidenceQuotes(
     output,
     blocks,
+    options,
   );
   const blockText = new Map(
     blocks.map((block) => [block.id, block.text]),
@@ -1463,6 +1904,7 @@ export function filterIndependentEntityDiscoveries(
     blocks,
     historian,
     currentChapterRefs,
+    options,
   );
   return {
     output: filtered.output,
@@ -2367,7 +2809,7 @@ export async function extractChapter(input: {
     });
     const entityPhase = await runPhase(chunk, {
       phase: "entities_aliases",
-      task: extractionPhaseTasks.entities_aliases,
+      task: extractionTaskForPhase("entities_aliases", inputConfig),
       outputContract: {
         entities: extractionContract.entities,
         aliases: extractionContract.aliases,
@@ -2393,7 +2835,7 @@ export async function extractChapter(input: {
     );
     const entityRecallPhase = await runPhase(chunk, {
       phase: "entities_recall",
-      task: extractionPhaseTasks.entities_recall,
+      task: extractionTaskForPhase("entities_recall", inputConfig),
       outputContract: {
         gapResolutions:
           "Exactly one { gapId, disposition: referent_proposed | no_durable_referent, rationale } for every supplied referent gap.",
@@ -2418,6 +2860,15 @@ export async function extractChapter(input: {
         referentGaps: chunkReferentGaps,
       },
     });
+    // Post-parse proposal/candidate correspondence TELEMETRY
+    // (EXTRACT_RECALL_PROPOSAL_VERIFIED; "0" silences it) — observability
+    // only, never validation, never repair.
+    reportUnaccountedRecallProposals(
+      inputConfig,
+      { chapter: input.chapter, window: chunkIndex },
+      entityRecallPhase.output,
+      chunkReferentGaps,
+    );
     const referentGapResolutions =
       entityRecallPhase.output.gapResolutions;
     noDurableReferentGapIds.push(
@@ -2500,6 +2951,7 @@ export async function extractChapter(input: {
       chunk.target,
       input.historian,
       currentChapterRefs,
+      deterministicEntityFilterOptions(inputConfig),
     );
     totalCandidateCount +=
       candidates(normalizedEntityChunk.output).length +
@@ -2535,6 +2987,7 @@ export async function extractChapter(input: {
       chunk.target,
       input.historian,
       knownEntityRefs,
+      deterministicEntityFilterOptions(inputConfig),
     );
     const acceptedNewRefs = new Set(
       deterministicEntities.output.entities.map((entity) => entity.ref),
@@ -2733,7 +3186,7 @@ export async function extractChapter(input: {
     });
     const observationPhase = await runPhase(chunk, {
       phase: "observations",
-      task: extractionPhaseTasks.observations,
+      task: extractionTaskForPhase("observations", inputConfig),
       outputContract: {
         observations: extractionContract.observations,
       },
@@ -2754,10 +3207,7 @@ export async function extractChapter(input: {
     });
     const relationshipPhase = await runPhase(chunk, {
       phase: "relationships_details",
-      task:
-        inputConfig.EXTRACT_PERSONA_IDENTITY_CONTRACT !== "0"
-          ? relationshipsDetailsPersonaTask
-          : extractionPhaseTasks.relationships_details,
+      task: extractionTaskForPhase("relationships_details", inputConfig),
       outputContract: {
         relationships: extractionContract.relationships,
         details: extractionContract.details,
@@ -2867,7 +3317,7 @@ export async function extractChapter(input: {
 
     const claimRecallPhase = await runPhase(chunk, {
       phase: "claim_recall",
-      task: extractionPhaseTasks.claim_recall,
+      task: extractionTaskForPhase("claim_recall", inputConfig),
       outputContract: {
         observations: extractionContract.observations,
         relationships: extractionContract.relationships,
@@ -2975,6 +3425,10 @@ export async function extractChapter(input: {
       priorReferences,
       referentGaps: referentCoverageGaps,
       noDurableReferentGapIds,
+      // Structural flag source so COVERAGE_CLAIM_DESIGNATION_MATCH reads from
+      // the same config ensureProvenanceVersions records (the process.env
+      // fallback remains for callers without a config object).
+      config: inputConfig,
     });
     const coverageGaps = selectTargetedCoverageGaps({
       blocks: chunk.target,
@@ -3032,7 +3486,7 @@ export async function extractChapter(input: {
       };
       const gleaningPhase = await runPhase(gleaningChunk, {
         phase: "targeted_gleaning",
-        task: extractionPhaseTasks.targeted_gleaning,
+        task: extractionTaskForPhase("targeted_gleaning", inputConfig),
         outputContract: {
           gapResolutions:
             "Exactly one { gapId, disposition: claim_proposed | no_material_claim, rationale } for each supplied coverage gap.",
@@ -3316,6 +3770,10 @@ export async function extractChapter(input: {
       noDurableReferentGapIds,
       targetedGaps: targetedCoverageGaps,
       noMaterialClaimGapIds,
+      // Structural flag source so COVERAGE_CLAIM_DESIGNATION_MATCH reads from
+      // the same config ensureProvenanceVersions records (the process.env
+      // fallback remains for callers without a config object).
+      config: inputConfig,
     }),
   });
   return {
