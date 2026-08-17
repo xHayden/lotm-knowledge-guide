@@ -13,6 +13,15 @@ import {
   isOwnableEditorialClaim,
   compileEditorialPlan,
   compileEditorialRealizationClaimGroups,
+  editorialPlanBudgetsFor,
+  boundEditorialPlanningSlate,
+  maximumEditorialPlanningSlate,
+  editorialPlanTask,
+  editorialPlanTaskRich,
+  editorialRealizationTask,
+  editorialRealizationTaskRich,
+  editorialSummaryLengthCap,
+  editorialUnitClaimBound,
   compactEditorialSummary,
   contextualizeRelationshipForEditorial,
   deduplicateEditorialClaims,
@@ -2796,5 +2805,150 @@ describe("deterministic editorial fallback", () => {
       "claim-1",
       "claim-2",
     ]);
+  });
+});
+
+describe("rich summary arms (EDITORIAL_RICH_SUMMARY)", () => {
+  it("scales plan budgets with claim mass and preserves legacy at rich-off", () => {
+    expect(editorialPlanBudgetsFor(400, false)).toEqual({
+      selections: 6,
+      core: 4,
+    });
+    expect(editorialPlanBudgetsFor(10, true)).toEqual({
+      selections: 6,
+      core: 4,
+    });
+    expect(editorialPlanBudgetsFor(80, true)).toEqual({
+      selections: 9,
+      core: 4,
+    });
+    expect(editorialPlanBudgetsFor(400, true)).toEqual({
+      selections: 14,
+      core: 4,
+    });
+    expect(editorialUnitClaimBound(false)).toBe(2);
+    expect(editorialUnitClaimBound(true)).toBe(4);
+    expect(editorialSummaryLengthCap(false)).toBe(900);
+    expect(editorialSummaryLengthCap(true)).toBe(1_600);
+  });
+
+  it("groups up to four adjacent stable claims into one rich unit", () => {
+    const selections = [0, 1, 2, 3, 4].map((claimIndex) => ({
+      claimIndex,
+      editorialClass: "stable" as const,
+    }));
+    expect(
+      compileEditorialRealizationClaimGroups(selections, new Set()),
+    ).toEqual([[0, 1], [2, 3], [4]]);
+    expect(
+      compileEditorialRealizationClaimGroups(selections, new Set(), 4),
+    ).toEqual([[0, 1, 2, 3], [4]]);
+  });
+
+  it("accepts a multi-sentence unit realization within the rich cap only", () => {
+    const twoSentences =
+      "Klein joined the Nighthawks as a civilian clerk. He later became an official member while secretly convening the Tarot Club.";
+    const padded = twoSentences + " Filler.".repeat(200);
+    expect(
+      bindEditorialRealizations(
+        { realizations: [[0, twoSentences]] },
+        [[0, 1]],
+        editorialSummaryLengthCap(true),
+      ).sentences[0]?.text,
+    ).toBe(twoSentences);
+    expect(() =>
+      bindEditorialRealizations(
+        { realizations: [[0, padded]] },
+        [[0, 1]],
+        editorialSummaryLengthCap(true),
+      ),
+    ).toThrow("EDITORIAL_REALIZATION_TOO_LONG");
+  });
+
+  it("keeps the legacy task strings byte-stable and the rich arms distinct", () => {
+    expect(editorialPlanTask).toContain(
+      "Rank up to eight nonredundant stable orientation candidates",
+    );
+    expect(editorialRealizationTask).toContain(
+      "Return exactly one natural-language sentence for every unit",
+    );
+    expect(editorialPlanTaskRich).toContain(
+      "select stable facts from its early, middle, and recent spans",
+    );
+    expect(editorialPlanTaskRich).toContain(
+      "Stable facts carried by previousSummary remain summary-worthy",
+    );
+    expect(editorialRealizationTaskRich).toContain(
+      "at most three short sentences when clarity requires",
+    );
+    expect(editorialRealizationTaskRich).toContain(
+      "Do not merge, omit, or add units.",
+    );
+  });
+});
+
+describe("bounded planning slate (EDITORIAL_RICH_SUMMARY)", () => {
+  const claim = (chapter: number, importance: string, id: string) => ({
+    chapter,
+    importance,
+    id,
+  });
+  const deep = [
+    ...Array.from({ length: 200 }, (_, i) => claim(1 + (i % 50), i % 7 === 0 ? "critical" : "context", `early-${i}`)),
+    ...Array.from({ length: 200 }, (_, i) => claim(60 + (i % 40), i % 9 === 0 ? "notable" : "context", `mid-${i}`)),
+    ...Array.from({ length: 200 }, (_, i) => claim(110 + (i % 45), "context", `late-${i}`)),
+  ];
+
+  it("returns small and legacy slates unchanged", () => {
+    const small = deep.slice(0, 50);
+    expect(boundEditorialPlanningSlate(small, true)).toEqual(small);
+    const legacy = boundEditorialPlanningSlate(deep, false);
+    expect(legacy).toHaveLength(deep.length);
+    expect(legacy).toEqual(deep);
+  });
+
+  it("caps a deep slate with every chapter tercile represented, order preserved", () => {
+    const bounded = boundEditorialPlanningSlate(deep, true);
+    expect(bounded).toHaveLength(maximumEditorialPlanningSlate);
+    const spanMin = 1;
+    const span = Math.max(...deep.map((c) => c.chapter)) - spanMin;
+    const terciles = new Set(
+      bounded.map((c) => Math.min(2, Math.floor(((c.chapter - spanMin) / span) * 3))),
+    );
+    expect(terciles.size).toBe(3);
+    // input order preserved: indexes in the original array are increasing
+    const positions = bounded.map((c) => deep.indexOf(c));
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    // every critical early-span claim survives (importance stratification)
+    const criticalEarly = deep.filter((c) => c.importance === "critical");
+    expect(criticalEarly.every((c) => bounded.includes(c))).toBe(true);
+    // deterministic
+    expect(boundEditorialPlanningSlate(deep, true)).toEqual(bounded);
+  });
+
+  it("routes model salience: anchor and current claims always survive", () => {
+    // Low-importance mid-span claims the PREVIOUS summary cited (the model's
+    // own accumulated selections) and current-boundary claims must survive
+    // the bound even though the fill policy would have dropped them.
+    const anchors = new Set(["mid-3", "mid-11"]);
+    const current = new Set(["late-7"]);
+    const bounded = boundEditorialPlanningSlate(deep, true, {
+      previousSummaryClaimIds: anchors,
+      currentClaimIds: current,
+    });
+    expect(bounded).toHaveLength(maximumEditorialPlanningSlate);
+    const ids = new Set(bounded.map((c) => c.id));
+    expect(ids.has("mid-3")).toBe(true);
+    expect(ids.has("mid-11")).toBe(true);
+    expect(ids.has("late-7")).toBe(true);
+    // order preserved and deterministic with anchors too
+    const positions = bounded.map((c) => deep.indexOf(c));
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    expect(
+      boundEditorialPlanningSlate(deep, true, {
+        previousSummaryClaimIds: anchors,
+        currentClaimIds: current,
+      }),
+    ).toEqual(bounded);
   });
 });

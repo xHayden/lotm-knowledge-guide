@@ -660,23 +660,73 @@ async function buildSearchDocuments(input: {
     }
   }
 
-  const embeddings: number[][] = [];
+  const embeddings: Array<number[] | null> = [];
   const embeddingInputs = units.map(
     (unit) => `${unit.title}\n\n${unit.body}`,
   );
   // Ollama accepts an array of inputs. Batching avoids paying model
   // scheduling and HTTP overhead once per claim while keeping individual
   // search documents independently addressable in pgvector.
+  //
+  // OLLAMA_EMBEDDING_VALUE_DEGENERATE isolation: the all-zero guard throws
+  // for the whole batch (the poisoned-runner bug zeroes every input after
+  // the poisonous one), so retry the batch per item on a fresh runner and
+  // drop only the item(s) that degenerate individually. This is a NARROW
+  // exception to the caller's deliberate hard-dependency rule ("skipping
+  // ships a permanent search gap — halt instead"): that rule targets
+  // outages, where halting is recoverable. A degenerate input is a model
+  // bug on specific BYTES — every retry and every rerun degenerates again,
+  // so halting makes the chapter permanently unfinishable (the ch156
+  // poison-chapter shape), and the pre-guard alternative silently wrote a
+  // corrupt all-zero vector into pgvector (worse than absence: NaN at
+  // query time). One claim's search row, loudly logged, is the bounded
+  // cost. Every other failure class still throws and halts as designed.
+  const embedBatch = async (batchInputs: string[]) =>
+    embedTexts(input.config, batchInputs, {
+      operation: "search_index_embedding",
+    });
   for (let offset = 0; offset < embeddingInputs.length; offset += 32) {
-    embeddings.push(
-      ...(await embedTexts(
-        input.config,
-        embeddingInputs.slice(offset, offset + 32),
-        { operation: "search_index_embedding" },
-      )),
-    );
+    const batch = embeddingInputs.slice(offset, offset + 32);
+    try {
+      embeddings.push(...(await embedBatch(batch)));
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "UNKNOWN";
+      if (code !== "OLLAMA_EMBEDDING_VALUE_DEGENERATE") throw error;
+      for (const [batchIndex, text] of batch.entries()) {
+        try {
+          embeddings.push((await embedBatch([text]))[0] ?? null);
+        } catch (itemError) {
+          const itemCode =
+            itemError instanceof Error ? itemError.message : "UNKNOWN";
+          if (itemCode !== "OLLAMA_EMBEDDING_VALUE_DEGENERATE") {
+            throw itemError;
+          }
+          const unit = units[offset + batchIndex];
+          process.stdout.write(
+            `${JSON.stringify({
+              stage: "search_document_embedding_degenerate",
+              chapter: input.chapter,
+              candidateId: unit?.candidateId ?? null,
+              fallback: "search_document_skipped",
+            })}\n`,
+          );
+          embeddings.push(null);
+        }
+      }
+    }
   }
-  return units.map((unit, index) => ({
+  // Degenerate-skipped units carry a null embedding and produce no search row.
+  return units.flatMap((unit, index) => {
+    const embedding = embeddings[index];
+    if (!embedding) return [];
+    return [buildSearchDocumentRow(unit, embedding)];
+  });
+
+  function buildSearchDocumentRow(
+    unit: (typeof units)[number],
+    embedding: number[],
+  ) {
+    return {
     candidateId: unit.candidateId,
     row: {
       id: randomUUID(),
@@ -694,10 +744,11 @@ async function buildSearchDocuments(input: {
         `${unit.documentKind}\0${unit.sourceClaimId}\0${unit.entityId}\0${unit.title}\0${unit.body}`,
       ),
       embeddingModelVersionId: input.embeddingModelVersionId,
-      embedding: embeddings[index] as number[],
+      embedding,
       publicationState: "published" as const,
     },
-  }));
+    };
+  }
 }
 
 /**

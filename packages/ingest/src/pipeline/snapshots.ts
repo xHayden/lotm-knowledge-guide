@@ -298,6 +298,7 @@ export const editorialRealizationBatchSchema = z.object({
 export function bindEditorialRealizations(
   value: z.infer<typeof editorialRealizationBatchSchema>,
   plannedClaimIndexGroups: ReadonlyArray<readonly number[]>,
+  summaryLengthCap: number = maximumEditorialSummaryLength,
 ) {
   const realizations = new Map<number, string>();
   let invalid = false;
@@ -327,7 +328,7 @@ export function bindEditorialRealizations(
       length + sentence.text.length + (index > 0 ? 1 : 0),
     0,
   );
-  if (combinedLength > maximumEditorialSummaryLength) {
+  if (combinedLength > summaryLengthCap) {
     throw new Error("EDITORIAL_REALIZATION_TOO_LONG");
   }
   return { sentences };
@@ -339,6 +340,7 @@ export function compileEditorialRealizationClaimGroups(
     editorialClass: "stable" | "episodic";
   }>,
   contextualClaimIndexes: ReadonlySet<number>,
+  maximumUnitClaims = 2,
 ) {
   const groups: Array<{
     editorialClass: "stable" | "episodic";
@@ -349,7 +351,7 @@ export function compileEditorialRealizationClaimGroups(
     if (
       selection.editorialClass === "stable" &&
       previous?.editorialClass === "stable" &&
-      previous.claimIndexes.length < 2 &&
+      previous.claimIndexes.length < maximumUnitClaims &&
       !contextualClaimIndexes.has(selection.claimIndex) &&
       previous.claimIndexes.every(
         (claimIndex) => !contextualClaimIndexes.has(claimIndex),
@@ -428,17 +430,162 @@ export const editorialGroundingBatchVerificationSchema = z.preprocess(
   editorialGroundingBatchVerificationFormatSchema,
 );
 
+// Over-long ranked lists are CLAMPED, not rejected: the task text promises
+// "trusted code bounds the final selection", editorial calls run with zero
+// repair attempts, and a deep-slate planner (120 candidates) readily ranks
+// past the cap — rejecting the whole proposal for over-ranking dropped the
+// entire model path to the deterministic fallback (battery: Klein rich arm,
+// EPISODICCLAIMINDEXES TOO_BIG 3/3). Keeping the head of the ranked list is
+// the contract, mechanically.
+const clampedIndexArray = z.preprocess(
+  (value) => (Array.isArray(value) ? value.slice(0, 32) : value),
+  z.array(z.number().int().nonnegative()).max(32),
+);
 export const editorialPlanProposalSchema = z.object({
-  stableClaimIndexes: z
-    .array(z.number().int().nonnegative())
-    .max(32),
-  episodicClaimIndexes: z
-    .array(z.number().int().nonnegative())
-    .max(32),
+  stableClaimIndexes: clampedIndexArray,
+  episodicClaimIndexes: clampedIndexArray,
 });
 
 export const maximumEditorialPlanSelections = 6;
 const maximumEditorialPlanCoreSelections = 4;
+
+export interface EditorialPlanBudgets {
+  selections: number;
+  core: number;
+}
+
+export const defaultEditorialPlanBudgets: EditorialPlanBudgets = {
+  selections: maximumEditorialPlanSelections,
+  core: maximumEditorialPlanCoreSelections,
+};
+
+/**
+ * EDITORIAL_RICH_SUMMARY: the fixed 6-unit budget forces a 155-chapter
+ * protagonist into the same lead as a one-scene shopkeeper, so the planner
+ * fills it with recent surface facts. Scale the unit budget with the ownable
+ * claim mass (deterministic; the model still chooses WHICH claims fill it).
+ * Rich-off returns the legacy constants byte-for-byte.
+ */
+export function editorialPlanBudgetsFor(
+  claimCount: number,
+  richSummary: boolean,
+): EditorialPlanBudgets {
+  if (!richSummary) return defaultEditorialPlanBudgets;
+  return {
+    selections: Math.min(
+      14,
+      maximumEditorialPlanSelections + Math.floor(claimCount / 25),
+    ),
+    // Core stays at the legacy 4 even in rich mode: core units are the
+    // must-cover set the summary-coverage validator enforces, and raising it
+    // to 8 doubled CORE_PLAN_OMITTED hard-failures in the battery (Dunn 3/3,
+    // Audrey 1/3). Richness comes from MORE SUPPORTING units and larger
+    // multi-claim units, not more mandatory ones.
+    core: maximumEditorialPlanCoreSelections,
+  };
+}
+
+/** Unit size bound for compileEditorialRealizationClaimGroups (rich: 4). */
+export function editorialUnitClaimBound(richSummary: boolean) {
+  return richSummary ? 4 : 2;
+}
+
+/**
+ * Deterministic bounded planning slate (EDITORIAL_RICH_SUMMARY). The planner
+ * packet previously carried the ENTIRE ownable claim history — 1,500+ claims
+ * for a ch155 protagonist, 50-90k input tokens against the 120s editorial
+ * timeout, so content selection ALWAYS timed out for deep entities and every
+ * deep summary silently fell back to the 4-claim deterministic path (47
+ * planner-timeout fallbacks in the to600 run log). Selection is code's job:
+ * cap what the planner reads, stratified for arc coverage so early-span
+ * facts survive alongside recent ones. Order within the slate preserves the
+ * original claim order (the planner's claimIndexes are positions in what it
+ * sees). Legacy arm returns the slate unchanged (the known-broken unbounded
+ * behavior, byte-for-byte).
+ */
+export const maximumEditorialPlanningSlate = 120;
+export function boundEditorialPlanningSlate<
+  T extends { id: string; chapter: number; importance: string },
+>(
+  claims: readonly T[],
+  richSummary: boolean,
+  anchors: {
+    /** Claims the previous summary cited: the model's accumulated salience. */
+    previousSummaryClaimIds?: ReadonlySet<string>;
+    /** Current-boundary claims: the new material the model must judge. */
+    currentClaimIds?: ReadonlySet<string>;
+  } = {},
+): T[] {
+  if (!richSummary || claims.length <= maximumEditorialPlanningSlate) {
+    return [...claims];
+  }
+  // MODEL-SALIENCE-LED composition (the deterministic stratification below is
+  // only the FILL policy for capacity the model has never judged): claims the
+  // previous summary cited are the planner's own prior selections — routing
+  // them back keeps salience cumulative and model-owned, and lets the model
+  // DROP a stale fact deliberately instead of losing it to code exclusion.
+  // Current-boundary claims are the new material it must see. Both anchor
+  // classes always survive the bound (truncated only in the degenerate case
+  // where anchors alone exceed the slate).
+  const anchorIds = new Set([
+    ...(anchors.previousSummaryClaimIds ?? []),
+    ...(anchors.currentClaimIds ?? []),
+  ]);
+  const importanceRank = { critical: 3, notable: 2, context: 1 } as const;
+  const chapters = claims.map((claim) => claim.chapter);
+  const minChapter = Math.min(...chapters);
+  const span = Math.max(1, Math.max(...chapters) - minChapter);
+  const tercileOf = (claim: T) =>
+    Math.min(2, Math.floor(((claim.chapter - minChapter) / span) * 3));
+  // Stratify: each chapter tercile gets an equal share of the slate, filled
+  // by importance (then recency, then stable input order) so a deep entity's
+  // origin facts cannot be crowded out by recent volume. Leftover capacity
+  // from thin terciles flows to the fullest ones.
+  const byTercile: T[][] = [[], [], []];
+  claims.forEach((claim) => byTercile[tercileOf(claim)]!.push(claim));
+  for (const bucket of byTercile) {
+    bucket.sort(
+      (left, right) =>
+        (importanceRank[right.importance as keyof typeof importanceRank] ?? 0) -
+          (importanceRank[left.importance as keyof typeof importanceRank] ?? 0) ||
+        right.chapter - left.chapter,
+    );
+  }
+  const selected = new Set<T>();
+  for (const claim of claims) {
+    if (selected.size >= maximumEditorialPlanningSlate) break;
+    if (anchorIds.has(claim.id)) selected.add(claim);
+  }
+  const remainingCapacity = maximumEditorialPlanningSlate - selected.size;
+  const perTercile = Math.floor(remainingCapacity / 3);
+  for (const bucket of byTercile) {
+    let taken = 0;
+    for (const claim of bucket) {
+      if (taken >= perTercile) break;
+      if (selected.has(claim)) continue;
+      selected.add(claim);
+      taken += 1;
+    }
+  }
+  const spill = [...byTercile.flat()].filter((claim) => !selected.has(claim));
+  spill.sort(
+    (left, right) =>
+      (importanceRank[right.importance as keyof typeof importanceRank] ?? 0) -
+        (importanceRank[left.importance as keyof typeof importanceRank] ?? 0) ||
+      right.chapter - left.chapter,
+  );
+  for (const claim of spill) {
+    if (selected.size >= maximumEditorialPlanningSlate) break;
+    selected.add(claim);
+  }
+  // Original input order preserved so claimIndex semantics stay positional.
+  return claims.filter((claim) => selected.has(claim));
+}
+
+/** Summary length cap (rich: a fuller but still compact lead). */
+export function editorialSummaryLengthCap(richSummary: boolean) {
+  return richSummary ? 1_600 : maximumEditorialSummaryLength;
+}
 
 const editorialPlanSchema = z.object({
   selections: z
@@ -450,7 +597,9 @@ const editorialPlanSchema = z.object({
       }),
     )
     .min(1)
-    .max(maximumEditorialPlanSelections),
+    // Absolute shape guard at the rich-arm ceiling; the effective bound is
+    // EditorialPlanBudgets (legacy 6 at "0").
+    .max(14),
 });
 
 type EditorialPlan = z.infer<typeof editorialPlanSchema>;
@@ -461,6 +610,7 @@ type EditorialPlanProposal = z.infer<
 export function editorialPlanIsStructurallyValid(
   plan: EditorialPlan,
   claimCount: number,
+  budgets: EditorialPlanBudgets = defaultEditorialPlanBudgets,
 ) {
   if (plan.selections.length === 0) return false;
   const indexes = plan.selections.map((selection) => selection.claimIndex);
@@ -476,7 +626,7 @@ export function editorialPlanIsStructurallyValid(
   const coreSelections = plan.selections.filter(
     (selection) => selection.priority === "core",
   );
-  if (coreSelections.length > maximumEditorialPlanCoreSelections) {
+  if (coreSelections.length > budgets.core) {
     return false;
   }
   const hasStableSelection = plan.selections.some(
@@ -504,6 +654,7 @@ export function editorialPlanIsStructurallyValid(
 export function normalizeEditorialPlanStructure(
   plan: EditorialPlanProposal,
   claimCount: number,
+  budgets: EditorialPlanBudgets = defaultEditorialPlanBudgets,
 ): EditorialPlan {
   const seen = new Set<number>();
   const validIndexes = (
@@ -531,26 +682,23 @@ export function normalizeEditorialPlanStructure(
   if (stable.length === 0) {
     return editorialPlanSchema.parse({
       selections: episodic
-        .slice(0, maximumEditorialPlanSelections)
+        .slice(0, budgets.selections)
         .map((selection, index) => ({
         ...selection,
         priority:
-          index < maximumEditorialPlanCoreSelections
+          index < budgets.core
             ? "core"
             : "supporting",
       })),
     });
   }
-  const selectedStable = stable.slice(
-    0,
-    maximumEditorialPlanSelections,
-  );
+  const selectedStable = stable.slice(0, budgets.selections);
   const remainingSlots =
-    maximumEditorialPlanSelections - selectedStable.length;
+    budgets.selections - selectedStable.length;
   const stableOrdered = selectedStable.map((selection, index) => ({
       ...selection,
       priority:
-        index < maximumEditorialPlanCoreSelections
+        index < budgets.core
           ? ("core" as const)
           : ("supporting" as const),
     }));
@@ -635,6 +783,7 @@ export function buildDeterministicEditorialPlan(
 export function compactEditorialPlanForRealization(
   plan: EditorialPlan,
   claims: EditorialClaim[],
+  budgets: EditorialPlanBudgets = defaultEditorialPlanBudgets,
 ) {
   const retained: Array<{
     claim: EditorialClaim;
@@ -686,10 +835,12 @@ export function compileEditorialPlan(
   advisory: EditorialPlanProposal,
   claims: EditorialClaim[],
   subjectName: string,
+  budgets: EditorialPlanBudgets = defaultEditorialPlanBudgets,
 ) {
   const advised = normalizeEditorialPlanStructure(
     advisory,
     claims.length,
+    budgets,
   );
   const baseline = buildDeterministicEditorialPlan(
     claims,
@@ -729,7 +880,7 @@ export function compileEditorialPlan(
   ) => {
     for (const candidate of candidates) {
       if (
-        selections.length >= maximumEditorialPlanSelections ||
+        selections.length >= budgets.selections ||
         seen.has(candidate.claimIndex)
       ) {
         continue;
@@ -741,7 +892,7 @@ export function compileEditorialPlan(
           : "supporting";
       const selectedPriority =
         requestedPriority === "core" &&
-        coreSelections < maximumEditorialPlanCoreSelections
+        coreSelections < budgets.core
           ? "core"
           : "supporting";
       if (selectedPriority === "core") coreSelections += 1;
@@ -789,6 +940,7 @@ export function compileEditorialPlan(
   return compactEditorialPlanForRealization(
     editorialPlanSchema.parse({ selections }),
     claims,
+    budgets,
   );
 }
 
@@ -930,7 +1082,7 @@ interface EditorialName {
   chapter: number;
 }
 
-interface EditorialInput {
+export interface EditorialInput {
   entityId: string;
   name: string;
   kind: string;
@@ -940,6 +1092,12 @@ interface EditorialInput {
   needsPresentation: boolean;
   previousSummary: string | null;
   previousKeyPoints: string[];
+  /**
+   * Claim ids cited by the previous published summary — the planner's OWN
+   * accumulated salience judgments, used to anchor the bounded planning
+   * slate (model judgment routed by code, per the determinism boundary).
+   */
+  previousSummaryClaimIds?: string[];
   claims: EditorialClaim[];
   currentClaimIds: string[];
 }
@@ -984,14 +1142,39 @@ export const editorialSystemPrompt =
 export const editorialPlanTask =
   "Create the content plan for a concise cumulative encyclopedia lead. Each eligible claim has a dense local claimIndex; return those exact claimIndex values, never array positions from another list or source identifiers. Rank up to eight nonredundant stable orientation candidates and then up to four episodic candidates. Stable orientation includes identity, definition, role, location, background, family, education, affiliation, ownership, or use. Episodic means status, injury, appearance, isolated action, event, mystery, or another transient detail. Narrative importance is not editorial salience: a critical episode must not displace available stable context. Preserve intended lead order within each list. Return exactly {stableClaimIndexes:number[],episodicClaimIndexes:number[]}. Trusted code bounds the final selection and assigns priority.";
 
+// EDITORIAL_RICH_SUMMARY planner arm: same contract as editorialPlanTask with
+// three additions — a larger candidate rank, whole-development coverage with
+// adjacency ordering (trusted code groups adjacent stable claims into one
+// richer unit), and previous-summary continuity. The legacy string above is
+// the "0" arm byte-for-byte.
+export const editorialPlanTaskRich =
+  "Create the content plan for a compact cumulative encyclopedia lead. Each eligible claim has a dense local claimIndex; return those exact claimIndex values, never array positions from another list or source identifiers. Rank up to sixteen nonredundant stable orientation candidates and then up to six episodic candidates. Stable orientation includes identity, definition, role, location, background, family, education, affiliation, ownership, or use. Episodic means status, injury, appearance, isolated action, event, mystery, or another transient detail. Narrative importance is not editorial salience: a critical episode must not displace available stable context. Cover the subject's whole development: when the claim history spans many chapters, select stable facts from its early, middle, and recent spans rather than only the latest, and order closely related claims adjacently so trusted code can group them into one richer unit. Stable facts carried by previousSummary remain summary-worthy unless a later claim contradicts them. Preserve intended lead order within each list. Return exactly {stableClaimIndexes:number[],episodicClaimIndexes:number[]}. Trusted code bounds the final selection and assigns priority.";
+
 export const editorialRealizationTask =
   "Realize the supplied attributed units as a concise cumulative encyclopedia lead. Return exactly one natural-language sentence for every unit, preserving unit order and expressing all and only the facts in that unit's claims. Closely related facts in one unit should be synthesized rather than repeated. The first sentence must use the canonical subject name and orient the reader to what or who it is. Later sentences may use a clear pronoun or the subject name. Write finished encyclopedia prose, never commentary about the text, chapter, evidence, extraction, renaming process, candidate profile, or what a claim establishes. Preserve uncertainty. For an object, explain its supported stable story context rather than merely its appearance. For a sparse term or contextual place, explain its supported role in the named subject's situation without inventing inverse containment, ownership, identity, affiliation, purpose, or importance. When requiredContextNames is nonempty, naturally name one of those supplied contextual subjects. Use the canonical name except where a supplied alias is necessary to explain identity or preserve the historical designation used by an event; never substitute the canonical name when doing so would change name chronology. Never reproduce a direct quotation or use quotation marks. Do not merge, omit, or add units. Return exactly {realizations:[[unitIndex,text],...]}.";
+
+
+// EDITORIAL_RICH_SUMMARY realization arm: units realize as compact prose
+// (one to three short sentences) instead of exactly one sentence — the
+// one-line lock is what made leads choppy and forced the verifier to reject
+// clear multi-fact prose. Everything else is the legacy contract verbatim.
+export const editorialRealizationTaskRich =
+  "Realize the supplied attributed units as a compact cumulative encyclopedia lead. Realize every unit as compact prose \u2014 one sentence when it suffices, at most three short sentences when clarity requires; never pad. Preserve unit order and express all and only the facts in that unit's claims. Closely related facts in one unit should be synthesized rather than repeated. The first sentence of the lead must use the canonical subject name and orient the reader to what or who it is. Later sentences may use a clear pronoun or the subject name. Write finished encyclopedia prose, never commentary about the text, chapter, evidence, extraction, renaming process, candidate profile, or what a claim establishes. Preserve uncertainty. For an object, explain its supported stable story context rather than merely its appearance. For a sparse term or contextual place, explain its supported role in the named subject's situation without inventing inverse containment, ownership, identity, affiliation, purpose, or importance. When requiredContextNames is nonempty, naturally name one of those supplied contextual subjects. Use the canonical name except where a supplied alias is necessary to explain identity or preserve the historical designation used by an event; never substitute the canonical name when doing so would change name chronology. Never reproduce a direct quotation or use quotation marks. Do not merge, omit, or add units. Return exactly {realizations:[[unitIndex,text],...]}.";
 
 export const editorialGroundingVerifierSystemPrompt =
   'You are a fail-closed grounding and attribution verifier for one atomic encyclopedia sentence. proposition is the complete sentence and evidence is its complete compiler-assigned fact set. supported=true only when (1) every proposition follows from the evidence and (2) the proposition materially expresses every evidence item; extra unused evidence is unsupported. subjectName and subjectKind may support only tautological orientation, never ownership, location, affiliation, purpose, importance, or events. A supported paraphrase may combine the supplied evidence and need not copy wording. Do not judge prose style or infer from outside knowledge. Example: proposition "Oren is Mara’s elder brother and an archivist at the Lantern Archive." with evidence "Oren is Mara’s elder brother." and "Oren works as an archivist at the Lantern Archive." => supported. Proposition "Oren is Mara’s elder brother." with those same two evidence statements => unsupported because the workplace fact is omitted. Proposition "Oren owns the Lantern Archive." with evidence "Oren works at the Lantern Archive." => unsupported. Proposition "North Ward is located inside Orvale City." with evidence "Mara is a citizen of Orvale, North Ward, Orvale City." => unsupported because a citizenship description does not establish geographic containment or its direction. Return exactly {supported:boolean}.';
 
 export const editorialGroundingBatchVerifierSystemPrompt =
   'You are a fail-closed grounding and attribution verifier for an ordered array of atomic encyclopedia sentences about one subject. Input sentences is an array; each has a sentenceIndex, a proposition (the complete sentence), and evidence (its complete compiler-assigned fact set). For EVERY input sentence return exactly one verdict {sentenceIndex, supported}, preserving that sentenceIndex; return one verdict per input sentence and no extras. Judge each sentence independently against its OWN evidence only. supported=true only when (1) the proposition follows from its evidence and (2) the proposition materially expresses every evidence item; extra unused evidence is unsupported. subjectName and subjectKind may support only tautological orientation, never ownership, location, affiliation, purpose, importance, or events. A supported paraphrase may combine the supplied evidence and need not copy wording. Do not judge prose style or infer from outside knowledge. Example: proposition "Oren is Mara’s elder brother and an archivist at the Lantern Archive." with evidence "Oren is Mara’s elder brother." and "Oren works as an archivist at the Lantern Archive." => supported. Proposition "Oren is Mara’s elder brother." with those same two evidence statements => unsupported because the workplace fact is omitted. Proposition "Oren owns the Lantern Archive." with evidence "Oren works at the Lantern Archive." => unsupported. Proposition "North Ward is located inside Orvale City." with evidence "Mara is a citizen of Orvale, North Ward, Orvale City." => unsupported because a citizenship description does not establish geographic containment. Return exactly {verdicts:[{sentenceIndex,supported}]} with one entry per input sentence.';
+
+// EDITORIAL_RICH_SUMMARY verifier arms: identical fail-closed semantics; the
+// judged proposition is a unit REALIZATION (one to three sentences), not a
+// single atomic sentence. Legacy prompts above are the "0" arms verbatim.
+export const editorialGroundingVerifierSystemPromptRich =
+  'You are a fail-closed grounding and attribution verifier for one encyclopedia unit realization. proposition is the complete realization for one unit (one to three sentences) and evidence is its complete compiler-assigned fact set. supported=true only when (1) every proposition follows from the evidence and (2) the proposition materially expresses every evidence item; extra unused evidence is unsupported. subjectName and subjectKind may support only tautological orientation, never ownership, location, affiliation, purpose, importance, or events. A supported paraphrase may combine the supplied evidence and need not copy wording. Do not judge prose style or infer from outside knowledge. Example: proposition "Oren is Mara’s elder brother and an archivist at the Lantern Archive." with evidence "Oren is Mara’s elder brother." and "Oren works as an archivist at the Lantern Archive." => supported. Proposition "Oren is Mara’s elder brother." with those same two evidence statements => unsupported because the workplace fact is omitted. Proposition "Oren owns the Lantern Archive." with evidence "Oren works at the Lantern Archive." => unsupported. Proposition "North Ward is located inside Orvale City." with evidence "Mara is a citizen of Orvale, North Ward, Orvale City." => unsupported because a citizenship description does not establish geographic containment or its direction. Return exactly {supported:boolean}.';
+
+export const editorialGroundingBatchVerifierSystemPromptRich =
+  'You are a fail-closed grounding and attribution verifier for an ordered array of encyclopedia unit realizations about one subject. Input sentences is an array; each has a sentenceIndex, a proposition (the complete realization for one unit, one to three sentences), and evidence (its complete compiler-assigned fact set). For EVERY input sentence return exactly one verdict {sentenceIndex, supported}, preserving that sentenceIndex; return one verdict per input sentence and no extras. Judge each sentence independently against its OWN evidence only. supported=true only when (1) the proposition follows from its evidence and (2) the proposition materially expresses every evidence item; extra unused evidence is unsupported. subjectName and subjectKind may support only tautological orientation, never ownership, location, affiliation, purpose, importance, or events. A supported paraphrase may combine the supplied evidence and need not copy wording. Do not judge prose style or infer from outside knowledge. Example: proposition "Oren is Mara’s elder brother and an archivist at the Lantern Archive." with evidence "Oren is Mara’s elder brother." and "Oren works as an archivist at the Lantern Archive." => supported. Proposition "Oren is Mara’s elder brother." with those same two evidence statements => unsupported because the workplace fact is omitted. Proposition "Oren owns the Lantern Archive." with evidence "Oren works at the Lantern Archive." => unsupported. Proposition "North Ward is located inside Orvale City." with evidence "Mara is a citizen of Orvale, North Ward, Orvale City." => unsupported because a citizenship description does not establish geographic containment. Return exactly {verdicts:[{sentenceIndex,supported}]} with one entry per input sentence.';
 
 export const editorialPresentationWriterTask =
   'Choose the reader-facing page title and optional short disambiguation for this subject at the current chapter boundary. Preserve source-attested proper-name capitalization. Otherwise use sentence case: capitalize the first word and proper nouns, not every word. Prefer a distinctive attested name. When the available name is a generic object, room, document, role, or fragment and a selected claim supplies a stable distinguishing attribute, the title MUST add the shortest supported qualifier and titleKind MUST be "contextual"; use "normalized" only when no supplied claim can safely distinguish it. A later source-attested name may replace an earlier contextual title, but do not infer ownership, discovery, identity, location, importance, or purpose. The title must contain one supplied source name. The description must be a concise noun phrase or sentence that helps distinguish the topic without repeating the title. Cite support by zero-based indexes. titleKind MUST be exactly one of "attested", "normalized", or "contextual"; it is never the subject kind. Return exactly {title, shortDescription, titleKind, sourceNameIndexes, claimIndexes}.';
@@ -2377,7 +2560,9 @@ async function ensureEditorialVersions(
   };
 }
 
-async function generateEditorialBatch(
+// Exported for the .replay-rich-summary.mjs battery (production generation
+// path on reconstructed inputs); production callers are unchanged.
+export async function generateEditorialBatch(
   config: IngestionConfig,
   inputs: EditorialInput[],
 ) {
@@ -2400,9 +2585,17 @@ async function generateEditorialBatch(
   // never reaches here (the projection gate skips it and it renders as
   // overviewStatus: "evidence_fallback").
   const planningClaimsBeforeQuotePolicy = directPlanningClaims;
-  const planningClaims = leadEligibleEditorialClaims(
-    planningClaimsBeforeQuotePolicy,
-    input.name,
+  const richSummaryEnabled = config.EDITORIAL_RICH_SUMMARY !== "0";
+  const planningClaims = boundEditorialPlanningSlate(
+    leadEligibleEditorialClaims(
+      planningClaimsBeforeQuotePolicy,
+      input.name,
+    ),
+    richSummaryEnabled,
+    {
+      previousSummaryClaimIds: new Set(input.previousSummaryClaimIds ?? []),
+      currentClaimIds: new Set(input.currentClaimIds),
+    },
   );
   const originalClaimIndex = new Map(
     input.claims.map((claim, index) => [claim.id, index]),
@@ -2440,8 +2633,17 @@ async function generateEditorialBatch(
     })),
     currentClaimIds: input.currentClaimIds,
   };
+  // EDITORIAL_RICH_SUMMARY (default ON, "0" restores the legacy one-line
+  // contract byte-for-byte): mass-scaled unit budgets, arc-coverage planner
+  // guidance, multi-claim units, and compact multi-sentence unit realizations
+  // verified per-unit.
+  const richSummary = richSummaryEnabled;
+  const planBudgets = editorialPlanBudgetsFor(
+    planningCandidates.length,
+    richSummary,
+  );
   const planPacket = {
-    task: editorialPlanTask,
+    task: richSummary ? editorialPlanTaskRich : editorialPlanTask,
     subject: editorialSubject,
   };
   const generatePlan = (
@@ -2465,7 +2667,16 @@ async function generateEditorialBatch(
             reasoning: true,
             operation: `editorial:${namespace}`,
             formatSchema: editorialPlanProposalSchema,
-            numPredict: editorialNumPredict.planner,
+            // Deep slates marginally trigger a degenerate index-array
+            // generation loop (temp-0, warm-KV prompt-cache variant: Dunn 2/3
+            // OUTPUT_BUDGET_EXHAUSTED at 2048 AND 4096, robust across all
+            // four retry seeds; think is already forced off on ollama).
+            // DOCUMENTED RESIDUAL MARGINAL, not chased: the failure state is
+            // the deterministic fallback (today's production behavior) for
+            // that one boundary, and the next boundary's changed packet
+            // cold-evaluates and retries fresh. Headroom only; the loop is
+            // seed-robust so more retries would not help.
+            numPredict: richSummary ? 4_096 : editorialNumPredict.planner,
           },
         ),
     );
@@ -2475,11 +2686,13 @@ async function generateEditorialBatch(
       await generatePlan("planner-summary-content", planPacket),
       planningCandidates.map((candidate) => candidate.claim),
       input.name,
+      planBudgets,
     );
     if (
       !editorialPlanIsStructurallyValid(
         editorialPlan,
         planningCandidates.length,
+        planBudgets,
       )
     ) {
       throw new Error("SNAPSHOT_EDITORIAL_PLAN_INVALID");
@@ -2539,6 +2752,7 @@ async function generateEditorialBatch(
           claim.contextual ? [claimIndex] : [],
         ),
       ),
+      editorialUnitClaimBound(richSummary),
     );
   const plannedEditorialSubject = {
     ...editorialSubjectWithoutPlanningClaims,
@@ -2562,7 +2776,9 @@ async function generateEditorialBatch(
     ),
   };
   const summaryPacket = {
-    task: editorialRealizationTask,
+    task: richSummary
+      ? editorialRealizationTaskRich
+      : editorialRealizationTask,
     subject: plannedEditorialSubject,
   };
   let summaryResult: {
@@ -2626,13 +2842,14 @@ async function generateEditorialBatch(
             reasoning: Boolean(reasoning),
             operation: "editorial:writer-attributed-units",
             formatSchema: editorialRealizationBatchSchema,
-            numPredict: editorialNumPredict.writer,
+            numPredict: richSummary ? 3_072 : editorialNumPredict.writer,
           },
         ),
     );
     summaryResult = bindEditorialRealizations(
       realizationResult,
       realizationClaimIndexGroups,
+      editorialSummaryLengthCap(richSummary),
     );
   } catch (error) {
     reportSnapshotProgress({
@@ -2867,6 +3084,12 @@ async function generateEditorialBatch(
           evidence: item.evidence,
         })),
       };
+      // Cache-key note: the verifier SYSTEM prompt is not part of the key
+      // (protocol keys the shared editorialSystemPrompt), so an identical
+      // {proposition, evidence} packet can share a verdict across the
+      // legacy/rich arms. Deliberate: both arms apply identical fail-closed
+      // judgment semantics — the rich prompt only relabels the proposition
+      // shape — so a shared verdict is correct for both.
       const result = await cachedStructured(
         config,
         `${namespace}-summary-batch`,
@@ -2879,7 +3102,9 @@ async function generateEditorialBatch(
             [
               {
                 role: "system",
-                content: editorialGroundingBatchVerifierSystemPrompt,
+                content: richSummary
+                  ? editorialGroundingBatchVerifierSystemPromptRich
+                  : editorialGroundingBatchVerifierSystemPrompt,
               },
               {
                 role: "user",
@@ -2935,7 +3160,9 @@ async function generateEditorialBatch(
             [
               {
                 role: "system",
-                content: editorialGroundingVerifierSystemPrompt,
+                content: richSummary
+                  ? editorialGroundingVerifierSystemPromptRich
+                  : editorialGroundingVerifierSystemPrompt,
               },
               {
                 role: "user",
@@ -3543,6 +3770,29 @@ export async function backfillPublishedSnapshots(
               nameUnion: false,
             })
           : null;
+        // The previous summary's cited claim ids anchor the bounded planning
+        // slate (the planner's own prior salience selections; see
+        // boundEditorialPlanningSlate). Latest active published snapshot
+        // below this boundary.
+        const [previousSummaryRow] = await db
+          .select({
+            summaryClaimIds: entitySnapshots.summaryClaimIds,
+          })
+          .from(entitySnapshots)
+          .where(
+            and(
+              eq(entitySnapshots.bookId, book.id),
+              eq(entitySnapshots.entityId, page.topic.entityId),
+              eq(entitySnapshots.publicationState, "published"),
+              lte(entitySnapshots.visibleFromChapter, chapter - 1),
+              activeClaimSql("snapshot", entitySnapshots.id),
+            ),
+          )
+          .orderBy(
+            desc(entitySnapshots.visibleFromChapter),
+            desc(entitySnapshots.createdAt),
+          )
+          .limit(1);
         const editorialNames: EditorialName[] = page.aliases.map(
           (alias) => ({
             id: alias.id,
@@ -3604,6 +3854,7 @@ export async function backfillPublishedSnapshots(
           needsSnapshot: false,
           needsPresentation: false,
           previousSummary: previousPage?.summary ?? null,
+          previousSummaryClaimIds: previousSummaryRow?.summaryClaimIds ?? [],
           previousKeyPoints: previousPage?.keyPoints ?? [],
           claims,
           currentClaimIds,
