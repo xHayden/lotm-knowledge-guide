@@ -127,6 +127,12 @@ const canonicalLinkedTopics = entity
 const canonicalByEntity = new Map(
   canonicalLinkedTopics.map((topic) => [topic.entityId, topic]),
 );
+// entityId -> current boundary heading for canonical mention rendering
+// (READER_CANONICAL_MENTIONS): frozen prose displays each linked entity by
+// its CURRENT heading instead of whatever naming the writer froze in.
+const canonicalHeadingByEntity = new Map(
+  canonicalLinkedTopics.map((topic) => [topic.entityId, topic.name]),
+);
 const linkedDesignationRows = entity
   ? await loadEntityDesignationNames(db, scope, [
       ...canonicalByEntity.keys(),
@@ -200,6 +206,7 @@ const claimsById = entity
                 text={article.lead}
                 topics={linkedTopics}
                 selfNames={selfShieldNames}
+                canonicalNames={canonicalHeadingByEntity}
               />
             </p>
           )}
@@ -231,6 +238,7 @@ const claimsById = entity
                             text={point}
                             topics={linkedTopics}
                             selfNames={selfShieldNames}
+                canonicalNames={canonicalHeadingByEntity}
                           />
                         </span>
                       </li>
@@ -253,6 +261,7 @@ const claimsById = entity
                             text={fact.text}
                             topics={linkedTopics}
                             selfNames={selfShieldNames}
+                canonicalNames={canonicalHeadingByEntity}
                           />
                           {!["observed", "confirmed"].includes(fact.status) && (
                             <small class="epistemic-label">{fact.status}</small>
@@ -310,6 +319,7 @@ const claimsById = entity
                                   )}
                                   topics={linkedTopics}
                                   selfNames={selfShieldNames}
+                canonicalNames={canonicalHeadingByEntity}
                                 />
                                 {itemSources.length > 0 && (
                                   <Citation

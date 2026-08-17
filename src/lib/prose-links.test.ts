@@ -107,3 +107,78 @@ describe("buildProseSegments", () => {
     expect(linkedNames(segments)).toEqual(["Blackthorn (Security) Company"]);
   });
 });
+
+describe("canonical mention rendering (READER_CANONICAL_MENTIONS)", () => {
+  const zhou = topic("Zhou Mingrui", "klein-entity");
+  const canonical = new Map([["klein-entity", "Klein Moretti"]]);
+
+  it("renders a linked stale designation as the current heading", () => {
+    const segments = buildProseSegments(
+      "Zhou Mingrui bought the book.",
+      [zhou],
+      [],
+      canonical,
+    );
+    expect(segments[0]).toMatchObject({
+      text: "Klein Moretti",
+      topic: expect.objectContaining({ entityId: "klein-entity" }),
+    });
+    expect(segments[1]).toEqual({ text: " bought the book.", topic: null });
+  });
+
+  it("preserves a possessive suffix outside the swapped segment", () => {
+    const segments = buildProseSegments(
+      "Zhou Mingrui's ritual succeeded.",
+      [zhou],
+      [],
+      canonical,
+    );
+    expect(segments.map((segment) => segment.text)).toEqual([
+      "Klein Moretti",
+      "'s ritual succeeded.",
+    ]);
+  });
+
+  it("does not swap when the match already equals the heading", () => {
+    const klein = topic("Klein Moretti", "klein-entity");
+    const segments = buildProseSegments(
+      "klein moretti stood up.",
+      [klein],
+      [],
+      canonical,
+    );
+    expect(segments[0]?.text).toBe("klein moretti");
+  });
+
+  it("never swaps inside double-quoted spans", () => {
+    const segments = buildProseSegments(
+      'The note read "Zhou Mingrui was here" in ink. Zhou Mingrui left.',
+      [zhou],
+      [],
+      canonical,
+    );
+    expect(segments.map((segment) => segment.text).join("")).toBe(
+      'The note read "Zhou Mingrui was here" in ink. Klein Moretti left.',
+    );
+  });
+
+  it("is byte-identical without a canonical map (the \"0\" arm)", () => {
+    const withMap = buildProseSegments("Zhou Mingrui waited.", [zhou], []);
+    expect(withMap[0]?.text).toBe("Zhou Mingrui");
+  });
+
+  it("leaves self-name shield segments untouched", () => {
+    const segments = buildProseSegments(
+      "Zhou Mingrui and Lord of Storms spoke.",
+      [zhou],
+      ["Lord of Storms"],
+      canonical,
+    );
+    expect(segments.map((segment) => segment.text)).toEqual([
+      "Klein Moretti",
+      " and ",
+      "Lord of Storms",
+      " spoke.",
+    ]);
+  });
+});

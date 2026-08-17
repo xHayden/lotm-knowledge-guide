@@ -20,6 +20,12 @@ export interface ProseSegment {
   topic: ReaderTopic | null;
 }
 
+// Double/typographic-double quotes only: straight and curly SINGLE quotes are
+// possessive/elision apostrophes in this corpus ("Klein's") and must not flip
+// parity. Editorial prose never contains double quotes by contract, so this
+// guard matters only for evidence-adjacent prose.
+const QUOTE_CHARACTERS = /["“”]/gu;
+
 const escapeRegExp = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -34,6 +40,19 @@ export function buildProseSegments(
   text: string,
   topics: ReaderTopic[],
   selfNames: readonly string[] = [],
+  /**
+   * READER_CANONICAL_MENTIONS: entityId -> the entity's CURRENT
+   * boundary-visible heading. Stored prose is frozen at generation time, so a
+   * summary keeps saying "Zhou Mingrui" after the corpus has moved to "Klein
+   * Moretti" — and can even mix both namings mid-paragraph. When provided, a
+   * LINKED segment whose matched designation differs from the canonical
+   * heading renders the heading as its display text (href unchanged, stored
+   * prose unchanged; a pure read-time presentation swap, spoiler-safe because
+   * the heading at this boundary is by definition visible). Never swaps
+   * inside double-quoted spans (verbatim source) or unlinked text. Absent or
+   * null = legacy display byte-for-byte.
+   */
+  canonicalNames: ReadonlyMap<string, string> | null = null,
 ): ProseSegment[] {
   const linkable = new Map<string, ReaderTopic>();
   for (const topic of topics) {
@@ -55,12 +74,25 @@ export function buildProseSegments(
       .join("|")})(?![\\p{Letter}\\p{Number}])`,
     "giu",
   );
+  let quoteParity = 0;
   return text
     .split(matcher)
     .filter((segment) => segment.length > 0)
     .map((segment) => {
+      const insideQuotes = quoteParity % 2 === 1;
+      quoteParity += (segment.match(QUOTE_CHARACTERS) ?? []).length;
       const key = segment.toLocaleLowerCase();
       if (shield.has(key)) return { text: segment, topic: null };
-      return { text: segment, topic: linkable.get(key) ?? null };
+      const topic = linkable.get(key) ?? null;
+      if (!topic) return { text: segment, topic: null };
+      const canonical = canonicalNames?.get(topic.entityId);
+      if (
+        canonical &&
+        !insideQuotes &&
+        canonical.toLocaleLowerCase() !== key
+      ) {
+        return { text: canonical, topic };
+      }
+      return { text: segment, topic };
     });
 }

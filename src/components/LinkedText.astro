@@ -12,10 +12,24 @@ interface Props {
    * ("Lord of Storms") — see buildProseSegments.
    */
   selfNames?: string[];
+  /**
+   * entityId -> current boundary heading for canonical mention rendering
+   * (READER_CANONICAL_MENTIONS, default ON; "0" restores frozen prose text).
+   */
+  canonicalNames?: ReadonlyMap<string, string>;
 }
 
-const { text, topics, selfNames = [] } = Astro.props;
-const segments = buildProseSegments(text, topics, selfNames);
+const { text, topics, selfNames = [], canonicalNames } = Astro.props;
+const canonicalMentions =
+  process.env.READER_CANONICAL_MENTIONS !== "0" && canonicalNames
+    ? canonicalNames
+    : null;
+const segments = buildProseSegments(
+  text,
+  topics,
+  selfNames,
+  canonicalMentions,
+);
 const linkedEntityIds = new Set<string>();
 ---
 
