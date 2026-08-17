@@ -2033,6 +2033,38 @@ export async function embedTexts(
       ) {
         throw new Error("OLLAMA_EMBEDDING_VALUE_INVALID");
       }
+      // A degenerate all-zero vector is 1024 perfectly finite numbers, so the
+      // finiteness check passes it — but it is not an embedding: pgvector
+      // cosine distance returns NaN against it, and qwen3-embedding:8b has a
+      // reproduced runner bug (both models resident) where one poisonous
+      // input makes EVERY subsequent embedding all-zero until the model is
+      // unloaded. Throwing here routes the historian probe into its
+      // lexical-only degrade (isDegradableEmbeddingFailure matches EMBEDDING)
+      // instead of hard-failing the chapter, and keeps zero vectors out of
+      // the search index.
+      if (
+        embeddings.some((embedding) =>
+          embedding.every((value) => value === 0),
+        )
+      ) {
+        // The poison persists in the runner (every later embedding returns
+        // zeros until the model unloads), so evict it best-effort before
+        // throwing: the NEXT embed call reloads a fresh, healthy runner and
+        // only the poisonous input itself pays the degrade. Deliberately not
+        // retryable — retrying the same input re-poisons a fresh runner and
+        // wastes a model reload.
+        await fetch(`${config.OLLAMA_BASE_URL}/api/embed`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: config.OLLAMA_EMBEDDING_MODEL,
+            input: [" "],
+            keep_alive: 0,
+          }),
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => undefined);
+        throw new Error("OLLAMA_EMBEDDING_VALUE_DEGENERATE");
+      }
       return embeddings;
     },
     { operation: options.operation ?? "embedding" },

@@ -1697,6 +1697,76 @@ describe("blocking model-operation retries", () => {
     ]);
   });
 
+  it("rejects a degenerate all-zero embedding and evicts the poisoned runner", async () => {
+    // qwen3-embedding runner-poison class: an all-zero vector is 1024 finite
+    // numbers, so only the norm check catches it; the throw must be preceded
+    // by a best-effort keep_alive:0 eviction so the NEXT call gets a fresh
+    // runner, and the code must stay non-retryable (same-input retries just
+    // re-poison a freshly loaded runner).
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: { body?: string }) => {
+        calls.push({
+          url: String(url),
+          body: JSON.parse(init?.body ?? "{}") as Record<string, unknown>,
+        });
+        return {
+          ok: true,
+          json: async () => ({
+            embeddings: [[0, 0]],
+            prompt_eval_count: 3,
+          }),
+        };
+      }),
+    );
+
+    await expect(
+      embedTexts(
+        {
+          OLLAMA_BASE_URL: "http://ollama.invalid",
+          OLLAMA_EMBEDDING_MODEL: "test-embedding",
+          OLLAMA_EMBEDDING_DIMENSIONS: 2,
+        },
+        ["import merchant\n[adjacent b66]"],
+      ),
+    ).rejects.toThrow("OLLAMA_EMBEDDING_VALUE_DEGENERATE");
+    const eviction = calls.at(-1);
+    expect(eviction?.url).toBe("http://ollama.invalid/api/embed");
+    expect(eviction?.body).toMatchObject({
+      model: "test-embedding",
+      keep_alive: 0,
+    });
+    expect(
+      isRetryableModelFailure(
+        new Error("OLLAMA_EMBEDDING_VALUE_DEGENERATE"),
+      ),
+    ).toBe(false);
+  });
+
+  it("passes negative-component vectors that are not all-zero", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          embeddings: [[-0.5, 0]],
+          prompt_eval_count: 3,
+        }),
+      })),
+    );
+    await expect(
+      embedTexts(
+        {
+          OLLAMA_BASE_URL: "http://ollama.invalid",
+          OLLAMA_EMBEDDING_MODEL: "test-embedding",
+          OLLAMA_EMBEDDING_DIMENSIONS: 2,
+        },
+        ["query"],
+      ),
+    ).resolves.toEqual([[-0.5, 0]]);
+  });
+
   it("never fails a model operation because accounting failed", async () => {
     setModelUsageObserver(() => {
       throw new Error("OBSERVER_BROKEN");
