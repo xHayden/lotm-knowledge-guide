@@ -1,6 +1,10 @@
 ---
-import { getAllReaderTopics } from "@lotm/db";
+import {
+  getAllReaderTopics,
+  readerEntityPath,
+} from "@lotm/db";
 import Aperture from "@/components/Aperture.astro";
+import AskConsole from "@/components/AskConsole.astro";
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import { db, readerScope } from "@/lib/database";
 import { readerTopicSignals } from "@/lib/importance";
@@ -114,7 +118,7 @@ const topicGroups = Object.entries(
   published={scope.publishedThroughChapter}
   description={`A spoiler-safe knowledge index through Chapter ${scope.chapter}.`}
 >
-  <header class="masthead">
+  <header class="masthead" data-ask-collapses>
     <div class="masthead__text">
       <h1>Lord of the Mysteries Knowledge Guide</h1>
       <p class="lede">
@@ -138,9 +142,11 @@ const topicGroups = Object.entries(
     />
   </header>
 
+  <AskConsole chapter={scope.chapter} signedIn={Boolean(Astro.locals.account)} />
+
   {
     Astro.locals.reader.isFirstVisit && (
-      <aside class="notice notice--inset">
+      <aside class="notice notice--inset" data-ask-collapses>
         <span>
           You are starting at Chapter 1. Every article, search result,
           connection, and image is limited to that point until you change your
@@ -150,7 +156,11 @@ const topicGroups = Object.entries(
     )
   }
 
-  <section class="section-stack" aria-labelledby="browse-heading">
+  <section
+    class="section-stack"
+    aria-labelledby="browse-heading"
+    data-ask-collapses
+  >
     <div class="rule-heading">
       <h2 id="browse-heading">All articles</h2>
       <span class="status-label">
@@ -170,7 +180,7 @@ const topicGroups = Object.entries(
               <ul>
                 {entries.map((topic) => (
                   <li>
-                    <a class="index-entry" href={`/entity/${topic.slug}`}>
+                    <a class="index-entry" href={readerEntityPath(topic.slug)}>
                       <span class="index-entry__name">{topic.name}</span>
                       <span class="index-entry__leader" aria-hidden="true" />
                       <span class="index-entry__chapter">

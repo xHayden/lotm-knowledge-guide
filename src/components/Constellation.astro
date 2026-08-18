@@ -565,7 +565,7 @@ const payload = JSON.stringify({ nodes, edges, focusId: focusId ?? null });
       if (moved) return;
       // A press without movement is navigation.
       const node = wasDragging ?? hit(point.x, point.y);
-      if (node) window.location.href = `/entity/${node.slug}`;
+      if (node) window.location.href = `/e/${node.slug}`;
     });
 
     canvas.addEventListener(

@@ -1,0 +1,141 @@
+---
+import Icon from "@/components/Icon.astro";
+
+/**
+ * Read this article as it stood at an earlier chapter.
+ *
+ * A VIEW, not a move: these are links carrying `?chapter=`, so nothing is
+ * written. Peeking at how an article read earlier must not rewrite where the
+ * reader actually is — with an account that would sync a momentary glance to
+ * every device they own. Changing reading position stays one deliberate act on
+ * /progress.
+ *
+ * Links rather than a form for the same reason: the back button works, the view
+ * is shareable, and there is nothing to submit.
+ *
+ * The offered chapters are the ones where THIS artifact actually changed, taken
+ * from its own recorded facts at the reader's full boundary. A chapter that
+ * taught the reader nothing about it would render an identical page.
+ *
+ * Nothing here can reveal unread material: the page clamps `?chapter=` to the
+ * reader's own boundary, so every option is at or below where they already are.
+ */
+
+interface Props {
+  /** The chapter being viewed. Equal to `readerChapter` unless looking back. */
+  viewing: number;
+  /** Where the reader actually is. */
+  readerChapter: number;
+  /** Chapters in which this artifact gained something, ascending. */
+  milestones: readonly number[];
+  articlePath: string;
+}
+
+const { viewing, readerChapter, milestones, articlePath } = Astro.props;
+
+// Only chapters where this artifact actually changed. The reader's own chapter
+// is deliberately NOT added: an artifact last touched at chapter 4 has nothing
+// at chapter 14, and offering 14 would advertise an update that does not exist.
+const offered = [...new Set(milestones)]
+  .filter((value) => value >= 1 && value <= readerChapter)
+  .sort((left, right) => left - right);
+
+// The newest version the reader can see is what the plain URL already renders,
+// so that is the one shown as selected when no version is pinned.
+const newest = offered.at(-1) ?? null;
+const selected = viewing >= readerChapter ? newest : viewing;
+
+const earlier = selected === null
+  ? null
+  : offered.filter((value) => value < selected).at(-1) ?? null;
+const later = selected === null
+  ? null
+  : offered.find((value) => value > selected) ?? null;
+
+// The newest version is the article's plain URL: no parameter, nothing pinned.
+const href = (chapter: number) =>
+  chapter === newest ? articlePath : `${articlePath}?chapter=${chapter}`;
+---
+
+{offered.length > 1 && (
+<div class="chapter-switch">
+  <span class="chapter-switch__label">
+    <Icon name="book-marked" size={13} />
+    Version
+  </span>
+
+  {
+    earlier === null ? (
+      <span class="chapter-switch__step is-disabled" aria-hidden="true">
+        <Icon name="minus" size={13} />
+      </span>
+    ) : (
+      <a
+        class="chapter-switch__step"
+        href={href(earlier)}
+        rel="nofollow"
+        aria-label={`Read as it stood at chapter ${earlier}`}
+      >
+        <Icon name="minus" size={13} />
+      </a>
+    )
+  }
+
+  <label class="chapter-switch__value">
+    <span>Read this article as of</span>
+    <select data-chapter-select data-article-path={articlePath} data-newest={String(newest ?? readerChapter)}>
+      {
+        offered.map((value) => (
+          <option value={String(value)} selected={value === selected}>
+            Chapter {value}
+            {value === newest ? " (latest)" : ""}
+          </option>
+        ))
+      }
+    </select>
+  </label>
+
+  {
+    later === null ? (
+      <span class="chapter-switch__step is-disabled" aria-hidden="true">
+        <Icon name="plus" size={13} />
+      </span>
+    ) : (
+      <a
+        class="chapter-switch__step"
+        href={href(later)}
+        rel="nofollow"
+        aria-label={`Read as it stood at chapter ${later}`}
+      >
+        <Icon name="plus" size={13} />
+      </a>
+    )
+  }
+
+  {
+    newest !== null && viewing < newest && (
+      <span class="chapter-switch__notice">
+        Showing this article as it stood at Chapter {viewing}. Your reading
+        position is unchanged.
+        <a href={articlePath}>Back to the latest version</a>
+      </span>
+    )
+  }
+</div>
+)}
+
+<script>
+  // Selecting a version navigates. Without JavaScript the neighbouring links
+  // still move one version at a time, so nothing here is load-bearing.
+  for (const select of document.querySelectorAll<HTMLSelectElement>(
+    "[data-chapter-select]",
+  )) {
+    select.addEventListener("change", () => {
+      const path = select.dataset.articlePath ?? "/";
+      const newest = Number(select.dataset.newest ?? "0");
+      const chosen = Number(select.value);
+      window.location.href =
+        chosen === newest ? path : `${path}?chapter=${chosen}`;
+    });
+  }
+</script>

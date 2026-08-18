@@ -1,5 +1,6 @@
 ---
 import AiDisclaimer from "@/components/AiDisclaimer.astro";
+import SignInDialog from "@/components/SignInDialog.astro";
 import SiteHeader from "@/components/SiteHeader.astro";
 import foolSymbol from "@/assets/fool-symbol.png";
 import "@/styles/global.css";
@@ -19,8 +20,15 @@ interface Props {
   published: number;
   query?: string;
   reading?: boolean;
+  signedIn?: boolean;
   /** Keep this page out of search engines (search results, diagnostics). */
   noindex?: boolean;
+  /**
+   * The one address this page should be known by. An article is reachable by
+   * its public slug and, for compatibility, by its internal one; without this
+   * each would declare itself canonical and the article would look like two.
+   */
+  canonicalPath?: string;
 }
 
 const {
@@ -31,6 +39,7 @@ const {
   query,
   reading = false,
   noindex = false,
+  canonicalPath,
 } = Astro.props;
 
 const siteName = "A Spoiler-Free Guide to Lord of the Mysteries";
@@ -40,7 +49,7 @@ const fullTitle =
 // SITE_URL (via astro.config) makes canonical and social URLs stable across
 // deploys; the request origin is only a fallback for local use.
 const origin = Astro.site ?? Astro.url.origin;
-const canonical = new URL(Astro.url.pathname, origin);
+const canonical = new URL(canonicalPath ?? Astro.url.pathname, origin);
 const socialImage = new URL(foolSymbol.src, origin);
 
 // Crawlers carry no reader cookie, so search engines index the Chapter 1 view
@@ -146,6 +155,7 @@ const websiteSchema =
         published={published}
         currentPath={Astro.url.pathname}
         query={query}
+        signedIn={Boolean(Astro.locals.account)}
       />
       <main
         id="main-content"
@@ -174,6 +184,7 @@ const websiteSchema =
           </a>
         </p>
       </footer>
+      <SignInDialog />
     </div>
   </body>
 </html>

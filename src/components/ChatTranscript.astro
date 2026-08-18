@@ -1,0 +1,163 @@
+---
+import foolSymbol from "@/assets/fool-symbol.png";
+import { answerParagraphs, stepLabel, traceSummary } from "@/lib/ask-format";
+import type { ChatMessage } from "@/lib/chats";
+
+/**
+ * A stored conversation, rendered on the server.
+ *
+ * The live console appends new turns to this same markup, and both build their
+ * citations from `answerParagraphs`, so a re-opened chat is indistinguishable
+ * from the one that was just written. What is shown is the transcript as it was
+ * produced — never a re-run, which could answer differently.
+ */
+
+interface Props {
+  messages: ChatMessage[];
+  /** The trailing question has no answer yet; the client will produce it. */
+  pending: boolean;
+}
+
+const { messages, pending } = Astro.props;
+const answered = pending ? messages.slice(0, -1) : messages;
+const trailing = pending ? messages.at(-1) : undefined;
+---
+
+{
+  answered.map((message) =>
+    message.role === "user" ? (
+      <li class="ask-message ask-message--user">
+        <span class="ask-message__avatar">You</span>
+        <div class="ask-message__body">
+          <p class="ask-said">{message.content}</p>
+        </div>
+      </li>
+    ) : (
+      <li class="ask-message ask-message--reply">
+        <span class="ask-message__avatar">
+          <img
+            src={foolSymbol.src}
+            alt=""
+            width={foolSymbol.width}
+            height={foolSymbol.height}
+            decoding="async"
+          />
+        </span>
+        <div class="ask-message__body">
+          {message.steps.length > 0 && (
+            <details class="ask-trace" data-state="done">
+              <summary class="ask-trace__summary">
+                <span class="ask-trace__pulse" aria-hidden="true" />
+                <span class="ask-trace__label">
+                  {traceSummary(message.steps.length)}
+                </span>
+                <span class="ask-trace__caret" aria-hidden="true" />
+              </summary>
+              <ul class="ask-steps">
+                {message.steps.map((step) => (
+                  <li class="ask-step">{stepLabel(step.tool, step.detail)}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+
+          <div class="ask-answer">
+            {answerParagraphs(message.content, message.sources).map(
+              (paragraph) => (
+                <p>
+                  {paragraph.map((segment) =>
+                    segment.kind === "text" ? (
+                      segment.value
+                    ) : (
+                      <span class="ask-cite">
+                        {segment.source.href ? (
+                          <a
+                            class="ask-cite__mark"
+                            href={segment.source.href}
+                            aria-label={`Source ${segment.index}: ${segment.source.name}`}
+                          >
+                            {segment.index}
+                          </a>
+                        ) : (
+                          <span
+                            class="ask-cite__mark"
+                            aria-label={`Source ${segment.index}: ${segment.source.name}`}
+                          >
+                            {segment.index}
+                          </span>
+                        )}
+                        <span class="ask-cite__tip" role="tooltip">
+                          <span class="ask-cite__tip-name">
+                            {segment.source.name}
+                          </span>
+                          {segment.source.chapter !== null && (
+                            <span class="ask-cite__tip-meta">
+                              Chapter {segment.source.chapter}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                    ),
+                  )}
+                </p>
+              ),
+            )}
+          </div>
+
+          {message.sources.length > 0 && (
+            <div class="ask-sources">
+              <span class="ask-sources__count">
+                {message.sources.length}{" "}
+                {message.sources.length === 1 ? "source" : "sources"}
+              </span>
+              {message.sources.map((source, index) =>
+                source.href ? (
+                  <a class="ask-source" href={source.href}>
+                    <span class="ask-source__index">{index + 1}</span>
+                    <span class="ask-source__label">{source.name}</span>
+                    {source.chapter !== null && (
+                      <>
+                        <span class="ask-source__sep">·</span>
+                        <span class="ask-source__meta">
+                          Ch. {source.chapter}
+                        </span>
+                      </>
+                    )}
+                  </a>
+                ) : (
+                  <span class="ask-source">
+                    <span class="ask-source__index">{index + 1}</span>
+                    <span class="ask-source__label">{source.name}</span>
+                  </span>
+                ),
+              )}
+            </div>
+          )}
+
+          {message.followUps.length > 0 && (
+            <ul class="ask-followups">
+              {message.followUps.map((question) => (
+                <li>
+                  <button class="ask-chip" type="button" data-ask-followup>
+                    {question}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </li>
+    ),
+  )
+}
+
+{
+  trailing && (
+    <li class="ask-message ask-message--user">
+      <span class="ask-message__avatar">You</span>
+      <div class="ask-message__body">
+        <p class="ask-said">{trailing.content}</p>
+      </div>
+    </li>
+  )
+}

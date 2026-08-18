@@ -2,6 +2,7 @@
   "name": "@lotm/reader",
   "version": "0.1.0",
   "private": true,
+  "license": "CC-BY-NC-SA-4.0",
   "type": "module",
   "scripts": {
     "setup": "node ./scripts/ops.mjs setup",
@@ -44,6 +45,7 @@
     "audit:review": "pnpm --filter @lotm/ingest run audit:review",
     "audit:db": "pnpm --filter @lotm/ingest exec node --import tsx src/cli.ts database-audit",
     "audit:kinds": "pnpm exec tsx scripts/audit-entity-kinds.ts",
+    "project:slugs": "pnpm --filter @lotm/db exec node --import tsx ../../scripts/project-reader-slugs.ts",
     "audit:topics": "pnpm --filter @lotm/ingest run audit:topics",
     "audit:usage": "node ./scripts/model-usage.mjs",
     "repair:articles": "pnpm --filter @lotm/ingest run repair:articles",
@@ -56,6 +58,7 @@
     "@lotm/db": "workspace:*",
     "@lotm/editorial": "workspace:*",
     "@lotm/llm": "workspace:*",
+    "@supabase/ssr": "^0.12.4",
     "@supabase/supabase-js": "2.110.8",
     "@types/d3-force": "^3.0.10",
     "astro": "7.1.3",

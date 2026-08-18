@@ -1117,6 +1117,621 @@ select {
 }
 
 /* --------------------------------------------------------------------------
+   Ask console (home)
+   -------------------------------------------------------------------------- */
+
+/* A conversation, built out of this guide's materials rather than out of the
+   usual chat furniture: messages are rows with a speaker mark, the agent's
+   lookups fold away into a trace, and the reply carries the same superscript
+   citations the articles use. Asking sets the index aside — the conversation
+   becomes the page. */
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: var(--space-xl);
+  margin-bottom: var(--space-xl);
+}
+
+.ask__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.ask__heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.ask__heading svg {
+  color: var(--seal);
+}
+
+/* -- composer -------------------------------------------------------------- */
+
+.ask-composer {
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--paper-raised);
+  overflow: hidden;
+  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+
+.ask-composer:focus-within {
+  border-color: var(--rule-strong);
+  box-shadow: 0 0 0 3px light-dark(oklch(48% 0.16 32 / 0.12),
+      oklch(68% 0.14 33 / 0.16));
+}
+
+.ask-composer__field {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-md);
+}
+
+.ask-composer__field label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.ask-composer textarea {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  padding: 0.35rem 0;
+  font-family: var(--font-reading);
+  font-size: var(--text-md);
+  line-height: 1.5;
+  resize: none;
+}
+
+.ask-composer textarea:focus {
+  outline: none;
+}
+
+.ask-composer textarea::placeholder {
+  color: var(--ink-faint);
+  opacity: 1;
+}
+
+/* The send key: one round stamp, the way a seal is pressed. */
+.ask-send {
+  flex: none;
+  width: 2.15rem;
+  height: 2.15rem;
+  min-height: 0;
+  border-radius: 50%;
+  padding: 0;
+}
+
+.ask-send[disabled] {
+  border-color: var(--rule-strong);
+  background: var(--paper-plate);
+  color: var(--ink-faint);
+  cursor: progress;
+}
+
+.ask-composer__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  border-top: 1px solid var(--rule);
+  background: var(--paper-sunk);
+  padding: var(--space-2xs) var(--space-sm) var(--space-2xs) var(--space-md);
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.015em;
+}
+
+.ask-composer__scope {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.ask-composer__hint kbd {
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  padding: 0 0.25rem;
+  font-family: var(--font-label);
+  font-size: inherit;
+}
+
+/* -- suggestion chips (openers and follow-ups) ----------------------------- */
+
+.ask-openers,
+.ask-followups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ask-openers[hidden] {
+  display: none;
+}
+
+.ask-chip {
+  min-height: 0;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  padding: 0.25rem 0.7rem;
+  font-family: var(--font-reading);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-align: left;
+}
+
+.ask-chip:hover {
+  border-color: var(--seal);
+  background: var(--seal-wash);
+  color: var(--seal);
+}
+
+.ask__note {
+  max-width: var(--measure);
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+
+.ask__reset {
+  flex: none;
+  min-height: 0;
+  border-color: var(--rule);
+  background: transparent;
+  color: var(--ink-faint);
+  padding: 0.3rem 0.6rem;
+  font-size: var(--text-2xs);
+}
+
+.ask__reset:hover {
+  border-color: var(--seal);
+  background: transparent;
+  color: var(--seal);
+}
+
+/* The shared button rule sets `display: inline-flex`, which outranks the user
+   agent's `[hidden]` rule — without this the control shows before there is a
+   conversation to clear. */
+.ask__reset[hidden] {
+  display: none;
+}
+
+/* -- the thread ------------------------------------------------------------ */
+
+.ask-thread {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-lg);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ask-thread[hidden] {
+  display: none;
+}
+
+.ask-message {
+  display: grid;
+  grid-template-columns: 1.8rem minmax(0, 1fr);
+  gap: var(--space-md);
+  align-items: start;
+  max-width: calc(var(--measure) + 3rem);
+}
+
+/* The reader speaks from the right, the guide from the left — the arrangement
+   every messaging surface uses, so who said what is legible before a word is
+   read. The reply keeps the wider column: it is the part being read. */
+.ask-message--user {
+  grid-template-columns: minmax(0, 1fr) 1.8rem;
+  /* The thread is a column flex container, so the cross-axis property is
+     `align-self`; `justify-self` has no effect on a flex item. */
+  align-self: flex-end;
+  max-width: min(42ch, 100%);
+}
+
+.ask-message--user .ask-message__avatar {
+  order: 2;
+}
+
+.ask-message--user .ask-message__body {
+  order: 1;
+  justify-items: end;
+  text-align: right;
+}
+
+/* Who is speaking, stated once in the margin — the reader's initials plate and
+   the guide's own seal. */
+.ask-message__avatar {
+  display: grid;
+  place-items: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  background: var(--paper-raised);
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  overflow: hidden;
+  user-select: none;
+}
+
+.ask-message--reply .ask-message__avatar {
+  border-color: var(--rule-strong);
+  background: var(--paper-plate);
+  padding: 0.16rem;
+}
+
+.ask-message__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.ask-message__body {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding-top: 0.1rem;
+}
+
+/* The question as it was asked, on its own plate. */
+.ask-said {
+  justify-self: end;
+  text-align: left;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--paper-sunk);
+  padding: var(--space-xs) var(--space-md);
+  font-size: var(--text-base);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+/* -- working trace --------------------------------------------------------- */
+
+.ask-trace {
+  justify-self: start;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--paper-sunk);
+  padding: 0.3rem var(--space-sm);
+  max-width: 100%;
+}
+
+.ask-trace__summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.015em;
+  cursor: pointer;
+  list-style: none;
+}
+
+.ask-trace__summary::-webkit-details-marker {
+  display: none;
+}
+
+.ask-trace[data-state="done"] .ask-trace__summary:hover {
+  color: var(--ink-soft);
+}
+
+/* The one live signal that work is happening. */
+.ask-trace__pulse {
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--seal);
+  animation: ask-pulse 1.3s var(--ease) infinite;
+}
+
+.ask-trace[data-state] .ask-trace__pulse {
+  background: var(--ink-faint);
+  animation: none;
+}
+
+.ask-trace[data-state="failed"] .ask-trace__pulse {
+  background: var(--warning);
+}
+
+@keyframes ask-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    scale: 0.8;
+  }
+  50% {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+.ask-trace__timer {
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+.ask-trace__caret {
+  width: 0;
+  height: 0;
+  margin-left: auto;
+  border-top: 0.28rem solid currentColor;
+  border-right: 0.24rem solid transparent;
+  border-left: 0.24rem solid transparent;
+  transition: rotate 160ms var(--ease);
+}
+
+.ask-trace:not([open]) .ask-trace__caret {
+  rotate: -90deg;
+}
+
+.ask-steps {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: var(--space-xs) 0 var(--space-2xs);
+  padding: 0 0 0 0.95rem;
+  list-style: none;
+  border-left: 1px solid var(--rule);
+}
+
+.ask-step {
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.015em;
+}
+
+/* -- the reply ------------------------------------------------------------- */
+
+.ask-answer {
+  display: grid;
+  gap: var(--space-sm);
+  max-width: var(--measure);
+}
+
+.ask-answer p {
+  margin: 0;
+  line-height: 1.68;
+  text-wrap: pretty;
+}
+
+/* A writing caret while the reply lands, so generation reads as generation. */
+.ask-answer.is-writing > p:last-child::after {
+  display: inline-block;
+  width: 0.45em;
+  height: 1.05em;
+  background: var(--seal);
+  vertical-align: text-bottom;
+  translate: 0.08em 0.12em;
+  animation: ask-caret 900ms steps(2, jump-none) infinite;
+  content: "";
+}
+
+@keyframes ask-caret {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.ask-answer__error {
+  color: var(--warning);
+  font-size: var(--text-sm);
+}
+
+/* Inline source marker. Deliberately the same superscript bracket the article
+   citations use, so one mark means "here is where this came from" everywhere
+   in the guide — the difference is that this one navigates. */
+.ask-cite {
+  position: relative;
+  display: inline;
+  white-space: nowrap;
+}
+
+.ask-cite__mark {
+  margin-left: 0.1em;
+  border-radius: var(--radius-sm);
+  color: var(--seal);
+  font-family: var(--font-label);
+  font-size: 0.72em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-decoration: none;
+  vertical-align: super;
+  transition: background-color 120ms var(--ease);
+}
+
+.ask-cite__mark::before {
+  content: "[";
+}
+
+.ask-cite__mark::after {
+  content: "]";
+}
+
+.ask-cite__mark:hover,
+.ask-cite__mark:focus-visible {
+  background: var(--seal-wash);
+}
+
+.ask-cite__tip {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  z-index: 3;
+  display: none;
+  gap: 0.1rem;
+  width: max-content;
+  max-width: min(22rem, 70vw);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  padding: var(--space-2xs) var(--space-xs);
+  white-space: normal;
+  opacity: 0;
+  translate: 0 -0.35rem;
+  box-shadow: 0 14px 30px -16px
+    light-dark(oklch(20% 0.03 60 / 0.45), oklch(0% 0 0 / 0.75));
+  transition: opacity 180ms var(--ease), translate 180ms var(--ease),
+    display 180ms allow-discrete;
+}
+
+.ask-cite:hover .ask-cite__tip,
+.ask-cite:focus-within .ask-cite__tip {
+  display: grid;
+  opacity: 1;
+  translate: 0 0;
+}
+
+@starting-style {
+  .ask-cite:hover .ask-cite__tip,
+  .ask-cite:focus-within .ask-cite__tip {
+    opacity: 0;
+    translate: 0 -0.35rem;
+  }
+}
+
+.ask-cite__tip-name {
+  color: var(--ink);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.ask-cite__tip-meta {
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* -- source shelf ---------------------------------------------------------- */
+
+.ask-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
+.ask-sources__count {
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.015em;
+}
+
+.ask-source {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--paper-raised);
+  padding: 0.18rem 0.6rem;
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  text-decoration: none;
+  transition: border-color 120ms var(--ease), color 120ms var(--ease);
+}
+
+a.ask-source:hover {
+  border-color: var(--seal);
+  color: var(--seal);
+}
+
+.ask-source__index {
+  color: var(--seal);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.ask-source__index::before {
+  content: "[";
+}
+
+.ask-source__index::after {
+  content: "]";
+}
+
+.ask-source__sep,
+.ask-source__meta {
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Asking replaces the page with the conversation: the masthead and the index
+   step aside, and the composer pins to the foot of the screen the way it does
+   in any chat, so the next question is always in reach. */
+body[data-ask-active="true"] [data-ask-collapses] {
+  display: none;
+}
+
+body[data-ask-active="true"] .ask {
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-bottom: 0;
+}
+
+/* Sticky, not stretched: a short conversation keeps the composer directly
+   under the last reply, and a long one keeps it against the foot of the
+   screen. Forcing a full-height column instead just opened dead space. */
+body[data-ask-active="true"] .ask-composer {
+  position: sticky;
+  bottom: var(--space-md);
+  z-index: var(--z-sticky);
+  box-shadow: 0 20px 44px -28px
+    light-dark(oklch(20% 0.03 60 / 0.6), oklch(0% 0 0 / 0.85));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-trace__pulse,
+  .ask-answer.is-writing > p:last-child::after {
+    animation: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
    Letterpress index (home)
    -------------------------------------------------------------------------- */
 
@@ -2101,6 +2716,50 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
+.phase-card__progress {
+  display: grid;
+  gap: var(--space-3xs);
+}
+
+.phase-card__progress[hidden] {
+  display: none;
+}
+
+.phase-card__progress-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.phase-card__progress-row b {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.snapshot-progress {
+  width: 100%;
+  height: 0.5rem;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--paper-sunk);
+  color: var(--verdigris);
+}
+
+.snapshot-progress::-webkit-progress-bar {
+  background: var(--paper-sunk);
+}
+
+.snapshot-progress::-webkit-progress-value {
+  background: var(--verdigris);
+}
+
+.snapshot-progress::-moz-progress-bar {
+  background: var(--verdigris);
+}
+
 .phase-card__inflight {
   color: var(--ink-soft);
   font-size: var(--text-sm);
@@ -2473,4 +3132,712 @@ select {
   .constellation {
     border: 1px solid CanvasText;
   }
+}
+
+/* --------------------------------------------------------------------------
+   Conversations
+   -------------------------------------------------------------------------- */
+
+.chat-crumb {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding-bottom: var(--space-lg);
+}
+
+.chat-crumb a {
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  text-decoration: none;
+}
+
+.chat-crumb a:hover {
+  color: var(--seal);
+}
+
+/* The header's right-hand controls, kept as one flex child so the bar stays a
+   two-part layout: navigation on the left, controls on the right. */
+.site-controls {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-md);
+}
+
+/* An identity control, not part of looking things up, so it sits with the
+   theme switch rather than with the search field. */
+.site-account {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.site-account:hover {
+  color: var(--seal);
+}
+
+/* --------------------------------------------------------------------------
+   Sign in
+   -------------------------------------------------------------------------- */
+
+/* A conventional auth card — one field, one primary action — but placed where
+   every other page in the guide puts its content: the left edge of the folio
+   column. Centring it horizontally left it stranded mid-screen with dead space
+   on all sides, reading as lost rather than focused. */
+.auth {
+  padding-bottom: var(--space-3xl);
+}
+
+.auth-card {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-md);
+  width: min(26rem, 100%);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--paper-raised);
+  padding: var(--space-xl);
+  text-align: left;
+  box-shadow: 0 24px 50px -34px
+    light-dark(oklch(20% 0.03 60 / 0.5), oklch(0% 0 0 / 0.8));
+}
+
+.auth-card__mark {
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 50%;
+  background: var(--paper-plate);
+  padding: 0.3rem;
+}
+
+.auth-card__mark[hidden] {
+  display: none;
+}
+
+.auth-card__mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.auth-card__title {
+  margin: 0;
+  font-size: var(--text-xl);
+}
+
+.auth-card__lede {
+  max-width: 34ch;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+/* Outcome colour carries meaning. Success must not borrow the seal, which the
+   guide uses for alerts and citations — a sent link rendered in the same wash
+   as a dead one is indistinguishable from failure. */
+.auth-seal {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.auth-seal--good {
+  border-color: var(--verdigris);
+  background: color-mix(in oklch, var(--verdigris) 12%, transparent);
+  color: var(--verdigris);
+}
+
+.auth-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  width: 100%;
+  margin: 0;
+  border-left: 2px solid var(--warning);
+  background: color-mix(in oklch, var(--warning) 12%, transparent);
+  padding: var(--space-xs) var(--space-sm);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  text-align: left;
+}
+
+/* `display: flex` outranks the user agent's `[hidden]` rule, so the dialog's
+   pre-rendered alert would show as an empty bar until it had something to say.
+   Same trap as `.ask__reset`. */
+.auth-alert[hidden] {
+  display: none;
+}
+
+.auth-alert svg {
+  flex: none;
+  margin-top: 0.15em;
+  color: var(--warning);
+}
+
+.auth-fine,
+.auth-back,
+.auth-card__lede {
+  text-align: left;
+}
+
+.auth-form {
+  display: grid;
+  gap: var(--space-sm);
+  width: 100%;
+  text-align: left;
+}
+
+.auth-field {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.auth-field label {
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+/* Full width and comfortably tall: the shared field style is sized for the
+   7.5rem chapter number, which is the wrong shape for an address. */
+.auth-field input {
+  width: 100%;
+  min-height: 2.75rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  padding: 0 var(--space-sm);
+  font-family: var(--font-reading);
+  font-size: var(--text-base);
+  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+
+.auth-field input::placeholder {
+  color: var(--ink-faint);
+  opacity: 1;
+}
+
+.auth-field input:focus-visible {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px
+    color-mix(in oklch, var(--focus) 30%, transparent);
+}
+
+.auth-field input[aria-invalid="true"] {
+  border-color: var(--warning);
+}
+
+.auth-button {
+  width: 100%;
+  min-height: 2.75rem;
+  font-size: var(--text-sm);
+}
+
+/* The one piece of feedback the flow was missing: sending mail is slow enough
+   that a motionless button reads as a dead one. */
+.auth-button[data-auth-pending] {
+  border-color: var(--rule-strong);
+  background: var(--paper-plate);
+  color: var(--ink-faint);
+  cursor: progress;
+}
+
+.auth-button[data-auth-pending] svg {
+  animation: auth-pending 1.1s linear infinite;
+}
+
+@keyframes auth-pending {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.auth-actions {
+  display: grid;
+  gap: var(--space-xs);
+  width: 100%;
+}
+
+.auth-actions form {
+  display: contents;
+}
+
+.auth-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--paper-sunk);
+  padding: 0.2rem 0.7rem;
+  color: var(--ink);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+}
+
+.auth-fine,
+.auth-back {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+
+.auth-back {
+  color: var(--ink-soft);
+}
+
+.auth-back:hover {
+  color: var(--seal);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-button[data-auth-pending] svg {
+    animation: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Modal
+   -------------------------------------------------------------------------- */
+
+/* The native `<dialog>` already owns the backdrop, the focus trap, Esc, and
+   top-layer stacking; only the surface is styled here. */
+.modal {
+  width: min(26rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-md);
+  background: var(--paper-raised);
+  padding: 0;
+  color: var(--ink);
+  overflow: visible;
+  box-shadow: 0 30px 70px -30px
+    light-dark(oklch(20% 0.03 60 / 0.55), oklch(0% 0 0 / 0.85));
+}
+
+.modal::backdrop {
+  background: light-dark(oklch(35% 0.02 60 / 0.4), oklch(8% 0.02 264 / 0.65));
+  backdrop-filter: blur(2px);
+}
+
+/* `display` is what `<dialog>` toggles, so the entry animation needs
+   `allow-discrete` and a starting style rather than a class. */
+@media (prefers-reduced-motion: no-preference) {
+  .modal,
+  .modal::backdrop {
+    transition: opacity 180ms var(--ease), translate 180ms var(--ease),
+      display 180ms allow-discrete, overlay 180ms allow-discrete;
+  }
+
+  .modal:not([open]),
+  .modal:not([open])::backdrop {
+    opacity: 0;
+  }
+
+  .modal:not([open]) {
+    translate: 0 0.5rem;
+  }
+
+  @starting-style {
+    .modal[open],
+    .modal[open]::backdrop {
+      opacity: 0;
+    }
+
+    .modal[open] {
+      translate: 0 0.5rem;
+    }
+  }
+}
+
+.modal__dismiss {
+  position: absolute;
+  top: var(--space-xs);
+  right: var(--space-xs);
+  z-index: 1;
+}
+
+.modal__dismiss button {
+  min-height: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-faint);
+  padding: var(--space-2xs);
+}
+
+.modal__dismiss button:hover {
+  border-color: transparent;
+  background: var(--paper-sunk);
+  color: var(--ink);
+}
+
+/* The card inside a dialog is the dialog: it drops its own frame rather than
+   drawing a border inside a border. */
+.auth-card--modal {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* A development-only pointer to the local mailbox. Rendered under
+   `import.meta.env.DEV`, so it never reaches a deployment. */
+.auth-devlink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  border: 1px dashed var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper-sunk);
+  padding: var(--space-2xs) var(--space-xs);
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  text-decoration: none;
+}
+
+.auth-devlink:hover {
+  border-color: var(--verdigris);
+  color: var(--verdigris);
+}
+
+/* Signed-out state for the ask console: a way in, rather than a composer whose
+   every submission the server would reject. */
+.ask-gate {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-sm);
+  border: 1px dashed var(--rule-strong);
+  border-radius: var(--radius-md);
+  background: var(--paper-sunk);
+  padding: var(--space-md);
+  max-width: var(--measure);
+}
+
+.ask-gate p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+
+.ask-announce {
+  margin: 0;
+  color: var(--warning);
+  font-size: var(--text-sm);
+}
+
+.ask-openers[hidden] {
+  display: none;
+}
+
+/* --------------------------------------------------------------------------
+   Chapter switch (article)
+   -------------------------------------------------------------------------- */
+
+/* The boundary decides everything on the page, so it belongs on the page —
+   changing it used to mean leaving for /progress and navigating back. */
+.chapter-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-top: var(--space-sm);
+}
+
+.chapter-switch__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.015em;
+}
+
+.chapter-switch__step {
+  display: grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  min-height: 0;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-soft);
+  padding: 0;
+  text-decoration: none;
+  transition: border-color 120ms var(--ease), color 120ms var(--ease);
+}
+
+a.chapter-switch__step:hover {
+  border-color: var(--seal);
+  background: var(--seal-wash);
+  color: var(--seal);
+}
+
+/* Unavailable, not absent: the circle stays so the control keeps its shape. */
+.chapter-switch__step.is-disabled {
+  color: var(--ink-faint);
+  opacity: 0.4;
+}
+
+/* Saying plainly that looking back has not moved anything. */
+.chapter-switch__notice {
+  flex-basis: 100%;
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+}
+
+.chapter-switch__notice a {
+  color: var(--seal);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  margin-left: var(--space-2xs);
+}
+
+.chapter-switch__value span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.chapter-switch__value select {
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  color: var(--ink);
+  padding: 0.2rem var(--space-xs);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+
+
+/* --------------------------------------------------------------------------
+   Report a mistake
+   -------------------------------------------------------------------------- */
+
+/* An aside, not a task: the guide says it is model-compiled and can be wrong,
+   and this is where a reader says what is wrong. It never edits the article. */
+.report {
+  margin-top: var(--space-2xl);
+  border-top: 1px solid var(--rule);
+  padding-top: var(--space-md);
+  max-width: var(--measure);
+}
+
+.report__panel summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  list-style: none;
+}
+
+.report__panel summary::-webkit-details-marker {
+  display: none;
+}
+
+.report__panel summary:hover {
+  color: var(--seal);
+}
+
+.report__panel form {
+  display: grid;
+  gap: var(--space-xs);
+  padding-top: var(--space-sm);
+}
+
+.report__panel label {
+  color: var(--ink-soft);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+}
+
+.report__panel textarea {
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  color: var(--ink);
+  padding: var(--space-xs) var(--space-sm);
+  font-family: var(--font-reading);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.report__panel textarea:focus-visible {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--focus) 30%, transparent);
+}
+
+.report__panel button {
+  justify-self: start;
+  min-height: 0;
+  padding: 0.35rem var(--space-md);
+  font-size: var(--text-2xs);
+}
+
+.report__done {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+  color: var(--verdigris);
+  font-size: var(--text-sm);
+}
+
+.report__error {
+  margin: 0;
+  color: var(--warning);
+  font-size: var(--text-xs);
+}
+
+.report__signin {
+  margin: 0;
+  padding-top: var(--space-sm);
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.report__signin a {
+  color: var(--seal);
+  text-decoration: underline;
+}
+
+/* Reported mistakes queue */
+.report-list {
+  display: grid;
+  gap: var(--space-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-row {
+  display: grid;
+  gap: var(--space-xs);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  padding: var(--space-md);
+}
+
+.report-row[data-status="open"] {
+  border-left-color: var(--warning);
+}
+
+.report-row[data-status="accepted"] {
+  border-left-color: var(--verdigris);
+}
+
+.report-row[data-status="declined"] {
+  border-left-color: var(--ink-faint);
+}
+
+.report-row__head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  font-family: var(--font-label);
+  font-size: var(--text-xs);
+}
+
+.report-row__status {
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.report-row__meta {
+  margin-left: auto;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.report-row__body {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.report-row__resolution {
+  margin: 0;
+  border-left: 2px solid var(--rule);
+  padding-left: var(--space-sm);
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.report-row__review {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  padding-top: var(--space-2xs);
+}
+
+.report-row__review input {
+  flex: 1;
+  min-width: 12rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  padding: 0 var(--space-sm);
+  font-family: var(--font-reading);
+  font-size: var(--text-sm);
+}
+
+.report-row__review button {
+  min-height: 0;
+  padding: 0.3rem var(--space-sm);
+  font-size: var(--text-2xs);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }

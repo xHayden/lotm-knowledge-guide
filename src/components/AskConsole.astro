@@ -1,0 +1,581 @@
+---
+import Icon from "@/components/Icon.astro";
+import foolSymbol from "@/assets/fool-symbol.png";
+import { askIsConfigured } from "@/lib/ask";
+
+/**
+ * The guide's front door: a chat that answers from the reader's own chapters.
+ *
+ * The console owns nothing the rest of the site does not already own. It asks
+ * `/api/ask`, which runs the agent over the same chapter-scoped search and
+ * article lookups the search page and article pages use.
+ *
+ * The conversation is a real message thread — the agent's lookups appear as a
+ * collapsible trace while it works, the reply is revealed as it is written,
+ * and each claim carries a numbered marker that opens the article behind it.
+ *
+ * A deployment with no Gateway key renders nothing at all rather than a
+ * control that cannot work.
+ */
+
+interface Props {
+  chapter: number;
+  /** A stored chat persists every turn; the home console does not. */
+  chatId?: string;
+  /** The chat's trailing question still needs answering when the page loads. */
+  resume?: boolean;
+  signedIn?: boolean;
+}
+
+const {
+  chapter,
+  chatId,
+  resume = false,
+  signedIn = false,
+} = Astro.props;
+const enabled = askIsConfigured();
+const inChat = Boolean(chatId);
+
+// Static chrome is not chapter-gated, so an opener may never name anything
+// from the book. Naming a character here would spoil a reader who has not met
+// them yet — the same mistake the whole guide exists to avoid. The model's own
+// follow-ups are safe by contrast: they come from what it just read.
+const openers = [
+  "Who is the main character?",
+  "What happened in the chapter I just read?",
+  "What should I remember so far?",
+];
+---
+
+{
+  enabled && (
+    <section
+      class="ask"
+      data-ask
+      data-ask-chat={chatId}
+      data-ask-resume={resume ? "1" : undefined}
+      data-ask-signed-in={signedIn ? "1" : undefined}
+      aria-labelledby="ask-heading"
+    >
+      <div class="ask__bar">
+        <h2 class="ask__heading" id="ask-heading">
+          <Icon name="sparkles" size={14} />
+          Ask the guide
+        </h2>
+      </div>
+
+      <ol class="ask-thread" data-ask-thread hidden />
+
+      {!signedIn && !inChat ? (
+        <div class="ask-gate">
+          <p>
+            Asking runs a model over your chapters and keeps the conversation,
+            so it needs an account.
+          </p>
+          <a class="button" href="/sign-in" data-signin-open>
+            <Icon name="log-in" size={14} />
+            Sign in to ask
+          </a>
+        </div>
+      ) : (
+      <div class="ask-composer" data-ask-shell>
+        <form class="ask-composer__field" data-ask-form>
+          <label for="ask-question">Ask a question about what you have read</label>
+          <textarea
+            id="ask-question"
+            name="question"
+            rows="1"
+            maxlength="500"
+            placeholder={`Ask anything through Chapter ${chapter}…`}
+            autocomplete="off"
+            data-ask-input
+          />
+          <button
+            class="ask-send"
+            type="submit"
+            aria-label="Send question"
+            data-ask-submit
+          >
+            <Icon name="arrow-up" size={16} strokeWidth={2.25} />
+          </button>
+        </form>
+
+        <div class="ask-composer__foot">
+          <span class="ask-composer__scope">
+            <Icon name="book-marked" size={12} />
+            Chapter {chapter} and earlier
+          </span>
+          <span class="ask-composer__hint">
+            <kbd>Enter</kbd> to send
+          </span>
+        </div>
+      </div>
+
+      )}
+
+      <ul class="ask-openers" data-ask-openers hidden={!signedIn}>
+        {openers.map((opener) => (
+          <li>
+            <button class="ask-chip" type="button" data-ask-opener>
+              {opener}
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <p class="ask__note">
+        Answers are looked up in this guide and stay inside Chapter {chapter}.
+        AI responses need review.
+      </p>
+
+      <template data-ask-avatar>
+        <img
+          src={foolSymbol.src}
+          alt=""
+          width={foolSymbol.width}
+          height={foolSymbol.height}
+          decoding="async"
+        />
+      </template>
+    </section>
+  )
+}
+
+<script>
+  import {
+    answerParagraphs,
+    stepLabel,
+    traceSummary,
+    type AnswerSource as AskSource,
+  } from "@/lib/ask-format";
+
+  type AskEvent =
+    | { type: "step"; tool: string; detail: string }
+    | {
+        type: "answer";
+        answer: string;
+        sources: AskSource[];
+        followUps: string[];
+      }
+    | { type: "error"; message: string };
+
+  const root = document.querySelector<HTMLElement>("[data-ask]");
+  const form = document.querySelector<HTMLFormElement>("[data-ask-form]");
+  const input = document.querySelector<HTMLTextAreaElement>("[data-ask-input]");
+  const submit = document.querySelector<HTMLButtonElement>("[data-ask-submit]");
+  const thread = document.querySelector<HTMLOListElement>("[data-ask-thread]");
+  const openers = document.querySelector<HTMLElement>("[data-ask-openers]");
+  const avatar = document.querySelector<HTMLTemplateElement>(
+    "[data-ask-avatar]",
+  );
+
+  if (root && form && input && submit && thread && openers && avatar) {
+    // Sent back with the next question so follow-ups ("what about his sister?")
+    // resolve. Trimmed to recent turns; the agent re-reads the guide anyway.
+    // Every exchange belongs to a stored chat, so history lives in the database
+    // and the client never carries any.
+    const chatId = root.dataset.askChat ?? null;
+    const motionless = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let busy = false;
+
+    const element = <K extends keyof HTMLElementTagNameMap>(
+      tag: K,
+      className: string,
+      text?: string,
+    ) => {
+      const node = document.createElement(tag);
+      node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    };
+
+    /* -- one message row ------------------------------------------------- */
+
+    const message = (variant: "user" | "reply") => {
+      const row = element("li", `ask-message ask-message--${variant}`);
+      const mark = element("span", "ask-message__avatar");
+      if (variant === "reply") {
+        mark.append(avatar.content.cloneNode(true));
+      } else {
+        mark.textContent = "You";
+      }
+      const body = element("div", "ask-message__body");
+      row.append(mark, body);
+      thread.append(row);
+      return body;
+    };
+
+    /* -- the working trace, and the timer that runs while it works ------- */
+
+    const trace = (body: HTMLElement) => {
+      const details = element("details", "ask-trace");
+      details.open = true;
+      const summary = document.createElement("summary");
+      summary.className = "ask-trace__summary";
+
+      const pulse = element("span", "ask-trace__pulse");
+      pulse.setAttribute("aria-hidden", "true");
+      const label = element("span", "ask-trace__label", "Reading the guide");
+      const timer = element("span", "ask-trace__timer", "0.0s");
+      const caret = element("span", "ask-trace__caret");
+      caret.setAttribute("aria-hidden", "true");
+
+      summary.append(pulse, label, timer, caret);
+      const steps = element("ul", "ask-steps");
+      details.append(summary, steps);
+      body.append(details);
+
+      const startedAt = performance.now();
+      const tick = window.setInterval(() => {
+        timer.textContent = `${((performance.now() - startedAt) / 1000).toFixed(1)}s`;
+      }, 100);
+
+      return {
+        steps,
+        addStep(text: string) {
+          const step = element("li", "ask-step", text);
+          steps.append(step);
+        },
+        settle(outcome: "done" | "failed") {
+          window.clearInterval(tick);
+          const elapsed = (performance.now() - startedAt) / 1000;
+          const count = steps.childElementCount;
+          details.dataset.state = outcome;
+          label.textContent =
+            outcome === "failed" ? "Stopped" : traceSummary(count, elapsed);
+          timer.remove();
+          // The trace is the honest account of where an answer came from, so
+          // it stays available — just folded away once it stops being news.
+          if (count > 0) details.open = false;
+          else details.remove();
+        },
+      };
+    };
+
+    /* -- citations, in the guide's own superscript voice ----------------- */
+
+    const citation = (index: number, source: AskSource) => {
+      const wrap = element("span", "ask-cite");
+      const mark = document.createElement(source.href ? "a" : "span");
+      mark.className = "ask-cite__mark";
+      if (source.href && mark instanceof HTMLAnchorElement) {
+        mark.href = source.href;
+      }
+      // The brackets are drawn in CSS, so the accessible name has to carry
+      // what the mark means rather than leaving a bare digit in the prose.
+      mark.setAttribute("aria-label", `Source ${index}: ${source.name}`);
+      mark.textContent = String(index);
+
+      const tip = element("span", "ask-cite__tip");
+      tip.setAttribute("role", "tooltip");
+      tip.append(element("span", "ask-cite__tip-name", source.name));
+      if (source.chapter !== null) {
+        tip.append(
+          element("span", "ask-cite__tip-meta", `Chapter ${source.chapter}`),
+        );
+      }
+      wrap.append(mark, tip);
+      return wrap;
+    };
+
+    /**
+     * The reply, split into the pieces it will be revealed in: words and
+     * citation marks, grouped by paragraph. The split itself is shared with the
+     * server so a stored transcript renders identically. Model prose only ever
+     * becomes text nodes; the marks are the one structure built here.
+     */
+    const compose = (text: string, sources: AskSource[]) =>
+      answerParagraphs(text, sources).map((paragraph) => {
+        const nodes: Node[] = [];
+        for (const segment of paragraph) {
+          if (segment.kind === "cite") {
+            nodes.push(citation(segment.index, segment.source));
+            continue;
+          }
+          // Kept as words so the reveal lands on word boundaries.
+          for (const word of segment.value.split(/(\s+)/)) {
+            if (word) nodes.push(document.createTextNode(word));
+          }
+        }
+        return nodes;
+      });
+
+    /** Writes the reply out the way it was written: a word at a time. */
+    const reveal = (target: HTMLElement, paragraphs: Node[][]) =>
+      new Promise<void>((resolve) => {
+        target.replaceChildren();
+        const queue: Array<{ node: Node; paragraph: number }> = [];
+        for (const [index, nodes] of paragraphs.entries()) {
+          for (const node of nodes) queue.push({ node, paragraph: index });
+        }
+        const holders = paragraphs.map(() => document.createElement("p"));
+        if (motionless.matches) {
+          for (const [index, holder] of holders.entries()) {
+            holder.append(...paragraphs[index]);
+          }
+          target.append(...holders);
+          resolve();
+          return;
+        }
+
+        target.classList.add("is-writing");
+        let cursor = 0;
+        let open = -1;
+        const write = () => {
+          // A few words per frame: fast enough to stay ahead of reading, slow
+          // enough to read as writing rather than a flash of layout.
+          for (let count = 0; count < 3 && cursor < queue.length; count += 1) {
+            const item = queue[cursor];
+            if (item.paragraph !== open) {
+              open = item.paragraph;
+              target.append(holders[open]);
+            }
+            holders[open].append(item.node);
+            cursor += 1;
+          }
+          if (cursor < queue.length) {
+            window.requestAnimationFrame(write);
+            return;
+          }
+          target.classList.remove("is-writing");
+          resolve();
+        };
+        window.requestAnimationFrame(write);
+      });
+
+    /* -- source chips and follow-ups ------------------------------------- */
+
+    const renderSources = (body: HTMLElement, sources: AskSource[]) => {
+      if (sources.length === 0) return;
+      const shelf = element("div", "ask-sources");
+      shelf.append(
+        element(
+          "span",
+          "ask-sources__count",
+          `${sources.length} ${sources.length === 1 ? "source" : "sources"}`,
+        ),
+      );
+      for (const [index, source] of sources.entries()) {
+        const chip = document.createElement(source.href ? "a" : "span");
+        chip.className = "ask-source";
+        if (source.href && chip instanceof HTMLAnchorElement) {
+          chip.href = source.href;
+        }
+        chip.append(
+          element("span", "ask-source__index", String(index + 1)),
+          element("span", "ask-source__label", source.name),
+        );
+        if (source.chapter !== null) {
+          chip.append(
+            element("span", "ask-source__sep", "·"),
+            element("span", "ask-source__meta", `Ch. ${source.chapter}`),
+          );
+        }
+        shelf.append(chip);
+      }
+      body.append(shelf);
+    };
+
+    const renderFollowUps = (body: HTMLElement, followUps: string[]) => {
+      if (followUps.length === 0) return;
+      const shelf = element("ul", "ask-followups");
+      for (const question of followUps) {
+        const item = document.createElement("li");
+        const chip = element("button", "ask-chip", question);
+        chip.type = "button";
+        chip.dataset.askFollowup = "";
+        item.append(chip);
+        shelf.append(item);
+      }
+      body.append(shelf);
+    };
+
+    /* -- one exchange ---------------------------------------------------- */
+
+    const ask = async (question: string, options: { echo?: boolean } = {}) => {
+      busy = true;
+      submit.disabled = true;
+      openers.hidden = true;
+      root.dataset.askBusy = "true";
+      document.body.dataset.askActive = "true";
+      thread.hidden = false;
+
+      // A resumed turn is already on the page, rendered by the server.
+      if (options.echo !== false) {
+        message("user").append(element("p", "ask-said", question));
+      }
+      const body = message("reply");
+      const working = trace(body);
+      const answer = element("div", "ask-answer");
+      body.append(answer);
+      body.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+      const fail = (text: string) => {
+        working.settle("failed");
+        answer.replaceChildren(element("p", "ask-answer__error", text));
+      };
+
+      try {
+        const response = await fetch("/api/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          // The server owns the history. `question` is omitted when resuming a
+          // turn that is already recorded.
+          body: JSON.stringify({ chatId, ...(question ? { question } : {}) }),
+        });
+        if (!response.ok || !response.body) {
+          const payload = (await response.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          fail(payload?.error ?? "That question could not be answered.");
+          return;
+        }
+
+        let delivered = false;
+        const apply = async (event: AskEvent) => {
+          if (event.type === "step") {
+            working.addStep(stepLabel(event.tool, event.detail));
+            return;
+          }
+          if (event.type === "error") {
+            fail(event.message);
+            delivered = true;
+            return;
+          }
+          working.settle("done");
+          delivered = true;
+          await reveal(answer, compose(event.answer, event.sources));
+          renderSources(body, event.sources);
+          renderFollowUps(body, event.followUps);
+        };
+
+        // One JSON event per line, so a lookup shows up the moment it starts.
+        const stream = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        for (;;) {
+          const { value, done } = await stream.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let boundary = buffer.indexOf("\n");
+          while (boundary >= 0) {
+            const line = buffer.slice(0, boundary).trim();
+            buffer = buffer.slice(boundary + 1);
+            if (line) {
+              try {
+                await apply(JSON.parse(line) as AskEvent);
+              } catch {
+                // A malformed line is not worth abandoning the answer for.
+              }
+            }
+            boundary = buffer.indexOf("\n");
+          }
+        }
+        if (!delivered) fail("The answer was cut off. Try asking again.");
+      } catch {
+        fail("The connection dropped before the answer arrived.");
+      } finally {
+        busy = false;
+        submit.disabled = false;
+        delete root.dataset.askBusy;
+        input.focus();
+      }
+    };
+
+    /* -- composer -------------------------------------------------------- */
+
+    /** Reports a failure that happened before there was a turn to report into. */
+    const announce = (text: string) => {
+      const existing = root.querySelector(".ask-announce");
+      const node = existing ?? element("p", "ask-announce");
+      node.textContent = text;
+      if (!existing) form.insertAdjacentElement("afterend", node);
+    };
+
+    const autosize = () => {
+      input.style.height = "auto";
+      input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
+    };
+
+    /**
+     * A question asked from the home console opens a real conversation with its
+     * own URL, so it can be returned to. Inside a chat it is just the next turn.
+     */
+    const start = async (question: string) => {
+      if (chatId) {
+        void ask(question);
+        return;
+      }
+      busy = true;
+      submit.disabled = true;
+      try {
+        const response = await fetch("/api/chats", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question }),
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          href?: string;
+          error?: string;
+        } | null;
+        if (response.ok && payload?.href) {
+          window.location.href = payload.href;
+          return;
+        }
+        announce(payload?.error ?? "That question could not be started.");
+      } catch {
+        announce("The connection dropped before the question was saved.");
+      }
+      busy = false;
+      submit.disabled = false;
+    };
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const question = input.value.trim();
+      if (!question || busy) return;
+      input.value = "";
+      autosize();
+      void start(question);
+    });
+
+    input.addEventListener("input", autosize);
+
+    input.addEventListener("keydown", (event) => {
+      // Enter sends; Shift+Enter is a newline, as in every other composer.
+      if (event.key !== "Enter" || event.shiftKey) return;
+      event.preventDefault();
+      form.requestSubmit();
+    });
+
+    for (const opener of openers.querySelectorAll<HTMLButtonElement>(
+      "[data-ask-opener]",
+    )) {
+      opener.addEventListener("click", () => {
+        if (busy) return;
+        void start(opener.textContent?.trim() ?? "");
+      });
+    }
+
+    // Delegated, not bound per button: a stored transcript is moved into the
+    // thread by the chat page AFTER this module runs, so anything bound to the
+    // nodes that exist right now would miss every restored follow-up.
+    thread.addEventListener("click", (event) => {
+      const chip = (event.target as Element | null)?.closest?.(
+        "[data-ask-followup]",
+      );
+      if (!(chip instanceof HTMLButtonElement) || busy) return;
+      void ask(chip.textContent?.trim() ?? "");
+    });
+
+    // A chat opened from the home composer arrives with its question stored and
+    // unanswered, as does one whose answer was interrupted. Either way the page
+    // finishes the turn rather than showing a question with no reply.
+    if (chatId && root.dataset.askResume === "1") {
+      thread.hidden = false;
+      document.body.dataset.askActive = "true";
+      void ask("", { echo: false });
+    }
+
+  }
+</script>

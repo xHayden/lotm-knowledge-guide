@@ -2,6 +2,7 @@
 import {
   getEntityPage,
   getReaderGraph,
+  readerEntityPath,
 } from "@lotm/db";
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import Constellation from "@/components/Constellation.astro";
@@ -175,7 +176,7 @@ const graphNodes = baseNodes.map((node) => ({
               {neighbours.map((connection) => (
                 <a
                   class="relationship"
-                  href={`/entity/${connection.relatedTopic.slug}`}
+                  href={readerEntityPath(connection.relatedTopic.slug)}
                 >
                   <span class="relationship__predicate">
                     {connection.facts

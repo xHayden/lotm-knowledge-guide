@@ -1,0 +1,74 @@
+---
+import Icon from "@/components/Icon.astro";
+
+/**
+ * Report that something on this page is wrong.
+ *
+ * The guide is compiled by models and says so; this is where a reader who spots
+ * an error can say what it is. It queues a submission for review and changes
+ * nothing about the article — claims are evidence-backed and immutable once
+ * published, so a report is evidence for a human, not an edit.
+ *
+ * A `<details>` rather than a dialog: it is an aside on the page, not a task
+ * that should take over the screen, and it works with no JavaScript at all.
+ */
+
+interface Props {
+  signedIn: boolean;
+  artifactSlug: string;
+  entityId: string;
+  returnTo: string;
+  /** Set after a submit, so the reader gets an acknowledgement. */
+  state: string | null;
+}
+
+const { signedIn, artifactSlug, entityId, returnTo, state } = Astro.props;
+---
+
+<section class="report">
+  {
+    state === "1" ? (
+      <p class="report__done">
+        <Icon name="circle-check" size={14} />
+        Thank you — this is queued for review. The article is unchanged until a
+        person has checked it.
+      </p>
+    ) : (
+      <details class="report__panel">
+        <summary>
+          <Icon name="circle-alert" size={13} />
+          Report a mistake on this page
+        </summary>
+
+        {signedIn ? (
+          <form method="post" action="/api/corrections">
+            <input type="hidden" name="returnTo" value={returnTo} />
+            <input type="hidden" name="artifactSlug" value={artifactSlug} />
+            <input type="hidden" name="entityId" value={entityId} />
+            <label for="report-body">
+              What is wrong? Quote the sentence if you can.
+            </label>
+            <textarea
+              id="report-body"
+              name="body"
+              rows="3"
+              required
+              minlength="4"
+              maxlength="2000"
+              placeholder="e.g. This says Klein is a student, but chapter 3 says he graduated."
+            />
+            <button type="submit">Send report</button>
+            {state === "invalid" && (
+              <p class="report__error">Describe the mistake in a few words.</p>
+            )}
+          </form>
+        ) : (
+          <p class="report__signin">
+            <a href="/sign-in" data-signin-open>Sign in</a> to report a mistake,
+            so a reviewer can follow it up.
+          </p>
+        )}
+      </details>
+    )
+  }
+</section>

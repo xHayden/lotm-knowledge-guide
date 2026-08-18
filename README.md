@@ -29,6 +29,8 @@ protection against spoilers.
   decisions. Git preserves superseded experiments.
 - [Post-V1 roadmap](./docs/roadmap.md) records deferred product directions
   without turning them into current pipeline requirements.
+- [Known gaps and follow-ups](./docs/follow-ups.md) tracks engineering debts
+  that are understood and deliberately unfixed, each with its "done" condition.
 
 Read the development principles and current pipeline before changing
 ingestion, identity, graph, article, search, or audit behavior.
@@ -73,6 +75,65 @@ pnpm ingest:status
 pnpm ingest:stop
 ```
 
+Articles live in the `/e/` namespace at their own name — `/e/klein-moretti`,
+not `/entity/klein-moretti-c03b134c`. Root-level `/klein-moretti` and the old
+`/entity/*` paths both redirect there. That URL is a projection in
+`reader.artifact_slugs`, rebuilt from display names by `pnpm project:slugs --
+--apply` (report-only without `--apply`, and re-runnable at any time). It
+cannot live on the claim: `knowledge.entity_names` rows are published claims and
+`prevent_published_mutation` rejects every update to them. Keeping it as a
+projection is also what makes it stable — the old slug embedded a random UUID
+fragment and so was reissued by every rebuild.
+
+`pnpm rebuild` runs the projection after ingestion. A resumable background
+ingest does not, so run it after one lands; until then the newly ingested
+articles fall back to their internal slugs and keep working.
+
+`/e/<entity-id>` is the permalink in the same namespace: it redirects to
+whatever that artifact is called at the reader's current chapter, so it is what
+to store in a bookmark or a note. Rendered pages link the name form directly —
+the site knows the current name, so internal navigation never hops through a
+redirect.
+
+Chapter gating is unchanged by any of this: a slug the reader has not reached
+404s exactly as it did before, so `/e/klein-moretti` is not a back door, and
+`/e/<id>` redirects to the name the reader already knows rather than revealing a
+later one.
+
+## Accounts and conversations
+
+Accounts are Supabase Auth (magic link, PKCE — the implicit flow returns the
+session in a URL fragment the server never sees). Set `SUPABASE_PUBLISHABLE_KEY`
+to enable them; unset, sign-in is hidden and the guide works exactly as it did
+before. Locally, `supabase status` prints the key and Mailpit
+(<http://127.0.0.1:55324>) catches the sign-in emails.
+
+Reported mistakes queue at `/corrections`: a reader sees their own, an
+administrator sees all of them and records a decision. A report never edits the
+corpus — published claims are immutable and change only through the pipeline's
+own adjudication, so a report is evidence for a human, not an edit.
+Administrators are listed in `reader.admin_emails`, inserted after migration
+(not from `seed.sql`, which `db:reset` wipes) and overridable with
+`ADMIN_EMAILS`.
+
+An account gates three things and widens nothing: asking the guide anything runs the
+model and is refused without one, conversations are saved and revisitable at
+`/chat/<id>`, and reading progress follows the person between devices. Chapter gating is the same repository filter for a signed-in
+reader as for an anonymous one.
+
+Ownership is enforced in the query — every chat read filters on the account id,
+so someone else's conversation is a 404, indistinguishable from one that does
+not exist. Stored transcripts are shown as they were written; every NEW answer
+is re-gated against the reader's current chapter, so re-opening an old chat
+never replays stale permissions.
+
+Progress arbitration lives in `src/lib/reader-progress.ts`. Signed out, the
+signed cookie is authoritative. Signed in, the account is, and a first sign-in
+adopts the cookie's chapter. It deliberately does not take the higher of the
+two: higher means more of the book revealed, and a device-local cookie should
+not be able to advance a durable account — on a shared browser that would spoil
+the book everywhere at once.
+
 `pnpm db:reset` and `pnpm rebuild` delete local derived data. Use them only
 when a clean corpus is intentional. A background start imports the EPUB
 idempotently but resumes the current database; it does not reset an existing
@@ -88,6 +149,15 @@ AI_GATEWAY_MODEL=openai/gpt-5.6-luna
 # Optional global override; otherwise each operation keeps its own effort.
 AI_GATEWAY_REASONING_EFFORT=max
 ```
+
+The reader's ask console on the home page is the one exception to the provider
+switch: it always uses the Gateway (`AI_GATEWAY_MODEL`, default
+`openai/gpt-5.6-luna`) because a reader is waiting on the response, and it
+renders nothing at all when `AI_GATEWAY_API_KEY` is unset. It answers by
+calling the same chapter-scoped search and article lookups the search page and
+article pages use, so it cannot retrieve a fact from a chapter the reader has
+not reached; it sends the reader's question and those lookup results to the
+Gateway.
 
 Gateway mode changes all non-vision semantic chat, including extraction,
 identity/component review, read-only semantic audits, image-context titles,
@@ -192,3 +262,32 @@ into fabricated semantic decisions.
 
 The latest background worker log is `.data/logs/ingest.log`. Do not start
 overlapping ingestion workers.
+
+## License
+
+This software is licensed under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+([full text in `LICENSE`](./LICENSE)).
+
+In plain terms:
+
+- **You may** copy, modify, and share the code for noncommercial purposes.
+- **You must** give attribution (credit Hayden Carpenter, retain copyright
+  and license notices, and note modifications).
+- **ShareAlike:** if you distribute adapted versions, they must use
+  CC BY-NC-SA 4.0 (or a CC-approved compatible license).
+- **No commercial use** under this license (use that is primarily for
+  commercial advantage or monetary compensation).
+- The novel text and any EPUB you supply are **not** licensed here;
+  you must have independent rights to that source material.
+
+The copyright holder may also offer the code under separate commercial
+terms later (for example when generalizing this into a broader product).
+That does not revoke the public CC BY-NC-SA grant already published.
+
+Contributions are welcome. By opening a pull request or otherwise
+submitting a contribution, you license your contribution under
+CC BY-NC-SA 4.0, and grant the copyright holder a perpetual, worldwide,
+royalty-free license to use, modify, sublicense, and commercially exploit
+that contribution as part of this project and its successors. If you
+cannot offer that grant, do not contribute.

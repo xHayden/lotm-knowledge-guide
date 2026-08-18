@@ -13,6 +13,7 @@ import {
 } from "drizzle-orm";
 import type { Database } from "../client";
 import {
+  artifactSlugs,
   books,
   assetAnnotations,
   assetEntities,
@@ -509,14 +510,26 @@ export async function getEntityPage(
     })
     .from(entityNames)
     .innerJoin(entities, eq(entities.id, entityNames.entityId))
+    .leftJoin(artifactSlugs, eq(artifactSlugs.entityNameId, entityNames.id))
     .where(
       and(
         eq(entityNames.bookId, scope.bookId),
-        eq(entityNames.slug, slug),
+        // Either name for the same designation. The public URL is what the
+        // guide links today; the internal slug is what older links, bookmarks,
+        // and already-published answers still carry, and it costs one `or` to
+        // keep them all resolving instead of stranding them.
+        or(eq(artifactSlugs.slug, slug), eq(entityNames.slug, slug)),
         eq(entityNames.publicationState, PUBLISHED),
         lte(entityNames.visibleFromChapter, scope.chapter),
         activeClaimSql("entity_name", entityNames.id),
       ),
+    )
+    // Both halves of the `or` can match different rows, and `limit(1)` would
+    // then pick between them arbitrarily. The public URL is the one the guide
+    // publishes, so it wins; the internal slug is the compatibility path.
+    .orderBy(
+      sql`case when ${artifactSlugs.slug} = ${slug} then 0 else 1 end`,
+      asc(entityNames.id),
     )
     .limit(1);
 

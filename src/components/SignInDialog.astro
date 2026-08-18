@@ -1,0 +1,267 @@
+---
+import Icon from "@/components/Icon.astro";
+import foolSymbol from "@/assets/fool-symbol.png";
+import {
+  authIsConfigured,
+  localMailboxUrl,
+  signInLinkExpiryMinutes,
+} from "@/lib/auth";
+
+/**
+ * Sign in, where an app puts it: a modal over the page you were already on.
+ *
+ * Built on the native `<dialog>`, which already provides the backdrop, the
+ * focus trap, Esc-to-close, and top-layer stacking. None of that is worth
+ * reimplementing, and hand-rolled versions are where focus bugs live.
+ *
+ * `/sign-in` remains a real page and is not redundant: it is what the header
+ * link points at without JavaScript, and what `?next=` redirects from gated
+ * routes land on. The dialog intercepts that link when it can.
+ *
+ * The form posts to the same endpoint either way. Submitted through the dialog
+ * it goes by `fetch` and swaps to the sent state in place, so a reader asking a
+ * question does not lose the page they were on.
+ */
+
+const account = Astro.locals.account;
+const enabled = authIsConfigured();
+
+// `/sign-in` redirects here with `signin=1`. Rendering the dialog already open
+// means the flow still works with JavaScript off — as a panel in the page
+// rather than a modal, which is the honest degrade.
+const requested = Astro.url.searchParams.get("signin") === "1";
+const next = Astro.url.searchParams.get("next");
+const safeNext =
+  next && next.startsWith("/") && !next.startsWith("//") ? next : null;
+const problem =
+  Astro.url.searchParams.get("state") === "expired"
+    ? "That link has expired or was already used. Request a new one."
+    : null;
+---
+
+{
+  enabled && (
+    <dialog class="modal" data-signin-dialog open={requested} aria-labelledby="signin-title">
+      <form method="dialog" class="modal__dismiss">
+        <button type="submit" aria-label="Close">
+          <Icon name="x" size={16} />
+        </button>
+      </form>
+
+      <div class="auth-card auth-card--modal" data-signin-panel>
+        <span class="auth-card__mark" aria-hidden="true" data-signin-mark>
+          <img
+            src={foolSymbol.src}
+            alt=""
+            width={foolSymbol.width}
+            height={foolSymbol.height}
+            decoding="async"
+          />
+        </span>
+
+        {account ? (
+          <>
+            <h2 class="auth-card__title" id="signin-title">
+              You are signed in
+            </h2>
+            <p class="auth-card__lede">
+              <span class="auth-identity">
+                <Icon name="user-round" size={14} />
+                {account.email ?? "Your account"}
+              </span>
+            </p>
+            <div class="auth-actions">
+              <a class="button auth-button" href="/chat">
+                Your conversations
+              </a>
+              <form method="post" action="/api/auth/sign-out">
+                <button class="button button--quiet auth-button" type="submit">
+                  <Icon name="log-out" size={14} />
+                  Sign out
+                </button>
+              </form>
+            </div>
+          </>
+        ) : (
+          <>
+            <h2 class="auth-card__title" id="signin-title">
+              Sign in
+            </h2>
+            <p class="auth-card__lede">
+              Keep your conversations with the guide, and carry your reading
+              progress between devices.
+            </p>
+
+            <p
+              class="auth-alert"
+              role="alert"
+              hidden={!problem}
+              data-signin-error
+            >
+              <Icon name="circle-alert" size={15} />
+              <span data-signin-error-text>{problem}</span>
+            </p>
+
+            <form
+              class="auth-form"
+              method="post"
+              action="/api/auth/sign-in"
+              data-signin-form
+            >
+              {safeNext && <input type="hidden" name="next" value={safeNext} />}
+              <div class="auth-field">
+                <label for="signin-email">Email address</label>
+                <input
+                  id="signin-email"
+                  name="email"
+                  type="email"
+                  inputmode="email"
+                  autocomplete="email"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  required
+                  maxlength="320"
+                  placeholder="you@example.com"
+                />
+              </div>
+              <button
+                class="button auth-button"
+                type="submit"
+                data-signin-submit
+              >
+                <Icon name="mail" size={14} />
+                <span data-signin-label>Email me a link</span>
+              </button>
+            </form>
+
+            <p class="auth-fine">
+              We'll send you a one-time link to log in.
+            </p>
+          </>
+        )}
+      </div>
+
+      {/* Swapped in after a link is sent, so the reader stays where they were. */}
+      <template data-signin-sent>
+        <span class="auth-seal auth-seal--good" aria-hidden="true">
+          <Icon name="mail-check" size={22} />
+        </span>
+        <h2 class="auth-card__title">Check your email</h2>
+        <p class="auth-card__lede" role="status">
+          A sign-in link will be sent to your email. It expires in{" "}
+          {signInLinkExpiryMinutes} minutes.
+        </p>
+        {import.meta.env.DEV && (
+          <a
+            class="auth-devlink"
+            href={localMailboxUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <Icon name="mail" size={13} />
+            Open Mailpit — local mail never leaves this machine
+          </a>
+        )}
+      </template>
+    </dialog>
+  )
+}
+
+<script>
+  const dialog = document.querySelector<HTMLDialogElement>(
+    "[data-signin-dialog]",
+  );
+
+  if (dialog) {
+    const panel = dialog.querySelector<HTMLElement>("[data-signin-panel]");
+    const mark = dialog.querySelector<HTMLElement>("[data-signin-mark]");
+    const form = dialog.querySelector<HTMLFormElement>("[data-signin-form]");
+    const submit = dialog.querySelector<HTMLButtonElement>(
+      "[data-signin-submit]",
+    );
+    const label = dialog.querySelector<HTMLElement>("[data-signin-label]");
+    const alert = dialog.querySelector<HTMLElement>("[data-signin-error]");
+    const alertText = dialog.querySelector<HTMLElement>(
+      "[data-signin-error-text]",
+    );
+    const sent = dialog.querySelector<HTMLTemplateElement>(
+      "[data-signin-sent]",
+    );
+
+    // Server-rendered open (no JS) becomes a real modal once JS is available:
+    // backdrop, focus trap, and Esc only exist for `showModal`.
+    if (dialog.open) {
+      dialog.close();
+      dialog.showModal();
+    }
+
+    // The header link is a real link to /sign-in. Intercepting it here is the
+    // enhancement; without this script it simply navigates, which still works.
+    for (const opener of document.querySelectorAll<HTMLAnchorElement>(
+      "[data-signin-open]",
+    )) {
+      opener.addEventListener("click", (event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+        event.preventDefault();
+        dialog.showModal();
+        dialog
+          .querySelector<HTMLInputElement>("input[type=email]")
+          ?.focus();
+      });
+    }
+
+    // Clicking the backdrop closes. `<dialog>` reports backdrop clicks as
+    // clicks on the dialog itself, so the target check is what distinguishes
+    // them from clicks on the panel inside.
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+
+    const fail = (message: string) => {
+      if (!alert || !alertText) return;
+      alertText.textContent = message;
+      alert.hidden = false;
+    };
+
+    form?.addEventListener("submit", async (event) => {
+      if (!form.checkValidity()) return;
+      event.preventDefault();
+      if (!submit || !label) return;
+
+      alert && (alert.hidden = true);
+      submit.disabled = true;
+      submit.dataset.authPending = "true";
+      label.textContent = "Sending…";
+
+      try {
+        const response = await fetch(form.action, {
+          method: "POST",
+          headers: { Accept: "application/json" },
+          body: new FormData(form),
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          state?: string;
+          error?: string;
+        } | null;
+
+        if (response.ok && payload?.state === "sent" && panel && sent) {
+          mark?.remove();
+          form.remove();
+          dialog.querySelector(".auth-fine")?.remove();
+          dialog.querySelector(".auth-card__title")?.remove();
+          dialog.querySelector(".auth-card__lede")?.remove();
+          alert?.remove();
+          panel.append(sent.content.cloneNode(true));
+          return;
+        }
+        fail(payload?.error ?? "That did not go through. Try again.");
+      } catch {
+        fail("The connection dropped. Try again.");
+      } finally {
+        submit.disabled = false;
+        delete submit.dataset.authPending;
+        label.textContent = "Email me a link";
+      }
+    });
+  }
+</script>

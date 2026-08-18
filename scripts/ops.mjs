@@ -441,6 +441,10 @@ async function rebuild(options) {
     "pnpm",
     through ? ["ingest", "--", "--to", String(through)] : ["ingest"],
   );
+  // Public URLs are a projection over the designations ingestion just wrote.
+  // Without this the reader falls back to internal slugs — the site works, but
+  // every article is served at its hashed URL again.
+  await run("pnpm", ["project:slugs", "--", "--apply"]);
   await run(
     "pnpm",
     through

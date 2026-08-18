@@ -146,7 +146,18 @@ enabled = true
 # in emails.
 site_url = "http://127.0.0.1:4321"
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-additional_redirect_urls = ["http://127.0.0.1:4321"]
+# The magic-link callback must be listed exactly, or Supabase drops the
+# redirect back to `site_url` and the sign-in silently fails to complete.
+# `localhost` and `127.0.0.1` are DIFFERENT origins to this exact-match list.
+# Browsing on one while only the other is listed makes Supabase silently drop
+# the callback and fall back to `site_url`, so the code never reaches
+# /auth/callback. Both are listed; a change here needs `supabase stop && start`.
+additional_redirect_urls = [
+  "http://127.0.0.1:4321",
+  "http://127.0.0.1:4321/auth/callback",
+  "http://localhost:4321",
+  "http://localhost:4321/auth/callback",
+]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to the local API URL (http://127.0.0.1:<port>/auth/v1).

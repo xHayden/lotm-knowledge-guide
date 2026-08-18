@@ -1,5 +1,9 @@
 ---
-import { readerImportanceSearchBoost, searchReaderKnowledge } from "@lotm/db";
+import {
+  readerEntityPath,
+  readerImportanceSearchBoost,
+  searchReaderKnowledge,
+} from "@lotm/db";
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import { db, readerScope } from "@/lib/database";
 import { embedSearchQuery } from "@/lib/embedding";
@@ -74,7 +78,7 @@ const results = [...matches]
         </div>
         <div class="search-results">
           {results.map((result) => (
-            <a class="search-result" href={`/entity/${result.slug}`}>
+            <a class="search-result" href={readerEntityPath(result.slug)}>
               <h2>{result.name}</h2>
               <p>{result.excerpt}</p>
               <span class="search-result__meta">

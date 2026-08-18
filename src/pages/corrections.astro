@@ -1,0 +1,134 @@
+---
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import { readerEntityPath } from "@lotm/db";
+import { readerScope } from "@/lib/database";
+import {
+  correctionCounts,
+  isAdmin,
+  listCorrections,
+  listOwnCorrections,
+} from "@/lib/corrections";
+
+/**
+ * Reported mistakes.
+ *
+ * An administrator sees every report and can act on it; a signed-in reader sees
+ * only their own, so they can tell whether anything came of it. Reviewing
+ * records a decision — it never edits the corpus, which changes only through
+ * the pipeline's own adjudication path.
+ */
+
+const scope = await readerScope(Astro.locals.reader.chapter);
+const account = Astro.locals.account;
+
+if (!account) {
+  return Astro.redirect(
+    `/sign-in?next=${encodeURIComponent("/corrections")}`,
+    303,
+  );
+}
+
+const admin = await isAdmin(account);
+const reports = admin
+  ? await listCorrections()
+  : await listOwnCorrections(account.id);
+const counts = admin ? await correctionCounts() : null;
+const when = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+---
+
+<BaseLayout
+  title={admin ? "Reported mistakes" : "Your reports"}
+  chapter={scope.chapter}
+  published={scope.publishedThroughChapter}
+  description="Mistakes readers have reported in the guide."
+  noindex
+>
+  <header class="folio-heading">
+    <h1>{admin ? "Reported mistakes" : "Your reports"}</h1>
+    <p class="lede">
+      {
+        admin
+          ? "Everything readers have reported. Reviewing records a decision here; it does not change the corpus, which only moves through the pipeline's own adjudication."
+          : "What you have reported. A reviewer checks each one by hand."
+      }
+    </p>
+    {
+      counts && (
+        <p class="status-label">
+          {counts.get("open") ?? 0} open · {counts.get("accepted") ?? 0} accepted
+          · {counts.get("declined") ?? 0} declined
+        </p>
+      )
+    }
+  </header>
+
+  {
+    reports.length === 0 ? (
+      <section class="empty-state">
+        <h2>Nothing reported</h2>
+        <p>
+          Readers can report a mistake from the bottom of any article. Reports
+          arrive here.
+        </p>
+      </section>
+    ) : (
+      <section class="section-stack">
+        <ul class="report-list">
+          {reports.map((report) => (
+            <li class="report-row" data-status={report.status}>
+              <div class="report-row__head">
+                <span class="report-row__status">{report.status}</span>
+                {report.artifactSlug && (
+                  <a href={readerEntityPath(report.artifactSlug)}>
+                    /{report.artifactSlug}
+                  </a>
+                )}
+                <span class="report-row__meta">
+                  Chapter {report.chapter} · {when.format(report.createdAt)}
+                </span>
+              </div>
+
+              <p class="report-row__body">{report.body}</p>
+
+              {report.resolution && (
+                <p class="report-row__resolution">{report.resolution}</p>
+              )}
+
+              {admin && report.status === "open" && (
+                <form class="report-row__review" method="post" action="/api/corrections">
+                  <input type="hidden" name="intent" value="review" />
+                  <input type="hidden" name="id" value={report.id} />
+                  <input type="hidden" name="returnTo" value="/corrections" />
+                  <label class="visually-hidden" for={`note-${report.id}`}>
+                    What did you find?
+                  </label>
+                  <input
+                    id={`note-${report.id}`}
+                    name="resolution"
+                    type="text"
+                    maxlength="2000"
+                    placeholder="What did you find?"
+                  />
+                  <button type="submit" name="status" value="accepted">
+                    Accept
+                  </button>
+                  <button
+                    class="button--quiet"
+                    type="submit"
+                    name="status"
+                    value="declined"
+                  >
+                    Decline
+                  </button>
+                </form>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )
+  }
+</BaseLayout>

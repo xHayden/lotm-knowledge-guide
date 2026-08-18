@@ -2,6 +2,7 @@
   "name": "@lotm/ingest",
   "version": "0.1.0",
   "private": true,
+  "license": "CC-BY-NC-SA-4.0",
   "type": "module",
   "scripts": {
     "inspect": "node --import tsx src/cli.ts inspect",

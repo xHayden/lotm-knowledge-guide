@@ -6,10 +6,14 @@ import {
   isDescriptorDesignation,
   isIdentityPredicate,
   loadEntityDesignationNames,
+  loadVisibleReaderTopics,
   normalizeReaderTopicKey,
+  readerEntityPath,
 } from "@lotm/db";
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import Citation from "@/components/Citation.astro";
+import ChapterSwitcher from "@/components/ChapterSwitcher.astro";
+import ReportMistake from "@/components/ReportMistake.astro";
 import LinkedText from "@/components/LinkedText.astro";
 import {
   buildReaderArticle,
@@ -18,9 +22,110 @@ import {
 import { buildReaderConnections } from "@/lib/connections";
 import { db, readerScope } from "@/lib/database";
 
-const scope = await readerScope(Astro.locals.reader.chapter);
+const readerChapter = Astro.locals.reader.chapter;
+
+/**
+ * Reading this article as of an earlier chapter.
+ *
+ * A VIEW, not a move. Looking at how an article read 200 chapters ago must not
+ * rewrite where the reader actually is — with an account that would sync a
+ * momentary glance to every device they own.
+ *
+ * Clamped to the reader's own boundary and never above it. Downward is safe
+ * because it only ever shows less; upward would be a spoiler bypass dressed up
+ * as a control, so a larger number is pinned rather than honoured.
+ */
+const requestedChapter = Number.parseInt(
+  Astro.url.searchParams.get("chapter") ?? "",
+  10,
+);
+const viewChapter = Number.isSafeInteger(requestedChapter)
+  ? Math.min(Math.max(requestedChapter, 1), readerChapter)
+  : readerChapter;
+
+
+// The header's reading position stays the reader's real one; only the article
+// is rendered at the viewed chapter.
+const readerScopeForHeader = await readerScope(readerChapter);
 const slug = Astro.params.slug ?? "";
-const entity = await getEntityPage(db, scope, slug);
+
+// `/e/` answers by name AND by entity id in one namespace. An id is the
+// permalink — the handle that survives renames — and redirects to the name as
+// known at the reader's chapter, carrying any pinned version view with it.
+if (
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(slug)
+) {
+  const presented = await loadVisibleReaderTopics(db, readerScopeForHeader, {
+    entityIds: [slug],
+  });
+  const topic = presented.topics[0];
+  if (!topic) return new Response(null, { status: 404 });
+  const view = Astro.url.searchParams.get("chapter");
+  return Astro.redirect(
+    view
+      ? `${readerEntityPath(topic.slug)}?chapter=${encodeURIComponent(view)}`
+      : readerEntityPath(topic.slug),
+    302,
+  );
+}
+
+// The slug is resolved at the reader's FULL boundary first. A URL names one
+// DESIGNATION, and designations appear as the book goes on: `/ms-naya` is
+// visible from chapter 10, while that same person is "Naya" from chapter 9.
+// Looking the older version up by the newer name found nothing and 404'd an
+// artifact that plainly existed. Resolving here, then following the ENTITY back
+// in time, is what makes "as of chapter N" mean the artifact rather than the
+// name.
+//
+// It also supplies the offered versions, which must come from the full boundary
+// or stepping back would hide every later version and strand the reader.
+const milestoneSource = await getEntityPage(db, readerScopeForHeader, slug);
+
+// Chapters where this artifact actually gained something, from its own recorded
+// facts. A chapter that taught the reader nothing about it would render an
+// identical page, so it is not worth offering as a version to switch to.
+const articleMilestones = milestoneSource
+  ? [
+      ...new Set([
+        milestoneSource.topic.firstKnownChapter,
+        ...milestoneSource.observations.map((row) => row.chapter),
+        ...milestoneSource.structuredDetails.map((row) => row.chapter),
+        ...milestoneSource.relationships.map((row) => row.chapter),
+        ...milestoneSource.chapterUpdates.map((row) => row.chapter),
+      ]),
+    ].sort((left, right) => left - right)
+  : [];
+
+// Never below the artifact's earliest version: there is nothing before it, and
+// a dead page is a worse answer than the earliest real one.
+//
+// The floor is the earliest MILESTONE, not the canonical designation's chapter.
+// Those differ: this entity's chosen name is published at chapter 13 while the
+// entity itself appears at 9, and using the designation pinned every earlier
+// request to 13 — the switcher offered versions it then refused to show.
+const firstKnown = articleMilestones[0] ?? 1;
+const effectiveChapter = Math.max(viewChapter, firstKnown);
+const viewingEarlierVersion =
+  Boolean(milestoneSource) && effectiveChapter < readerChapter;
+
+const scope = viewingEarlierVersion
+  ? await readerScope(effectiveChapter)
+  : readerScopeForHeader;
+
+// At the viewed chapter the artifact may answer to a different name, so the
+// entity is re-resolved there rather than assuming the slug still applies.
+const viewedSlug =
+  viewingEarlierVersion && milestoneSource
+    ? (
+        await loadVisibleReaderTopics(db, scope, {
+          entityIds: [milestoneSource.topic.entityId],
+        })
+      ).topics[0]?.slug
+    : slug;
+const entity = viewedSlug
+  ? await getEntityPage(db, scope, viewedSlug)
+  : milestoneSource;
+
 if (!entity) Astro.response.status = 404;
 const images = entity
   ? await getReaderImages(db, scope, {
@@ -187,11 +292,12 @@ const claimsById = entity
 
 <BaseLayout
   title={entity?.topic.name ?? "Entry unavailable"}
-  chapter={scope.chapter}
-  published={scope.publishedThroughChapter}
+  chapter={readerScopeForHeader.chapter}
+  published={readerScopeForHeader.publishedThroughChapter}
   description={metaDescription}
   noindex={!entity}
   reading
+  canonicalPath={entity ? readerEntityPath(entity.topic.slug) : undefined}
 >
   {
     entity ? (
@@ -200,6 +306,12 @@ const claimsById = entity
           {/* Category and boundary live in the Quick facts panel; repeating
               them above the title was noise. */}
           <h1>{entity.topic.name}</h1>
+          <ChapterSwitcher
+            viewing={effectiveChapter}
+            readerChapter={readerChapter}
+            milestones={articleMilestones}
+            articlePath={readerEntityPath(entity.topic.slug)}
+          />
           {article?.lead && (
             <p class="article-lead">
               <LinkedText
@@ -353,7 +465,7 @@ const claimsById = entity
                   {articleConnections.map(({ relatedTopic, facts }) => (
                     <div>
                       <dt>
-                        <a href={`/entity/${relatedTopic.slug}`}>
+                        <a href={readerEntityPath(relatedTopic.slug)}>
                           {relatedTopic.name}
                         </a>
                       </dt>
@@ -423,6 +535,13 @@ const claimsById = entity
             )}
           </aside>
         </div>
+        <ReportMistake
+          signedIn={Boolean(Astro.locals.account)}
+          artifactSlug={entity.topic.slug}
+          entityId={entity.topic.entityId}
+          returnTo={readerEntityPath(entity.topic.slug)}
+          state={Astro.url.searchParams.get("reported")}
+        />
       </>
     ) : (
       <section class="empty-state">

@@ -8,14 +8,33 @@ interface Props {
   published: number;
   currentPath: string;
   query?: string;
+  signedIn?: boolean;
 }
 
-const { chapter, published, currentPath, query = "" } = Astro.props;
+const {
+  chapter,
+  published,
+  currentPath,
+  query = "",
+  signedIn = false,
+} = Astro.props;
 
 // `/maintenance` stays routable but is deliberately not advertised here: it is
 // a local diagnostics view, not part of the reading experience.
 const nav: Array<{ href: string; label: string; icon: IconName }> = [
   { href: "/", label: "Articles", icon: "book-open" },
+  // Only shown to a signed-in reader: conversations require an account, and
+  // advertising a link that only redirects to sign-in is noise.
+  ...(signedIn
+    ? [
+        { href: "/chat", label: "Chats", icon: "sparkles" as IconName },
+        {
+          href: "/corrections",
+          label: "Reports",
+          icon: "circle-alert" as IconName,
+        },
+      ]
+    : []),
   { href: "/images", label: "Images", icon: "images" },
   { href: "/progress", label: "Progress", icon: "book-marked" },
   { href: "/support", label: "Support", icon: "coffee" },
@@ -108,7 +127,16 @@ const fraction = Math.min(1, Math.max(0, chapter / safePublished));
           ))
         }
       </nav>
-      <ThemeToggle />
+      {/* Grouped, not siblings of the nav: `.site-bar` is `space-between`, so a
+          third top-level child gets distributed to the centre of the header
+          instead of sitting with the other controls. */}
+      <div class="site-controls">
+        <a class="site-account" href="/sign-in" data-signin-open>
+          <Icon name={signedIn ? "user-round" : "log-in"} size={14} />
+          {signedIn ? "Account" : "Sign in"}
+        </a>
+        <ThemeToggle />
+      </div>
     </div>
   </div>
 
@@ -164,7 +192,7 @@ const fraction = Math.min(1, Math.max(0, chapter / safePublished));
           li.setAttribute("aria-selected", "false");
 
           const link = document.createElement("a");
-          link.href = `/entity/${item.slug}`;
+          link.href = `/e/${item.slug}`;
           const name = document.createElement("span");
           name.textContent = item.name;
           const chapter = document.createElement("small");
@@ -246,7 +274,7 @@ const fraction = Math.min(1, Math.max(0, chapter / safePublished));
       }
       if (event.key === "Enter" && active >= 0) {
         event.preventDefault();
-        window.location.href = `/entity/${items[active].slug}`;
+        window.location.href = `/e/${items[active].slug}`;
         return;
       }
       if (event.key === "Escape") {

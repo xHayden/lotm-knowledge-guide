@@ -7,6 +7,7 @@ export * from "./identity";
 export * from "./importance";
 export * from "./policies";
 export * from "./repository";
+export * from "./routes";
 export * from "./scope";
 export * from "./text";
 export * from "./topics";

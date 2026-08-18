@@ -1521,6 +1521,11 @@ export async function structuredAgentChat<Output>(
     statefulToolNames?: readonly string[];
     numContext?: number;
     seed?: number;
+    /**
+     * Per-turn transport deadline. Pipeline agents keep the long default; an
+     * interactive caller with a reader waiting on the response bounds it.
+     */
+    timeoutMs?: number;
     operation?: string;
     onTrace?: (event: StructuredAgentTraceEvent) => void;
     finalReadiness?: () =>
@@ -1659,6 +1664,7 @@ export async function structuredAgentChat<Output>(
       numContext:
         options.numContext ?? structuredAgentContextWindow,
       seed: options.seed,
+      timeoutMs: options.timeoutMs,
       errorNamespace: "OLLAMA_AGENT",
       operation: options.operation,
     });

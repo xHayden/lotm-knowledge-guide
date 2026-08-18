@@ -6,6 +6,8 @@ import {
 } from "./lib/reader-state";
 import { readerCookieOptions } from "./lib/reader-cookie";
 import { isReaderCorpusReady } from "./lib/database";
+import { resolveAccount } from "./lib/auth";
+import { resolveReaderChapter } from "./lib/reader-progress";
 
 const cookieSecret = import.meta.env.COOKIE_SECRET;
 if (!cookieSecret) throw new Error("COOKIE_SECRET_REQUIRED");
@@ -28,7 +30,25 @@ function isImmutableAsset(pathname: string) {
 export const onRequest = defineMiddleware(async (context, next) => {
   const existing = context.cookies.get(readerCookieName)?.value;
   const reader = decodeReaderState(existing, cookieSecret);
-  context.locals.reader = reader;
+
+  // Resolving the account verifies the token with the auth server, so it is
+  // skipped entirely when no Supabase cookie is present — which is every
+  // request from a signed-out reader and every crawler.
+  const account = /(?:^|;\s*)sb-[^=]*=/u.test(
+    context.request.headers.get("cookie") ?? "",
+  )
+    ? await resolveAccount(context.cookies, context.request)
+    : null;
+  context.locals.account = account;
+  context.locals.reader = account
+    ? {
+        ...reader,
+        chapter: await resolveReaderChapter({
+          account,
+          cookieChapter: reader.chapter,
+        }),
+      }
+    : reader;
 
   if (!existing || reader.isFirstVisit) {
     context.cookies.set(
@@ -36,6 +56,24 @@ export const onRequest = defineMiddleware(async (context, next) => {
       encodeReaderState(1, cookieSecret),
       readerCookieOptions(import.meta.env.PROD),
     );
+  }
+
+  // A sign-in code that landed on the home page instead of the callback.
+  //
+  // Supabase rewrites `emailRedirectTo` to `site_url` whenever the requested
+  // callback is not in its exact-match allow-list, so the magic link arrives at
+  // `/` carrying `?code=`. Forwarding it completes the sign-in instead of
+  // showing the reader a home page and losing the code. Same-origin only, which
+  // is the case this recovers; a link opened on a different origin cannot work
+  // regardless, because the PKCE verifier cookie is not readable there.
+  const strayAuthCode =
+    context.url.pathname === "/" && context.url.searchParams.get("code");
+  if (strayAuthCode) {
+    const callback = new URL("/auth/callback", context.url.origin);
+    callback.searchParams.set("code", strayAuthCode);
+    const next = context.url.searchParams.get("next");
+    if (next) callback.searchParams.set("next", next);
+    return context.redirect(callback.toString(), 303);
   }
 
   // Until one chapter has cleared the article audit there is nothing a reader

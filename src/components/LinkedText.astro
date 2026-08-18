@@ -1,4 +1,5 @@
 ---
+import { readerEntityPath } from "@lotm/db";
 import type { ReaderTopic } from "@lotm/db";
 import { buildProseSegments } from "@/lib/prose-links";
 
@@ -39,6 +40,6 @@ const linkedEntityIds = new Set<string>();
       return segment.text;
     }
     linkedEntityIds.add(segment.topic.entityId);
-    return <a href={`/entity/${segment.topic.slug}`}>{segment.text}</a>;
+    return <a href={readerEntityPath(segment.topic.slug)}>{segment.text}</a>;
   })
 }

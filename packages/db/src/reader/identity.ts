@@ -5,11 +5,13 @@ import {
   eq,
   inArray,
   lte,
+  sql,
 } from "drizzle-orm";
 import type { Database } from "../client";
 import { stripTerminalNamePunctuation } from "../designations";
 import type { EntityKind } from "../domain";
 import {
+  artifactSlugs,
   entities,
   entityNames,
   entityPresentations,
@@ -150,7 +152,11 @@ async function loadEligibleDesignations(
       entityId: entityNames.entityId,
       normalizedName: entityNames.normalizedName,
       displayName: entityNames.displayName,
-      slug: entityNames.slug,
+      // The curated designation wins the heading, and with it the URL, so the
+      // public slug has to be resolved here too — not only on the canonical
+      // name query. Coalesced for the same reason: an unprojected corpus keeps
+      // linking by internal slug rather than emitting nothing.
+      slug: sql<string>`coalesce(${artifactSlugs.slug}, ${entityNames.slug})`,
       firstKnownChapter: entityNames.visibleFromChapter,
       nameKind: entityNames.nameKind,
       sourceOrder: sourceBlocks.order,
@@ -165,6 +171,7 @@ async function loadEligibleDesignations(
       sourceBlocks,
       eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
     )
+    .leftJoin(artifactSlugs, eq(artifactSlugs.entityNameId, entityNames.id))
     .where(
       and(
         eq(entityNames.bookId, scope.bookId),
@@ -517,7 +524,12 @@ export async function presentReaderTopics(
       .select({
         entityId: entityNames.entityId,
         id: entityNames.id,
-        slug: entityNames.slug,
+        // Every reader topic list funnels through here, so resolving the
+        // public URL once at this join is what makes `/klein-moretti` appear
+        // everywhere the guide links a topic. The projection is left-joined and
+        // coalesced: a corpus whose slugs have not been projected yet keeps
+        // linking by the internal slug instead of emitting dead hrefs.
+        slug: sql<string>`coalesce(${artifactSlugs.slug}, ${entityNames.slug})`,
         name: entityNames.displayName,
         firstKnownChapter: entityNames.visibleFromChapter,
         kind: visibleEntityKindSql(scope),
@@ -534,6 +546,10 @@ export async function presentReaderTopics(
       .innerJoin(
         sourceBlocks,
         eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
+      )
+      .leftJoin(
+        artifactSlugs,
+        eq(artifactSlugs.entityNameId, entityNames.id),
       )
       .where(
         and(

@@ -21,3 +21,5 @@ source/*.epub
 
 # One-time external wiki taxonomy scrape (research prior; regenerate with scripts/scrape-wiki-structure.mjs)
 research/lotm-wiki-structure.json
+backups/
+logs/

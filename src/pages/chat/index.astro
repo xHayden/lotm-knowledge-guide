@@ -1,0 +1,61 @@
+---
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import { readerScope } from "@/lib/database";
+import { listChats } from "@/lib/chats";
+
+const scope = await readerScope(Astro.locals.reader.chapter);
+const account = Astro.locals.account;
+
+if (!account) {
+  return Astro.redirect(`/sign-in?next=${encodeURIComponent("/chat")}`, 303);
+}
+
+const conversations = await listChats(account.id);
+const when = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+---
+
+<BaseLayout
+  title="Conversations"
+  chapter={scope.chapter}
+  published={scope.publishedThroughChapter}
+  description="Your saved conversations with the guide."
+  noindex
+>
+  <header class="folio-heading">
+    <h1>Your conversations</h1>
+    <p class="lede">
+      Everything you have asked the guide, kept against your account. Answers
+      are shown as they were written; new questions are answered at your current
+      chapter.
+    </p>
+  </header>
+
+  {
+    conversations.length > 0 ? (
+      <section class="section-stack">
+        <div class="search-results">
+          {conversations.map((conversation) => (
+            <a class="search-result" href={`/chat/${conversation.id}`}>
+              <h2>{conversation.title}</h2>
+              <span class="search-result__meta">
+                {when.format(conversation.updatedAt)} · started at Chapter{" "}
+                {conversation.chapter}
+              </span>
+            </a>
+          ))}
+        </div>
+      </section>
+    ) : (
+      <section class="empty-state">
+        <h2>Nothing asked yet</h2>
+        <p>
+          Ask the guide something from <a class="secondary-link" href="/">the
+          home page</a> and the conversation will be kept here.
+        </p>
+      </section>
+    )
+  }
+</BaseLayout>

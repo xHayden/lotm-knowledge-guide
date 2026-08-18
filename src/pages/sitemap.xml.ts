@@ -1,4 +1,7 @@
-import { getAllReaderTopics } from "@lotm/db";
+import {
+  getAllReaderTopics,
+  readerEntityPath,
+} from "@lotm/db";
 import type { APIRoute } from "astro";
 import { db, tryReaderScope } from "@/lib/database";
 import { readerTopicSignals } from "@/lib/importance";
@@ -35,7 +38,7 @@ export const GET: APIRoute = async ({ locals, site, url }) => {
     "/images",
     "/progress",
     "/support",
-    ...topics.map((topic) => `/entity/${topic.slug}`),
+    ...topics.map((topic) => readerEntityPath(topic.slug)),
   ];
 
   const body = [

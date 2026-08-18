@@ -1,0 +1,176 @@
+import type { APIRoute } from "astro";
+import { z } from "zod";
+import { askGuide, askIsConfigured, type AskStep } from "@/lib/ask";
+import {
+  appendMessage,
+  chatHistory,
+  getOwnedChat,
+  pendingQuestion,
+} from "@/lib/chats";
+import { readerScope } from "@/lib/database";
+
+/**
+ * The ask console's transport: newline-delimited JSON, one event per line.
+ *
+ * The agent's lookups are the slowest part of an answer and the most
+ * reassuring thing to show, so each tool call is emitted as it starts rather
+ * than held back until the prose is ready.
+ *
+ * Asking requires an account, and every exchange belongs to a stored chat.
+ * Prior turns are therefore read FROM THE DATABASE and never taken from the
+ * request: a client that can invent prior assistant turns can invent what the
+ * guide already "said".
+ *
+ * Events:
+ * - `step`    the agent started a lookup (`tool`, `detail`)
+ * - `answer`  the finished prose, its cited sources, and follow-up questions
+ * - `error`   a terminal failure; nothing follows it
+ */
+
+const askRequestSchema = z.object({
+  /** Absent on a resumed chat, where the question is already stored. */
+  question: z.string().trim().min(1).max(500).optional(),
+  chatId: z.uuid().optional(),
+});
+
+export const POST: APIRoute = async ({ request, locals }) => {
+  if (!askIsConfigured()) {
+    return json(
+      {
+        error:
+          "Asking is unavailable: this deployment has no AI_GATEWAY_API_KEY configured.",
+      },
+      503,
+    );
+  }
+
+  const parsed = askRequestSchema.safeParse(
+    await request.json().catch(() => null),
+  );
+  if (!parsed.success) {
+    return json({ error: "Ask a question of 500 characters or fewer." }, 400);
+  }
+
+  // Asking requires an account. The model is the expensive part of this site
+  // and every answer is stored against a conversation, so there is no anonymous
+  // path to run it. Definitive and free: no lookup below can change the answer.
+  const account = locals.account;
+  if (!account) return json({ error: "Sign in to ask the guide." }, 401);
+  const chatId = parsed.data.chatId ?? null;
+
+  const scope = await readerScope(locals.reader.chapter);
+  let question = parsed.data.question ?? null;
+  let history: Array<{ role: "user" | "assistant"; content: string }> = [];
+
+  if (chatId) {
+    const owned = await getOwnedChat(account.id, chatId);
+    // A chat belonging to someone else is reported exactly as one that does
+    // not exist. The response must not confirm that an id is real.
+    if (!owned) return json({ error: "That conversation was not found." }, 404);
+
+    if (question) {
+      await appendMessage({
+        chatId,
+        role: "user",
+        content: question,
+        chapter: scope.chapter,
+      });
+      history = chatHistory([...owned.messages, {
+        id: "pending",
+        role: "user" as const,
+        content: question,
+        sources: [],
+        followUps: [],
+        steps: [],
+        chapter: scope.chapter,
+      }]);
+    } else {
+      // Resume: the question is the trailing unanswered turn.
+      question = pendingQuestion(owned.messages);
+      if (!question) {
+        return json({ error: "That conversation has nothing to answer." }, 400);
+      }
+      history = chatHistory(owned.messages);
+    }
+  }
+
+  if (!question) {
+    return json({ error: "Ask a question of 500 characters or fewer." }, 400);
+  }
+
+  const asked = question;
+  const encoder = new TextEncoder();
+
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let closed = false;
+      const send = (event: unknown) => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        } catch {
+          closed = true;
+        }
+      };
+
+      const steps: AskStep[] = [];
+      try {
+        const answer = await askGuide(scope, asked, history, (step) => {
+          steps.push(step);
+          send({ type: "step", ...step });
+        });
+        if (chatId) {
+          // Stored with the sources, follow-ups, and trace as shown, so
+          // re-opening the chat shows what the reader actually saw.
+          await appendMessage({
+            chatId,
+            role: "assistant",
+            content: answer.answer,
+            chapter: scope.chapter,
+            sources: answer.sources,
+            followUps: answer.followUps,
+            steps,
+          });
+        }
+        send({ type: "answer", ...answer });
+      } catch (error) {
+        // The failure codes are operator vocabulary (AI_GATEWAY_CHAT_TIMEOUT
+        // and friends). Log them, show the reader a sentence.
+        console.error("reader_ask_failed", error);
+        send({
+          type: "error",
+          message:
+            "That question could not be answered just now. Try asking again.",
+        });
+      } finally {
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          // Already closed by the client disconnecting.
+        }
+      }
+    },
+  });
+
+  return new Response(body, {
+    headers: {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      // Reader-scoped: the same privacy rules as every other reader response.
+      "Cache-Control": "private, no-store, max-age=0",
+      "X-Accel-Buffering": "no",
+      Vary: "Cookie",
+    },
+  });
+};
+
+function json(body: unknown, status: number) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "private, no-store, max-age=0",
+      Vary: "Cookie",
+    },
+  });
+}
