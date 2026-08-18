@@ -31,8 +31,20 @@ const enabled = authIsConfigured();
 // rather than a modal, which is the honest degrade.
 const requested = Astro.url.searchParams.get("signin") === "1";
 const next = Astro.url.searchParams.get("next");
+// Explicit ?next wins; otherwise the page the reader is standing on IS the
+// destination — signing in from an article should land back on that article,
+// which the gated-route redirects alone never covered (the header and inline
+// openers used to lose the location entirely).
+const currentPath = `${Astro.url.pathname}${Astro.url.search}`;
+const fallbackNext =
+  Astro.url.pathname === "/" || Astro.url.pathname.startsWith("/sign-in")
+    ? null
+    : currentPath.replace(/[?&]signin=1/u, "").replace(/[?&]state=[^&]*/u, "");
+const candidate = next ?? fallbackNext;
 const safeNext =
-  next && next.startsWith("/") && !next.startsWith("//") ? next : null;
+  candidate && candidate.startsWith("/") && !candidate.startsWith("//")
+    ? candidate
+    : null;
 const problem =
   Astro.url.searchParams.get("state") === "expired"
     ? "That link has expired or was already used. Request a new one."

@@ -225,6 +225,20 @@
       "when": 1787011115995,
       "tag": "20260817235835_naive_elektra",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1787013837460,
+      "tag": "20260818004357_confused_switch",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1787015049057,
+      "tag": "20260818010409_handy_echo",
+      "breakpoints": true
     }
   ]
 }

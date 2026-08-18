@@ -1101,6 +1101,20 @@ export async function getEntityPage(
         : "evidence_fallback",
     summary: snapshot[0]?.summary ?? null,
     summaryChapter: snapshot[0]?.chapter ?? null,
+    // Rows arrive DESC with possible same-chapter revisions. First-wins per
+    // chapter keeps the latest snapshot (a naive Map would keep the LAST set,
+    // i.e. the oldest revision); reversed to ascending for consumers reading
+    // the arc forward.
+    summaryHistory: (() => {
+      const seen = new Set<number>();
+      const history: Array<{ chapter: number; summary: string }> = [];
+      for (const row of snapshot) {
+        if (!row.summary || seen.has(row.chapter)) continue;
+        seen.add(row.chapter);
+        history.push({ chapter: row.chapter, summary: row.summary });
+      }
+      return history.reverse();
+    })(),
     keyPoints: snapshot[0]?.keyPoints ?? [],
     aliases: readerVisibleAliases,
     observations: observationRows,

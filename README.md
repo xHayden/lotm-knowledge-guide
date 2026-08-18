@@ -150,14 +150,24 @@ AI_GATEWAY_MODEL=openai/gpt-5.6-luna
 AI_GATEWAY_REASONING_EFFORT=max
 ```
 
-The reader's ask console on the home page is the one exception to the provider
-switch: it always uses the Gateway (`AI_GATEWAY_MODEL`, default
-`openai/gpt-5.6-luna`) because a reader is waiting on the response, and it
-renders nothing at all when `AI_GATEWAY_API_KEY` is unset. It answers by
-calling the same chapter-scoped search and article lookups the search page and
-article pages use, so it cannot retrieve a fact from a chapter the reader has
-not reached; it sends the reader's question and those lookup results to the
-Gateway.
+Three reader-facing features are exceptions to the provider switch AND to
+"reader requests never call a language model" — all pinned to the Gateway
+(`AI_GATEWAY_MODEL`, default `openai/gpt-5.6-luna`), all disabled cleanly when
+`AI_GATEWAY_API_KEY` is unset, all feeding the model only chapter-scoped
+reader-repository data so nothing past the reader's boundary can be retrieved:
+
+- The **ask console** (account-required) answers questions through the same
+  search/article lookups the pages use, plus per-chapter recaps.
+- **Chapter recaps** (`reader.chapter_recaps`) are generated once per chapter
+  from its own text and cached forever; `pnpm recaps:backfill` pre-warms every
+  reader-visible chapter, and the spoiler gate lives solely in
+  `src/lib/recaps.ts` (never a chapter above the reader boundary).
+- **Entity digests** (`reader.entity_digests`) are the "Where things stand"
+  status and "Portrait" sections on entity pages: generated read-time per
+  (entity, article milestone), cached with an input hash, and regenerated in
+  place when adjudications change the article under an unchanged milestone.
+  Flag `READER_ENTITY_DIGEST` (default on, "0" off). First visit per milestone
+  blocks on generation; every later visit is a cache read.
 
 Gateway mode changes all non-vision semantic chat, including extraction,
 identity/component review, read-only semantic audits, image-context titles,

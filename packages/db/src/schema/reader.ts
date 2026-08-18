@@ -5,11 +5,11 @@ import {
   integer,
   jsonb,
   text,
-  timestamp,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { entityNames } from "./knowledge";
+import { createdAt, updatedAt } from "./helpers";
+import { entities, entityNames } from "./knowledge";
 import { readerSchema } from "./namespaces";
 import { books } from "./source";
 
@@ -46,12 +46,8 @@ export const artifactSlugs = readerSchema.table(
     entityNameId: uuid("entity_name_id")
       .notNull()
       .references(() => entityNames.id, { onDelete: "cascade" }),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
   },
   (table) => [
     // NOT unique on (book, slug), deliberately. One artifact often carries the
@@ -94,12 +90,8 @@ export const accounts = readerSchema.table(
     accountId: uuid("account_id").primaryKey(),
     email: text("email"),
     chapter: integer("chapter"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
   },
   (table) => [
     check(
@@ -129,12 +121,8 @@ export const chats = readerSchema.table(
     /** The opening question, trimmed — what the chat is called in a list. */
     title: text("title").notNull(),
     chapter: integer("chapter").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
   },
   (table) => [
     index("chats_account_idx").on(table.accountId, table.updatedAt),
@@ -169,9 +157,7 @@ export const chatMessages = readerSchema.table(
     steps: jsonb("steps").$type<Array<{ tool: string; detail: string }>>(),
     /** The reader boundary this specific turn was answered at. */
     chapter: integer("chapter").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
+    createdAt: createdAt(),
   },
   (table) => [
     index("chat_messages_chat_idx").on(table.chatId, table.createdAt),
@@ -194,9 +180,7 @@ export const chatMessages = readerSchema.table(
  */
 export const adminEmails = readerSchema.table("admin_emails", {
   email: text("email").primaryKey(),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
+  createdAt: createdAt(),
 });
 
 /**
@@ -234,12 +218,8 @@ export const corrections = readerSchema.table(
       .notNull(),
     /** Reviewer's note. The reader is never shown a bare status flip. */
     resolution: text("resolution"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
   },
   (table) => [
     index("corrections_status_idx").on(table.status, table.createdAt),
@@ -250,5 +230,111 @@ export const corrections = readerSchema.table(
       sql`${table.status} in ('open', 'accepted', 'declined')`,
     ),
     check("corrections_chapter_positive", sql`${table.chapter} > 0`),
+  ],
+);
+
+/**
+ * One stored recap per chapter — what happened in Chapter N, in plain prose.
+ *
+ * A projection over the immutable chapter text, generated once on first demand
+ * (a chapter's words never change, so neither does its recap) and readable
+ * forever after. Exists for the ask agent: audited chats show questions like
+ * "what happened in the chapter I just read?" failing because no chapter-shaped
+ * retrieval existed — full-text search has a literal dead zone for the phrase
+ * "chapter 8" while 105 chapter-8 documents sat unreachable beside it.
+ *
+ * Spoiler gating deliberately does NOT live here (source tables are not
+ * reader-scoped): the ONLY read path is the recap library, which refuses any
+ * chapter above the caller's reader scope.
+ */
+export const chapterRecaps = readerSchema.table(
+  "chapter_recaps",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    chapter: integer("chapter").notNull(),
+    body: text("body").notNull(),
+    /**
+     * Entities the recap mentions, resolved at generation against a scope
+     * pinned to this chapter. Soft references (no FK): a rebuild reissues
+     * entity ids, and the slugs/names remain honest as written. They exist so
+     * a recap-grounded answer can CITE — without them the flagship "what
+     * happened in chapter N" flow produced answers with zero linkable sources.
+     */
+    mentions: jsonb("mentions").$type<
+      Array<{ entityId: string; slug: string; name: string }>
+    >(),
+    /** Which model wrote it — recaps are regenerable, provenance is honesty. */
+    model: text("model").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("chapter_recaps_book_chapter_idx").on(
+      table.bookId,
+      table.chapter,
+    ),
+    check("chapter_recaps_chapter_positive", sql`${table.chapter} > 0`),
+    check("chapter_recaps_body_nonempty", sql`length(trim(${table.body})) > 0`),
+  ],
+);
+
+/**
+ * The model-written prose sections of an entity page: a current status and an
+ * extended character portrait, as of one article version.
+ *
+ * Keyed by (entity, as_of_chapter) where as_of_chapter is the article's last
+ * milestone at the viewer's boundary — the article is identical for every
+ * reader chapter between milestones, so the digest is too, and version-pinned
+ * views (?chapter=) reuse the same rows. Generated read-time through the
+ * Gateway and cached here; this is the second documented exception to "reader
+ * requests never call a language model", flagged READER_ENTITY_DIGEST.
+ *
+ * Inputs are exactly the chapter-scoped ReaderEntityPage being rendered, so a
+ * digest can never contain a fact the requesting reader could not already see.
+ * Cascades with entities: a corpus rebuild reissues entity ids and these rows
+ * are regenerable derivations, not records.
+ */
+export const entityDigests = readerSchema.table(
+  "entity_digests",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id")
+      .notNull()
+      .references(() => books.id, { onDelete: "cascade" }),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => entities.id, { onDelete: "cascade" }),
+    asOfChapter: integer("as_of_chapter").notNull(),
+    status: text("status").notNull(),
+    portrait: text("portrait").notNull(),
+    /**
+     * sha256 of the exact serialized input the digest was written from. The
+     * milestone alone is NOT a sufficient cache key: claim adjudications change
+     * articles under an unchanged milestone routinely (1,287 adjudication rows
+     * existed in a 15-chapter corpus), so a read that finds a row with a stale
+     * hash regenerates in place instead of serving prose about retracted facts.
+     */
+    inputHash: text("input_hash").notNull(),
+    model: text("model").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("entity_digests_entity_chapter_idx").on(
+      table.entityId,
+      table.asOfChapter,
+    ),
+    index("entity_digests_book_idx").on(table.bookId),
+    check("entity_digests_chapter_positive", sql`${table.asOfChapter} > 0`),
+    check(
+      "entity_digests_status_nonempty",
+      sql`length(trim(${table.status})) > 0`,
+    ),
+    check(
+      "entity_digests_portrait_nonempty",
+      sql`length(trim(${table.portrait})) > 0`,
+    ),
   ],
 );

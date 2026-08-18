@@ -2,10 +2,11 @@ import type { APIRoute } from "astro";
 import { z } from "zod";
 import { askGuide, askIsConfigured, type AskStep } from "@/lib/ask";
 import {
+  appendAssistantAnswer,
   appendMessage,
   chatHistory,
   getOwnedChat,
-  pendingQuestion,
+  pendingMessage,
 } from "@/lib/chats";
 import { readerScope } from "@/lib/database";
 
@@ -61,15 +62,26 @@ export const POST: APIRoute = async ({ request, locals }) => {
   const scope = await readerScope(locals.reader.chapter);
   let question = parsed.data.question ?? null;
   let history: Array<{ role: "user" | "assistant"; content: string }> = [];
+  // The exact user turn this run answers — the answer binds to it, so a
+  // racing second run cannot store a reply under the wrong question.
+  let answersMessageId: string | null = null;
+  let priorSources: Array<{
+    name: string;
+    chapter: number | null;
+    href: string | null;
+  }> = [];
 
   if (chatId) {
     const owned = await getOwnedChat(account.id, chatId);
     // A chat belonging to someone else is reported exactly as one that does
     // not exist. The response must not confirm that an id is real.
     if (!owned) return json({ error: "That conversation was not found." }, 404);
+    priorSources = owned.messages.flatMap((message) =>
+      message.role === "assistant" ? message.sources : [],
+    );
 
     if (question) {
-      await appendMessage({
+      answersMessageId = await appendMessage({
         chatId,
         role: "user",
         content: question,
@@ -86,10 +98,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
       }]);
     } else {
       // Resume: the question is the trailing unanswered turn.
-      question = pendingQuestion(owned.messages);
-      if (!question) {
+      const pending = pendingMessage(owned.messages);
+      if (!pending) {
         return json({ error: "That conversation has nothing to answer." }, 400);
       }
+      question = pending.content;
+      answersMessageId = pending.id;
       history = chatHistory(owned.messages);
     }
   }
@@ -115,22 +129,31 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
       const steps: AskStep[] = [];
       try {
-        const answer = await askGuide(scope, asked, history, (step) => {
-          steps.push(step);
-          send({ type: "step", ...step });
-        });
-        if (chatId) {
-          // Stored with the sources, follow-ups, and trace as shown, so
-          // re-opening the chat shows what the reader actually saw.
-          await appendMessage({
+        const answer = await askGuide(
+          scope,
+          asked,
+          history,
+          (step) => {
+            steps.push(step);
+            send({ type: "step", ...step });
+          },
+          { priorSources },
+        );
+        if (chatId && answersMessageId) {
+          // Stored with the sources, follow-ups, and trace as shown — but
+          // only if the question this run answered is still the newest turn.
+          // A racing run that already moved the conversation wins; this
+          // client still receives its answer, it is just not recorded twice.
+          const stored = await appendAssistantAnswer({
             chatId,
-            role: "assistant",
+            answersMessageId,
             content: answer.answer,
             chapter: scope.chapter,
             sources: answer.sources,
             followUps: answer.followUps,
             steps,
           });
+          if (!stored) console.warn("reader_ask_answer_not_stored", chatId);
         }
         send({ type: "answer", ...answer });
       } catch (error) {

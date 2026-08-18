@@ -435,6 +435,16 @@ flags it prices each model from `config/model-pricing.json`; with
 `--input-price`/`--output-price` in dollars per million tokens and
 `--chapters`, it projects a metered-API cost from the measured chapters.
 
+Public artifact URLs are a projection, not claim data: after each chapter's
+reader boundary activates, `projectReaderSlugBoundary` (pipeline/repair.ts)
+rebuilds `reader.artifact_slugs` through `projectArtifactSlugs` in `@lotm/db` —
+one clean slug per (entity, normalized name), attestation-weighted homonym
+ladder, wholesale delete+reinsert in one transaction. The same implementation
+backs the manual `pnpm project:slugs -- --apply` escape hatch. The stage is
+idempotent, outside every pipeline fingerprint, and fail-soft: a projection
+failure logs `reader_slug_projection: failed` and never fails the chapter,
+because the reader degrades to internal slugs rather than to dead links.
+
 ### Live telemetry on `/maintenance`
 
 The maintenance page tails `.data/logs/ingest.log` through

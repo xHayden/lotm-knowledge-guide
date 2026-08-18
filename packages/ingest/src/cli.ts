@@ -31,6 +31,7 @@ import { modelUsageLedger } from "./pipeline/model-usage";
 import { backfillPublishedSnapshots } from "./pipeline/snapshots";
 import {
   buildReaderEditorialBoundary,
+  projectReaderSlugBoundary,
   repairPublishedReaderArticles,
 } from "./pipeline/repair";
 import { chapterProjectionState } from "./pipeline/publication";
@@ -293,6 +294,9 @@ async function main() {
         throughChapter: target,
         activateReaderBoundary: false,
       });
+      // Baseline publishes designations exactly like `complete` does; the
+      // public-URL projection has to follow or every article serves hashed.
+      await projectReaderSlugBoundary(config, target);
       const [coverage, articles] = await Promise.all([
         auditChapterCoverage(config, target),
         auditReaderArticles(config, target, false),

@@ -131,7 +131,11 @@ const fraction = Math.min(1, Math.max(0, chapter / safePublished));
           third top-level child gets distributed to the centre of the header
           instead of sitting with the other controls. */}
       <div class="site-controls">
-        <a class="site-account" href="/sign-in" data-signin-open>
+        <a
+        class="site-account"
+        href={signedIn || currentPath === "/" ? "/sign-in" : `/sign-in?next=${encodeURIComponent(currentPath)}`}
+        data-signin-open
+      >
           <Icon name={signedIn ? "user-round" : "log-in"} size={14} />
           {signedIn ? "Account" : "Sign in"}
         </a>

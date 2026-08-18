@@ -1,5 +1,10 @@
 import type { APIRoute } from "astro";
 import { authIsConfigured, createAuthClient } from "@/lib/auth";
+import {
+  authNextCookieName,
+  authNextCookieOptions,
+  encodeAuthNext,
+} from "@/lib/auth-next";
 
 /**
  * Sends a magic link.
@@ -14,6 +19,7 @@ import { authIsConfigured, createAuthClient } from "@/lib/auth";
  */
 export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
   const form = await request.formData();
+  const secret = import.meta.env.COOKIE_SECRET;
   const wantsJson =
     request.headers.get("accept")?.includes("application/json") ?? false;
   const answer = (state: string, status = 200, error?: string) =>
@@ -41,6 +47,19 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
       "invalid",
       400,
       "Enter an email address in the form name@example.com.",
+    );
+  }
+
+  // The destination waits server-side for the round trip; it cannot ride the
+  // email (exact-match allow-list) and covers BOTH the dialog-fetch and the
+  // native form submission, which share this handler.
+  const requestedNext = String(form.get("next") ?? "");
+  const encodedNext = secret ? encodeAuthNext(requestedNext, secret) : null;
+  if (encodedNext) {
+    cookies.set(
+      authNextCookieName,
+      encodedNext,
+      authNextCookieOptions(import.meta.env.PROD),
     );
   }
 

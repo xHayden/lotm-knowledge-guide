@@ -5,10 +5,12 @@ import {
   type ReaderScope,
   searchReaderKnowledge,
 } from "@lotm/db";
-import { defaultAIGatewayModel, structuredAgentChat } from "@lotm/llm";
-import { db } from "@/lib/database";
-import { embedSearchQuery } from "@/lib/embedding";
-import runtimeDefaults from "../../config/runtime-defaults.json";
+import { structuredAgentChat } from "@lotm/llm";
+import { db } from "./database";
+import { embedSearchQuery } from "./embedding";
+import { factsWindow } from "./facts-window";
+import { gatewayIsConfigured, gatewayModelConfig } from "./gateway";
+import { getChapterRecap } from "./recaps";
 
 /**
  * The reader's question, answered by an agent that can only see what the
@@ -35,6 +37,14 @@ const readArgumentsSchema = z.object({
     .min(1)
     .max(200)
     .describe("The slug of an article returned by search_guide."),
+});
+
+const recapArgumentsSchema = z.object({
+  chapter: z
+    .number()
+    .int()
+    .min(1)
+    .describe("The chapter number to recap. Must be one the reader has read."),
 });
 
 const askAnswerSchema = z.object({
@@ -66,9 +76,11 @@ const systemPrompt = [
   "",
   "The reader is partway through the novel. Every tool you can call is already limited to the chapters they have read, so anything a tool returns is safe to repeat and anything it does not return is either unread or not in the guide. Never speculate past what the tools returned, never draw on outside knowledge of the series, and never hint that later material exists.",
   "",
-  "Work by looking things up. Call search_guide to find the relevant articles, then read_article for the detail behind the ones that matter. Two or three lookups is usually enough; search again with different wording if the first attempt misses.",
+  "Work by looking things up. For a question about a specific chapter — 'what happened in chapter 12', 'the chapter I just read' — call read_chapter_recap first; searching for chapter numbers finds nothing. Otherwise call search_guide to find the relevant articles, then read_article for the detail behind the ones that matter. Two or three lookups is usually enough; search again with different wording if the first attempt misses.",
   "",
-  "Then answer in plain prose — no Markdown, no headings, no bullet characters. Two short paragraphs at most. Attach a bracketed number to each claim, like [1], indexing the sources array in the order you first cite them. Only cite articles you actually read.",
+  "Facts carry an importance and sometimes an epistemic status. Where a fact is claimed, deduced, or rumored, qualify it in your answer ('reportedly', 'she claims') instead of asserting it flat. A totalFactCount larger than the facts shown means you are seeing a window; treat gaps as unknown, not as nothing having happened.",
+  "",
+  "Then answer in plain prose — no Markdown, no headings, no bullet characters. Two short paragraphs at most. Attach a bracketed number to each claim, like [1], indexing the sources array in the order you first cite them. Cite only what you actually consulted: articles you read, or — for recap-grounded claims — the articles listed under 'appearing' in that recap.",
   "",
   "Finish with up to three follow-up questions the reader might ask next, each one you know this guide can answer from what you just read. Phrase them the way a reader would, under ten words.",
   "",
@@ -83,37 +95,7 @@ export interface AskAnswer {
   followUps: string[];
 }
 
-/** Mirrors src/lib/embedding.ts: env first, shared runtime defaults after. */
-function askModelConfig() {
-  return {
-    // Pinned to the Gateway rather than following LLM_CHAT_PROVIDER: a reader
-    // is waiting on this response, and the local extraction model that serves
-    // ingestion is far too slow to hold a conversation.
-    LLM_CHAT_PROVIDER: "vercel-ai-gateway" as const,
-    AI_GATEWAY_API_KEY: import.meta.env.AI_GATEWAY_API_KEY,
-    AI_GATEWAY_MODEL:
-      import.meta.env.AI_GATEWAY_MODEL ?? defaultAIGatewayModel,
-    AI_GATEWAY_REASONING_EFFORT: "low" as const,
-    OLLAMA_BASE_URL:
-      import.meta.env.OLLAMA_BASE_URL ?? runtimeDefaults.ollamaBaseUrl,
-    OLLAMA_EXTRACTION_MODEL:
-      import.meta.env.OLLAMA_EXTRACTION_MODEL ??
-      runtimeDefaults.extractionModel,
-    OLLAMA_VISION_MODEL:
-      import.meta.env.OLLAMA_VISION_MODEL ?? runtimeDefaults.visionModel,
-    OLLAMA_EMBEDDING_MODEL:
-      import.meta.env.OLLAMA_EMBEDDING_MODEL ?? runtimeDefaults.embeddingModel,
-    OLLAMA_EMBEDDING_DIMENSIONS: Number.parseInt(
-      import.meta.env.OLLAMA_EMBEDDING_DIMENSIONS ??
-        String(runtimeDefaults.embeddingDimensions),
-      10,
-    ),
-  };
-}
-
-export function askIsConfigured() {
-  return Boolean(import.meta.env.AI_GATEWAY_API_KEY?.trim());
-}
+export const askIsConfigured = gatewayIsConfigured;
 
 function jsonSchemaParameters(schema: z.ZodType) {
   const { $schema: _schema, ...parameters } = z.toJSONSchema(schema);
@@ -139,6 +121,15 @@ const tools = [
       parameters: jsonSchemaParameters(readArgumentsSchema),
     },
   },
+  {
+    type: "function" as const,
+    function: {
+      name: "read_chapter_recap",
+      description:
+        "What happened in one specific chapter, in order. Use this FIRST for any question about a particular chapter ('what happened in the chapter I just read?'); article search cannot find chapters by number.",
+      parameters: jsonSchemaParameters(recapArgumentsSchema),
+    },
+  },
 ];
 
 export async function askGuide(
@@ -146,15 +137,35 @@ export async function askGuide(
   question: string,
   history: Array<{ role: "user" | "assistant"; content: string }>,
   onStep: (step: AskStep) => void,
+  options: {
+    /**
+     * Sources cited earlier in this stored conversation, so a follow-up can
+     * re-cite what a previous turn already read without re-looking it up.
+     * Seeded only at or below the current scope; the values came from the
+     * repository when stored, never from the model.
+     */
+    priorSources?: ReadonlyArray<{
+      name: string;
+      chapter: number | null;
+      href: string | null;
+    }>;
+  } = {},
 ): Promise<AskAnswer> {
   // Only a slug the reader's own scope actually returned may become a link, so
   // a misremembered slug degrades to an unlinked source rather than a 404. The
-  // chapter and the entity id come from the same place, never from the model.
-  //
-  // Citations are stored with a conversation and outlive the naming they were
-  // written under, so they link by id rather than by the name-derived slug,
-  // which moves as the corpus grows.
-  const visited = new Map<string, { chapter: number; entityId: string }>();
+  // chapter comes from the same place, never from the model.
+  const visited = new Map<string, number>();
+  for (const source of options.priorSources ?? []) {
+    const slug = source.href?.match(/^\/e\/([a-z0-9-]+)$/u)?.[1];
+    if (
+      slug &&
+      !/^[0-9a-f]{8}-/u.test(slug) &&
+      source.chapter !== null &&
+      source.chapter <= scope.chapter
+    ) {
+      visited.set(slug, source.chapter);
+    }
+  }
 
   const executeTool = async (name: string, rawArguments: unknown) => {
     if (name === "search_guide") {
@@ -166,10 +177,7 @@ export async function askGuide(
         limit: 8,
       });
       for (const match of matches) {
-        visited.set(match.slug, {
-          chapter: match.firstKnownChapter,
-          entityId: match.entityId,
-        });
+        visited.set(match.slug, match.firstKnownChapter);
       }
       return {
         results: matches.map((match) => ({
@@ -182,6 +190,40 @@ export async function askGuide(
       };
     }
 
+    if (name === "read_chapter_recap") {
+      const { chapter } = recapArgumentsSchema.parse(rawArguments);
+      if (chapter > scope.chapter) {
+        return {
+          available: false,
+          note: `The reader has only read through Chapter ${scope.chapter}.`,
+        };
+      }
+      const recap = await getChapterRecap(
+        db,
+        scope,
+        chapter,
+        gatewayModelConfig(),
+      );
+      if (!recap) {
+        return {
+          available: false,
+          note: "No recap could be produced for that chapter.",
+        };
+      }
+      for (const mention of recap.mentions) {
+        if (!visited.has(mention.slug)) visited.set(mention.slug, chapter);
+      }
+      return {
+        available: true,
+        chapter: recap.chapter,
+        recap: recap.body,
+        appearing: recap.mentions.map((mention) => ({
+          name: mention.name,
+          slug: mention.slug,
+        })),
+      };
+    }
+
     const { slug } = readArgumentsSchema.parse(rawArguments);
     const page = await getEntityPage(db, scope, slug);
     if (!page) {
@@ -190,10 +232,7 @@ export async function askGuide(
         note: "No such article is visible at this reader's chapter. Search again rather than guessing a slug.",
       };
     }
-    visited.set(page.topic.slug, {
-      chapter: page.topic.firstKnownChapter,
-      entityId: page.topic.entityId,
-    });
+    visited.set(page.topic.slug, page.topic.firstKnownChapter);
     return {
       found: true,
       slug: page.topic.slug,
@@ -201,26 +240,70 @@ export async function askGuide(
       kind: page.topic.kind ?? null,
       firstKnownChapter: page.topic.firstKnownChapter,
       summary: page.summary,
-      keyPoints: page.keyPoints,
+      summaryChapter: page.summaryChapter,
       aliases: page.aliases.map((alias) => alias.name),
-      // Bounded: an article's long tail of minor observations costs prompt
-      // budget without changing the answer.
-      facts: page.observations.slice(0, 40).map((observation) => ({
-        chapter: observation.chapter,
-        text: observation.text,
+      // A window, not the record: head anchors the origin, criticals always
+      // survive, the tail carries what is current, and elision markers say
+      // where the gaps are. totalFactCount tells the model it is a window.
+      totalFactCount: page.observations.length,
+      facts: factsWindow(page.observations, 40).map((entry) =>
+        "omitted" in entry
+          ? entry
+          : {
+              chapter: entry.chapter,
+              text: entry.text,
+              importance: entry.importance,
+              ...(entry.status !== "observed" && entry.status !== "confirmed"
+                ? { status: entry.status }
+                : {}),
+            },
+      ),
+      // The per-chapter digest of what each chapter taught about this subject
+      // — the one structure purpose-built for "what happened", which never
+      // reached the model before. Arrives newest-first; presented ascending.
+      byChapter: [...page.chapterUpdates]
+        .slice(0, 15)
+        .reverse()
+        .map((update) => ({
+          chapter: update.chapter,
+          learned: update.items.map((item) => item.text),
+        })),
+      details: page.structuredDetails.slice(-25).map((detail) => ({
+        chapter: detail.chapter,
+        kind: detail.kind,
+        text: detail.text,
       })),
-      connections: page.relationships.slice(0, 25).map((relationship) => ({
-        predicate: relationship.predicate,
-        direction: relationship.direction,
-        relatedName: relationship.relatedTopic.name,
-        relatedSlug: relationship.relatedTopic.slug,
-        text: relationship.text,
+      connections: [
+        ...page.relationships.slice(0, 25).map((relationship) => ({
+          predicate: relationship.predicate,
+          direction: relationship.direction,
+          relatedName: relationship.relatedTopic.name,
+          relatedSlug: relationship.relatedTopic.slug,
+          text: relationship.text,
+          chapter: relationship.chapter,
+        })),
+        ...page.structuredConnections.slice(0, 15).map((connection) => ({
+          predicate: connection.kind,
+          direction: connection.direction,
+          relatedName: connection.relatedTopic.name,
+          relatedSlug: connection.relatedTopic.slug,
+          text: connection.text,
+          chapter: connection.chapter,
+        })),
+      ],
+      // For thin evidence_fallback articles these mentions are the page's
+      // only substance; without them the agent reported such entities as
+      // having nothing recorded at all.
+      mentionedIn: page.contextualMentions.slice(0, 10).map((mention) => ({
+        chapter: mention.chapter,
+        text: mention.text,
+        about: mention.sourceTopic.name,
       })),
     };
   };
 
   const answer = await structuredAgentChat(
-    askModelConfig(),
+    gatewayModelConfig(),
     askAnswerSchema,
     [
       { role: "system", content: systemPrompt },
@@ -258,8 +341,8 @@ export async function askGuide(
       const seen = visited.get(source.slug);
       return {
         name: source.name,
-        chapter: seen?.chapter ?? null,
-        href: seen ? readerEntityPath(source.slug) : null,
+        chapter: seen ?? null,
+        href: seen !== undefined ? readerEntityPath(source.slug) : null,
       };
     }),
     followUps: answer.followUps,

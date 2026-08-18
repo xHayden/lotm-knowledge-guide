@@ -8,69 +8,84 @@ means, so none of it survives only in a review transcript.
 Delete an entry when it ships. An entry that cannot state its "done" condition
 does not belong here.
 
-## Reader URLs and the slug projection
-
-**The projection does not run after a resumable background ingest.** `pnpm
-rebuild` runs `pnpm project:slugs -- --apply` after ingestion, but
-`pnpm ingest:start` does not, so chapters that land in the background have no
-public URL until someone runs it. The reader degrades correctly — the coalesce
-falls back to the internal slug and the pages work — but the URLs are the ugly
-ones until then.
-
-*Done when:* the projection runs as part of chapter publication inside
-ingestion, with [`pipeline.md`](./pipeline.md) updated to name the new
-projection stage and its owner.
-
-**`pipeline.md` does not yet describe the slug projection.** The working
-agreement requires the pipeline map to change in the same change as stage
-ownership. This slipped, and the entry above is the natural place to fix it.
-
-*Done when:* `pipeline.md` lists `reader.artifact_slugs` alongside the article,
-search, and graph projections.
-
 ## Corpus defects the URL layer only papers over
 
-**Two different entities are both named "Klein".** One carries 48 observations
-and shares Zhou Mingrui's identity; the other has a single observation. They are
-not merged, so the second takes `/klein-2`. The projection ranks by recorded
-substance, so the bare `/klein` goes to the real one — but the duplicate is a
-resolver defect, not a naming problem, and the ladder is hiding it.
+**Two different entities are both named "Klein".** One carries the real
+Klein/Zhou Mingrui identity with hundreds of observations; the other has a
+single observation. They are not merged, so the second takes `/e/klein-2`. The
+projection ranks by recorded substance, so the bare `/e/klein` goes to the real
+one — but the duplicate is a resolver defect, not a naming problem, and the
+ladder is hiding it.
 
 *Done when:* identity resolution merges or explains the pair. The URL behavior
 needs no change either way.
 
+## Ask agent and stored chats
+
+**Digest status never reaches the agent.** `read_article` re-derives "where is
+X now" from raw facts while `reader.entity_digests` holds exactly that answer,
+cached and spoiler-safe. Deliberately deferred: a read-if-exists lookup is
+cheap, but generating inside a tool call would put a 5–20s blocking call inside
+the 90s ask budget.
+
+*Done when:* `read_article` includes the cached digest status for
+(entity, last milestone ≤ scope) — strictly read-if-exists, never generating.
+
+**Recaps have no reader-facing surface.** Only the agent reads them, so recap
+quality has no human eyeballs. The progress page is the natural, guaranteed
+spoiler-safe home (the recap of the chapter you just marked read).
+
+*Done when:* progress.astro renders the cached recap for `scope.chapter`,
+labeled AI-written, cached-only — never generating on this path.
+
+**The article lead has no citations.** `entity_snapshots.summary_claim_ids` is
+populated on 100% of snapshots and surfaced nowhere; the lead is the most
+prominent prose on every article and the only prose without receipts, while the
+chapter timeline already resolves citations through `claimsById`.
+
+*Done when:* the lead hangs `Citation` markers off `summaryClaimIds` resolved
+through the existing map.
+
+## Dead channels (flagged, not fixed)
+
+**`entity_snapshots.key_points` is never written.** Both editorial builders
+hardcode `keyPoints: []`; 0 of 153 snapshots carry one, yet the schema,
+contract, and "In brief" markup all exist. The new features deliberately do not
+consume it (see the contract comment). Populating it is an editorial feature to
+design, not a rendering fix.
+
+**`entity_presentations.short_description` is dead on both ends.** The prompt
+requests it, the citation gate nulls it (0 of 132 presentations carry one), and
+`ReaderTopic.description` loads it but nothing renders it. First diagnose why
+every candidate nulls at the gate; then surface it in search results, suggest,
+and the agent's search payload.
+
 ## Accounts
 
 **Every request carrying a Supabase cookie makes an auth-server round trip.**
-`resolveAccount` calls `getUser()`, which verifies the token rather than
-trusting the cookie's decoded claims — that is the point, and it is why the
-account boundary is real. It is still a network hop per request, skipped only
-for readers with no `sb-` cookie at all.
-
-*Done when:* measured under load. If it matters, the fix is a short-lived
-verification cache keyed on the token, never a switch to trusting claims.
-
-**Duplicate column helpers.** `reader.ts` hand-rolls
-`timestamp("created_at", …).defaultNow().notNull()` because `createdAt()` is
-private to `knowledge.ts`, and there is no `updatedAt()` helper at all.
-
-*Done when:* both helpers are shared. Deliberately not done while an ingestion
-run is in flight, since it touches a core schema module to save one line.
-
-## Test coverage
-
-**The API routes and Astro components have no automated coverage.** The pure
-logic is tested (slug ladder, citation parsing, transcript rules, progress
-arbitration). The transport, ownership gating, and chat resume paths were
-verified by hand and with Playwright, but nothing pins them.
-
-*Done when:* the ownership boundary in particular is covered — a second account
-receiving 404 from `/chat/<id>` and `/api/ask` is the assertion that matters,
-and it was found by hand once already.
+Measured 2026-08-17 against local GoTrue, isolated from middleware's other
+work: getUser p50 18.3ms, p95 23.0ms over 20 calls. Negligible locally; worth
+re-measuring against a deployed auth server before calling it a problem. The
+fix, if ever needed, is a short-lived verification cache keyed on the token —
+never a switch to trusting decoded claims.
 
 ## Pre-existing, not introduced here
 
 **Migration `20260726035210_backfill_claim_publications` has no snapshot.** A
-hand-written July data migration. `drizzle-kit check` passes, the journal is
-strictly increasing, and the snapshot chain is intact, so nothing is broken
-today; a future `drizzle-kit` operation that walks every snapshot may complain.
+hand-written July data migration.
+`drizzle-kit check` passes, the journal is strictly increasing, and the
+snapshot chain is intact; a future `drizzle-kit` operation that walks every
+snapshot may complain.
+
+## Recently closed (context for the next reader)
+
+- Slug projection now runs inside ingestion (`projectReaderSlugBoundary` in
+  pipeline/repair.ts, covering both `complete` loops and `baseline`), is
+  documented in pipeline.md §9, and shares one implementation with
+  `pnpm project:slugs`.
+- Magic-link sign-in now lands on the page the reader was headed to, carried
+  by the signed `lotm-auth-next` cookie (sameSite lax — a magic-link click is
+  a cross-site top-level navigation, so strict would never be sent).
+- The chat ownership boundary and the two-question resume race are pinned by
+  `src/lib/chats.db.test.ts` against the real database.
+- Timestamp column helpers are shared (`packages/db/src/schema/helpers.ts`).

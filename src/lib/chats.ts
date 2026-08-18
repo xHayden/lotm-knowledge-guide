@@ -132,19 +132,76 @@ export async function appendMessage(input: {
   followUps?: string[];
   steps?: AskStep[];
 }) {
-  await db.insert(chatMessages).values({
-    chatId: input.chatId,
-    role: input.role,
-    content: input.content,
-    chapter: input.chapter,
-    sources: input.sources ?? [],
-    followUps: input.followUps ?? [],
-    steps: input.steps ?? [],
-  });
+  const [row] = await db
+    .insert(chatMessages)
+    .values({
+      chatId: input.chatId,
+      role: input.role,
+      content: input.content,
+      chapter: input.chapter,
+      sources: input.sources ?? [],
+      followUps: input.followUps ?? [],
+      steps: input.steps ?? [],
+    })
+    .returning({ id: chatMessages.id });
   await db
     .update(chats)
     .set({ updatedAt: new Date() })
     .where(eq(chats.id, input.chatId));
+  return row?.id ?? null;
+}
+
+/**
+ * Store the answer to ONE SPECIFIC question, or store nothing.
+ *
+ * The naive "insert unless the last turn is already an assistant" check fails
+ * the audited two-tab race: with [Q1, Q2] both pending, answer A1 landed under
+ * Q2 (misattributed) and A2 was silently dropped — leaving a question that
+ * could never be answered, since resume only fires when the transcript ends on
+ * a user turn. Identity fixes what role could not: the answer is stored only
+ * if the message it answers is STILL the newest turn, checked under a lock on
+ * the chat row so two racers serialize.
+ *
+ * Returns false when someone else moved the conversation first; the caller
+ * still streams its answer to its own client, it just does not record it.
+ */
+export async function appendAssistantAnswer(input: {
+  chatId: string;
+  answersMessageId: string;
+  content: string;
+  chapter: number;
+  sources: AskAnswer["sources"];
+  followUps: string[];
+  steps: AskStep[];
+}): Promise<boolean> {
+  return db.transaction(async (transaction) => {
+    await transaction
+      .select({ id: chats.id })
+      .from(chats)
+      .where(eq(chats.id, input.chatId))
+      .for("update");
+    const [newest] = await transaction
+      .select({ id: chatMessages.id })
+      .from(chatMessages)
+      .where(eq(chatMessages.chatId, input.chatId))
+      .orderBy(desc(chatMessages.createdAt), desc(chatMessages.id))
+      .limit(1);
+    if (newest?.id !== input.answersMessageId) return false;
+    await transaction.insert(chatMessages).values({
+      chatId: input.chatId,
+      role: "assistant",
+      content: input.content,
+      chapter: input.chapter,
+      sources: input.sources,
+      followUps: input.followUps,
+      steps: input.steps,
+    });
+    await transaction
+      .update(chats)
+      .set({ updatedAt: new Date() })
+      .where(eq(chats.id, input.chatId));
+    return true;
+  });
 }
 
 /**
@@ -153,14 +210,31 @@ export async function appendMessage(input: {
  * makes a refresh mid-answer harmless.
  */
 export function pendingQuestion(messages: readonly ChatMessage[]) {
-  const last = messages.at(-1);
-  return last?.role === "user" ? last.content : null;
+  return pendingMessage(messages)?.content ?? null;
 }
 
-/** Prior turns as the agent consumes them, oldest first, bounded. */
+/** The trailing unanswered turn itself — identity for the answer to bind to. */
+export function pendingMessage(messages: readonly ChatMessage[]) {
+  const last = messages.at(-1);
+  return last?.role === "user" ? { id: last.id, content: last.content } : null;
+}
+
+/**
+ * Prior turns as the agent consumes them, oldest first, bounded.
+ *
+ * Assistant turns carry a compact trailer naming the articles they consulted:
+ * without it the agent forgets what it already read and either re-searches
+ * everything on each follow-up or answers from prose with no way to re-cite.
+ */
 export function chatHistory(messages: readonly ChatMessage[], turns = 6) {
   return messages
     .slice(0, -1)
     .slice(-turns)
-    .map((message) => ({ role: message.role, content: message.content }));
+    .map((message) => {
+      const consulted =
+        message.role === "assistant" && message.sources.length > 0
+          ? `\n[consulted: ${message.sources.map((source) => source.name).join(", ")}]`
+          : "";
+      return { role: message.role, content: `${message.content}${consulted}` };
+    });
 }

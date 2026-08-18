@@ -13,6 +13,7 @@ import {
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import Citation from "@/components/Citation.astro";
 import ChapterSwitcher from "@/components/ChapterSwitcher.astro";
+import { getEntityDigest } from "@/lib/entity-digest";
 import ReportMistake from "@/components/ReportMistake.astro";
 import LinkedText from "@/components/LinkedText.astro";
 import {
@@ -134,6 +135,17 @@ const images = entity
     })
   : [];
 const article = entity ? buildReaderArticle(entity) : null;
+
+// The model-written status + portrait, cached per (entity, milestone). Skipped
+// when the version-view slug fallback fired (the article could not be resolved
+// at the viewed scope, so key and content could disagree). First visit per
+// milestone blocks on generation; every later visit is a cache read.
+const digestMilestone =
+  articleMilestones.filter((value) => value <= effectiveChapter).at(-1) ?? null;
+const digest =
+  entity && digestMilestone !== null && viewedSlug
+    ? await getEntityDigest(scope, entity, digestMilestone)
+    : null;
 // The article lead doubles as the meta description, clipped to the length
 // search results actually display.
 const metaDescription = article?.lead
@@ -157,6 +169,8 @@ const articleTexts =
           ...entity.chapterUpdates.flatMap((group) =>
             group.items.map((item) => item.text),
           ),
+          digest?.status ?? null,
+          digest?.portrait ?? null,
         ] as Array<string | null>
       ).filter((text): text is string => Boolean(text))
     : [];
@@ -323,6 +337,48 @@ const claimsById = entity
             </p>
           )}
         </header>
+
+        {digest && (
+          <aside class="digest-status" aria-labelledby="digest-status-heading">
+            <h2 class="digest-status__heading" id="digest-status-heading">
+              Where things stand
+              <span class="digest-status__meta">
+                as of Chapter {digest.asOfChapter} · AI-written, needs review
+              </span>
+            </h2>
+            <p>
+              <LinkedText
+                text={digest.status}
+                topics={linkedTopics}
+                selfNames={selfShieldNames}
+                canonicalNames={canonicalHeadingByEntity}
+              />
+            </p>
+          </aside>
+        )}
+
+        {digest && (
+          <section class="digest-portrait" aria-labelledby="portrait-heading">
+            <h2 id="portrait-heading">
+              Portrait
+              <span class="digest-status__meta">AI-written, needs review</span>
+            </h2>
+            {digest.portrait
+              .split(/\n{2,}/)
+              .map((paragraph) => paragraph.trim())
+              .filter(Boolean)
+              .map((paragraph) => (
+                <p>
+                  <LinkedText
+                    text={paragraph}
+                    topics={linkedTopics}
+                    selfNames={selfShieldNames}
+                    canonicalNames={canonicalHeadingByEntity}
+                  />
+                </p>
+              ))}
+          </section>
+        )}
 
         {entity.overviewStatus === "evidence_fallback" && (
           <aside class="notice notice--inset" role="note">

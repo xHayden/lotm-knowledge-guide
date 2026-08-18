@@ -45,6 +45,7 @@
     "audit:review": "pnpm --filter @lotm/ingest run audit:review",
     "audit:db": "pnpm --filter @lotm/ingest exec node --import tsx src/cli.ts database-audit",
     "audit:kinds": "pnpm exec tsx scripts/audit-entity-kinds.ts",
+    "recaps:backfill": "pnpm --filter @lotm/db exec node --import tsx ../../scripts/backfill-chapter-recaps.ts",
     "project:slugs": "pnpm --filter @lotm/db exec node --import tsx ../../scripts/project-reader-slugs.ts",
     "audit:topics": "pnpm --filter @lotm/ingest run audit:topics",
     "audit:usage": "node ./scripts/model-usage.mjs",

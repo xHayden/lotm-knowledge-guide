@@ -34,6 +34,7 @@ function personPage(observations: ReaderObservation[]): ReaderEntityPage {
     overviewStatus: "generated",
     summary:
       "Klein Moretti is a history graduate living with his family in Tingen.",
+    summaryHistory: [],
     summaryChapter: 3,
     keyPoints: [],
     aliases: [],

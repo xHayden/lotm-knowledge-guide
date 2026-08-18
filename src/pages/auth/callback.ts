@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
 import { createAuthClient, ensureAccountRow } from "@/lib/auth";
+import { authNextCookieName, decodeAuthNext } from "@/lib/auth-next";
 
 /**
  * Completes a magic link.
@@ -22,8 +23,17 @@ export const GET: APIRoute = async ({ url, cookies, request, redirect }) => {
 
   await ensureAccountRow({ id: data.user.id, email: data.user.email ?? null });
   const next = url.searchParams.get("next");
+  const secret = import.meta.env.COOKIE_SECRET;
+  const stored = secret
+    ? decodeAuthNext(cookies.get(authNextCookieName)?.value, secret)
+    : null;
+  cookies.delete(authNextCookieName, { path: "/" });
   // Only same-site paths, so the callback cannot be used as an open redirect.
+  // A query param (nothing supplies one today) would win; the signed cookie is
+  // what actually carries the destination across the email round trip.
   const destination =
-    next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
+    next && next.startsWith("/") && !next.startsWith("//")
+      ? next
+      : stored ?? "/";
   return redirect(destination, 303);
 };

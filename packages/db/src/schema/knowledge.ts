@@ -21,6 +21,7 @@ import {
   runState,
   structuredDetailKind,
 } from "./enums";
+import { createdAt } from "./helpers";
 import { knowledgeSchema } from "./namespaces";
 import { books, documents, sourceBlocks } from "./source";
 import {
@@ -51,8 +52,6 @@ import {
 const sqlStringList = (values: readonly string[]) =>
   sql.raw(values.map((value) => `'${value.replaceAll("'", "''")}'`).join(", "));
 
-const createdAt = () =>
-  timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
 
 const confidence = () => real("confidence").default(1).notNull();
 

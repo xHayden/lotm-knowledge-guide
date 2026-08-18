@@ -102,6 +102,19 @@ export interface ReaderEntityPage {
   overviewStatus: "generated" | "evidence_fallback";
   summary: string | null;
   summaryChapter: number | null;
+  /**
+   * Every cumulative summary the corpus holds for this artifact at or below
+   * the scope, ascending — the arc of what the guide understood, boundary by
+   * boundary. The rows were always loaded for chapterUpdates and then
+   * discarded; portrait generation is what finally consumes them.
+   */
+  summaryHistory: Array<{ chapter: number; summary: string }>;
+  /**
+   * DEAD CHANNEL, kept for contract stability: generation hardcodes
+   * `keyPoints: []` (snapshots.ts) and 0 of 153 corpus snapshots carry one.
+   * Do not build features on it; populating it is a deliberate editorial
+   * feature, not a rendering fix.
+   */
   keyPoints: string[];
   aliases: ReaderAlias[];
   observations: ReaderObservation[];

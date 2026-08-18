@@ -3841,3 +3841,65 @@ a.chapter-switch__step:hover {
   overflow: hidden;
   clip-path: inset(50%);
 }
+
+/* --------------------------------------------------------------------------
+   Entity digest (status + portrait)
+   -------------------------------------------------------------------------- */
+
+/* Where things stand: a plate directly under the article head. Distinct from
+   the editorial lead above it — this is model prose regenerated as the article
+   moves, and it says so. */
+.digest-status {
+  margin-top: var(--space-lg);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--brass);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  padding: var(--space-md) var(--space-lg);
+  max-width: var(--measure);
+}
+
+.digest-status__heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin: 0 0 var(--space-xs);
+  font-size: var(--text-md);
+}
+
+.digest-status__meta {
+  color: var(--ink-faint);
+  font-family: var(--font-label);
+  font-size: var(--text-2xs);
+  font-weight: 400;
+  letter-spacing: 0.015em;
+}
+
+.digest-status p {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-base);
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+.digest-portrait {
+  margin-top: var(--space-2xl);
+  max-width: var(--measure);
+}
+
+.digest-portrait h2 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+  border-bottom: 1px solid var(--rule-strong);
+  padding-bottom: var(--space-2xs);
+  margin-bottom: var(--space-md);
+}
+
+.digest-portrait p {
+  margin: 0 0 var(--space-md);
+  line-height: 1.7;
+  text-wrap: pretty;
+}

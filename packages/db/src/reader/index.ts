@@ -6,6 +6,7 @@ export * from "./entity-kinds";
 export * from "./identity";
 export * from "./importance";
 export * from "./policies";
+export * from "./project-slugs";
 export * from "./repository";
 export * from "./routes";
 export * from "./scope";
