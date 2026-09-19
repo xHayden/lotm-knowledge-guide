@@ -438,15 +438,17 @@ async function postOllamaJson<T>(
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
   }).catch((cause) => {
-    throw new Error(`${errorNamespace}${abortSuffix(cause)}`);
+    throw new Error(`${errorNamespace}${abortSuffix(cause)}`, { cause });
   });
   if (!response.ok) {
-    throw new Error(`${errorNamespace}_REQUEST_FAILED`);
+    throw new Error(`${errorNamespace}_REQUEST_FAILED`, {
+      cause: { status: response.status, statusText: response.statusText },
+    });
   }
   try {
     return (await response.json()) as T;
-  } catch {
-    throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+  } catch (cause) {
+    throw new Error(`${errorNamespace}_RESPONSE_INVALID`, { cause });
   }
 }
 
@@ -961,10 +963,12 @@ async function gatewayChatRequest(
       ),
     },
   ).catch((cause) => {
-    throw new Error(`${errorNamespace}${abortSuffix(cause)}`);
+    throw new Error(`${errorNamespace}${abortSuffix(cause)}`, { cause });
   });
   if (!response.ok) {
-    throw new Error(`${errorNamespace}_REQUEST_FAILED`);
+    throw new Error(`${errorNamespace}_REQUEST_FAILED`, {
+      cause: { status: response.status, statusText: response.statusText },
+    });
   }
   let payload: unknown;
   if (streaming) {
@@ -1003,14 +1007,14 @@ async function gatewayChatRequest(
       ) {
         throw error;
       }
-      throw new Error(`${errorNamespace}${abortSuffix(error)}`);
+      throw new Error(`${errorNamespace}${abortSuffix(error)}`, { cause: error });
     }
     payload = assembler.finish();
   } else {
     try {
       payload = await response.json();
-    } catch {
-      throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
+    } catch (cause) {
+      throw new Error(`${errorNamespace}_RESPONSE_INVALID`, { cause });
     }
   }
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {

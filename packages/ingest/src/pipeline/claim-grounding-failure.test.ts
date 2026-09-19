@@ -52,6 +52,12 @@ describe("grounding protocol is not a semantic judgment", () => {
     expect(result.output).toBe(output);
     expect(artifacts.writes).toEqual([{ degraded: false, verdicts: [{claimIndex: 0, aboutBoundSubject: true}] }]);
   });
+  it("does not reinterpret an unknown string answer as a negative judgment", async () => {
+    fetchMock.mockImplementation(async () => Response.json({message: {content: '{"verdicts":[{"claimIndex":0,"aboutBoundSubject":"uncertain"}]}'}}));
+    await expect(applyClaimGroundingGate(input)).rejects.toThrow("SCHEMA_INVALID");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(artifacts.writes).toEqual([]);
+  });
   it.each(["empty", "timeout"])("never turns exhausted %s into accept-all", async (failure) => {
     if (failure === "empty") fetchMock.mockImplementation(async () => Response.json({message:{content:""}}));
     else fetchMock.mockRejectedValue(new DOMException("timeout", "TimeoutError"));

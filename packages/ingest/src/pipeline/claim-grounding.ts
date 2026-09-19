@@ -1015,7 +1015,9 @@ async function adjudicateAndRepairFlaggedClaims(
           );
           const result = await claimGroundingStructuredChat(
             config,
-            claimGroundingVerdictBatchSchema,
+            config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0"
+              ? claimGroundingVerdictBatchFormatSchema
+              : claimGroundingVerdictBatchSchema,
             [
               {
                 role: "system",
@@ -1069,7 +1071,9 @@ async function adjudicateAndRepairFlaggedClaims(
           );
           const result = await claimGroundingStructuredChat(
             config,
-            claimGroundingRevisionBatchSchema,
+            config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0"
+              ? claimGroundingRevisionBatchFormatSchema
+              : claimGroundingRevisionBatchSchema,
             [
               {
                 role: "system",
@@ -1188,7 +1192,9 @@ async function adjudicateSubjectFlaggedClaims(
           );
           const result = await claimGroundingStructuredChat(
             config,
-            claimGroundingSubjectVerdictBatchSchema,
+            config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0"
+              ? claimGroundingSubjectVerdictBatchFormatSchema
+              : claimGroundingSubjectVerdictBatchSchema,
             [
               {
                 role: "system",

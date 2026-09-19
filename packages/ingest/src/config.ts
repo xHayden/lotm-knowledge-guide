@@ -139,6 +139,10 @@ const environmentSchema = z.object({
   // Mrs. Rochelle, ch42 Klee) under the rebuild configuration, which alone
   // did not close them. "0" removes the demonstration for A/B.
   RESOLVER_CURRENT_CONTINUATION_DEMO: z.enum(["0", "1"]).optional(),
+  // Model-classified items compare source-local possession/continuity before
+  // choosing identity, in the existing resolver call. "0" restores the old
+  // three-field response contract. Person/role requests are unchanged.
+  RESOLVER_ITEM_CONTINUITY: z.enum(["0", "1"]).optional(),
   // Relationship-edge guards: demote matrix-fused causative predicates
   // (mechanical regex, zero corpus false positives) and model-labeled episodic
   // relationships to observations at wire normalization. Demote-never-drop.

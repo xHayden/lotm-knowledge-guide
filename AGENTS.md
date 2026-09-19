@@ -56,6 +56,14 @@ that depends on layered flags, run the standing joint gate
 (`.replay-joint-gate.mjs`, frozen fixture with its own DB provenance because
 rebuilds wipe the audit rows it was built from) and converge it first.
 
+The combined gate uses the production request builder, including response-enum
+ordering before display-card sorting. Include the private item-continuity
+fixtures with `--cases .data/jev-audit/item-continuity-cases.json` when running
+the gate from the repository root (adjust the path if running through a package
+directory). See `docs/pipeline-remediation.md` for the complete command and
+remaining diagnostic cases. Never treat a three-field replay parser as validation
+of the item resolver's five-field contract.
+
 Two scoring rules from measured failure: temp-0 same-seed generation is
 nondeterministic on marginal packets (observed 1-in-8 and 1-in-3 flips on
 byte-identical requests), so every replay case runs at least 3 times and passes

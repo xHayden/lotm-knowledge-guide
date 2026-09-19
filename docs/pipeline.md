@@ -122,6 +122,15 @@ referent ID after generation. The model proposes:
 This is deliberately provisional. Local candidate routing improves focus but
 has no final identity authority.
 
+With default-on `RESOLVER_ITEM_CONTINUITY`, a model-classified `item` writes
+`currentReferent` and `candidateComparison` before its choice in the same call.
+The prompt distinguishes separate possessions from continuing possession or
+source-supported transfer. Prompt examples, demonstrations, generation schema,
+parser and cache share this contract; comparison text is private diagnostic
+output, never a code-scored identity rule. Non-item requests are unchanged;
+`0` restores the three-field contract. The flag is recorded in publication
+provenance. Request assembly is shared with recorded-failure replay tooling.
+
 `candidateHandle` is generated against a per-referent enum of that referent's
 exact candidate handles, so an out-of-set handle cannot be produced. Because
 this stage is a non-authoritative proposal, a single referent that still
@@ -385,7 +394,9 @@ one of the ownership conflicts identified by the September Jev investigation.
 With default `SEMANTIC_REVIEW_FAIL_CLOSED`, generated verdict/revision index
 sets must cover the requested batch exactly inside the generation retry
 boundary. Missing/duplicate/foreign indexes are protocol failures, never
-fabricated all-false semantic answers. Exhausted transport, empty, or generated
+fabricated all-false semantic answers. The parser uses the same strict schema
+as generation; an unknown string such as `uncertain` cannot become boolean
+false through legacy coercion. Exhausted transport, empty, or generated
 protocol failures stop rather than producing accept-all; timeout retries use
 the full three-retry budget. Successful grounding cache entries are separated
 by the flag. `0` restores legacy protocol/failure handling. This does not yet
@@ -505,6 +516,9 @@ retry group and stop immediately. Failed private agent traces include complete
 tool arguments/results plus controller feedback and progress keys. A protocol
 failure is never converted to a semantic `defer` in an authoritative stage
 (identity review, component review): there it stops the chapter.
+Transport errors keep bounded diagnostic codes and preserve the original
+network/timeout/JSON exception in the private cause chain. HTTP failures retain
+status metadata, not response bodies or request credentials, in that chain.
 `SEMANTIC_REVIEW_FAIL_CLOSED` defaults on for identity, component, component-kind
 and grounding operations, including three
 whole-operation timeout retries. Cache identity and publication provenance

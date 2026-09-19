@@ -728,31 +728,18 @@ function protocolReferents(
   }));
 }
 
-async function resolveWithModel(input: {
+/** One request assembly for production and recorded-failure replays. */
+export function buildEntityResolutionModelInput(input: {
   config: IngestionConfig;
-  historian: Historian;
   chapter: number;
-  referent: PreparedReferent;
+  referent: Pick<PreparedReferent, "entity" | "context" | "cards">;
 }) {
-  const expectedReferents = protocolReferents([input.referent]);
   // Constrain the generated handle to this referent's exact candidate set so an
   // out-of-set handle cannot be produced; the membership check below remains as
   // defence in depth.
-  const outputSchema = entityResolutionOutputSchemaForHandles(
-    expectedReferents[0]?.candidateHandles ?? [],
+  const decisionSchema = entityResolutionOutputSchemaForHandles(
+    input.referent.cards.map((card) => card.candidateHandle),
   );
-  const bindDecision = (
-    decision: z.infer<typeof entityResolutionWireDecisionSchema>,
-  ): EntityResolutionDecision => ({
-    referentId: input.referent.entity.candidateId,
-    ...decision,
-  });
-  const outputIsValid = (
-    output: z.infer<typeof entityResolutionOutputSchema>,
-  ) =>
-    resolutionDecisionSetIsValid(expectedReferents, [
-      bindDecision(output),
-    ]);
   // Card v2 selects a coherent (card shape, prompt, demonstrations) triple —
   // mixing shapes is the confusion class weak models fail hardest on. The
   // same-chapter guard layers on the v2 arm only (replay-validated A+B+C'
@@ -778,7 +765,7 @@ async function resolveWithModel(input: {
   const conjunctionGuard =
     conceptContinuation &&
     input.config.RESOLVER_CONJUNCTION_GUARD !== "0";
-  const systemPrompt = conjunctionGuard
+  let systemPrompt = conjunctionGuard
     ? entityResolutionSystemPromptV2ConceptConjunction
     : conceptContinuation
       ? entityResolutionSystemPromptV2Concept
@@ -787,7 +774,7 @@ async function resolveWithModel(input: {
         : cardV2
           ? entityResolutionSystemPromptV2
           : entityResolutionSystemPrompt;
-  const demonstrations = sameChapterGuard
+  const baseDemonstrations = sameChapterGuard
     ? [
         ...(conceptContinuation
           ? entityResolutionDemonstrationsV2GuardedSalient
@@ -802,6 +789,48 @@ async function resolveWithModel(input: {
     : cardV2
       ? entityResolutionDemonstrationsV2
       : entityResolutionDemonstrations;
+  // Routing uses the inventory model's enum, not a lexical identity rule.
+  // The model compares evidence before deciding; code never scores that prose.
+  // Applying this contract to people regressed legitimate title continuations
+  // in replay, so non-items retain their byte-identical request contract.
+  const itemContinuity =
+    input.config.RESOLVER_ITEM_CONTINUITY !== "0" &&
+    input.referent.entity.kind === "item";
+  const outputSchema = itemContinuity
+    ? z.object({
+        currentReferent: z.string().describe(
+          "Identify the bearer of the current source occurrence using only its passage: who or what, including owner or role holder when established.",
+        ),
+        candidateComparison: z.string().describe(
+          "Compare that bearer with the best candidate using that candidate source context. State the source-supported continuity or distinction, or explicitly say evidence is insufficient. A shared label alone is not continuity.",
+        ),
+        ...decisionSchema.shape,
+      })
+    : decisionSchema;
+  if (itemContinuity) {
+    systemPrompt =
+      systemPrompt.replace(
+        '{"decision":"new","candidateHandle":null,"designationKind":null}',
+        '{"currentReferent":"The source-local referent.","candidateComparison":"The source-supported comparison.","decision":"new","candidateHandle":null,"designationKind":null}',
+      ) +
+      "\n\nReturn one JSON object. Include currentReferent and candidateComparison as JSON string fields before the decision fields; do not write unquoted labels or prose outside JSON." +
+      "\n\nFor physical items, compare the current object with the candidate object using both source contexts. Two people carrying their respective items are not one item merely because both items share a type or name. Continuing possession or a source-supported transfer can identify one continuing object; do not invent a transfer to explain away different possessors.";
+  }
+  const demonstrations = itemContinuity
+    ? baseDemonstrations.map((demonstration) => ({
+        ...demonstration,
+        assistant: {
+          currentReferent: demonstration.user.referent.proposedName,
+          candidateComparison:
+            demonstration.assistant.decision === "existing"
+              ? "The source establishes the same continuing referent."
+              : demonstration.assistant.decision === "new"
+                ? "The source establishes a distinct referent, not the shown candidate."
+                : "The evidence does not establish a unique identity.",
+          ...demonstration.assistant,
+        },
+      }))
+    : baseDemonstrations;
   const request = {
     currentChapter: input.chapter,
     sourceBlocks: [
@@ -824,6 +853,46 @@ async function resolveWithModel(input: {
         : input.referent.cards,
     },
   };
+  const messages = [
+    { role: "system" as const, content: systemPrompt },
+    ...demonstrations.flatMap((demonstration) => [
+      {
+        role: "user" as const,
+        content: JSON.stringify(demonstration.user),
+      },
+      {
+        role: "assistant" as const,
+        content: JSON.stringify(demonstration.assistant),
+      },
+    ]),
+    { role: "user" as const, content: JSON.stringify(request) },
+  ];
+  return {
+    outputSchema, systemPrompt, demonstrations, request, messages,
+    tools: resolverToolDefinitions,
+  };
+}
+
+async function resolveWithModel(input: {
+  config: IngestionConfig;
+  historian: Historian;
+  chapter: number;
+  referent: PreparedReferent;
+}) {
+  const expectedReferents = protocolReferents([input.referent]);
+  const { outputSchema, systemPrompt, demonstrations, request, messages, tools } =
+    buildEntityResolutionModelInput(input);
+  const bindDecision = (
+    output: z.infer<typeof entityResolutionWireDecisionSchema>,
+  ): EntityResolutionDecision => ({
+    referentId: input.referent.entity.candidateId,
+    decision: output.decision,
+    candidateHandle: output.candidateHandle,
+    designationKind: output.designationKind,
+  });
+  const outputIsValid = (
+    output: z.infer<typeof entityResolutionOutputSchema>,
+  ) => resolutionDecisionSetIsValid(expectedReferents, [bindDecision(output)]);
   const cached = await cachedJsonArtifact({
     directory: resolutionCacheDirectory,
     key: {
@@ -850,28 +919,8 @@ async function resolveWithModel(input: {
               const output = await structuredAgentChat(
                 input.config,
                 outputSchema,
-                [
-                  {
-                    role: "system",
-                    content: systemPrompt,
-                  },
-                  ...demonstrations.flatMap(
-                    (demonstration) => [
-                      {
-                        role: "user" as const,
-                        content: JSON.stringify(demonstration.user),
-                      },
-                      {
-                        role: "assistant" as const,
-                        content: JSON.stringify(
-                          demonstration.assistant,
-                        ),
-                      },
-                    ],
-                  ),
-                  { role: "user", content: JSON.stringify(request) },
-                ],
-                resolverToolDefinitions,
+                messages,
+                tools,
                 async (name, rawArguments) => {
                   const raw =
                     name === "get_candidate_facts"

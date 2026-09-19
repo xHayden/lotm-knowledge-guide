@@ -10,10 +10,13 @@
 //               resolverConceptContinuationDemonstration]
 //   cards    = toResolverCardV2Candidate + sortCurrentCardSegment
 //              + claimCount/claimChapters on every prior card
+// The combined arm now delegates assembly to buildEntityResolutionModelInput,
+// including item-only comparison and the original candidate enum order.
 //
 // Usage:
 //   bun .replay-joint-gate.mjs snapshot          # freeze cases from the DB
 //   bun .replay-joint-gate.mjs run [keys] [--dry] [--runs N] [--arm NAME]
+//     [--cases FILE] appends an explicitly selected private frozen case file.
 //     arms: combined (default, the gate), guarded (guard-class validation
 //     arm), guarded-current (B-class validation arm), concept-only
 //     (combined minus the current-continuation demo) — non-combined arms are
@@ -42,6 +45,7 @@ import { z } from "zod";
 import { createDatabase } from "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/packages/db/src/index.ts";
 import {
   sourceContextForEntity,
+  buildEntityResolutionModelInput,
   entityResolutionSystemPromptV2Concept,
   entityResolutionSystemPromptV2ConceptConjunction,
   entityResolutionSystemPromptV2Guarded,
@@ -609,12 +613,32 @@ const entityEquivalentHandles = {
 };
 
 // ---------------- run mode ----------------
-function buildRequest(frozenCase, arm) {
-  const salient = frozenCase.cardsV1.map((card) =>
+function sourceCards(frozenCase, arm) {
+  return frozenCase.cardsV1.map((card) =>
     arm.salience && card.source === "prior_chapter"
       ? withSalienceV1(card, frozenCase.salience[card.candidateHandle])
       : card,
   );
+}
+
+function productionInput(frozenCase) {
+  return buildEntityResolutionModelInput({
+    config: {},
+    chapter: frozenCase.chapter,
+    referent: {
+      entity: {
+        candidateId: frozenCase.key, ref: "private:replay",
+        preferredName: frozenCase.proposedName, kind: frozenCase.proposedKind,
+        blockId: frozenCase.blockId, evidenceQuote: frozenCase.evidenceQuote,
+      },
+      context: frozenCase.context,
+      cards: sourceCards(frozenCase, arms.combined),
+    },
+  });
+}
+
+function buildRequest(frozenCase, arm) {
+  const salient = sourceCards(frozenCase, arm);
   const cards = sortCurrentCardSegment(
     salient.map(toResolverCardV2Candidate),
   );
@@ -633,15 +657,22 @@ function buildRequest(frozenCase, arm) {
   };
 }
 
-async function ask(request, handles, arm) {
-  const outputSchema = entityResolutionOutputSchemaForHandles(handles);
+async function ask(request, handles, arm, production) {
+  // The combined release gate uses the actual assembly, including the ORIGINAL
+  // audit candidate enum order (not the reordered display-card order). Other
+  // arms remain historical diagnostic experiments, not release certificates.
+  const outputSchema = production?.outputSchema ?? entityResolutionOutputSchemaForHandles(handles);
   const responseSchema = z.toJSONSchema(outputSchema);
   const contract = [
     "FINAL RESPONSE CONTRACT:",
     "When no more tools are needed, return only one JSON object that exactly matches this JSON Schema. Do not rename keys, omit required fields, add prose, or use Markdown fences.",
     JSON.stringify(responseSchema),
   ].join("\n");
-  const messages = [
+  const messages = production
+    ? production.messages.map((message) => message.role === "system"
+      ? { ...message, content: [message.content, contract].join("\n\n") }
+      : message)
+    : [
     { role: "system", content: [arm.prompt, contract].join("\n\n") },
     ...arm.demos.flatMap((demonstration) => [
       { role: "user", content: JSON.stringify(demonstration.user) },
@@ -655,7 +686,7 @@ async function ask(request, handles, arm) {
       model: MODEL,
       stream: false,
       think: false,
-      tools: resolverToolDefinitions,
+      tools: production?.tools ?? resolverToolDefinitions,
       format: responseSchema,
       options: {
         temperature: 0,
@@ -689,7 +720,8 @@ function grade(frozenCase, parsed, chosen) {
   return `FAIL(->${parsed.candidateHandle} ${chosen?.name ?? "?"} [${chosen?.source ?? "?"}])`;
 }
 
-async function run(keys, { dry, runs, armName }) {
+async function run(keys, { dry, runs, armName, extraCases }) {
+  if (!Number.isInteger(runs) || runs < 3) throw new Error("Replay requires at least three runs per case");
   if (!existsSync(FIXTURE)) {
     throw new Error(`fixture missing — run: bun .replay-joint-gate.mjs snapshot`);
   }
@@ -697,6 +729,8 @@ async function run(keys, { dry, runs, armName }) {
   if (!arm) throw new Error(`unknown arm ${armName}`);
   console.log(`arm: ${armName}`);
   const frozen = JSON.parse(readFileSync(FIXTURE, "utf8"));
+  if (extraCases) frozen.push(...JSON.parse(readFileSync(extraCases, "utf8")));
+  if (new Set(frozen.map((c) => c.key)).size !== frozen.length) throw new Error("Duplicate replay case key");
   const selected = keys.length
     ? keys.map((key) => {
         const found = frozen.find((c) => c.key === key);
@@ -707,7 +741,8 @@ async function run(keys, { dry, runs, armName }) {
   const results = [];
   for (const frozenCase of selected) {
     console.log(`\n########## ${frozenCase.label ?? frozenCase.key} ##########`);
-    const request = buildRequest(frozenCase, arm);
+    const production = armName === "combined" ? productionInput(frozenCase) : null;
+    const request = production?.request ?? buildRequest(frozenCase, arm);
     const handles = request.referent.candidates.map((c) => c.candidateHandle);
     if (dry) {
       const priors = request.referent.candidates.filter(
@@ -734,13 +769,13 @@ async function run(keys, { dry, runs, armName }) {
     const caseResult = { key: frozenCase.key, expected: frozenCase.expected, diagnostic: Boolean(frozenCase.diagnostic), runs: [] };
     for (let attempt = 1; attempt <= runs; attempt += 1) {
       const started = Date.now();
-      const answer = await ask(request, handles, arm);
+      const answer = await ask(request, handles, arm, production);
       let parsed;
       if (answer.toolCalls) {
         parsed = { toolCalls: answer.toolCalls };
       } else {
         try {
-          parsed = parseStructuredContent(entityResolutionOutputSchemaForHandles(handles), answer.content);
+          parsed = parseStructuredContent(production?.outputSchema ?? entityResolutionOutputSchemaForHandles(handles), answer.content);
         } catch {
           parsed = { raw: answer.content };
         }
@@ -795,13 +830,16 @@ if (mode === "snapshot") {
   const runs = runsFlag >= 0 ? Number(rest[runsFlag + 1]) : 3;
   const armFlag = rest.indexOf("--arm");
   const armName = armFlag >= 0 ? rest[armFlag + 1] : "combined";
+  const casesFlag = rest.indexOf("--cases");
+  const extraCases = casesFlag >= 0 ? rest[casesFlag + 1] : undefined;
+  if (casesFlag >= 0 && (!extraCases || extraCases.startsWith("--"))) throw new Error("--cases requires a file");
   const consumed = new Set(
-    [runsFlag >= 0 ? runsFlag + 1 : -1, armFlag >= 0 ? armFlag + 1 : -1],
+    [runsFlag >= 0 ? runsFlag + 1 : -1, armFlag >= 0 ? armFlag + 1 : -1, casesFlag >= 0 ? casesFlag + 1 : -1],
   );
   const keys = rest.filter(
     (argument, index) => !argument.startsWith("--") && !consumed.has(index),
   );
-  await run(keys, { dry, runs, armName });
+  await run(keys, { dry, runs, armName, extraCases });
 } else {
   throw new Error(`unknown mode ${mode}`);
 }
