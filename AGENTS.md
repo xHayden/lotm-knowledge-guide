@@ -91,6 +91,95 @@ extend the closest typed audit command and test that capability before
 continuing. Keep audit code outside ingestion, publication, repair, and reader
 authority; it observes the pipeline and never changes corpus state.
 
+# Jev audit harness
+
+Jev is TypeSafe AI's structured evaluation model, accessed through Vercel AI
+Gateway as `typesafe-ai/jev` using AI SDK `experimental_evaluate`. It evaluates
+shared evidence against typed choice/boolean/score questions and returns
+answers and probabilities; it does not generate explanatory prose. See
+[the Jev guide](https://www.langchain.com/blog/building-a-harness-with-jev)
+and [our audit workflow](./docs/jev-audit.md).
+
+Use `pnpm audit:jev` for read-only historical failure classification. Categories
+cover object-instance conflation, role-holder capture, impersonation/persona
+conflation, missing connections, prose reference corruption, designation
+fragmentation, and formula/potion/Sequence conflation. An independent
+`unclassified_problem` question routes other defects for expert review.
+No classification or probability can publish, merge, retract, rename, repair,
+or otherwise change corpus state.
+
+Start with `pnpm audit:jev -- --controls`. Use `--reported --query formula`
+for Hayden's September 2026 examples, `--sample N` for discovery, and
+`--source-chapter N` for source-first omission checks. Follow leads with
+`--inspect-only --trace-chapter N` and `--projection-chapter N`, retaining
+complete private traces. A full trace export and its smaller model packet have
+different coverage: only the supplied packet was inspected by Jev.
+
+Every offline audit packet runs at least three times. Preserve disagreements, abstentions,
+probabilities, exact requests, provider metadata, usage, and errors in ignored
+`.data/jev-audit/` directories. They contain copyrighted source and private
+model traces: never commit or expose them through the reader. Validate source
+spans and IDs mechanically; semantic judgment remains the model's job.
+Inspect positives AND negatives: measured failures include stable false
+positives, false negatives, and contradictory independent answers even after
+simple controls pass. Unanimity measures stability, not accuracy.
+
+Report earliest *observed* chapter/stage separately from a proven origin.
+Story chronology, ingestion timestamps, Git history, and historical rebuilds
+are different axes; missing pre-rebuild traces cannot be reconstructed by
+assertion. Audit replays are not production-model replays and cannot replace
+the standing joint gate. Jev is observational for now; replacing an
+authoritative component requires separate implementation and the production
+failure/control replay requirements above. Read actual Gateway cost metadata
+rather than assuming promotional pricing lasts.
+
+Use Jev broadly for the approved promotional audit and counterfactual/control
+tests; this is not the production spending policy. With external data-sharing
+scope approved, `--all-entities --source-range START:END` audits a full prefix.
+`--cases FILE` runs bounded decision experiments with expected labels excluded
+from model state. Keep provider confidence separate from choice probability
+and from source epistemic status. Calibrate by task and held-out examples;
+high confidence in needing inspection is useful, not a reason to force an
+identity decision. Candidate pipeline roles include context/tool routing,
+identity proposals, atomic ownership/support decisions, and span/recipe
+verification. Replace a validated bounded owner rather than adding a second
+authority. See [measured findings](./docs/jev-audit-findings-2026-09-19.md).
+
+Hayden's production target is approximately **$10 for a full run**, not $10
+per chapter or audit slice. Budget against non-promotional prices and measured
+usage, including retries and repairs; do not treat today's zero charge as the
+future cost. Use one normal production evaluation, shared context for related
+bounded questions, change-local work, and targeted evidence retrieval. The
+three/ten-repeat batteries are offline validation, not a mandatory production
+multiplier. Preserve the existing transport retry contract. Confidence may
+route inspection after task-specific calibration; it must not force a merge,
+silently discard knowledge, or bypass review when the budget is exhausted.
+Benchmark total projected cost and quality on a meaningful chapter range
+before claiming the full-run target is met.
+
+The production `JEV_CLAIM_SHADOW` pilot is explicitly opt-in and observational:
+it evaluates support, ownership and structure inside component review, saves
+typed suggested repair routes, and never changes acceptance or identity. See
+the current pipeline map for prefix consent, traffic caps, caching and retry
+behavior. Do not apply its traffic cap to offline validation: use broad and
+repeated Jev tests now, with an explicit audit-only override, while retaining
+bounded single-pass work in production. This is not yet an automated repair
+loop or proof of the $10 full-run budget.
+
+For a future production flag-and-repair loop, route findings to the existing
+owning stage and invalidate decisions dependent on changed evidence or identity
+partitions. A Jev flag is not itself a repair; confidence is not permission to
+publish. Include existing remote article generation in the full-run budget.
+Keep model capability tests, production-parser compatibility checks, and exact
+production/controller replays distinct when considering a local-model switch.
+Exclude diagnostic case names and correctness/counterfactual labels from
+blinded evaluation state, not just the explicit expected-answer field. Use
+shared question wording for failure/control pairs. Preserve unsuccessful arms:
+measured Jev role-resolution controls can change from correct to false splits
+under neutral question wording, so broad identity authority is not validated.
+
+# Validation and checkpoints
+
 Use Git for recoverable checkpoints. Commit a validated structural change
 before starting a fresh ingestion run. Do not rewrite or discard Hayden's
 changes.

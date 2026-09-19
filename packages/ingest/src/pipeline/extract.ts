@@ -464,6 +464,7 @@ async function cachedPhaseExtraction<Output>(
       responseSchema: z.toJSONSchema(cacheSchema, { unrepresentable: "any" }),
       formatSchema: z.toJSONSchema(formatSchema),
       generation: generationContract,
+      scopeInventoryRefs: config.EXTRACT_SCOPED_INVENTORY_REFS !== "0",
       requestPacket,
     },
     schema: cacheSchema,
@@ -2321,10 +2322,27 @@ export function partitionExtractionRequestForSplit<
 export function namespaceSplitCandidates(
   value: unknown,
   splitPath: string,
+  scopeEntityRefs = true,
 ): unknown {
   if (!value || typeof value !== "object") return value;
   const record = value as Record<string, unknown>;
   const candidateIds = new Map<string, string>();
+  // Handles are local to the model invocation, not to a spelling or a person.
+  // Scope only refs DECLARED by this packet; registry/prior refs in claim-only
+  // packets must remain unchanged. Repeated refs inside ONE packet remain
+  // repeated: namespacing cannot adjudicate an ambiguous model response.
+  const entityRefs = new Map<string, string>();
+  if (scopeEntityRefs && Array.isArray(record.entities)) {
+    for (const entity of record.entities) {
+      const ref = entity?.ref;
+      if (typeof ref === "string" && ref.trim().startsWith("new:")) {
+        const normalizedRef = ref.trim();
+        const scoped = `new:${splitPath}:${normalizedRef.slice(4)}`;
+        entityRefs.set(ref, scoped);
+        entityRefs.set(normalizedRef, scoped);
+      }
+    }
+  }
   for (const items of Object.values(record)) {
     if (!Array.isArray(items)) continue;
     for (const item of items) {
@@ -2360,12 +2378,12 @@ export function namespaceSplitCandidates(
                     ];
                   }
                   if (
-                    referenceKeys.has(field) &&
+                    (referenceKeys.has(field) || (scopeEntityRefs && key === "entities" && field === "ref")) &&
                     typeof fieldValue === "string"
                   ) {
                     return [
                       field,
-                      candidateIds.get(fieldValue) ?? fieldValue,
+                      entityRefs.get(fieldValue) ?? entityRefs.get(fieldValue.trim()) ?? candidateIds.get(fieldValue) ?? fieldValue,
                     ];
                   }
                   return [field, fieldValue];
@@ -2749,8 +2767,8 @@ export async function extractChapter(input: {
             );
             return schemasForPacket(packet).tolerantSchema.parse(
               mergeSplitPhaseOutputs(
-                namespaceSplitCandidates(left, `${splitPath}a`),
-                namespaceSplitCandidates(right, `${splitPath}b`),
+                namespaceSplitCandidates(left, `${splitPath}a`, inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0"),
+                namespaceSplitCandidates(right, `${splitPath}b`, inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0"),
               ),
             );
           };
@@ -2921,8 +2939,8 @@ export async function extractChapter(input: {
     const combinedEntityPhase = tolerantEntityAliasOutputSchema.parse(
       mergeSplitPhaseOutputs(
         mergeSplitPhaseOutputs(
-          namespaceSplitCandidates(entityPhase.output, "primary"),
-          namespaceSplitCandidates(entityRecallPhase.output, "recall"),
+          namespaceSplitCandidates(entityPhase.output, "primary", inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0"),
+          namespaceSplitCandidates(entityRecallPhase.output, "recall", inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0"),
         ),
         namespaceSplitCandidates(
           {
@@ -2934,6 +2952,7 @@ export async function extractChapter(input: {
             aliases: [],
           },
           "typed",
+          inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0",
         ),
       ),
     );
@@ -3753,6 +3772,7 @@ export async function extractChapter(input: {
           toolTrace: identityReview.toolTrace,
         },
         reviews: componentReview.reviews,
+        jevShadow: componentReview.jevShadow,
         rejectedCandidateIds:
           componentRejectedCandidateIds.sort(),
       },

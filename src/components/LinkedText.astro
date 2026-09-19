@@ -15,7 +15,8 @@ interface Props {
   selfNames?: string[];
   /**
    * entityId -> current boundary heading for canonical mention rendering
-   * (READER_CANONICAL_MENTIONS, default ON; "0" restores frozen prose text).
+   * Used only in the READER_BOUND_MENTIONS_ONLY=0 legacy arm; canonical
+   * mention replacement additionally requires READER_CANONICAL_MENTIONS!=0.
    */
   canonicalNames?: ReadonlyMap<string, string>;
 }
@@ -30,6 +31,7 @@ const segments = buildProseSegments(
   topics,
   selfNames,
   canonicalMentions,
+  process.env.READER_BOUND_MENTIONS_ONLY === "0",
 );
 const linkedEntityIds = new Set<string>();
 ---

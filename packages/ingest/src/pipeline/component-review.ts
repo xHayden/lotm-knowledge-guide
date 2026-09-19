@@ -9,6 +9,7 @@ import {
   type ExtractionOutput,
 } from "./contracts";
 import { type Historian } from "./historian";
+import { runJevClaimShadow, type JevShadowClaim } from "./jev-claim-shadow";
 import {
   chatModelIdentity,
   retryTransientModelOperation,
@@ -522,8 +523,8 @@ function stripPersistentIds(value: unknown): unknown {
 
 // A terminal component-review failure the model could not be coaxed past
 // (unrecoverable JSON / shape-invalid output on this non-grammar-constrained
-// engine, or an agent stall/turn-budget). These degrade to accept-all rather
-// than hard-failing the chapter; a transport fault / bug is not degradable.
+// engine, or an agent stall/turn-budget). Only the explicit legacy
+// SEMANTIC_REVIEW_FAIL_CLOSED=0 arm degrades these to accept-all.
 const degradableComponentReviewReasonPattern =
   /_(?:JSON_INVALID|SCHEMA_INVALID|REPAIR_EXHAUSTED|RESPONSE_EMPTY|RESPONSE_INVALID|OUTPUT_BUDGET_EXHAUSTED|REQUIRED_WORK_STALLED|TURN_BUDGET_EXHAUSTED)(?::|$)/u;
 function isDegradableComponentReviewFailure(code: string): boolean {
@@ -653,6 +654,7 @@ async function reviewOneComponent(input: {
     directory: componentReviewCacheDirectory,
     key: {
       phase: "component_review",
+      failClosed: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
       compilerFingerprint: await moduleSourceFingerprint(import.meta.url),
       structuredOutputProtocolVersion,
       model: chatModelIdentity(input.config).cacheTag,
@@ -900,9 +902,11 @@ async function reviewOneComponent(input: {
         },
         {
           operation: "component_review",
+          timeoutMaxRetries: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0" ? 3 : undefined,
         },
         );
       } catch (error) {
+        if (input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0") throw error;
         const failureCode =
           error instanceof Error ? error.message : "UNKNOWN";
         // The component reviewer is a precision gate that only REMOVES
@@ -1096,6 +1100,59 @@ export async function reviewExtractionComponents(input: {
       finalAcceptedCandidateIds.has(candidate.candidateId),
     ),
   });
+  // The shadow sees accepted AND rejected claim proposals, without either
+  // verdict in its model state. It cannot change finalAcceptedCandidateIds.
+  let jevShadow: Awaited<ReturnType<typeof runJevClaimShadow>>;
+  try {
+    const shadowClaims: JevShadowClaim[] = [];
+    if (input.config.JEV_CLAIM_SHADOW === "1") {
+      for (const [index, component] of components.entries()) {
+        const trace = reviews[index]!.toolTrace;
+        const sourceBlocks = trace
+          .filter((t) => t.toolName === "get_component_source")
+          .flatMap((t) =>
+            (t.result as { sourceBlocks: JevShadowClaim["sourceBlocks"] }).sourceBlocks,
+          )
+          .map(({ blockId, kind, text }) => ({ blockId, kind, text }));
+        const priorContext = trace.filter((t) =>
+          t.toolName.startsWith("get_prior_component_"),
+        );
+        for (const [candidateIndex, candidate] of component.candidates.entries()) {
+          if (
+            candidate.candidateKind === "entity" ||
+            candidate.candidateKind === "designation" ||
+            (candidate.candidateKind === "relationship" &&
+              candidate.value.predicate === "same_identity_as")
+          ) continue;
+          shadowClaims.push({
+            candidateId: candidate.candidateId,
+            componentHandle: component.handle,
+            manifest: safeCandidateManifest(candidate, candidateIndex, registry),
+            evidenceQuote: candidate.evidenceQuote,
+            sourceBlocks,
+            priorContext,
+          });
+        }
+      }
+    }
+    jevShadow = await runJevClaimShadow({
+      config: input.config,
+      chapter: input.chapter,
+      claims: shadowClaims,
+    });
+  } catch {
+    // Packet assembly is observational too: malformed legacy trace data must
+    // not undo a completed authoritative review or fabricate Jev decisions.
+    jevShadow = { status: "observer_failed", chapter: input.chapter,
+      directory: undefined, candidates: 0, attemptedBytes: 0 };
+  }
+  if (input.config.JEV_CLAIM_SHADOW === "1") {
+    process.stdout.write(`${JSON.stringify({ stage: "jev_claim_shadow", chapter: input.chapter,
+      status: jevShadow.status, candidates: jevShadow.candidates,
+      ...("reason" in jevShadow ? { reason: jevShadow.reason } : {}),
+      ...("directory" in jevShadow ? { directory: jevShadow.directory, attemptedBytes: jevShadow.attemptedBytes } : {}),
+    })}\n`);
+  }
   process.stdout.write(
     `${JSON.stringify({
       stage: "component_review",
@@ -1113,6 +1170,7 @@ export async function reviewExtractionComponents(input: {
   );
   return {
     output,
+    jevShadow,
     reviews,
     acceptedCandidateIds: finalAcceptedCandidateIds,
     cacheHit: allCacheHits,

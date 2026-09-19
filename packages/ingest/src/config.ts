@@ -37,6 +37,14 @@ const environmentSchema = z.object({
     .enum(["none", "low", "medium", "high", "xhigh", "max"])
     .optional(),
   AI_GATEWAY_STREAM: z.enum(["0", "1"]).optional(),
+  // Observational pilot only. Explicit prefix bounds external data sharing;
+  // absence of the opt-in, key, or boundary performs no remote work.
+  JEV_CLAIM_SHADOW: z.enum(["0", "1"]).optional(),
+  JEV_SHADOW_THROUGH_CHAPTER: z.coerce.number().int().positive().optional(),
+  JEV_SHADOW_CHAPTER_REQUEST_BYTES: z.coerce.number().int().positive().optional(),
+  // Authoritative reviews must finish successfully. "0" restores the legacy
+  // accept-all/resolver-draft fallback, including its legacy retry behavior.
+  SEMANTIC_REVIEW_FAIL_CLOSED: z.enum(["0", "1"]).optional(),
   // Editorial optimization feature flag. Default ON (undefined -> enabled) so the
   // new implementation is exercised during testing; set to "0" to fall back to
   // the prior per-sentence implementation for a head-to-head comparison before we
@@ -242,6 +250,9 @@ const environmentSchema = z.object({
   // today. Pure mechanics: only which member survives changes, never any
   // judgment. "0" restores current behavior.
   EXTRACT_REF_COLLISION_KEEP_VALID: z.enum(["0", "1"]).optional(),
+  // Invocation-local handles from independent inventory passes/splits cannot
+  // collide before identity review. "0" restores legacy ref reuse/filtering.
+  EXTRACT_SCOPED_INVENTORY_REFS: z.enum(["0", "1"]).optional(),
   // Coverage adjudication designation check (coverage.ts): a mention is
   // covered by MATCHED_ACCEPTED_CLAIM only when the mention text is an exact
   // normalized designation of an entity the claim is actually bound to.

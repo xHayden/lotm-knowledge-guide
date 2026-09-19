@@ -4,7 +4,7 @@
 // them layered (flags default-on). This battery replays every audited failure
 // and every control against the COMBINED configuration exactly as
 // identity-resolution.ts selects it with all flags on:
-//   prompt   = entityResolutionSystemPromptV2Concept
+//   prompt   = entityResolutionSystemPromptV2ConceptConjunction
 //   demos    = [...entityResolutionDemonstrationsV2GuardedSalient,
 //               resolverCurrentContinuationDemonstration,
 //               resolverConceptContinuationDemonstration]
@@ -43,10 +43,12 @@ import { createDatabase } from "/Users/haydencarpenter/Books/LOTM/knowledge-trac
 import {
   sourceContextForEntity,
   entityResolutionSystemPromptV2Concept,
+  entityResolutionSystemPromptV2ConceptConjunction,
   entityResolutionSystemPromptV2Guarded,
   entityResolutionOutputSchemaForHandles,
   sortCurrentCardSegment,
 } from "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/packages/ingest/src/pipeline/identity-resolution.ts";
+import { parseStructuredContent } from "./packages/llm/src/index.ts";
 import {
   entityResolutionDemonstrationsV2Guarded,
   entityResolutionDemonstrationsV2GuardedSalient,
@@ -67,7 +69,7 @@ const SEED = 42;
 // regression diagnosis only (--arm).
 const arms = {
   combined: {
-    prompt: entityResolutionSystemPromptV2Concept,
+    prompt: entityResolutionSystemPromptV2ConceptConjunction,
     demos: [
       ...entityResolutionDemonstrationsV2GuardedSalient,
       resolverCurrentContinuationDemonstration,
@@ -738,7 +740,7 @@ async function run(keys, { dry, runs, armName }) {
         parsed = { toolCalls: answer.toolCalls };
       } else {
         try {
-          parsed = JSON.parse(answer.content);
+          parsed = parseStructuredContent(entityResolutionOutputSchemaForHandles(handles), answer.content);
         } catch {
           parsed = { raw: answer.content };
         }
@@ -779,6 +781,7 @@ async function run(keys, { dry, runs, armName }) {
     console.log(
       `\nGATE: ${blockingPass.length === blocking.length ? "PASS" : "FAIL"} (${blockingPass.length}/${blocking.length} blocking cases converged; ${results.length - blocking.length} diagnostic)`,
     );
+    if (blockingPass.length !== blocking.length) process.exitCode = 1;
   }
 }
 

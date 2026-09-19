@@ -161,7 +161,7 @@ export const structuredOutputProtocolVersion =
 export interface ModelUsageEvent {
   /** Caller-supplied stage label. Unlabeled calls report `unattributed`. */
   operation: string;
-  endpoint: "chat" | "embed";
+  endpoint: "chat" | "embed" | "evaluate";
   model: string;
   /** Prompt tokens the model actually ingested for this single request. */
   inputTokens: number;
@@ -194,7 +194,7 @@ function tokenCount(value: unknown) {
     : 0;
 }
 
-function reportModelUsage(event: ModelUsageEvent) {
+export function reportModelUsage(event: ModelUsageEvent) {
   const observer = modelUsageObserver;
   if (!observer) return;
   try {
@@ -384,6 +384,8 @@ export async function retryTransientModelOperation<Output>(
   options: {
     operation: string;
     maxRetries?: number;
+    /** Authoritative owners can require the full whole-operation timeout budget. */
+    timeoutMaxRetries?: number;
     // Narrow which failures are worth retrying for this specific operation.
     // Defaults to the global transient-failure classifier. A caller that has a
     // cheaper fallback than a re-roll (e.g. identity review can accept the
@@ -403,7 +405,7 @@ export async function retryTransientModelOperation<Output>(
       // A timeout fails over faster than a genuine transient error.
       const cap =
         failureClass === "timeout"
-          ? Math.min(maxRetries, modelTimeoutMaxRetries)
+          ? Math.min(maxRetries, options.timeoutMaxRetries ?? modelTimeoutMaxRetries)
           : maxRetries;
       if (retryIndex >= cap || !isRetryable(error)) {
         throw error;

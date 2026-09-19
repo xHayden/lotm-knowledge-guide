@@ -49,6 +49,59 @@ const evidence = {
 };
 
 describe("extraction prompt telemetry", () => {
+  it("keeps both recorded Ch62 Lanevus designations across independent passes", () => {
+    const candidate = { candidateId: "entity:lanevus", ref: "new:lanevus", kind: "person", blockId: "b52" };
+    const primary = { entities: [{ ...candidate, preferredName: "Mister Lanevus", nameKind: "title", evidenceQuote: "Mister Lanevus" }], aliases: [] };
+    const recall = { entities: [{ ...candidate, preferredName: "Lanevus", nameKind: "name", evidenceQuote: "Lanevus" }], aliases: [] };
+    const surviving = (enabled: boolean) => {
+      const a = tolerantEntityAliasOutputSchema.parse(namespaceSplitCandidates(primary, "primary", enabled));
+      const b = tolerantEntityAliasOutputSchema.parse(namespaceSplitCandidates(recall, "recall", enabled));
+      const normalized = normalizeEntityAliasWireOutput({ entities: [...a.entities, ...b.entities], aliases: [] });
+      return filterIndependentEntityDiscoveries(promoteInventoryDesignationsToReferents(normalized.output),
+        [{ id: "b52", kind: "paragraph", order: 0, text: "Mister Lanevus", startCodePoint: 0, endCodePoint: 14 }],
+        { mayReference: () => false } as unknown as Historian, new Set(),
+        { entityEvidenceFirstOccurrence: true, refCollisionKeepValid: true }).output.entities;
+    };
+    expect(surviving(false)).toHaveLength(0);
+    expect(surviving(true).map((e) => e.ref)).toEqual(["new:primary:lanevus", "new:recall:lanevus"]);
+    expect(surviving(true).map((e) => e.preferredName)).toEqual(["Mister Lanevus", "Lanevus"]);
+  });
+
+  it("scopes declared handles and every intra-packet reference, but not external refs or prose", () => {
+    const packet = {
+      entities: [{ candidateId: "e", ref: "new:a" }, { candidateId: "e2", ref: "new:a" }],
+      aliases: [{ candidateId: "a", entityRef: "new:a" }],
+      observations: [{ candidateId: "o", entityRef: "e", readerText: "new:a" }],
+      relationships: [{ candidateId: "r", subjectRef: "new:a", objectRef: "new:external" }],
+      details: [{ candidateId: "d", subjectRef: "prior:1", relatedRef: "new:a" }],
+      gapResolutions: [{ gapId: "e", disposition: "referent_proposed" }],
+    };
+    expect(namespaceSplitCandidates(packet, "split")).toEqual({
+      entities: [{ candidateId: "split:e", ref: "new:split:a" }, { candidateId: "split:e2", ref: "new:split:a" }],
+      aliases: [{ candidateId: "split:a", entityRef: "new:split:a" }],
+      observations: [{ candidateId: "split:o", entityRef: "split:e", readerText: "new:a" }],
+      relationships: [{ candidateId: "split:r", subjectRef: "new:split:a", objectRef: "new:external" }],
+      details: [{ candidateId: "split:d", subjectRef: "prior:1", relatedRef: "new:split:a" }],
+      gapResolutions: packet.gapResolutions,
+    });
+    // Nested splits keep handle and target paired. They never pick a winner
+    // for an ambiguous duplicate WITHIN a packet.
+    const nested = namespaceSplitCandidates(namespaceSplitCandidates(packet, "a"), "primary") as typeof packet;
+    expect(nested.entities.map((e) => e.ref)).toEqual(["new:primary:a:a", "new:primary:a:a"]);
+    expect(nested.aliases[0]?.entityRef).toBe(nested.entities[0]?.ref);
+    expect(namespaceSplitCandidates({ observations: packet.observations }, "claims")).toMatchObject({
+      observations: [{ candidateId: "claims:o", entityRef: "e" }],
+    });
+  });
+
+  it("uses the same ref whitespace normalization as the wire normalizer and leaves the rollback arm exact", () => {
+    const packet = { entities: [{ candidateId: "new:a", ref: " new:a " }], aliases: [{ candidateId: "alias", entityRef: "new:a" }] };
+    expect(namespaceSplitCandidates(packet, "primary")).toEqual({ entities: [{ candidateId: "primary:new:a", ref: "new:primary:a" }],
+      aliases: [{ candidateId: "primary:alias", entityRef: "new:primary:a" }] });
+    expect(namespaceSplitCandidates(packet, "primary", false)).toEqual({ entities: [{ candidateId: "primary:new:a", ref: " new:a " }],
+      aliases: [{ candidateId: "primary:alias", entityRef: "primary:new:a" }] });
+  });
+
   it("classifies provisional and primary designations during inventory", () => {
     expect(extractionPhaseTasks.entities_aliases).toContain(
       "provisional",
@@ -1868,11 +1921,11 @@ describe("tolerant local reference repair", () => {
 
     expect(normalized.output.entities[0]).toMatchObject({
       candidateId: "entity:recall:entity:roselle-gustav",
-      ref: "new:roselle-gustav",
+      ref: "new:recall:roselle-gustav",
     });
     expect(normalized.output.aliases[0]).toMatchObject({
       candidateId: "alias:recall:entity:emperor-caesar",
-      entityRef: "new:roselle-gustav",
+      entityRef: "new:recall:roselle-gustav",
       name: "Emperor Caesar",
     });
     expect(normalized.rejectedCount).toBe(0);

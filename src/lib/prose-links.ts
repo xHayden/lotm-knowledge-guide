@@ -1,6 +1,8 @@
-// Prose-link segmentation for LinkedText: pure, deterministic string
-// mechanics (retrieval + ordering only — no language judgment), extracted from
-// the component so the linking behavior is unit-testable.
+// Prose is not an occurrence-to-entity binding. A topic's designation matching
+// a word cannot authorize a hyperlink or a name replacement ("doctor" in
+// Fors's biography matched Daxter's designation). Current producers provide
+// no bound mention spans, so the default preserves the complete prose as text.
+// The lexical segmenter below exists only for the explicit rollback arm.
 //
 // The alternation is sorted longest-first so the regex always prefers the
 // longest attested name at a match position ("Lord of Storms" beats "Lord").
@@ -53,7 +55,10 @@ export function buildProseSegments(
    * null = legacy display byte-for-byte.
    */
   canonicalNames: ReadonlyMap<string, string> | null = null,
+  /** Rollback only: READER_BOUND_MENTIONS_ONLY=0 permits legacy inference. */
+  allowUnboundMentions = false,
 ): ProseSegment[] {
+  if (!allowUnboundMentions) return [{ text, topic: null }];
   const linkable = new Map<string, ReaderTopic>();
   for (const topic of topics) {
     const key = topic.name.trim().toLocaleLowerCase();

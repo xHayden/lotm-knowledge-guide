@@ -1,6 +1,29 @@
 import { describe, expect, it } from "vitest";
 import type { ReaderTopic } from "@lotm/db";
-import { buildProseSegments } from "./prose-links";
+import { buildProseSegments as buildSafeProseSegments } from "./prose-links";
+
+// Existing expectations below pin the explicit rollback arm, not authority.
+const buildProseSegments = (...args: Parameters<typeof buildSafeProseSegments>) =>
+  buildSafeProseSegments(args[0], args[1], args[2], args[3], true);
+
+describe("bound mentions only (default)", () => {
+  it.each([
+    "She was formerly a doctor at a clinic and is now a professional researcher in mysticism.",
+    "Daxter Guderian worked at the clinic.",
+    'The note read “doctor”. 🩺 Another doctor arrived.',
+    "",
+  ])("preserves every byte and never infers a link from a designation: %s", (text) => {
+    expect(buildSafeProseSegments(text, [topic("doctor", "daxter"), topic("Daxter Guderian", "daxter")], [],
+      new Map([["daxter", "Daxter Guderian"]]))).toEqual([{ text, topic: null }]);
+  });
+
+  it("can reproduce the recorded corruption on the rollback arm", () => {
+    const segments = buildSafeProseSegments("She was formerly a doctor at a clinic.",
+      [topic("doctor", "daxter")], [], new Map([["daxter", "Daxter Guderian"]]), true);
+    expect(segments.map((s) => s.text).join("")).toBe("She was formerly a Daxter Guderian at a clinic.");
+    expect(segments.find((s) => s.topic)?.topic?.entityId).toBe("daxter");
+  });
+});
 
 const topic = (name: string, entityId: string): ReaderTopic => ({
   entityId,

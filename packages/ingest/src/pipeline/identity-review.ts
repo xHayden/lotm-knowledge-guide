@@ -1529,6 +1529,7 @@ export async function reviewChapterAssignments(input: {
     directory: identityReviewCacheDirectory,
     key: {
       phase: "chapter_assignment_review",
+      failClosed: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
       compilerFingerprint: await moduleSourceFingerprint(import.meta.url),
       structuredOutputProtocolVersion,
       model: chatModelIdentity(input.config).cacheTag,
@@ -2389,21 +2390,19 @@ export async function reviewChapterAssignments(input: {
         },
           {
             operation: "chapter_identity_review",
-            // A stalled or turn-exhausted review agent has failed to CONVERGE,
-            // not hit a transient fault; retrying with a fresh seed just re-burns
-            // the whole turn budget (every seed oscillated in practice) when a
-            // valid resolver draft is already available. Retry only genuine
-            // transport faults; let non-convergence fall straight through to the
-            // draft degradation below on the first attempt.
+            timeoutMaxRetries: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0" ? 3 : undefined,
+            // The default authoritative path uses the complete operation
+            // retry contract. Only the explicit rollback arm retains the old
+            // immediate resolver-draft fallback on non-convergence.
             isRetryable: (error) =>
-              error instanceof Error &&
-              !/^OLLAMA_AGENT_(?:REQUIRED_WORK_STALLED|TURN_BUDGET_EXHAUSTED)$/u.test(
-                error.message,
-              ) &&
-              isRetryableModelFailure(error),
+              isRetryableModelFailure(error) &&
+              (input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0" ||
+                (error instanceof Error &&
+                  !/^OLLAMA_AGENT_(?:REQUIRED_WORK_STALLED|TURN_BUDGET_EXHAUSTED)$/u.test(error.message))),
           },
         );
       } catch (error) {
+        if (input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0") throw error;
         // Graceful degradation: the review agent could not converge on a valid
         // partition within its retry/turn budget (e.g. it latched into
         // revisionRepairRequired and oscillated on a self-contradictory revision

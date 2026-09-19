@@ -28,8 +28,10 @@ flowchart TD
     IR --> F["Freeze one object partition<br/>all designations on each object"]
     F --> C["Strict fact and typed-edge proposals"]
     C --> CR["Tool-bound object/edge component review<br/>accept | reject | defer"]
+    CR -. "optional, no authority" .-> JS["Bounded Jev claim shadow<br/>private flags + suggested review routes"]
     CR --> T["Trusted structural checks"]
-    T --> P["Atomic ledger publication + C=N"]
+    T --> CG["Claim-grounding gate (default on)<br/>review selected claims; revise or clamp confidence"]
+    CG --> P["Atomic ledger publication + C=N"]
     P --> E["Visible typed edge stores"]
     E --> A["Article/focused connections"]
     E --> G["Shared graph edge ledger → full graph + graph audit"]
@@ -67,9 +69,10 @@ designations must pass the same semantic identity review.
 
 The active wire schema is also the generation schema. It requires semantic
 enums, references, evidence, and nullable fields. It does not ask the model for
-publication confidence because reviewed candidates receive confidence 1.
+publication confidence because reviewed candidates initially receive confidence 1
+(the later grounding gate may clamp it).
 Narrow lossless numeric spellings are normalized for structured quantities.
-No arbitrary record may be accepted and silently dropped.
+The contract forbids silently dropping an accepted record.
 
 Trusted code checks:
 
@@ -81,6 +84,18 @@ Trusted code checks:
 
 Deterministic mention detectors may create recall work. They cannot decide
 whether a referent exists or whether two referents are identical.
+
+`EXTRACT_SCOPED_INVENTORY_REFS` defaults on: split/phase assembly scopes each
+packet's declared `new:` handles and all exact intra-packet references before
+combining packets. Claim-only packets retain their external registry refs.
+This preserves both valid Ch62 Lanevus designations from primary/recall;
+identity review, not namespacing, decides whether they are one person.
+Duplicate handles within a single invocation remain ambiguous and still reach
+the existing structural filtering. `0` restores the observed cross-pass loss.
+The flag participates in adaptive extraction cache identity and publication
+provenance. See the [Ch62 reproduction](./jev-audit-findings-2026-09-19.md).
+`normalizeWireOutput` also currently applies lexical name-kind and entity-kind
+corrections; those semantic overrides are under audit, not model-emitted enums.
 
 ### 3. Per-referent identity proposal
 
@@ -287,6 +302,46 @@ source, controller readiness continues the same agent invocation with the
 exact missing indexes; the post-run coverage check is only a defensive
 invariant, not the normal retry path.
 
+#### Jev claim shadow (explicit opt-in, no acceptance authority)
+
+`JEV_CLAIM_SHADOW=1`, a Gateway key, and an explicit
+`JEV_SHADOW_THROUGH_CHAPTER` enable an observational check of accepted AND
+rejected observation/detail/relationship proposals after component review.
+Entity/designation candidates and `same_identity_as` edges are excluded.
+This module is separate from the offline audit harness. It changes neither
+reviewer prompts nor their decisions, confidence fields, or publication.
+
+One normal evaluation asks independent typed support, ownership, structured
+fidelity, and next-review-route questions. Candidate IDs and existing verdicts
+are withheld from model state; an external private mapping preserves lineage.
+Exact source and bounded prior tools already inspected by the owner are shared
+across the four questions for ONE claim per packet, with explicit context
+indexes. Multi-claim packets produced stable false ownership flags during the
+40-chapter audit and are not the production strategy. Packets contain at most
+48,000 serialized request bytes. Oversized claims are
+reported, never truncated. The default traffic cap is 128,000 request bytes
+per chapter invocation (`JEV_SHADOW_CHAPTER_REQUEST_BYTES`); retries count,
+exact content-keyed cache hits do not. Restarted failed work can spend again;
+this is not a cumulative dollar cap or a full-run cost guarantee.
+
+Routes are `no_change`, `claim_revision`, `identity_review`,
+`evidence_retrieval`, or `novel_problem`. They are model suggestions, NOT an
+executed repair queue or approval. Independent answers can contradict the
+route and all are retained. Confidence/probabilities are recorded separately;
+there is no calibrated automatic confidence threshold yet.
+
+Private `.data/jev-shadow/` receipts retain ordered requests, hashes, mappings,
+pre-call intents, responses, usage/cost metadata, errors, and coverage status.
+The private semantic-validation audit payload links the result. Readable model
+responses report `model_usage` under `jev_claim_shadow`, including later-invalid
+answers. Unknown usage on failed transport is marked, not priced as zero.
+Retryable transport/empty/generated-schema failures get up to three retries
+with bounded backoff, subject to the observational traffic cap. Auth/request
+and local storage/provenance failures are not model retries. Skipped, failed,
+oversized and budget-exhausted work is never a fabricated semantic verdict;
+observer failure does not fail a successfully completed authoritative review.
+All requests disallow prompt training; this does not guarantee zero retention.
+
 ### 8. Trusted cleanup and atomic publication
 
 Final cleanup removes exact duplicate realizations, resolved self-edges, and
@@ -306,12 +361,26 @@ One transaction resolves every private/prior ref and writes evidence,
 designations, facts, typed edges, search inputs, adjudication events, and the
 published cursor `C=N`. The chapter publishes completely or not at all.
 
+Before that transaction, `ingest.ts` runs `applyClaimGroundingGate` on the
+post-review/post-cleanup extraction output unless `CLAIM_GROUNDING_GATE=0`.
+The gate routes selected claims to batched model judgments and possible model
+revisions. A rejected claim takes an eligible revision or retains its original
+text with confidence capped at 0.4; rejection here does not necessarily prevent
+publication. Grounding audits are stored at publication. This is an additional
+semantic path after component review, not a trusted structural check, and is
+one of the ownership conflicts identified by the September Jev investigation.
+
 ### 9. Reader projections
 
-Reader headings use one pure hierarchy:
+Reader headings use this chapter-gated hierarchy:
 
 1. latest chapter-visible source-attested `name`;
 2. otherwise latest visible designation.
+
+The current selector additionally favors primary names not classified as
+descriptors by lexical helpers before applying recency, falling back to all
+primary names when none survives. Consequently the implementation is not yet
+the purely model-enum-based selector described by the development principles.
 
 All other aliases, titles/personas, translations, and provisional headings
 remain searchable.
@@ -321,6 +390,14 @@ a related endpoint. `getVisibleReaderEdgeLedger` combines them for the full
 graph and graph audit. Article/focused connections read the same endpoint
 families and group by canonical entity ID. Equal display names never merge
 homonyms, and generated article prose never creates an edge.
+
+`READER_BOUND_MENTIONS_ONLY` defaults on. Current prose producers supply no
+occurrence-to-entity bindings, so prose renders unchanged as plain text.
+Neither a lexical hyperlink nor current-heading substitution is authorized by
+a designation string match. Explicit typed connections keep their links.
+`0` restores the legacy lexical linker and its optional
+`READER_CANONICAL_MENTIONS` substitution. This corrects Fors's rendered
+"doctor" corruption without changing her valid stored claim.
 
 ## Model transport boundary
 
@@ -354,9 +431,11 @@ compiler assumption.
 
 ## Structured model contract
 
-The configured semantic chat model owns extraction and review. The controller
-narrows and verifies its work; it does not replace semantic judgment with
-string matching or a second model.
+The configured semantic chat model owns extraction and review. The intended
+controller boundary is mechanical verification. Current exceptions include the
+inventory normalization overrides, post-review grounding gate, and lexical
+reader behavior described above and in the Jev findings; they must not be
+mistaken for validated examples of that intended boundary.
 
 Every structured call receives the exact final JSON Schema in the system prompt
 and through the model transport's structured-format field. Trusted code parses
@@ -402,10 +481,20 @@ provenance, visibility, migration, and database-invariant failures bypass this
 retry group and stop immediately. Failed private agent traces include complete
 tool arguments/results plus controller feedback and progress keys. A protocol
 failure is never converted to a semantic `defer` in an authoritative stage
-(identity review, component review): there it stops the chapter. The one
-exception is the non-authoritative per-referent resolver, whose exhausted
+(identity review, component review): there it stops the chapter.
+`SEMANTIC_REVIEW_FAIL_CLOSED` defaults on for both owners, including three
+whole-operation timeout retries. Cache identity and publication provenance
+include the flag. `0` restores the legacy unsafe fallbacks (component
+accept-all / identity resolver draft) and identity's shorter non-convergence
+retry policy. Failed reviews are not cached on the default path.
+
+The non-authoritative per-referent resolver's exhausted
 retryable failure degrades that single referent to an unresolved draft the
 authoritative review still adjudicates, so one referent cannot wedge the corpus.
+Other current exceptions remain: exhausted generated-output failures can
+degrade an inventory pass to empty; component-kind review can keep the
+extractor/prior kind after failure; other transport callers retain the shared
+shorter timeout cap. These are not proof of successful semantic inspection.
 Identical-call suppression applies only to read-only fixed-boundary lookups.
 Identity actions that review, revise, or accept controller state always
 execute; readiness and the turn ceiling bound that workflow.
@@ -497,9 +586,9 @@ database cursors and run rows are durable truth.
 | Inventory designation ownership | An appositive or alternate name is attached to the wrong object before review | Every designation is an independent referent; legacy aliases are promoted before resolution |
 | Local resolver candidates | Nonlexical identities can be absent | Broader bounded Historian lookup; complete reviewer sees every other Chapter N referent, while each mention retains its own prior candidate set |
 | Identity review ordering | A false join/split contaminates every claim | Review original assignments and freeze before claims |
-| Designation hierarchy | A title or vague label replaces a proper name | One typed designation history and one pure selector |
+| Designation hierarchy | A title or vague label replaces a proper name | One typed history and shared selector, currently including the lexical descriptor exception described above |
 | Tool arguments | A model omits required fields | One in-context repair, then whole-operation retry |
-| Wire parsing | Tolerant drops look like missing knowledge | Active schema equals generation schema; normalization is lossless |
+| Wire parsing | Tolerant drops look like missing knowledge | Invocation-scoped refs prevent cross-pass collisions; semantic normalization overrides remain under audit |
 | Snapshot diagnostics | A library wrapper collapses a specific publication failure into `unclassified` | Traverse the complete cause chain for the bounded run code and emit the structured private trace to the compiler log |
 | Edge projection | Separate loaders drift | Shared graph ledger; article paths use the same typed stores and canonical IDs |
 | Cache evidence | A stale semantic verdict repeats | Full assignment/source inputs and run-bound Historian candidate sets in the review key |
@@ -522,6 +611,12 @@ Use typed read-only commands:
 combined visible edge count, graph edges, parity, and the latest chapter
 assignment decisions. The experimental semantic review is a diagnostic probe,
 never publication or completeness authority.
+
+`pnpm audit:jev` adds an independent, read-only TypeSafe Jev classifier through
+AI Gateway. It observes chronological ledger/source packets, selected recorded
+identity traces, and stored-versus-rendered prose; it has no pipeline or repair
+authority. See [Jev audit workflow](./jev-audit.md) for controls, evidence
+coverage, private artifacts, retries, and interpretation limits.
 
 After a meaningful run, Hayden's visual reader pass is the semantic quality
 gate. Trace symptom clusters to their earliest shared state before adding

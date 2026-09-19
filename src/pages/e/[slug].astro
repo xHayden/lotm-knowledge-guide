@@ -232,12 +232,10 @@ const canonicalLinkedTopics = entity
       ).values(),
     ]
   : [];
-// Prose refers to a related entity by any of its attested names, but the linker
-// only had the one selected heading per entity, so an alias like "Wendy Smyrin"
-// (heading "Mrs. Smyrin") linked to nothing. Expand with every published
-// designation of each linked entity; each added name points at that entity's
-// same page. Only names of already-linked entities are added, so precision
-// stays high — no cross-entity string is introduced.
+// Legacy link candidates for READER_BOUND_MENTIONS_ONLY=0. Designation
+// equality does not establish an occurrence's identity. LinkedText therefore
+// preserves prose as plain text by default; structured connections above keep
+// their explicit entity-bound navigation on both arms.
 const canonicalByEntity = new Map(
   canonicalLinkedTopics.map((topic) => [topic.entityId, topic]),
 );
