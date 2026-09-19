@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { jsonrepair } from "jsonrepair";
+import { auditOperation, auditRecord, auditedFetch, finishResponseAudit } from "./audit";
+export { auditScope, auditOperation, auditRecord, auditConfiguration } from "./audit";
 
 export type ChatModelProvider =
   | "ollama"
@@ -195,6 +197,7 @@ function tokenCount(value: unknown) {
 }
 
 export function reportModelUsage(event: ModelUsageEvent) {
+  auditRecord("model_usage", event);
   const observer = modelUsageObserver;
   if (!observer) return;
   try {
@@ -398,7 +401,7 @@ export async function retryTransientModelOperation<Output>(
   const isRetryable = options.isRetryable ?? isRetryableModelFailure;
   for (let retryIndex = 0; ; retryIndex += 1) {
     try {
-      return await operation(retryIndex);
+      return await auditOperation(options.operation, { retryIndex }, () => operation(retryIndex));
     } catch (error) {
       const failureCode = error instanceof Error ? error.message : "UNKNOWN";
       const failureClass = classifyModelFailure(failureCode);
@@ -432,7 +435,7 @@ async function postOllamaJson<T>(
   errorNamespace: string,
   timeoutMs: number,
 ): Promise<T> {
-  const response = await fetch(`${config.OLLAMA_BASE_URL}${path}`, {
+  const response = await auditedFetch(`${config.OLLAMA_BASE_URL}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -916,7 +919,7 @@ async function gatewayChatRequest(
     endpoint: "chat",
     model: input.model,
   });
-  const response = await fetch(
+  const response = await auditedFetch(
     `${defaultAIGatewayBaseUrl}/chat/completions`,
     {
       method: "POST",
@@ -1001,6 +1004,8 @@ async function gatewayChatRequest(
       }
       assembler.push(decoder.decode());
     } catch (error) {
+      void reader.cancel().catch(() => undefined);
+      await finishResponseAudit(response, true);
       if (
         error instanceof Error &&
         error.message.endsWith("_RESPONSE_INVALID")
@@ -1008,6 +1013,8 @@ async function gatewayChatRequest(
         throw error;
       }
       throw new Error(`${errorNamespace}${abortSuffix(error)}`, { cause: error });
+    } finally {
+      await finishResponseAudit(response);
     }
     payload = assembler.finish();
   } else {
@@ -1546,6 +1553,12 @@ export async function structuredAgentChat<Output>(
         };
   } = {},
 ): Promise<Output> {
+  // Preserve controller events as they occur, including the final tool before a crash.
+  const onTrace = options.onTrace;
+  options = { ...options, onTrace: (event) => {
+    auditRecord("agent_event", event);
+    onTrace?.(event);
+  } };
   const responseSchema = z.toJSONSchema(schema);
   const history = withResponseSchemaContract(
     messages,
@@ -2068,7 +2081,7 @@ export async function embedTexts(
         // only the poisonous input itself pays the degrade. Deliberately not
         // retryable — retrying the same input re-poisons a fresh runner and
         // wastes a model reload.
-        await fetch(`${config.OLLAMA_BASE_URL}/api/embed`, {
+        await auditedFetch(`${config.OLLAMA_BASE_URL}/api/embed`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({

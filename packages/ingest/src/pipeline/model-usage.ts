@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { auditScope } from "@lotm/llm/audit";
 import {
   setModelActivityObserver,
   setModelUsageObserver,
@@ -157,7 +158,7 @@ export function createModelUsageLedger(
       chapter: number,
       run: () => Promise<Output>,
     ): Promise<Output> {
-      return chapterScope.run(chapter, run);
+      return chapterScope.run(chapter, () => auditScope({ context: { chapter } }, run));
     },
     report(): ModelUsageReport {
       return {

@@ -1,5 +1,6 @@
 import { createGateway, experimental_evaluate as evaluate, type Experimental_EvaluationQuestion } from "ai";
 import { z } from "zod";
+import { auditedFetch } from "@lotm/llm/audit";
 import { setTimeout as delay } from "node:timers/promises";
 import { jevCategories, hashAuditValue, type JevPacket } from "./jev-packets";
 
@@ -84,7 +85,7 @@ export async function evaluateJevPacket(packet: JevPacket, apiKey: string, repea
   const state = JSON.stringify(packet);
   // Refuse oversized packets explicitly. Do not silently truncate evidence.
   if (jevRequestBytes(packet) > JEV_MAX_REQUEST_BYTES) throw new Error(`JEV_PACKET_TOO_LARGE: ${packet.id}`);
-  const gateway = createGateway({ apiKey });
+  const gateway = createGateway({ apiKey, fetch: auditedFetch });
   const successful: NonNullable<JevAttempt["result"]>[] = [];
   for (let repeat = 0; repeat < repeats; repeat++) {
     for (let attempt = 0; attempt <= 3; attempt++) {

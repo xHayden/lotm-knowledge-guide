@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { auditScope, auditOperation, auditRecord, auditConfiguration } from "@lotm/llm/audit";
 import {
   activeClaimSql,
   artifactDependencies,
@@ -1198,6 +1199,14 @@ async function publishChapter(input: {
     runId: input.runId,
   });
 
+  auditRecord("publication_plan", {
+    runId: input.runId,
+    output: publishableOutput,
+    refs: [...refToEntityId],
+    claims: [...claimIdsByCandidate],
+    evidence: resolvedEvidence.rows,
+    kindAssignments: input.kindAssignments,
+  });
   try {
     await input.db.transaction(async (transaction) => {
     const publicationEvents: PublicationEvent[] = [];
@@ -1266,6 +1275,7 @@ async function publishChapter(input: {
         throw new Error("INGEST_KIND_ENTITY_MAPPING_MISSING");
       }
       const assignmentId = randomUUID();
+      auditRecord("publication_kind_mapping", { entityId, assignmentId, assignment });
       await transaction.insert(entityKindAssignments).values({
         id: assignmentId,
         bookId: input.bookId,
@@ -1539,9 +1549,12 @@ async function publishChapter(input: {
       })
       .where(eq(ingestionRuns.id, input.runId));
     });
+    auditRecord("publication_committed", { runId: input.runId, chapter: input.chapter });
   } catch (error) {
+    auditRecord("publication_failed", { runId: input.runId });
     throw new Error(
       `INGEST_PUBLICATION_TRANSACTION_FAILED:${safeFailureCode(error)}`,
+      { cause: error },
     );
   }
 }
@@ -1647,6 +1660,10 @@ export async function ingestChapterRange(
         .returning({ id: ingestionRuns.id });
       if (!run) throw new Error("INGEST_RUN_CREATE_FAILED");
 
+      await auditScope({ context: { book: config.BOOK_SLUG, bookId: book.id, documentId: document.id,
+        chapter, ingestionRunId: run.id } }, () => auditOperation("ingest_chapter", {
+          configuration: auditConfiguration(config), source: persistedBlocks, document, versions,
+        }, async () => {
       try {
         const historian = await Historian.create(
           db,
@@ -1666,6 +1683,7 @@ export async function ingestChapterRange(
               blocks: persistedBlocks,
             }),
         );
+        auditRecord("extraction_output", extracted);
         await persistChapterCoverage({
           db,
           runId: run.id,
@@ -1707,6 +1725,7 @@ export async function ingestChapterRange(
                 output: extracted.output,
                 audits: [] as ClaimGroundingAudit[],
               };
+        auditRecord("grounding_output", grounded);
         const revisionReview = await modelUsageLedger.scopeChapter(chapter, () =>
           reviewClaimRevisions({
             config, historian, chapter, blocks: persistedBlocks,
@@ -1761,6 +1780,7 @@ export async function ingestChapterRange(
           .where(eq(ingestionRuns.id, run.id));
         throw new Error(diagnosticCode, { cause: error });
       }
+      }));
     }
 
     return {

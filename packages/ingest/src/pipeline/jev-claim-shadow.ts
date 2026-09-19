@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { reportModelUsage } from "@lotm/llm";
+import { auditedFetch } from "@lotm/llm/audit";
 import type { IngestionConfig } from "../config";
 import { cachedJsonArtifact } from "../lib/cache";
 import { sha256 } from "../lib/hash";
@@ -119,7 +120,7 @@ function answerSchema(questions: ReturnType<typeof jevClaimShadowQuestions>) {
 // is used live; one evaluation, no production repeat multiplier or fallback.
 export async function evaluateJevClaimShadow(request: ReturnType<typeof buildJevClaimShadowRequest>, apiKey: string) {
   const started = performance.now();
-  const response = await evaluate({ model: createGateway({ apiKey }).evaluationModel(jevClaimShadowModel),
+  const response = await evaluate({ model: createGateway({ apiKey, fetch: auditedFetch }).evaluationModel(jevClaimShadowModel),
     ...request, maxRetries: 0, abortSignal: AbortSignal.timeout(60_000),
     providerOptions: { gateway: { disallowPromptTraining: true } } });
   reportModelUsage({ operation: "jev_claim_shadow", endpoint: "evaluate", model: jevClaimShadowModel,

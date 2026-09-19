@@ -669,6 +669,24 @@ database cursors and run rows are durable truth.
 
 ## Audit route
 
+### Durable private decision trail
+
+New calls and stage handoffs also write `.data/model-audit/` through the shared
+transport/operation boundary, default on (`MODEL_AUDIT=0` disables capture).
+This retains ordered wire requests before dispatch, raw responses, retries,
+incremental tool/coverage events, cache origins, transformation snapshots and
+publication mappings/outcomes. It has no semantic or publication authority;
+capture failure is visible and fail-soft, never an extra model retry. Compiler
+logs rotate on restart instead of replacing the previous run.
+
+`pnpm audit:trail` exports private self-contained bundles, verifies available
+evidence and explicit gaps, and reconstructs exact request bodies without a
+model call or access to the original database/cache. See
+[Private decision trail](./decision-trail.md) for commands, archive/backup
+requirements, coverage, and the distinction between request reconstruction
+and hermetic historical controller replay. Legacy missing traces remain
+missing; no new archive proves extraction completeness or model correctness.
+
 Use typed read-only commands:
 
 1. `pnpm ingest:status`

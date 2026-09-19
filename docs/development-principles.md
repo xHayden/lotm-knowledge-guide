@@ -50,7 +50,9 @@ spoiler, source, migration, and database-invariant failures are deterministic
 and fail immediately, even when encountered while serving a model tool.
 Keep durable diagnostic codes bounded, but never discard the private causal
 trace: unwrap library and database adapters through their `cause` chain and
-record the complete structured hierarchy in the compiler log.
+record the complete structured hierarchy in the private decision trail and
+retain the compiler log. See [Private decision trail](./decision-trail.md)
+for capture and backup guarantees and explicit gaps.
 Every structured semantic chat operation receives its exact final JSON Schema
 in the prompt as well as the structured transport contract. Keep every check
 of generated decisions—cardinality, supplied handles, required tool coverage,

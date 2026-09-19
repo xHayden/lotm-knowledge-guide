@@ -4,6 +4,7 @@ import {
   mkdir,
   open,
   readFile,
+  rename,
   unlink,
   writeFile,
 } from "node:fs/promises";
@@ -332,9 +333,12 @@ async function compilerStart(options, script) {
   // Chapter 0 merely because parsed source rows were absent.
   await run("pnpm", ["ingest:import"]);
   await mkdir(logDirectory, { recursive: true });
-  // This file represents the latest run. Historical code is in Git and durable
-  // compiler decisions are in PostgreSQL; appending stale worker output makes
-  // current failures actively harder to diagnose.
+  // Keep the live tail path, but retain prior failed-agent diagnostics too.
+  try {
+    await rename(ingestLog, new URL(`ingest-${Date.now()}-${randomBytes(4).toString("hex")}.log`, logDirectory));
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
   const logHandle = await open(ingestLog, "w", 0o600);
   const child = spawn(
     "pnpm",

@@ -5,7 +5,9 @@
   "license": "CC-BY-NC-SA-4.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./audit": "./src/audit.ts",
+    "./audit-bundle": "./src/audit-bundle.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

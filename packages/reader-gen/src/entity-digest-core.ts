@@ -8,6 +8,7 @@ import {
   type ReaderScope,
 } from "@lotm/db";
 import { structuredChat } from "@lotm/llm";
+import { auditScope, auditOperation } from "@lotm/llm/audit";
 import { factsWindow } from "./facts-window";
 
 /**
@@ -171,6 +172,8 @@ export async function generateEntityDigest(
   page: ReaderEntityPage,
   asOfChapter: number,
 ): Promise<EntityDigest> {
+  return auditScope({ context: { book: scope.bookSlug, bookId: scope.bookId, entityId: page.topic.entityId, chapter: asOfChapter } },
+    () => auditOperation("reader_entity_digest", { page, asOfChapter }, async () => {
   const input = digestInput(page, asOfChapter);
   const inputHash = digestInputHash(input);
   const output = await structuredChat(
@@ -211,6 +214,7 @@ export async function generateEntityDigest(
       },
     });
   return { status: output.status, portrait: output.portrait, asOfChapter };
+  }));
 }
 
 /**

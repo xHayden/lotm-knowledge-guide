@@ -10,6 +10,7 @@ import {
   type ReaderScope,
 } from "@lotm/db";
 import { structuredChat } from "@lotm/llm";
+import { auditScope, auditOperation } from "@lotm/llm/audit";
 
 /**
  * Stored chapter recaps: what happened in Chapter N, written once from the
@@ -102,6 +103,8 @@ async function generateRecap(
   chapter: number,
   modelConfig: RecapModelConfig,
 ): Promise<ChapterRecap | null> {
+  return auditScope({ context: { book: scope.bookSlug, bookId: scope.bookId, chapter } },
+    () => auditOperation("reader_chapter_recap", { chapter }, async () => {
   const blocks = await db
     .select({ text: sourceBlocks.exactText })
     .from(sourceBlocks)
@@ -150,4 +153,5 @@ async function generateRecap(
     });
   // Another writer may have won the race; the stored row is the truth.
   return readRecap(db, scope.bookId, chapter);
+  }));
 }

@@ -37,6 +37,8 @@ const environmentSchema = z.object({
     .enum(["none", "low", "medium", "high", "xhigh", "max"])
     .optional(),
   AI_GATEWAY_STREAM: z.enum(["0", "1"]).optional(),
+  // Private durable observation; "0" disables capture, never changes decisions.
+  MODEL_AUDIT: z.enum(["0", "1"]).optional(),
   // Observational pilot only. Explicit prefix bounds external data sharing;
   // absence of the opt-in, key, or boundary performs no remote work.
   JEV_CLAIM_SHADOW: z.enum(["0", "1"]).optional(),

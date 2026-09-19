@@ -44,6 +44,7 @@
     "audit:resolutions": "pnpm --filter @lotm/ingest run audit:resolutions",
     "audit:review": "pnpm --filter @lotm/ingest run audit:review",
     "audit:jev": "pnpm --filter @lotm/ingest run audit:jev",
+    "audit:trail": "pnpm --filter @lotm/ingest run audit:trail",
     "audit:db": "pnpm --filter @lotm/ingest exec node --import tsx src/cli.ts database-audit",
     "audit:kinds": "pnpm exec tsx scripts/audit-entity-kinds.ts",
     "digests:backfill": "pnpm --filter @lotm/db exec node --import tsx ../../scripts/backfill-entity-digests.ts",

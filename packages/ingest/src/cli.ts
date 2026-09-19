@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import process from "node:process";
+import { auditScope, auditOperation, auditConfiguration } from "@lotm/llm/audit";
 import {
   books,
   createDatabase,
@@ -116,7 +117,8 @@ async function main() {
     return parseEpub(sourcePath);
   };
 
-  const executeCommand = async () => {
+  const executeCommand = () => auditScope({ context: { command, book: config.BOOK_SLUG } }, () =>
+    auditOperation("compiler_command", { command, configuration: auditConfiguration(config) }, async () => {
     switch (command) {
     case "inspect": {
       const parsed = await loadParsed();
@@ -428,7 +430,7 @@ async function main() {
     default:
       throw new Error("INGEST_COMMAND_UNKNOWN");
     }
-  };
+  }));
 
   // Token accounting observes every model call this command makes, including
   // the calls of a run that later fails, because they were already paid for.

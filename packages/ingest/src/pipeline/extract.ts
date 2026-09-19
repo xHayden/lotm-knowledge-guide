@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { auditRecord } from "@lotm/llm/audit";
 import {
   correctEntityKind,
   isDescriptorDesignation,
@@ -1678,6 +1679,7 @@ function repairContiguousEvidenceQuotes(
 }
 
 function reportProgress(event: Record<string, number | string>) {
+  auditRecord("extraction_progress", event);
   process.stdout.write(`${JSON.stringify(event)}\n`);
 }
 
@@ -3644,6 +3646,7 @@ export async function extractChapter(input: {
     state: "running",
   });
   const canonicalized = mergeExactCurrentChapterEntities(accumulated);
+  auditRecord("extraction_transform", { stage: "canonicalize", before: accumulated, after: canonicalized });
   const resolvedSelfFiltered = filterResolvedSelfRelationships(
     canonicalized,
     (reference) => input.historian.resolveReference(reference),
@@ -3666,6 +3669,7 @@ export async function extractChapter(input: {
     candidates(canonicalized).length -
     candidates(resolvedSelfFiltered).length;
   const allSurvivingCandidates = candidates(resolvedSelfFiltered);
+  auditRecord("component_review_input", { output: resolvedSelfFiltered, registry: chapterComponentRegistry });
   const expectedIds = new Set(
     allSurvivingCandidates.map((candidate) => candidate.candidateId),
   );
@@ -3678,6 +3682,7 @@ export async function extractChapter(input: {
     registry: chapterComponentRegistry,
   });
   const reviewed = componentReview.output;
+  auditRecord("component_review_output", componentReview);
   const componentRejectedCandidateIds = removedCandidateIds(
     resolvedSelfFiltered,
     reviewed,
@@ -3722,6 +3727,7 @@ export async function extractChapter(input: {
   const validated = pruneOrphanEntities(
     deduplicated,
   );
+  auditRecord("extraction_transform", { stage: "post_review_cleanup", reviewed, deduplicated, validated });
   // Observability: the orphan guard used to delete entities with no reporting,
   // hiding component-review-accepted names that lost their claims. Surface
   // every dropped entity ref so the audit pass can see what the structural

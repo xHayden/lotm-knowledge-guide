@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { auditRecord } from "@lotm/llm/audit";
 import {
   coverageProtocolValues,
   mentionDetectorValues,
@@ -825,7 +826,7 @@ export function completedCoverageWorkItem(input: {
   acceptedCount: number;
   auditPayload?: Record<string, unknown>;
 }): CoverageWorkItem {
-  return coverageWorkItemSchema.parse({
+  const item = coverageWorkItemSchema.parse({
     windowIndex: input.windowIndex,
     protocol: input.protocol,
     targetBlockIds: input.targetBlockIds,
@@ -839,4 +840,7 @@ export function completedCoverageWorkItem(input: {
     diagnosticCode: null,
     auditPayload: input.auditPayload ?? null,
   });
+  // Incremental private checkpoint, independent of the later all-chapter DB flush.
+  auditRecord("coverage_work_completed", { item, request: input.request, output: input.output });
+  return item;
 }

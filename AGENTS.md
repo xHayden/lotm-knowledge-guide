@@ -106,6 +106,18 @@ authority; it observes the pipeline and never changes corpus state.
 
 # Jev audit harness
 
+New executions retain a default-on private decision trail for future Jev
+audits. Use `pnpm audit:trail -- --chapter N --out .data/audit-bundles/NAME`
+and `--verify .data/audit-bundles/NAME` to export and inspect it without model
+calls. `--request UUID` with `--verify` reconstructs exact ordered request
+bytes into a new private `--out` directory; it never sends them. Read
+[Private decision trail](./docs/decision-trail.md) for cache-origin links,
+incremental failure records, backup requirements and explicit coverage gaps.
+Preserve `.data/model-audit/` alongside DB backups. `MODEL_AUDIT=0` disables
+observation only. Missing legacy origins and unfinished records are not clean
+audits; request reconstruction is not a claim of deterministic model output
+or safe automatic replay of stateful tools.
+
 Jev is TypeSafe AI's structured evaluation model, accessed through Vercel AI
 Gateway as `typesafe-ai/jev` using AI SDK `experimental_evaluate`. It evaluates
 shared evidence against typed choice/boolean/score questions and returns
