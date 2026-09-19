@@ -130,6 +130,35 @@ const feedLimit = 300;
 const recentRetryLimit = 12;
 const controlLimit = 12;
 
+// The run log can also contain complete private failure/tool payloads. Only
+// schema-shaped operational fields cross the public maintenance endpoint.
+const publicFields = new Set([
+  "stage", "at", "chapter", "operation", "model", "endpoint", "pass", "state",
+  "window", "windows", "item", "items", "inputTokens", "outputTokens", "durationMs",
+  "elapsedMs", "outputChars", "failureCode", "failureClass", "retry", "maxRetries",
+  "action", "reason", "turn", "calls", "count", "accepted", "rejected", "deferred",
+  "candidates", "entities", "claims", "relationships", "cacheHit", "target", "status",
+]);
+
+export function publicTelemetryLine(text: string): string | null {
+  try {
+    const value = JSON.parse(text);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    if (typeof value.stage !== "string" && !(typeof value.chapter === "number" && typeof value.state === "string")) return null;
+    const fields = Object.entries(value).filter(([key, entry]) =>
+      publicFields.has(key) &&
+      (!(key === "reason" || key === "action") || value.stage === "structured_agent_control") &&
+      (typeof entry === "number" || typeof entry === "boolean" ||
+        (typeof entry === "string" && entry.length <= 160)),
+    );
+    return JSON.stringify(Object.fromEntries(fields));
+  } catch {
+    // Bare bounded diagnostic codes are useful; prose, stacks and credentials
+    // remain exclusively in the private run log and decision trail.
+    return /^[A-Z][A-Z0-9_]{5,100}$/.test(text.trim()) ? text.trim() : null;
+  }
+}
+
 function emptyTotals(): UsageTotals {
   return {
     calls: 0,
@@ -444,7 +473,9 @@ export function createTelemetryAggregator(pricing: PricingMap) {
       currentPhase.window === window &&
       currentPhase.item === item &&
       currentPhase.chapter === chapter;
-    currentPhase = {
+    // Observational event names (prompt composition, resolver signals, etc.)
+    // are not a chapter phase and must not erase the last reported phase.
+    if (chapter !== null && (asString(line.state) !== null || asString(line.pass) !== null)) currentPhase = {
       chapter,
       stage,
       pass,

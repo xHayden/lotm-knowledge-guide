@@ -1,89 +1,12 @@
 ---
-import {
-  books,
-  ingestionRuns,
-  modelVersions,
-} from "@lotm/db";
-import { desc, eq } from "drizzle-orm";
 import BaseLayout from "@/layouts/BaseLayout.astro";
-import runtimeDefaults from "../../config/runtime-defaults.json";
-import { db, tryReaderScope } from "@/lib/database";
+import { tryReaderScope } from "@/lib/database";
+import { readMaintenanceStatus } from "@/lib/maintenance/status";
 
 // This is the one page that must render before any chapter is reader-ready,
 // so it tolerates a missing scope instead of demanding one.
 const scope = await tryReaderScope(Astro.locals.reader.chapter);
-const bookSlug = scope?.bookSlug ?? runtimeDefaults.bookSlug;
-let databaseAvailable = true;
-let book:
-  | {
-      id: string;
-      parsed: number;
-      published: number;
-      readerReady: number;
-      expected: number | null;
-    }
-  | undefined;
-let runs: Array<{
-  chapter: number | null;
-  stage: string;
-  state: string;
-  accepted: number;
-  diagnostic: string | null;
-  startedAt: Date | null;
-  finishedAt: Date | null;
-}> = [];
-let models: Array<{
-  role: string;
-  provider: string;
-  tag: string;
-  dimensions: number | null;
-  createdAt: Date;
-}> = [];
-
-try {
-  [book] = await db
-    .select({
-      id: books.id,
-      parsed: books.parsedThroughChapter,
-      published: books.publishedThroughChapter,
-      readerReady: books.readerThroughChapter,
-      expected: books.expectedChapters,
-    })
-    .from(books)
-    .where(eq(books.slug, bookSlug))
-    .limit(1);
-  runs = book
-    ? await db
-      .select({
-        chapter: ingestionRuns.chapter,
-        stage: ingestionRuns.stage,
-        state: ingestionRuns.state,
-        accepted: ingestionRuns.acceptedCount,
-        diagnostic: ingestionRuns.diagnosticCode,
-        startedAt: ingestionRuns.startedAt,
-        finishedAt: ingestionRuns.finishedAt,
-      })
-      .from(ingestionRuns)
-      .where(eq(ingestionRuns.bookId, book.id))
-      .orderBy(desc(ingestionRuns.createdAt))
-      .limit(20)
-    : [];
-  models = await db
-    .select({
-      role: modelVersions.role,
-      provider: modelVersions.provider,
-      tag: modelVersions.modelTag,
-      dimensions: modelVersions.dimensions,
-      createdAt: modelVersions.createdAt,
-    })
-    .from(modelVersions)
-    .orderBy(modelVersions.role, desc(modelVersions.createdAt));
-} catch {
-  databaseAvailable = false;
-  book = undefined;
-  runs = [];
-  models = [];
-}
+const { available: databaseAvailable, book, runs, models } = await readMaintenanceStatus();
 
 function formatRunDuration(ms: number) {
   if (ms < 1_000) return `${Math.max(0, Math.round(ms))}ms`;
@@ -104,38 +27,29 @@ function formatRunDuration(ms: number) {
   published={scope?.publishedThroughChapter ?? 0}
   noindex
 >
+  <div id="maintenance-live" data-expected-chapters={book?.expected ?? ""}>
   <header class="folio-heading">
     <h1>Processing status</h1>
     <p class="lede">
-      Content-free diagnostics for source import, extraction, validation,
-      embeddings, and image annotation. Reader pages stay fixed to the last
-      completely published chapter.
+      Live run progress, model activity, and publication boundaries. Reader pages
+      stay fixed to the last reader-ready chapter. Private model evidence stays
+      in the local decision trail.
     </p>
   </header>
 
-  {
-    !databaseAvailable && (
-      <p class="notice" role="status">
+      <p class="notice" role="status" data-live="database-notice" hidden={databaseAvailable}>
         The local knowledge database is temporarily unavailable. Reader pages
         remain safely closed while services recover.
       </p>
-    )
-  }
-  {
-    databaseAvailable && !scope && (
-      <p class="notice" role="status">
+      <p class="notice" role="status" data-live="reader-notice" hidden={!databaseAvailable || (book?.readerReady ?? 0) > 0}>
         No chapter has finished processing yet, so there is nothing a reader may
         safely see. A chapter becomes readable only after its articles pass the
         audit; this page will keep working while that runs.
       </p>
-    )
-  }
 
   <section
     class="section-stack"
     aria-labelledby="agentic-heading"
-    id="agentic-live"
-    data-expected-chapters={book?.expected ?? ""}
   >
     <div class="rule-heading">
       <h2 id="agentic-heading">Agentic work</h2>
@@ -146,7 +60,7 @@ function formatRunDuration(ms: number) {
       view only observes the worker; it never changes pipeline state.
     </p>
 
-    <div class="live-strip" role="status">
+    <div class="live-strip">
       <span class="chip" data-live="chip-worker">worker · —</span>
       <span class="chip" data-live="chip-stream" data-state="warn"
         >stream · connecting…</span
@@ -161,6 +75,8 @@ function formatRunDuration(ms: number) {
         <b data-live="last-activity">—</b>
       </span>
     </div>
+    <p class="visually-hidden" role="status" data-live="connection-announcement"></p>
+    <p class="lede" data-live="run-source">Connecting to the current run…</p>
 
     <div class="phase-card">
       <div class="phase-card__row">
@@ -196,9 +112,14 @@ function formatRunDuration(ms: number) {
 
     <div class="stat-row">
       <div class="stat">
+        <span class="index-label">Run target</span>
+        <b data-live="target">—</b>
+        <p>The chapter limit recorded by this worker's launcher.</p>
+      </div>
+      <div class="stat">
         <span class="index-label">Model calls</span>
         <b data-live="calls">0</b>
-        <p>Requests the transport made, including failed attempts.</p>
+        <p>Completed requests with reported usage. Failed attempts appear separately.</p>
       </div>
       <div class="stat">
         <span class="index-label">Tokens in / out</span>
@@ -231,9 +152,9 @@ function formatRunDuration(ms: number) {
         <p>Recent wall-clock per finished chapter, and where it is now.</p>
       </div>
       <div class="stat">
-        <span class="index-label">ETA to full corpus</span>
+        <span class="index-label">ETA to run target</span>
         <b data-live="eta">—</b>
-        <p>Chapters remaining to the expected corpus at the recent pace.</p>
+        <p>Remaining work to this run's chapter limit at the recent pace.</p>
       </div>
       <div class="stat">
         <span class="index-label">Full-corpus projection</span>
@@ -295,7 +216,7 @@ function formatRunDuration(ms: number) {
       </div>
     </div>
 
-    <h3 class="live-subhead">Audit feed</h3>
+    <h3 class="live-subhead">Activity feed</h3>
     <ol class="audit-feed" data-live="feed" aria-live="off">
       <li data-tone="dim">
         <time>—</time>
@@ -312,23 +233,23 @@ function formatRunDuration(ms: number) {
     <div class="stat-row">
       <div class="stat">
         <span class="index-label">Parsed source</span>
-        <b>{book?.parsed ?? 0}</b>
+        <b data-live="boundary-parsed">{book?.parsed ?? 0}</b>
         <p>Canonical chapters structurally imported from the EPUB.</p>
       </div>
       <div class="stat">
         <span class="index-label">Claims published</span>
-        <b>{book?.published ?? 0}</b>
+        <b data-live="boundary-published">{book?.published ?? 0}</b>
         <p>Chapters whose claims passed extraction and evidence validation.</p>
       </div>
       <div class="stat">
         <span class="index-label">Reader ready</span>
-        <b>{book?.readerReady ?? 0}</b>
+        <b data-live="boundary-reader">{book?.readerReady ?? 0}</b>
         <p>Chapters whose article projections also passed every safety gate.</p>
       </div>
       <div class="stat">
         <span class="index-label">Expected corpus</span>
-        <b>{book?.expected ?? "—"}</b>
-        <p>The configured full-book ingestion target.</p>
+        <b data-live="boundary-expected">{book?.expected ?? "—"}</b>
+        <p>The full book's chapter count, separate from this run's limit.</p>
       </div>
     </div>
   </section>
@@ -349,7 +270,7 @@ function formatRunDuration(ms: number) {
             <th>Diagnostic</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody data-live="runs">
           {
             runs.map((run) => (
               <tr>
@@ -359,11 +280,11 @@ function formatRunDuration(ms: number) {
                 {run.startedAt && run.finishedAt ? (
                   <td>
                     {formatRunDuration(
-                      run.finishedAt.getTime() - run.startedAt.getTime(),
+                      run.finishedAt - run.startedAt,
                     )}
                   </td>
                 ) : run.startedAt && run.state === "running" ? (
-                  <td data-run-started={run.startedAt.getTime()}>…</td>
+                  <td data-run-started={run.startedAt}>…</td>
                 ) : (
                   <td>—</td>
                 )}
@@ -391,7 +312,7 @@ function formatRunDuration(ms: number) {
             <th>Dimensions</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody data-live="models">
           {
             models.map((model) => (
               <tr>
@@ -406,12 +327,13 @@ function formatRunDuration(ms: number) {
       </table>
     </div>
   </section>
+  </div>
 </BaseLayout>
 
 <script>
   import { mountMaintenanceLive } from "../lib/maintenance/live";
 
-  const root = document.getElementById("agentic-live");
+  const root = document.getElementById("maintenance-live");
   if (root) {
     mountMaintenanceLive(root).catch((error) => {
       console.error("maintenance live view failed to start", error);

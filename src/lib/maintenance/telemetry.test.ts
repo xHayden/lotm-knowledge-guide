@@ -5,6 +5,7 @@ import {
   formatDuration,
   formatTokens,
   formatUsd,
+  publicTelemetryLine,
   type PricingMap,
 } from "./telemetry";
 
@@ -33,6 +34,21 @@ const retryLine = JSON.stringify({
 });
 
 describe("createTelemetryAggregator", () => {
+  it("keeps incidental telemetry from replacing the current chapter phase", () => {
+    const aggregator = createTelemetryAggregator(pricing);
+    aggregator.applyLine(JSON.stringify({ chapter: 1, stage: "extract", pass: "inventory", state: "running" }), 1000);
+    aggregator.applyLine(JSON.stringify({ stage: "prompt_composition", phase: "entities_aliases", cacheHit: false }), 2000);
+    aggregator.applyLine(JSON.stringify({ chapter: 1, stage: "entity_resolution_decision_signals", count: 3 }), 3000);
+    expect(aggregator.snapshot().currentPhase).toMatchObject({ chapter: 1, stage: "extract", pass: "inventory", startedAtMs: 1000 });
+  });
+
+  it("replays a reconnect from zero without duplicating usage", () => {
+    const aggregator = createTelemetryAggregator(pricing);
+    aggregator.applyLine(usageLine, 1000);
+    aggregator.reset();
+    aggregator.applyLine(usageLine, 2000);
+    expect(aggregator.snapshot().totals.calls).toBe(1);
+  });
   it("aggregates model usage into totals, operations, and chapters", () => {
     const aggregator = createTelemetryAggregator(pricing);
     aggregator.applyLine(usageLine, 1_000);
@@ -364,6 +380,26 @@ describe("createTelemetryAggregator", () => {
     expect(snapshot.operations).toHaveLength(0);
     expect(snapshot.feed).toHaveLength(0);
     expect(snapshot.currentPhase).toBeNull();
+  });
+});
+
+describe("public maintenance telemetry", () => {
+  it("retains usage and control counters but never private model/tool payloads", () => {
+    expect(publicTelemetryLine(usageLine)).toBe(usageLine);
+    const safe = publicTelemetryLine(JSON.stringify({ stage: "component_review_attempt_failed", chapter: 1,
+      failureCode: "INVALID_PROTOCOL", reason: "a source quotation", messages: [{ content: "private source" }],
+      toolArguments: { secret: "secret" }, rawResponse: "private prose", stack: "private stack", inputTokens: 10 }));
+    expect(JSON.parse(safe!)).toEqual({ stage: "component_review_attempt_failed", chapter: 1, failureCode: "INVALID_PROTOCOL", inputTokens: 10 });
+    expect(publicTelemetryLine(JSON.stringify({ stage: "structured_agent_control", action: "continue", reason: "required_tools_missing", turn: 2 })))
+      .toContain("required_tools_missing");
+  });
+  it("omits unstructured prose, malformed JSON and oversized text, preserving bare diagnostics", () => {
+    expect(publicTelemetryLine("Error: private source text")).toBeNull();
+    expect(publicTelemetryLine('{"messages": [')).toBeNull();
+    expect(publicTelemetryLine(JSON.stringify({ secret: "value" }))).toBeNull();
+    expect(publicTelemetryLine("INGEST_UNEXPECTED_FAILURE")).toBe("INGEST_UNEXPECTED_FAILURE");
+    expect(publicTelemetryLine(JSON.stringify({ stage: "extract", raw: "private", operation: "x".repeat(161) })))
+      .toBe('{"stage":"extract"}');
   });
 });
 

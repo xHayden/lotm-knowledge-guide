@@ -621,15 +621,33 @@ bulk catch-up.
 
 ### Live telemetry on `/maintenance`
 
-The maintenance page tails `.data/logs/ingest.log` through
-`/api/maintenance/stream` (server-sent events) and aggregates in the browser:
+The launchers bind the worker PID, log path, start time and chapter target in
+`.data/ingest-run.json`. The maintenance page follows that binding through
+`/api/maintenance/stream` (server-sent events), falling back to the canonical
+`.data/logs/ingest.log` with an explicit unknown target for an unbound worker.
+It never follows the legacy `logs/.current-run` pointer: that pointer can refer
+to an old run while the PID file already identifies a new worker. Supervised
+launches also publish the binding when using the standard PID file.
+
+The page aggregates in the browser:
 per-phase calls, tokens, model time, retry counters by failure code,
-agent-loop interventions, per-chapter cost, and a raw audit feed. Cost
+agent-loop interventions, per-chapter cost, and a content-free activity feed. Cost
 estimates price each `model_usage` line per model via
 `/api/maintenance/pricing`, which refreshes Vercel AI Gateway catalog rates
 hourly and falls back to `config/model-pricing.json`; local Ollama models
-price at zero. The view reads the log and PID file only — it holds no
-authority over the worker.
+price at zero. ETA uses the bound run target, not the full-book chapter count;
+full-book cost projection remains separate and waits for completed, observed
+chapters. A read-only database snapshot refreshes corpus boundaries, recent runs
+and model provenance every five seconds. The view has no worker or corpus-write
+authority. Database outages are shown as unavailable, never as a reset to zero.
+
+Log reads are bounded and preserve split UTF-8 characters. Reconnection replays
+from zero after clearing aggregates; file identity, path, run binding and size
+changes detect rotation/replacement/truncation. Private failure/tool arguments,
+source text and raw model responses never cross this endpoint: it forwards only
+allowlisted operational fields and bare diagnostic codes. Complete originals
+remain in the private run log and decision trail. Timers and EventSource close
+on page exit; routine clock ticks are outside the screen-reader live region.
 
 Alongside `model_usage`, the ledger emits `model_call_start` lines and — when
 `AI_GATEWAY_STREAM=1` streams Gateway chat responses — throttled

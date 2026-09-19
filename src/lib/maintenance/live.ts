@@ -7,6 +7,7 @@ import {
   type PricingMap,
   type TelemetrySnapshot,
 } from "./telemetry";
+import type { MaintenanceStatus } from "./status";
 
 /**
  * Client controller for the maintenance page's live agentic-work view. It
@@ -19,6 +20,10 @@ interface StreamStatus {
   workerPid: number | null;
   workerAlive: boolean;
   workerStartedAtMs: number | null;
+  targetChapter: number | null;
+  logPath: string;
+  runBound: boolean;
+  database: MaintenanceStatus | null;
   log: {
     exists: boolean;
     size: number;
@@ -88,7 +93,7 @@ async function fetchPricing(): Promise<{
 }
 
 export async function mountMaintenanceLive(root: HTMLElement) {
-  const expectedChapters = Number.parseInt(
+  let expectedChapters = Number.parseInt(
     root.dataset.expectedChapters ?? "",
     10,
   );
@@ -127,6 +132,17 @@ export async function mountMaintenanceLive(root: HTMLElement) {
     controls: slot(root, "controls"),
     feed: slot(root, "feed"),
     summaryNote: slot(root, "summary-note"),
+    target: slot(root, "target"),
+    runSource: slot(root, "run-source"),
+    connectionAnnouncement: slot(root, "connection-announcement"),
+    databaseNotice: slot(root, "database-notice"),
+    readerNotice: slot(root, "reader-notice"),
+    parsed: slot(root, "boundary-parsed"),
+    published: slot(root, "boundary-published"),
+    reader: slot(root, "boundary-reader"),
+    expected: slot(root, "boundary-expected"),
+    runs: slot(root, "runs"),
+    models: slot(root, "models"),
   };
 
   chips.pricing.textContent =
@@ -140,6 +156,7 @@ export async function mountMaintenanceLive(root: HTMLElement) {
   let streamState: StreamState = "connecting";
   let renderedFeedVersion = -1;
   let renderQueued = false;
+  let renderedDatabase = "";
 
   const setChip = (
     element: HTMLElement,
@@ -167,6 +184,50 @@ export async function mountMaintenanceLive(root: HTMLElement) {
           : "stream · reconnecting…",
       streamState === "live" ? "ok" : "warn",
     );
+    const announcement = `${chips.worker.textContent}. ${chips.stream.textContent}.`;
+    if (slots.connectionAnnouncement.textContent !== announcement) slots.connectionAnnouncement.textContent = announcement;
+  };
+
+  const renderDatabase = () => {
+    slots.target.textContent = status?.targetChapter ? `Chapter ${status.targetChapter}` : "Unknown";
+    slots.runSource.textContent = status
+      ? `${status.runBound ? "Current run" : "Unbound log · target unavailable"} · ${status.logPath}`
+      : "Connecting to the current run…";
+    const value = status?.database;
+    if (!value) return;
+    const serialized = JSON.stringify(value);
+    if (serialized === renderedDatabase) return;
+    renderedDatabase = serialized;
+    slots.databaseNotice.hidden = value.available;
+    slots.readerNotice.hidden = !value.available || (value.book?.readerReady ?? 0) > 0;
+    slots.parsed.textContent = String(value.book?.parsed ?? "—");
+    slots.published.textContent = String(value.book?.published ?? "—");
+    slots.reader.textContent = String(value.book?.readerReady ?? "—");
+    slots.expected.textContent = String(value.book?.expected ?? "—");
+    expectedChapters = value.book?.expected ?? NaN;
+    const rows = document.createDocumentFragment();
+    for (const run of value.runs) {
+      const row = document.createElement("tr");
+      const state = cell(run.state); state.dataset.state = run.state;
+      const duration = cell(run.startedAt !== null && run.finishedAt !== null
+        ? formatDuration(run.finishedAt - run.startedAt) : "—");
+      if (run.startedAt !== null && run.state === "running") duration.dataset.runStarted = String(run.startedAt);
+      row.append(cell(String(run.chapter ?? "—")), cell(run.stage), state, duration,
+        cell(String(run.accepted)), cell(run.diagnostic ?? "—"));
+      rows.append(row);
+    }
+    if (!value.runs.length) {
+      const row = document.createElement("tr"); const empty = cell(value.available ? "No runs recorded yet." : "Run status unavailable.");
+      empty.colSpan = 6; row.append(empty); rows.append(row);
+    }
+    slots.runs.replaceChildren(rows);
+    const models = document.createDocumentFragment();
+    for (const model of value.models) {
+      const row = document.createElement("tr");
+      row.append(cell(model.role), cell(model.provider), cell(model.tag), cell(String(model.dimensions ?? "—")));
+      models.append(row);
+    }
+    slots.models.replaceChildren(models);
   };
 
   const renderTimers = (snapshot: TelemetrySnapshot) => {
@@ -277,14 +338,11 @@ export async function mountMaintenanceLive(root: HTMLElement) {
       snapshot.totals.durationMs,
     );
 
-    const pricedChapters = snapshot.chapters.filter(
-      (chapter) => chapter.unpricedCalls === 0,
-    );
-    // The newest chapter is usually mid-flight; project from finished ones.
-    const basis =
-      pricedChapters.length > 1
-        ? pricedChapters.slice(0, -1)
-        : pricedChapters;
+    // Only fully reader-ready, observed chapters can support a projection;
+    // a partial first chapter must not imply a complete-book price.
+    const basis = snapshot.chapters.filter(chapter => chapter.unpricedCalls === 0 &&
+      chapter.chapter <= (status?.database?.book?.readerReady ?? 0) &&
+      chapter.chapter < (snapshot.pace.currentChapter ?? 0));
     if (basis.length === 0 || !Number.isFinite(expectedChapters)) {
       slots.projection.textContent = "—";
     } else {
@@ -305,6 +363,8 @@ export async function mountMaintenanceLive(root: HTMLElement) {
     }
 
     const pace = snapshot.pace;
+    const target = status?.targetChapter ?? null;
+    const readerReady = status?.database?.book?.readerReady ?? 0;
     if (pace.currentChapter === null) {
       slots.pace.textContent = "—";
       slots.eta.textContent = "—";
@@ -313,12 +373,11 @@ export async function mountMaintenanceLive(root: HTMLElement) {
         pace.msPerChapter === null
           ? `ch ${pace.currentChapter} · measuring…`
           : `ch ${pace.currentChapter} · ≈ ${formatDuration(pace.msPerChapter)}/ch`;
-      slots.eta.textContent =
-        pace.msPerChapter !== null &&
-        Number.isFinite(expectedChapters) &&
-        expectedChapters > pace.currentChapter
-          ? `≈ ${formatEta((expectedChapters - pace.currentChapter) * pace.msPerChapter)}`
-          : "—";
+      slots.eta.textContent = target !== null && readerReady >= target ? "Complete"
+        : !status?.workerAlive ? "Worker stopped"
+        : pace.msPerChapter !== null && target !== null
+          ? `≈ ${formatEta(Math.max(0, target - readerReady) * pace.msPerChapter)}`
+          : "Measuring…";
     }
   };
 
@@ -443,6 +502,7 @@ export async function mountMaintenanceLive(root: HTMLElement) {
     renderQueued = false;
     const snapshot = aggregator.snapshot();
     renderChips();
+    renderDatabase();
     renderTimers(snapshot);
     renderPhaseCard(snapshot);
     renderSnapshotProgress(snapshot);
@@ -482,6 +542,7 @@ export async function mountMaintenanceLive(root: HTMLElement) {
   const source = new EventSource("/api/maintenance/stream");
   source.addEventListener("status", (event) => {
     status = JSON.parse((event as MessageEvent<string>).data);
+    streamState = "live";
     queueRender();
   });
   source.addEventListener("lines", (event) => {
@@ -497,6 +558,8 @@ export async function mountMaintenanceLive(root: HTMLElement) {
   });
   source.addEventListener("reset", () => {
     aggregator.reset();
+    status = null;
+    streamState = "connecting";
     renderedFeedVersion = -1;
     queueRender();
   });
@@ -508,16 +571,23 @@ export async function mountMaintenanceLive(root: HTMLElement) {
     streamState = "reconnecting";
     queueRender();
   });
+  source.addEventListener("unavailable", () => {
+    streamState = "reconnecting";
+    queueRender();
+  });
   source.addEventListener("open", () => {
     if (streamState === "reconnecting") streamState = "live";
     queueRender();
   });
 
-  setInterval(() => {
+  const interval = setInterval(() => {
     renderTimers(aggregator.snapshot());
     renderChips();
     tickRunDurations();
   }, 1_000);
   tickRunDurations();
   render();
+  const cleanup = () => { source.close(); clearInterval(interval); };
+  window.addEventListener("pagehide", cleanup, { once: true });
+  document.addEventListener("astro:before-swap", cleanup, { once: true });
 }

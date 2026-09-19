@@ -49,6 +49,7 @@ import {
 import { dirname, resolve } from "node:path";
 import process from "node:process";
 import { StringDecoder } from "node:string_decoder";
+import { writeIngestRun } from "./ingest-run.mjs";
 
 const repoRoot = resolve(new URL("..", import.meta.url).pathname);
 const target = Number(process.env.SUPERVISE_TARGET ?? "50");
@@ -196,6 +197,11 @@ function launchChild() {
     stdio: ["ignore", logFd, logFd],
   });
   writeFileSync(pidPath, `${child.pid}\n`);
+  // Custom test/supervisor PID files must not replace the default run binding.
+  if (pidPath === resolve(repoRoot, ".data/ingest.pid")) {
+    void writeIngestRun({ root: repoRoot, pid: child.pid, logPath, targetChapter: target })
+      .catch(() => process.stderr.write("INGEST_RUN_METADATA_UNAVAILABLE\n"));
+  }
   return child;
 }
 
