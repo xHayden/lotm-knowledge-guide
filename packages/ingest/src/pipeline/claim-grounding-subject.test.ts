@@ -385,7 +385,7 @@ describe("gate wiring", () => {
     ["prior:melissa", ["Melissa"]],
   ]);
 
-  it("clamps a model-confirmed subject mismatch without dropping or editing it", async () => {
+  it("retains legacy confidence clamping only under explicit rollback", async () => {
     const requests: Array<Record<string, unknown>> = [];
     vi.stubGlobal(
       "fetch",
@@ -411,7 +411,7 @@ describe("gate wiring", () => {
     );
     try {
       const result = await applyClaimGroundingGate({
-        config: baseConfig,
+        config: { ...baseConfig, CLAIM_GROUNDING_BLOCK_UNRESOLVED: "0" },
         chapter: 3,
         output,
         priorNamesByRef,

@@ -454,7 +454,7 @@ describe("component kind degrade wrapper", () => {
         },
       );
       const result = await reviewComponentKindsWithDegrade({
-        config: identityReviewTestConfig,
+        config: { ...identityReviewTestConfig, SEMANTIC_REVIEW_FAIL_CLOSED: "0" },
         chapter: 7,
         partition: partitionFor("Daly", "Broken"),
       });
@@ -508,6 +508,29 @@ describe("component kind degrade wrapper", () => {
     } finally {
       vi.mocked(structuredChat).mockReset();
     }
+  });
+
+  it.each(["OLLAMA_TIMEOUT", "OLLAMA_NETWORK_FAILURE", "OLLAMA_STRUCTURED_RESPONSE_EMPTY"])(
+    "stops after four whole attempts without fabricating a kind: %s", async (code) => {
+      vi.mocked(structuredChat).mockReset().mockRejectedValue(new Error(code));
+      try {
+        await expect(reviewComponentKindsWithDegrade({
+          config: identityReviewTestConfig, chapter: 7, partition: partitionFor("Daly"),
+        })).rejects.toThrow(code);
+        expect(structuredChat).toHaveBeenCalledTimes(4);
+        expect(vi.mocked(structuredChat).mock.calls.map((call) => call[3]?.seed)).toEqual([42, 43, 44, 45]);
+      } finally { vi.mocked(structuredChat).mockReset(); }
+    },
+  );
+
+  it("does not retry or degrade a trusted partition failure", async () => {
+    vi.mocked(structuredChat).mockReset();
+    const partition = partitionFor("Daly");
+    await expect(reviewComponentKindsWithDegrade({
+      config: identityReviewTestConfig, chapter: 7,
+      partition: { ...partition, requiredComponents: [{ ...partition.requiredComponents[0]!, partitionHash: "foreign" }] },
+    })).rejects.toThrow("COMPONENT_KIND_REVIEW");
+    expect(structuredChat).not.toHaveBeenCalled();
   });
 });
 

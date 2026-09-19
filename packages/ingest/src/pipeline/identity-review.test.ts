@@ -33,7 +33,7 @@ const blocks: SourceBlock[] = [
     kind: "paragraph",
     text: "The disoriented man remembered that he was Zhou Mingrui.",
     startCodePoint: 0,
-    endCodePoint: 57,
+    endCodePoint: 56,
   },
   {
     id: "b2",
@@ -41,7 +41,7 @@ const blocks: SourceBlock[] = [
     kind: "paragraph",
     text: "The same consciousness now inhabited Klein Moretti.",
     startCodePoint: 58,
-    endCodePoint: 110,
+    endCodePoint: 109,
   },
   {
     id: "b3",
@@ -49,7 +49,7 @@ const blocks: SourceBlock[] = [
     kind: "paragraph",
     text: "His elder brother, Benson, entered the room.",
     startCodePoint: 111,
-    endCodePoint: 156,
+    endCodePoint: 155,
   },
 ];
 
@@ -329,6 +329,9 @@ describe("pre-claim chapter identity review", () => {
           OLLAMA_VISION_MODEL: "vision-test",
           OLLAMA_EMBEDDING_MODEL: "embedding-test",
           OLLAMA_EMBEDDING_DIMENSIONS: 1024,
+          // This fixture drives identity tool turns only; kind review has its
+          // own production-boundary tests and must not silently degrade here.
+          COMPONENT_KIND_REVIEW: "0",
         },
         historian: {} as Historian,
         chapter: 1,
@@ -699,6 +702,7 @@ describe("pre-claim chapter identity review", () => {
           OLLAMA_VISION_MODEL: "vision-test",
           OLLAMA_EMBEDDING_MODEL: "embedding-test",
           OLLAMA_EMBEDDING_DIMENSIONS: 1024,
+          COMPONENT_KIND_REVIEW: "0",
         },
         historian: {} as Historian,
         chapter: 1,

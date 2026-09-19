@@ -43,8 +43,14 @@ const environmentSchema = z.object({
   JEV_SHADOW_THROUGH_CHAPTER: z.coerce.number().int().positive().optional(),
   JEV_SHADOW_CHAPTER_REQUEST_BYTES: z.coerce.number().int().positive().optional(),
   // Authoritative reviews must finish successfully. "0" restores the legacy
-  // accept-all/resolver-draft fallback, including its legacy retry behavior.
+  // accept-all/resolver-draft/keep-kind fallbacks and legacy retry behavior.
   SEMANTIC_REVIEW_FAIL_CLOSED: z.enum(["0", "1"]).optional(),
+  // A failed proposal pass is not an empty successful inventory. "0" restores
+  // the legacy empty-pass fallback and shorter timeout retry cap.
+  EXTRACT_FAIL_CLOSED: z.enum(["0", "1"]).optional(),
+  // A valid unresolved grounding rejection blocks private-chapter publication;
+  // "0" restores publishing the original claim with reduced confidence.
+  CLAIM_GROUNDING_BLOCK_UNRESOLVED: z.enum(["0", "1"]).optional(),
   // Editorial optimization feature flag. Default ON (undefined -> enabled) so the
   // new implementation is exercised during testing; set to "0" to fall back to
   // the prior per-sentence implementation for a head-to-head comparison before we
@@ -319,8 +325,8 @@ const environmentSchema = z.object({
   // specific-kind conflict, or a revision-routed member) and publishes any
   // evidence-backed change as an entity_kind_assignments claim. Fixes kinds
   // frozen at first extraction (Sailor/Seer/Daly stuck "unknown"). Terminal
-  // model failures degrade loudly to the extractor/prior kind and never fail
-  // the chapter. "0" restores the pre-review pipeline byte-for-byte: no island
+  // model failures stop before publication unless SEMANTIC_REVIEW_FAIL_CLOSED=0.
+  // "0" restores the pre-review pipeline byte-for-byte: no island
   // calls, no assignment rows, and the reader helper falls back to
   // internal_kind_hint on an assignment-free corpus.
   COMPONENT_KIND_REVIEW: z.enum(["0", "1"]).optional(),

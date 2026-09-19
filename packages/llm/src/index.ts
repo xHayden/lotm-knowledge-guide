@@ -1346,6 +1346,8 @@ export interface StructuredChatOptions<Output = unknown> {
   maxRepairs?: number;
   /** May reduce, but never raise, the repository-wide retry ceiling. */
   maxRetries?: number;
+  /** Blocking owners can request the full whole-operation timeout budget. */
+  timeoutMaxRetries?: number;
   /**
    * Per-call seed override. When absent, each whole-operation retry keeps the
    * default deterministic ladder (42 + retryIndex). A caller that owns its own
@@ -1507,6 +1509,7 @@ export async function structuredChat<Output>(
     {
       operation: options.operation ?? "structured_chat",
       maxRetries: options.maxRetries,
+      timeoutMaxRetries: options.timeoutMaxRetries,
     },
   );
 }

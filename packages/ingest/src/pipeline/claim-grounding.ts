@@ -17,8 +17,9 @@ import {
 // adjudication (the model judges; determinism never rejects language on its
 // own). Stage 3 is a batched model REPAIR for rejected claims whose revisions
 // are re-checked by the same deterministic detector; a claim is NEVER dropped:
-// an unrepairable rejection publishes the original text with clamped
-// confidence and an audit adjudication. The gate deliberately lives in its own
+// an unrepairable rejection now stops before publication by default, preserving
+// proposals and cached judgments. Only CLAIM_GROUNDING_BLOCK_UNRESOLVED=0
+// publishes the original with clamped confidence. The gate lives in its own
 // module wired only through ingest.ts so the extraction, component-review, and
 // editorial caches (which key on their module fingerprints) stay byte-for-byte
 // valid.
@@ -31,9 +32,8 @@ import {
 // whose readerText LEADS, in subject position or possessive lead, with another
 // registry/prior entity's exact attested designation while never naming the
 // bound entity, and routes them to a neutral subject-binding model verdict
-// ("is this fact about the bound subject?"). A misbound verdict clamps
-// confidence and records an audit adjudication — never a drop, never a
-// deterministic rebinding.
+// ("is this fact about the bound subject?"). A misbound verdict blocks default
+// publication — never a drop or deterministic rebinding.
 
 const claimGroundingCacheDirectory = new URL(
   "../../../../.data/claim-grounding-cache/",
@@ -875,6 +875,25 @@ export function bindClaimGroundingVerdicts(
   );
 }
 
+// Generated index coverage is protocol, not a verdict about the claims. Keep
+// this inside the whole-operation retry boundary; a missing answer must never
+// fabricate an unsupported/about-the-wrong-subject judgment.
+export function assertClaimGroundingIndexes(
+  expected: readonly number[],
+  decisions: readonly { claimIndex: number }[],
+) {
+  const expectedSet = new Set(expected);
+  const actual = new Set(decisions.map((decision) => decision.claimIndex));
+  if (
+    expectedSet.size !== expected.length ||
+    decisions.length !== expected.length ||
+    actual.size !== expected.length ||
+    [...actual].some((index) => !expectedSet.has(index))
+  ) {
+    throw new Error("OLLAMA_STRUCTURED_SCHEMA_INVALID:CLAIM_GROUNDING_INDEX_COVERAGE");
+  }
+}
+
 export interface ClaimGroundingPacket {
   claimIndex: number;
   proposition: string;
@@ -916,6 +935,7 @@ async function claimGroundingStructuredChat<Output>(
     operation: string;
     formatSchema?: z.ZodType<unknown>;
     numPredict: number;
+    validateOutput?: (output: Output) => void;
   },
 ) {
   return structuredChat(config, schema, messages, {
@@ -925,6 +945,8 @@ async function claimGroundingStructuredChat<Output>(
     maxRepairs: claimGroundingStructuredRepairAttempts,
     formatSchema: options.formatSchema,
     timeoutMs: claimGroundingRequestTimeoutMs,
+    timeoutMaxRetries: config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0" ? 3 : undefined,
+    validateOutput: config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0" ? options.validateOutput : undefined,
   });
 }
 
@@ -958,6 +980,7 @@ async function adjudicateAndRepairFlaggedClaims(
     directory: claimGroundingCacheDirectory,
     key: {
       phase: "claim_grounding",
+      failClosed: config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
       compilerFingerprint: await claimGroundingModuleFingerprint(),
       structuredOutputProtocolVersion,
       model: chatModelIdentity(config).cacheTag,
@@ -1007,6 +1030,9 @@ async function adjudicateAndRepairFlaggedClaims(
               operation: "claim_grounding_verdict_batch",
               formatSchema: claimGroundingVerdictBatchFormatSchema,
               numPredict: Math.max(1_024, 256 + batch.length * 48),
+              validateOutput: (output) => assertClaimGroundingIndexes(
+                batch.map((packet) => packet.claimIndex), output.verdicts,
+              ),
             },
           );
           const bound = bindClaimGroundingVerdicts(
@@ -1058,6 +1084,9 @@ async function adjudicateAndRepairFlaggedClaims(
               operation: "claim_grounding_repair_batch",
               formatSchema: claimGroundingRevisionBatchFormatSchema,
               numPredict: Math.max(2_048, 256 + batch.length * 256),
+              validateOutput: (output) => assertClaimGroundingIndexes(
+                batch.map((packet) => packet.claimIndex), output.revisions,
+              ),
             },
           );
           const batchIndexes = new Set(
@@ -1080,6 +1109,7 @@ async function adjudicateAndRepairFlaggedClaims(
         }
         return { degraded: false, verdicts, revisions };
       } catch (error) {
+        if (config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0") throw error;
         const failureCode =
           error instanceof Error ? error.message : "UNKNOWN";
         if (!isDegradableClaimGroundingFailure(failureCode)) {
@@ -1127,6 +1157,7 @@ async function adjudicateSubjectFlaggedClaims(
     directory: claimGroundingCacheDirectory,
     key: {
       phase: "claim_grounding_subject",
+      failClosed: config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
       compilerFingerprint: await claimGroundingModuleFingerprint(),
       structuredOutputProtocolVersion,
       model: chatModelIdentity(config).cacheTag,
@@ -1172,6 +1203,9 @@ async function adjudicateSubjectFlaggedClaims(
               operation: "claim_grounding_subject_batch",
               formatSchema: claimGroundingSubjectVerdictBatchFormatSchema,
               numPredict: Math.max(1_024, 256 + batch.length * 48),
+              validateOutput: (output) => assertClaimGroundingIndexes(
+                batch.map((packet) => packet.claimIndex), output.verdicts,
+              ),
             },
           );
           const bound = bindClaimGroundingVerdicts(
@@ -1190,6 +1224,7 @@ async function adjudicateSubjectFlaggedClaims(
         }
         return { degraded: false, verdicts };
       } catch (error) {
+        if (config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0") throw error;
         const failureCode =
           error instanceof Error ? error.message : "UNKNOWN";
         if (!isDegradableClaimGroundingFailure(failureCode)) {
@@ -1461,6 +1496,18 @@ export async function applyClaimGroundingGate(input: {
         }
       : {}),
   });
+  if (
+    clampedCandidateIds.size > 0 &&
+    input.config.CLAIM_GROUNDING_BLOCK_UNRESOLVED !== "0"
+  ) {
+    // A valid rejection is not a transient failure. Do not retry the chapter,
+    // erase a claim, or turn low confidence into permission to publish. The
+    // source, proposal artifacts, and cached judgments remain for repair.
+    // Keep the bounded code public and the exact candidate routes in its cause.
+    throw new Error("CLAIM_GROUNDING_REVIEW_REQUIRED", {
+      cause: { chapter: input.chapter, audits },
+    });
+  }
   return {
     output: applyClaimGroundingDecisions(
       input.output,

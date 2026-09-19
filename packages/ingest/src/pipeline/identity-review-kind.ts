@@ -590,11 +590,9 @@ function isDegradableKindReviewFailure(error: unknown) {
 }
 
 /**
- * Run the ported component-kind review island per eligible component with the
- * v3 degrade contract: a terminal failure on one component keeps the prior or
- * extractor kind for that component only, logs loudly, and is never cached —
- * a re-run retries it while every succeeded component replays from the
- * island's own byte-keyed cache.
+ * Review each eligible component before materialization. Stop on failure by
+ * default; successful components remain cached for resume. Only the explicit
+ * legacy arm may keep a failed component's unreviewed kind.
  */
 export async function reviewComponentKindsWithDegrade(input: {
   config: IngestionConfig;
@@ -623,6 +621,7 @@ export async function reviewComponentKindsWithDegrade(input: {
       });
       decisions.push(...result.decisions);
     } catch (error) {
+      if (input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0") throw error;
       if (!isDegradableKindReviewFailure(error)) throw error;
       degradedComponentHandles.add(component.componentHandle);
       process.stdout.write(

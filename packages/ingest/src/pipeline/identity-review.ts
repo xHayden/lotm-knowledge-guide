@@ -2433,8 +2433,9 @@ export async function reviewChapterAssignments(input: {
   // eligible accepted component, after the identity partition is final and
   // before materialization. The island keeps its own byte-keyed per-component
   // cache, so an identity cache hit replays reviewed kinds deterministically
-  // without model calls; a degraded component is never cached and retries on
-  // the next run. With the flag off nothing below runs and materialization is
+  // without model calls. A failure stops by default and is never cached; the
+  // legacy SEMANTIC_REVIEW_FAIL_CLOSED=0 arm alone permits degradation. With
+  // COMPONENT_KIND_REVIEW off nothing below runs and materialization is
   // byte-identical to the pre-review pipeline.
   const componentKindReviewEnabled =
     input.config.COMPONENT_KIND_REVIEW !== "0";

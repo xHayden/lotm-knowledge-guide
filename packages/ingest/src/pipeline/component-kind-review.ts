@@ -362,6 +362,7 @@ async function reviewOneComponent(input: {
       retryPolicy: {
         maxRepairs: generationContract.maxRepairs,
         maxRetries: modelOperationMaxRetries,
+        timeoutMaxRetries: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0" ? modelOperationMaxRetries : undefined,
       },
       generationContract,
       systemPrompt: componentKindReviewSystemPrompt,
@@ -373,6 +374,7 @@ async function reviewOneComponent(input: {
     generate: async () => {
       return retryFocusedModelOperation({
         operation: "component_kind_review",
+        timeoutMaxRetries: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0" ? modelOperationMaxRetries : undefined,
         isDecisionValidationFailure: (error) =>
           error instanceof ComponentKindDecisionValidationError,
         attempt: async (retryIndex) => {

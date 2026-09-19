@@ -490,7 +490,9 @@ export async function ensureProvenanceVersions(
     // getExtractionPipelineFingerprint, so the proposal/review caches stay
     // byte-for-byte valid.
     claimGroundingGate: config.CLAIM_GROUNDING_GATE !== "0",
+    claimGroundingBlockUnresolved: config.CLAIM_GROUNDING_BLOCK_UNRESOLVED !== "0",
     scopedInventoryRefs: config.EXTRACT_SCOPED_INVENTORY_REFS !== "0",
+    extractionFailClosed: config.EXTRACT_FAIL_CLOSED !== "0",
     semanticReviewFailClosed: config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
     claimGroundingFingerprint: await claimGroundingModuleFingerprint(),
     // Deterministic safety-net flags recorded on the same precedent as

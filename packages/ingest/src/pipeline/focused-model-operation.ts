@@ -10,6 +10,7 @@ interface FocusedModelOperationInput<Output> {
   attempt: (retryIndex: number) => Promise<Output>;
   isDecisionValidationFailure: (error: unknown) => boolean;
   wrapExhaustedFailure?: (cause: unknown) => Error;
+  timeoutMaxRetries?: number;
 }
 
 // These scalar decisions have a small, strict JSON response. In the cold local
@@ -51,6 +52,7 @@ export async function retryFocusedModelOperation<Output>(
     return await retryTransientModelOperation(input.attempt, {
       operation: input.operation,
       maxRetries: modelOperationMaxRetries,
+      timeoutMaxRetries: input.timeoutMaxRetries,
       isRetryable: (error) =>
         input.isDecisionValidationFailure(error) ||
         isRetryableModelFailure(error),

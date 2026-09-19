@@ -30,7 +30,7 @@ flowchart TD
     C --> CR["Tool-bound object/edge component review<br/>accept | reject | defer"]
     CR -. "optional, no authority" .-> JS["Bounded Jev claim shadow<br/>private flags + suggested review routes"]
     CR --> T["Trusted structural checks"]
-    T --> CG["Claim-grounding gate (default on)<br/>review selected claims; revise or clamp confidence"]
+    T --> CG["Claim-grounding gate (default on)<br/>review selected claims; revise or block unresolved"]
     CG --> P["Atomic ledger publication + C=N"]
     P --> E["Visible typed edge stores"]
     E --> A["Article/focused connections"]
@@ -94,6 +94,13 @@ Duplicate handles within a single invocation remain ambiguous and still reach
 the existing structural filtering. `0` restores the observed cross-pass loss.
 The flag participates in adaptive extraction cache identity and publication
 provenance. See the [Ch62 reproduction](./jev-audit-findings-2026-09-19.md).
+`EXTRACT_FAIL_CLOSED` also defaults on. Exhausted generated-output failures
+stop the private chapter rather than substituting an empty pass. Blocking
+timeouts receive the full initial-plus-three retry budget; valid empty model
+outputs remain valid. Successful cached passes remain available for resume,
+and the original error is retained as the phase error's cause. `0` restores
+the uncached legacy empty-pass fallback and shorter timeout cap. The flag is
+part of proposal-cache identity and publication provenance.
 `normalizeWireOutput` also currently applies lexical name-kind and entity-kind
 corrections; those semantic overrides are under audit, not model-emitted enums.
 
@@ -236,11 +243,13 @@ adjudication, sealed at publication); a prior-root change publishes only the
 chapter-stamped assignment while the prior entity's immutable
 `internal_kind_hint` stays the reader fallback floor under
 `visibleEntityKindSql`. Later supersession goes through the
-`claim_adjudications` ledger (`entity_kind`). A terminal model failure on one
-component degrades loudly (`component_kind_review_degraded`) to the
-keep-prior/extractor kind, never fails the chapter, and is never cached, so a
-re-run retries it; succeeded components replay from the island's own
-byte-keyed per-component cache. `COMPONENT_KIND_REVIEW=0` restores the
+`claim_adjudications` ledger (`entity_kind`). With default
+`SEMANTIC_REVIEW_FAIL_CLOSED`, a terminal model failure stops before
+materialization; timeouts also receive three whole retries. Succeeded
+components replay from the island's byte-keyed per-component cache on resume.
+Only `SEMANTIC_REVIEW_FAIL_CLOSED=0` retains the legacy uncached
+`component_kind_review_degraded` keep-prior/extractor fallback.
+`COMPONENT_KIND_REVIEW=0` restores the
 pre-review pipeline byte-for-byte.
 
 ### 5. Freeze one claim registry
@@ -364,11 +373,25 @@ published cursor `C=N`. The chapter publishes completely or not at all.
 Before that transaction, `ingest.ts` runs `applyClaimGroundingGate` on the
 post-review/post-cleanup extraction output unless `CLAIM_GROUNDING_GATE=0`.
 The gate routes selected claims to batched model judgments and possible model
-revisions. A rejected claim takes an eligible revision or retains its original
-text with confidence capped at 0.4; rejection here does not necessarily prevent
-publication. Grounding audits are stored at publication. This is an additional
+revisions. A rejected claim takes an eligible revision or blocks publication
+with `CLAIM_GROUNDING_REVIEW_REQUIRED`. This valid unresolved decision receives
+no transport retry; source, proposals, cached verdicts and candidate-specific
+diagnostics remain available for repair. `CLAIM_GROUNDING_BLOCK_UNRESOLVED=0`
+restores the legacy original-text/confidence-0.4 publication path. No published
+claim is retracted or deleted by this gate. Grounding audits are stored at
+successful publication. This is an additional
 semantic path after component review, not a trusted structural check, and is
 one of the ownership conflicts identified by the September Jev investigation.
+With default `SEMANTIC_REVIEW_FAIL_CLOSED`, generated verdict/revision index
+sets must cover the requested batch exactly inside the generation retry
+boundary. Missing/duplicate/foreign indexes are protocol failures, never
+fabricated all-false semantic answers. Exhausted transport, empty, or generated
+protocol failures stop rather than producing accept-all; timeout retries use
+the full three-retry budget. Successful grounding cache entries are separated
+by the flag. `0` restores legacy protocol/failure handling. This does not yet
+remove the unverified-revision path: an eligible rewrite is still checked by
+the old lexical detector, not a new semantic verification. That ownership
+problem remains pending, independently of blocking unrepaired rejections.
 
 ### 9. Reader projections
 
@@ -482,7 +505,8 @@ retry group and stop immediately. Failed private agent traces include complete
 tool arguments/results plus controller feedback and progress keys. A protocol
 failure is never converted to a semantic `defer` in an authoritative stage
 (identity review, component review): there it stops the chapter.
-`SEMANTIC_REVIEW_FAIL_CLOSED` defaults on for both owners, including three
+`SEMANTIC_REVIEW_FAIL_CLOSED` defaults on for identity, component, component-kind
+and grounding operations, including three
 whole-operation timeout retries. Cache identity and publication provenance
 include the flag. `0` restores the legacy unsafe fallbacks (component
 accept-all / identity resolver draft) and identity's shorter non-convergence
@@ -491,10 +515,9 @@ retry policy. Failed reviews are not cached on the default path.
 The non-authoritative per-referent resolver's exhausted
 retryable failure degrades that single referent to an unresolved draft the
 authoritative review still adjudicates, so one referent cannot wedge the corpus.
-Other current exceptions remain: exhausted generated-output failures can
-degrade an inventory pass to empty; component-kind review can keep the
-extractor/prior kind after failure; other transport callers retain the shared
-shorter timeout cap. These are not proof of successful semantic inspection.
+Extraction also fails closed under its default-on `EXTRACT_FAIL_CLOSED` flag.
+Other transport callers retain the shared shorter timeout cap. These are not
+proof of successful semantic inspection.
 Identical-call suppression applies only to read-only fixed-boundary lookups.
 Identity actions that review, revise, or accept controller state always
 execute; readiness and the turn ceiling bound that workflow.
