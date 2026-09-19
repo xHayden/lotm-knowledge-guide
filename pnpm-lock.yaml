@@ -26,6 +26,9 @@ importers:
       '@lotm/llm':
         specifier: workspace:*
         version: link:packages/llm
+      '@lotm/reader-gen':
+        specifier: workspace:*
+        version: link:packages/reader-gen
       '@supabase/ssr':
         specifier: ^0.12.4
         version: 0.12.4(@supabase/supabase-js@2.110.8)
@@ -121,6 +124,9 @@ importers:
       '@lotm/llm':
         specifier: workspace:*
         version: link:../llm
+      '@lotm/reader-gen':
+        specifier: workspace:*
+        version: link:../reader-gen
       '@supabase/supabase-js':
         specifier: 2.110.8
         version: 2.110.8
@@ -167,6 +173,28 @@ importers:
       jsonrepair:
         specifier: 3.15.0
         version: 3.15.0
+      zod:
+        specifier: 4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@types/node':
+        specifier: 24.10.1
+        version: 24.10.1
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  packages/reader-gen:
+    dependencies:
+      '@lotm/db':
+        specifier: workspace:*
+        version: link:../db
+      '@lotm/llm':
+        specifier: workspace:*
+        version: link:../llm
+      drizzle-orm:
+        specifier: 0.45.2
+        version: 0.45.2(postgres@3.4.9)
       zod:
         specifier: 4.4.3
         version: 4.4.3

@@ -45,6 +45,7 @@
     "audit:review": "pnpm --filter @lotm/ingest run audit:review",
     "audit:db": "pnpm --filter @lotm/ingest exec node --import tsx src/cli.ts database-audit",
     "audit:kinds": "pnpm exec tsx scripts/audit-entity-kinds.ts",
+    "digests:backfill": "pnpm --filter @lotm/db exec node --import tsx ../../scripts/backfill-entity-digests.ts",
     "recaps:backfill": "pnpm --filter @lotm/db exec node --import tsx ../../scripts/backfill-chapter-recaps.ts",
     "project:slugs": "pnpm --filter @lotm/db exec node --import tsx ../../scripts/project-reader-slugs.ts",
     "audit:topics": "pnpm --filter @lotm/ingest run audit:topics",
@@ -67,7 +68,8 @@
     "drizzle-orm": "0.45.2",
     "jsonrepair": "3.15.0",
     "lucide-static": "^1.26.0",
-    "zod": "4.4.3"
+    "zod": "4.4.3",
+    "@lotm/reader-gen": "workspace:*"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.9",

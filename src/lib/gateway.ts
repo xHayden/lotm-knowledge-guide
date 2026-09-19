@@ -1,6 +1,13 @@
 import { defaultAIGatewayModel } from "@lotm/llm";
 import runtimeDefaults from "../../config/runtime-defaults.json";
 
+// Astro provides import.meta.env; the backfill scripts run under plain tsx
+// where it is undefined, so they fall through to process.env (populated from
+// .env.local by the script preamble). One config assembly, both runtimes.
+const env: Record<string, string | undefined> =
+  (import.meta as { env?: Record<string, string | undefined> }).env ??
+  process.env;
+
 /**
  * The one model configuration for reader-facing generation.
  *
@@ -17,21 +24,21 @@ import runtimeDefaults from "../../config/runtime-defaults.json";
 export function gatewayModelConfig() {
   return {
     LLM_CHAT_PROVIDER: "vercel-ai-gateway" as const,
-    AI_GATEWAY_API_KEY: import.meta.env.AI_GATEWAY_API_KEY,
+    AI_GATEWAY_API_KEY: env.AI_GATEWAY_API_KEY,
     AI_GATEWAY_MODEL:
-      import.meta.env.AI_GATEWAY_MODEL ?? defaultAIGatewayModel,
+      env.AI_GATEWAY_MODEL ?? defaultAIGatewayModel,
     AI_GATEWAY_REASONING_EFFORT: "low" as const,
     OLLAMA_BASE_URL:
-      import.meta.env.OLLAMA_BASE_URL ?? runtimeDefaults.ollamaBaseUrl,
+      env.OLLAMA_BASE_URL ?? runtimeDefaults.ollamaBaseUrl,
     OLLAMA_EXTRACTION_MODEL:
-      import.meta.env.OLLAMA_EXTRACTION_MODEL ??
+      env.OLLAMA_EXTRACTION_MODEL ??
       runtimeDefaults.extractionModel,
     OLLAMA_VISION_MODEL:
-      import.meta.env.OLLAMA_VISION_MODEL ?? runtimeDefaults.visionModel,
+      env.OLLAMA_VISION_MODEL ?? runtimeDefaults.visionModel,
     OLLAMA_EMBEDDING_MODEL:
-      import.meta.env.OLLAMA_EMBEDDING_MODEL ?? runtimeDefaults.embeddingModel,
+      env.OLLAMA_EMBEDDING_MODEL ?? runtimeDefaults.embeddingModel,
     OLLAMA_EMBEDDING_DIMENSIONS: Number.parseInt(
-      import.meta.env.OLLAMA_EMBEDDING_DIMENSIONS ??
+      env.OLLAMA_EMBEDDING_DIMENSIONS ??
         String(runtimeDefaults.embeddingDimensions),
       10,
     ),
@@ -39,5 +46,5 @@ export function gatewayModelConfig() {
 }
 
 export function gatewayIsConfigured() {
-  return Boolean(import.meta.env.AI_GATEWAY_API_KEY?.trim());
+  return Boolean(env.AI_GATEWAY_API_KEY?.trim());
 }

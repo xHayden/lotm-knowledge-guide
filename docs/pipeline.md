@@ -445,6 +445,18 @@ idempotent, outside every pipeline fingerprint, and fail-soft: a projection
 failure logs `reader_slug_projection: failed` and never fails the chapter,
 because the reader degrades to internal slugs rather than to dead links.
 
+The boundary also generates reader content (`generateReaderContentBoundary`,
+pipeline/reader-content.ts, shared core in `@lotm/reader-gen`): the chapter's
+recap into `reader.chapter_recaps`, and a fresh digest for every article that
+gained a claim at this chapter into `reader.entity_digests`. Both run through
+the Vercel AI Gateway; the stage is skipped without `AI_GATEWAY_API_KEY`,
+disabled by `READER_BOUNDARY_CONTENT=0`, and fail-soft per item
+(`reader_content_boundary` log line carries the tallies) — this prose is
+regenerable derived data with lazy and backfill producers behind it, and a
+Gateway outage must never fail a committed chapter. The `baseline` command
+deliberately skips it; `pnpm recaps:backfill` / `pnpm digests:backfill` cover
+bulk catch-up.
+
 ### Live telemetry on `/maintenance`
 
 The maintenance page tails `.data/logs/ingest.log` through

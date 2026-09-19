@@ -4,9 +4,11 @@ import {
 } from "@lotm/db";
 import runtimeDefaults from "../../config/runtime-defaults.json";
 
-const databaseUrl =
-  import.meta.env.DATABASE_URL ??
-  runtimeDefaults.databaseUrl;
+const env: Record<string, string | undefined> =
+  (import.meta as { env?: Record<string, string | undefined> }).env ??
+  process.env;
+
+const databaseUrl = env.DATABASE_URL ?? runtimeDefaults.databaseUrl;
 
 type LocalDatabaseConnection = ReturnType<typeof createDatabase>;
 const databaseGlobal = globalThis as typeof globalThis & {
@@ -19,7 +21,7 @@ databaseGlobal.__lotmDatabaseConnection = connection;
 
 export const db = connection.db;
 
-const bookSlug = () => import.meta.env.BOOK_SLUG ?? runtimeDefaults.bookSlug;
+const bookSlug = () => env.BOOK_SLUG ?? runtimeDefaults.bookSlug;
 
 /**
  * The reader scope, or null while no chapter has been certified reader-ready.

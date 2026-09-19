@@ -61,8 +61,13 @@ const askAnswerSchema = z.object({
         name: z.string(),
       }),
     )
-    .max(8)
-    .describe("The articles the answer draws on, in citation order."),
+    // Roomier than the prompt asks for: an enthusiastic model citing eleven
+    // sources should lose nothing — a hard cap of 8 failed the ENTIRE answer
+    // with SOURCES:TOO_BIG after the model had already done the work.
+    .max(24)
+    .describe(
+      "The articles the answer draws on, in citation order. At most eight.",
+    ),
   followUps: z
     .array(z.string().min(1).max(90))
     .max(3)

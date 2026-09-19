@@ -159,15 +159,19 @@ reader-repository data so nothing past the reader's boundary can be retrieved:
 - The **ask console** (account-required) answers questions through the same
   search/article lookups the pages use, plus per-chapter recaps.
 - **Chapter recaps** (`reader.chapter_recaps`) are generated once per chapter
-  from its own text and cached forever; `pnpm recaps:backfill` pre-warms every
-  reader-visible chapter, and the spoiler gate lives solely in
-  `src/lib/recaps.ts` (never a chapter above the reader boundary).
+  from its own text and cached forever. The ingestion boundary writes each
+  chapter's recap as it publishes (`READER_BOUNDARY_CONTENT=0` disables);
+  `pnpm recaps:backfill` covers catch-up, and the spoiler gate lives solely in
+  the shared recap module (never a chapter above the reader boundary).
 - **Entity digests** (`reader.entity_digests`) are the "Where things stand"
-  status and "Portrait" sections on entity pages: generated read-time per
-  (entity, article milestone), cached with an input hash, and regenerated in
-  place when adjudications change the article under an unchanged milestone.
-  Flag `READER_ENTITY_DIGEST` (default on, "0" off). First visit per milestone
-  blocks on generation; every later visit is a cache read.
+  status and "Summary" sections on entity pages: cached per (entity, article
+  milestone) with an input hash, regenerated when adjudications change the
+  article under an unchanged milestone. The ingestion boundary generates
+  digests for every article that changed as each chapter publishes; page
+  visits never block (they serve the newest stored digest and heal staleness
+  in the background), and `pnpm digests:backfill` covers bulk catch-up.
+  Flag `READER_ENTITY_DIGEST` (default on, "0" off). One implementation for
+  all producers lives in `@lotm/reader-gen`.
 
 Gateway mode changes all non-vision semantic chat, including extraction,
 identity/component review, read-only semantic audits, image-context titles,

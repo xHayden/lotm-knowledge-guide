@@ -8,6 +8,7 @@ import {
 import { eq } from "drizzle-orm";
 import { auditReaderArticles } from "../audit/articles";
 import type { IngestionConfig } from "../config";
+import { generateReaderContentBoundary } from "./reader-content";
 import { backfillPublishedSnapshots } from "./snapshots";
 
 export async function repairPublishedReaderArticles(
@@ -82,6 +83,9 @@ export async function buildReaderEditorialBoundary(
     activateReaderBoundary: true,
   });
   await projectReaderSlugBoundary(config, chapter);
+  // Recap + changed-article digests, generated as part of publication so
+  // nothing waits for a page visit or a manual backfill. Fail-soft.
+  await generateReaderContentBoundary(config, chapter);
   return editorial;
 }
 
