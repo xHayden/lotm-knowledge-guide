@@ -45,12 +45,18 @@ const environmentSchema = z.object({
   // Authoritative reviews must finish successfully. "0" restores the legacy
   // accept-all/resolver-draft/keep-kind fallbacks and legacy retry behavior.
   SEMANTIC_REVIEW_FAIL_CLOSED: z.enum(["0", "1"]).optional(),
+  // Cache every bounded source block the component owner may inspect, including
+  // adjacent context. "0" restores the legacy target-block-only cache inputs.
+  COMPONENT_REVIEW_CONTEXT_CACHE: z.enum(["0", "1"]).optional(),
   // A failed proposal pass is not an empty successful inventory. "0" restores
   // the legacy empty-pass fallback and shorter timeout retry cap.
   EXTRACT_FAIL_CLOSED: z.enum(["0", "1"]).optional(),
   // A valid unresolved grounding rejection blocks private-chapter publication;
   // "0" restores publishing the original claim with reduced confidence.
   CLAIM_GROUNDING_BLOCK_UNRESOLVED: z.enum(["0", "1"]).optional(),
+  // Changed wording returns to the existing component owner before publication.
+  // "0" restores unverified grounding revisions for A/B.
+  CLAIM_GROUNDING_VERIFY_REVISIONS: z.enum(["0", "1"]).optional(),
   // Editorial optimization feature flag. Default ON (undefined -> enabled) so the
   // new implementation is exercised during testing; set to "0" to fall back to
   // the prior per-sentence implementation for a head-to-head comparison before we

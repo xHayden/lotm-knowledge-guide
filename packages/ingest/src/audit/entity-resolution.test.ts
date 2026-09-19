@@ -2,6 +2,22 @@ import { describe, expect, it } from "vitest";
 import { summarizeEntityResolutionAudit } from "./entity-resolution";
 
 describe("entity resolution audit", () => {
+  it("exposes private revision provenance only with tools and for the selected run/chapter", () => {
+    const row: Parameters<typeof summarizeEntityResolutionAudit>[0][number] = {
+      runId: "failed-run", runState: "failed", runCreatedAt: new Date(),
+      candidateToolInvocationId: "lookup", chapter: 3, referentCandidateId: "r1",
+      proposedName: "Mara", proposedKind: "person", blockId: "b1", evidenceQuote: "Mara",
+      candidateSet: [], decision: "new", designationKind: "name", reasonCode: "model_decision",
+      selectedCandidateHandle: null, selectedRef: null, selectedEntityId: null, resolverCacheHit: false,
+    };
+    const revision = { runId: "failed-run", chapter: 3, state: "completed", candidateCount: 1, acceptedCount: 0,
+      auditPayload: { purpose: "grounding_revision", revisions: [{ candidateId: "c1", before: { readerText: "Original." }, after: { readerText: "Fragment" } }],
+        reviews: [{ toolTrace: [{ toolName: "get_component_source", arguments: { candidateIndexes: [0] }, result: { sourceBlocks: [{ text: "Private evidence." }] } }] }] },
+    };
+    const rows = [revision, { ...revision, runId: "older-run" }, { ...revision, chapter: 4 }];
+    expect(summarizeEntityResolutionAudit([row], [], {}, rows).chapters[0]!.claimRevisionReviews).toBeUndefined();
+    expect(summarizeEntityResolutionAudit([row], [], { includeToolPayloads: true }, rows).chapters[0]!.claimRevisionReviews).toEqual([revision]);
+  });
   it("reports tool coverage and invalid selected handles", () => {
     const summary = summarizeEntityResolutionAudit(
       [

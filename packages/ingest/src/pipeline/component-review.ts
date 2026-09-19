@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
@@ -8,6 +9,7 @@ import {
   extractionOutputSchema,
   type ExtractionOutput,
 } from "./contracts";
+import { completedCoverageWorkItem } from "./coverage";
 import { type Historian } from "./historian";
 import { runJevClaimShadow, type JevShadowClaim } from "./jev-claim-shadow";
 import {
@@ -538,6 +540,7 @@ async function reviewOneComponent(input: {
   blocks: readonly SourceBlock[];
   component: ReviewComponent;
   registry: ReadonlyMap<string, ComponentReviewRegistryEntry>;
+  reviewingRevisions?: boolean;
 }) {
   const componentReviewSystemPrompt = componentReviewSystemPromptFor(
     input.config,
@@ -629,6 +632,36 @@ async function reviewOneComponent(input: {
   const blockById = new Map(
     input.blocks.map((block, index) => [block.id, { block, index }]),
   );
+  // One ordered projection owns both the tool result and its cache dependency.
+  // Adjacent context can change a pronoun/identity judgment even when the
+  // cited block is byte-identical.
+  const sourceForCandidates = (sourceIndexes: readonly number[]) => {
+    const contextIndexes = new Set<number>();
+    for (const candidateIndex of sourceIndexes) {
+      const candidate = input.component.candidates[candidateIndex]!;
+      const located = blockById.get(candidate.blockId);
+      if (!located) throw new Error("COMPONENT_REVIEW_SOURCE_BLOCK_MISSING");
+      for (const index of [located.index - 1, located.index, located.index + 1]) {
+        if (index >= 0 && index < input.blocks.length) contextIndexes.add(index);
+      }
+    }
+    return {
+      candidates: sourceIndexes.map((candidateIndex) => {
+        const candidate = input.component.candidates[candidateIndex]!;
+        return { candidateIndex, targetBlockId: candidate.blockId, evidenceQuote: candidate.evidenceQuote };
+      }),
+      sourceBlocks: [...contextIndexes].sort((left, right) => left - right).map((index) => {
+        const block = input.blocks[index]!;
+        return {
+          blockId: block.id,
+          role: sourceIndexes.some((candidateIndex) => input.component.candidates[candidateIndex]!.blockId === block.id)
+            ? "target" : "adjacent_context",
+          kind: block.kind,
+          text: block.text,
+        };
+      }),
+    };
+  };
   const relevantBlocks = [
     ...new Set(
       input.component.candidates.map((candidate) => candidate.blockId),
@@ -644,7 +677,10 @@ async function reviewOneComponent(input: {
     ),
     sourceBlockIds: relevantBlocks.map((block) => block!.id),
     instruction:
-      "Inspect every candidate's source with the scoped tool, then return one exact named decision object per candidate index inside the decisions array.",
+      "Inspect every candidate's source with the scoped tool, then return one exact named decision object per candidate index inside the decisions array." +
+      (input.reviewingRevisions
+        ? ' These readerText values are proposed wording repairs. Before checking quotation overlap, judge each readerText as a standalone statement: its subject card and source paragraph are not part of that statement. For example, "toward the northern bridge" and "the courier she hired" are fragments even when copied exactly from evidence; reject them. "The estate includes an orchard" and "Mara believes her health will improve" are complete statements, but still require exact source support, correct ownership, and epistemic fit. Return the same named JSON decision format, for example {"decisions":[{"candidateIndex":0,"disposition":"reject","rationale":"Incomplete statement."}]}; choose the actual disposition independently for every candidate.'
+        : ""),
   };
   const cacheSchema = z.object({
     review: cacheOutputSchema,
@@ -673,6 +709,9 @@ async function reviewOneComponent(input: {
         ),
       ].map((reference) => endpointSummary(reference, input.registry)),
       source: relevantBlocks,
+      ...(input.config.COMPONENT_REVIEW_CONTEXT_CACHE !== "0"
+        ? { sourceContext: sourceForCandidates(input.component.candidates.map((_, index) => index)) }
+        : {}),
     },
     schema: cacheSchema,
     generate: async () => {
@@ -745,62 +784,7 @@ async function reviewOneComponent(input: {
                   sourceIndexes.forEach((index) =>
                     sourceInspected.add(index),
                   );
-                  const contextIndexes = new Set<number>();
-                  for (const candidateIndex of sourceIndexes) {
-                    const candidate =
-                      input.component.candidates[candidateIndex]!;
-                    const located = blockById.get(candidate.blockId);
-                    if (!located) {
-                      throw new Error(
-                        "COMPONENT_REVIEW_SOURCE_BLOCK_MISSING",
-                      );
-                    }
-                    for (const index of [
-                      located.index - 1,
-                      located.index,
-                      located.index + 1,
-                    ]) {
-                      if (
-                        index >= 0 &&
-                        index < input.blocks.length
-                      ) {
-                        contextIndexes.add(index);
-                      }
-                    }
-                  }
-                  result = {
-                    candidates: sourceIndexes.map(
-                      (candidateIndex) => {
-                        const candidate =
-                          input.component.candidates[
-                            candidateIndex
-                          ]!;
-                        return {
-                          candidateIndex,
-                          targetBlockId: candidate.blockId,
-                          evidenceQuote: candidate.evidenceQuote,
-                        };
-                      },
-                    ),
-                    sourceBlocks: [...contextIndexes]
-                      .sort((left, right) => left - right)
-                      .map((index) => {
-                        const block = input.blocks[index]!;
-                        return {
-                          blockId: block.id,
-                          role: sourceIndexes.some(
-                            (candidateIndex) =>
-                              input.component.candidates[
-                                candidateIndex
-                              ]!.blockId === block.id,
-                          )
-                            ? "target"
-                            : "adjacent_context",
-                          kind: block.kind,
-                          text: block.text,
-                        };
-                      }),
-                  };
+                  result = sourceForCandidates(sourceIndexes);
                 } else {
                   const parsed =
                     priorArgumentsSchema.parse(rawArguments);
@@ -1005,16 +989,11 @@ export function enforceAcceptedEntityDependencies(
   return accepted;
 }
 
-export async function reviewExtractionComponents(input: {
-  config: IngestionConfig;
-  historian: Historian;
-  chapter: number;
-  blocks: readonly SourceBlock[];
+function componentRegistry(input: {
   output: ExtractionOutput;
   registry: readonly ComponentReviewRegistryEntry[];
 }) {
-  const components = buildReviewComponents(input.output, input.blocks);
-  const registry = new Map(
+  return new Map(
     [
       ...input.output.entities.map((entity) => ({
         ref: entity.ref,
@@ -1028,6 +1007,17 @@ export async function reviewExtractionComponents(input: {
       ...input.registry,
     ].map((entry) => [entry.ref, entry] as const),
   );
+}
+
+async function reviewComponents(input: {
+  config: IngestionConfig;
+  historian: Historian;
+  chapter: number;
+  blocks: readonly SourceBlock[];
+  components: readonly ReviewComponent[];
+  registry: ReadonlyMap<string, ComponentReviewRegistryEntry>;
+  reviewingRevisions?: boolean;
+}) {
   const acceptedCandidateIds = new Set<string>();
   const reviews: Array<{
     componentHandle: string;
@@ -1038,11 +1028,10 @@ export async function reviewExtractionComponents(input: {
     cacheHit: boolean;
   }> = [];
   let allCacheHits = true;
-  for (const component of components) {
+  for (const component of input.components) {
     const reviewed = await reviewOneComponent({
       ...input,
       component,
-      registry,
     });
     allCacheHits &&= reviewed.cacheHit;
     const decisionsByIndex = new Map(
@@ -1076,6 +1065,121 @@ export async function reviewExtractionComponents(input: {
       cacheHit: reviewed.cacheHit,
     });
   }
+  return { reviews, acceptedCandidateIds, cacheHit: allCacheHits };
+}
+
+/**
+ * Revisions have not inherited the original claim's semantic acceptance.
+ * Re-enter the SAME source/tool-bound owner only for changed readerText. Do
+ * not re-review unchanged claims, repartition identities, or prune new refs:
+ * all of those candidates already survived the original component review.
+ * The caller persists the returned private audit BEFORE blocking publication.
+ */
+export async function reviewClaimRevisions(input: {
+  config: IngestionConfig;
+  historian: Historian;
+  chapter: number;
+  blocks: readonly SourceBlock[];
+  originalOutput: ExtractionOutput;
+  output: ExtractionOutput;
+  registry: readonly ComponentReviewRegistryEntry[];
+}) {
+  if (input.config.CLAIM_GROUNDING_VERIFY_REVISIONS === "0") return null;
+  const before = reviewCandidates(input.originalOutput);
+  const after = reviewCandidates(input.output);
+  // Grounding owns wording, never identity, source, or claim structure. The
+  // explicit legacy unresolved arm may also lower confidence; that alone is
+  // not a wording revision and grants no new semantic authority here.
+  const binding = (candidate: ReviewCandidate) => {
+    const { readerText: _text, confidence: _confidence, ...value } = candidate.value;
+    return { ...candidate, value };
+  };
+  if (!isDeepStrictEqual(before.map(binding), after.map(binding))) {
+    throw new Error("CLAIM_REVISION_BINDING_CHANGED");
+  }
+  const revisions = after.flatMap((candidate, index) =>
+    candidate.value.readerText !== before[index]!.value.readerText
+      ? [{
+          candidateId: candidate.candidateId,
+          candidateKind: candidate.candidateKind,
+          before: before[index]!.value,
+          after: candidate.value,
+        }]
+      : [],
+  );
+  if (revisions.length === 0) return null;
+  const changedIds = new Set(revisions.map((revision) => revision.candidateId));
+  const components = buildReviewComponents(input.output, input.blocks)
+    .map((component) => ({
+      ...component,
+      candidates: component.candidates.filter((candidate) =>
+        changedIds.has(candidate.candidateId),
+      ),
+    }))
+    .filter((component) => component.candidates.length > 0);
+  const reviewed = await reviewComponents({
+    ...input,
+    components,
+    registry: componentRegistry(input),
+    reviewingRevisions: true,
+  });
+  const rejectedCandidateIds = [...changedIds].filter((id) =>
+    !reviewed.acceptedCandidateIds.has(id),
+  );
+  const targetBlockIds = [...new Set(components.flatMap((component) =>
+    component.candidates.map((candidate) => candidate.blockId),
+  ))];
+  const inspectedBlockIds = new Set(reviewed.reviews.flatMap((review) =>
+    review.toolTrace
+      .filter((trace) => trace.toolName === "get_component_source")
+      .flatMap((trace) =>
+        (trace.result as { sourceBlocks: Array<{ blockId: string }> })
+          .sourceBlocks.map((block) => block.blockId),
+      ),
+  ));
+  const workItem = completedCoverageWorkItem({
+    windowIndex: 0,
+    protocol: "claim_ownership",
+    targetBlockIds,
+    contextBlockIds: input.blocks
+      .filter((block) => inspectedBlockIds.has(block.id) && !targetBlockIds.includes(block.id))
+      .map((block) => block.id),
+    request: { revisions, registry: input.registry },
+    output: reviewed.reviews,
+    cacheHit: reviewed.cacheHit,
+    candidateCount: revisions.length,
+    acceptedCount: reviewed.acceptedCandidateIds.size,
+    auditPayload: {
+      purpose: "grounding_revision",
+      revisions,
+      registry: input.registry,
+      reviews: reviewed.reviews,
+      rejectedCandidateIds,
+    },
+  });
+  process.stdout.write(`${JSON.stringify({
+    stage: "claim_revision_review",
+    chapter: input.chapter,
+    candidates: revisions.length,
+    accepted: reviewed.acceptedCandidateIds.size,
+    cacheHit: reviewed.cacheHit,
+    reviewRequired: rejectedCandidateIds.length > 0,
+  })}\n`);
+  return { workItem, rejectedCandidateIds };
+}
+
+export async function reviewExtractionComponents(input: {
+  config: IngestionConfig;
+  historian: Historian;
+  chapter: number;
+  blocks: readonly SourceBlock[];
+  output: ExtractionOutput;
+  registry: readonly ComponentReviewRegistryEntry[];
+}) {
+  const components = buildReviewComponents(input.output, input.blocks);
+  const registry = componentRegistry(input);
+  const { reviews, acceptedCandidateIds, cacheHit: allCacheHits } =
+    await reviewComponents({ ...input, components, registry });
   const finalAcceptedCandidateIds =
     enforceAcceptedEntityDependencies(
       input.output,

@@ -44,6 +44,7 @@ import {
   type ClaimGroundingAudit,
 } from "./claim-grounding";
 import type { ExtractionOutput } from "./contracts";
+import { reviewClaimRevisions } from "./component-review";
 import { locateExactEvidenceSpan } from "./evidence";
 import {
   extractChapter,
@@ -491,10 +492,12 @@ export async function ensureProvenanceVersions(
     // byte-for-byte valid.
     claimGroundingGate: config.CLAIM_GROUNDING_GATE !== "0",
     claimGroundingBlockUnresolved: config.CLAIM_GROUNDING_BLOCK_UNRESOLVED !== "0",
+    claimGroundingVerifyRevisions: config.CLAIM_GROUNDING_VERIFY_REVISIONS !== "0",
     scopedInventoryRefs: config.EXTRACT_SCOPED_INVENTORY_REFS !== "0",
     extractionFailClosed: config.EXTRACT_FAIL_CLOSED !== "0",
     resolverItemContinuity: config.RESOLVER_ITEM_CONTINUITY !== "0",
     semanticReviewFailClosed: config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
+    componentReviewContextCache: config.COMPONENT_REVIEW_CONTEXT_CACHE !== "0",
     claimGroundingFingerprint: await claimGroundingModuleFingerprint(),
     // Deterministic safety-net flags recorded on the same precedent as
     // claimGroundingGate: both change what a chapter adjudicates/publishes and
@@ -1704,6 +1707,28 @@ export async function ingestChapterRange(
                 output: extracted.output,
                 audits: [] as ClaimGroundingAudit[],
               };
+        const revisionReview = await modelUsageLedger.scopeChapter(chapter, () =>
+          reviewClaimRevisions({
+            config, historian, chapter, blocks: persistedBlocks,
+            originalOutput: extracted.output, output: grounded.output,
+            registry: extracted.componentRegistry,
+          }),
+        );
+        if (revisionReview) {
+          // Persist both wordings and complete tool judgments before rejecting
+          // a repair. Do not publish a rejected revision, fall back to the
+          // rejected original, or delete a genuine claim to advance the cursor.
+          await persistChapterCoverage({
+            db, runId: run.id, bookId: book.id, documentId: document.id,
+            chapter, blocks: persistedBlocks,
+            coverage: { chapter, workItems: [revisionReview.workItem], mentions: [] },
+          });
+          if (revisionReview.rejectedCandidateIds.length > 0) {
+            throw new Error("CLAIM_GROUNDING_REVISION_REVIEW_REQUIRED", {
+              cause: { chapter, candidateIds: revisionReview.rejectedCandidateIds },
+            });
+          }
+        }
         await modelUsageLedger.scopeChapter(chapter, () =>
           publishChapter({
             db,
@@ -1734,7 +1759,7 @@ export async function ingestChapterRange(
             finishedAt: new Date(),
           })
           .where(eq(ingestionRuns.id, run.id));
-        throw new Error(diagnosticCode);
+        throw new Error(diagnosticCode, { cause: error });
       }
     }
 

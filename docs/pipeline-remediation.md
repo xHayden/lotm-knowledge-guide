@@ -14,7 +14,8 @@ unchanged. Case results are not a corpus-wide error-reduction percentage.
 | Extraction failures becoming empty passes | Implemented default-on stop; legacy rollback retained | Transport-level tests: 4 attempts, valid empty control, no failed cache artifact |
 | Failed component-kind review continuing with an unreviewed kind | Implemented stop under semantic-review flag | Retry tests, trusted-boundary failure, successful cache/resume and legacy controls |
 | Malformed grounding batches fabricating semantic rejections; failed grounding becoming accept-all | Implemented exact index coverage inside generation retry and fail-closed transport behavior | Missing/duplicate/foreign indexes, recovery, no failure cache, valid verdict controls |
-| Rejected claims publishing with reduced confidence; unchecked rewritten claims | Unrepaired rejection now blocks by default; semantic verification of rewrites still pending | Preserve private work, semantic validation of repairs, no bypass through confidence |
+| Rejected claims publishing with reduced confidence; unchecked rewritten claims | Unrepaired rejection blocks; changed wording now returns to the existing component owner | Recorded bad repairs and legitimate controls, three live repeats; preserve private work, no confidence bypass; residual pronoun-only prose remains |
+| Stale review despite changed adjacent identity context | Component cache now keys the same target/neighbor payload the source tool exposes | Reproduced stale hit, exposed/unexposed changes, legacy and missing-source controls |
 | Revolver / role-holder identity conflation | Item-only comparison contract implemented; role/person changes still experimental | Exact production-builder/adapter replay: gun failure + 6 item controls + legitimate role introduction + 9 standing controls, each 3/3; final chapter reviewer not replayed |
 | Impersonator versus original person | Still pending | Separate original-person inventory and occurrence ownership; preserve legitimate actor-address controls |
 | Lost endpoint context and missing connections | Still pending | Reconstruct the rejected proposals, route repair to the owning stage, invalidate dependent decisions |
@@ -164,4 +165,79 @@ schema and demonstrations. Existing final identity authority is unchanged.
 Database/UI/migrations are N/A. Accepted limits remain: first-stage case success
 does not establish final reader quality; stopping a rejected chapter is
 containment, not automatic repair; unresolved role/impersonation, recipe,
-omission, rewrite-verification and spending work is still open.
+omission and spending work is still open. The subsequent checkpoint below
+addresses rewrite verification without claiming an automatic correction loop.
+
+## Changed wording returns to its owner
+
+The frozen corpus confirms that grounding—not only extraction—published
+fragments. Ch105's Daffodil Street and pendulum observations and Ch133's
+detective observation have `CLAIM_GROUNDING_REVISED` publication adjudications,
+matching repair-cache strings and exact evidence-hash matches to proposal
+artifacts. A lexical eligibility check is not semantic acceptance of new prose.
+
+`CLAIM_GROUNDING_VERIFY_REVISIONS` returns only changed claims to the existing
+tool-bound component reviewer. It does not add another independent judge over
+unchanged accepted facts. Valid rejects/deferrals retain the chapter privately,
+with both wordings and complete review traces persisted before publication is
+blocked. `audit:resolutions -- --chapter N --tools` exposes these records even
+for a failed run. No existing claims or source were modified in this work.
+
+Private `claim-revisions-v1` through `v5-live` preserve the experiments:
+
+- Plain re-entry catches two of the three targeted failures but accepts the
+  Daffodil fragment; all three initial legitimate controls survive.
+- Showing the original text beside the revision regresses both a bad repair
+  and a legitimate control: the model judges the wrong version. Not shipped.
+- A repair-only contrast between fragments and complete statements fixes the
+  targeted semantic decision, but initially causes invalid JSON serialization.
+  Those exhausted retries are failures, not passing judgments.
+- Aligning the instruction with the named JSON response shape eliminates that
+  observed serialization failure. One case requests prior facts; the initial
+  harness stops as inconclusive rather than fabricating them. The next run
+  serves the actual read-only historian at N−1, saving the complete payloads.
+- Final `v5-live`: all **three targeted bad repairs rejected 3/3**, all **four
+  legitimate controls accepted 3/3** (one held out). The additional held-out
+  Ch34 pronoun-only notebook sentence is still accepted 3/3 despite the
+  standalone-proposition requirement. Overall this is **7/8 cases**, not 100%
+  repair accuracy; do not hide the failed case or expand the success claim.
+
+The pilot runs the actual production review controller, tools, schemas, seed,
+and default-on configuration, with live calls on every repeat (generated
+cache files moved into the private audit directory between repeats). First
+request bytes/key order match the frozen `v1` requests except for the explicit
+repair instruction, verified for all six initial cases. This is **not** an
+exact historical full-component replay: the old reviewer never saw repaired
+wording. Repair/evidence/adjudication provenance is frozen; the endpoint heading
+is reconstructed from chapter-visible designation enums and prior retrieval is
+read-only current N−1 state. No final chapter publication was exercised.
+
+Independent Jev checks inspect the same bounded source/claim without the local
+verdict or expected label. All six initial cases receive the expected choice
+in every three-repeat audit arm. Jev also accepts the held-out complete control,
+but misses the pronoun-only notebook sentence 3/3, with provider confidence
+0.95–0.97. Agreement and high confidence do not certify the stricter standalone
+prose requirement. Confidence remains diagnostic, not publication authority.
+The source-cache correction is mechanical: it preserves model
+request/tool bytes and fixes a reproduced omitted dependency on neighboring
+blocks. `COMPONENT_REVIEW_CONTEXT_CACHE=0` and
+`CLAIM_GROUNDING_VERIFY_REVISIONS=0` retain explicit legacy A/B paths.
+
+Advisory review: the same terminal owner and transport retries are reused;
+unchanged claims have no extra model traffic; IDs, endpoints and exact source
+cannot change during wording repair; new-entity dependency pruning is not
+reapplied to a claim-only subset; valid negative judgments are never retried.
+Successful/negative traces remain private and inspectable, and chapter errors
+retain their cause. Migrations, destructive operations, reader UI and model
+switches are N/A. Accepted risks: a reviewer can still accept a bad rewrite;
+the grounding selector and separate initial judgment remain legacy ownership
+debt; a blocked repair still needs intervention; total non-promotional cost and
+reader quality remain unmeasured by these case tests.
+
+Verification for this checkpoint: **926 tests pass, 3 skipped**; ingest
+typecheck, Astro check (0 errors/warnings, 2 existing hints), production build
+and whitespace checks pass. The extended typed audit runs successfully against
+the existing Ch105 corpus without writing records. The standing combined
+identity gate again passes **17/17 blocking cases, three repeats each**; the
+known Ch26 Klein/priest diagnostic remains wrong. No fresh ingestion,
+historical repair, model switch or runtime Jev opt-in was performed.

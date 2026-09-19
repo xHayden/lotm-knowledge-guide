@@ -3799,6 +3799,7 @@ export async function extractChapter(input: {
     deterministicRejectedCount,
     output: validated,
     coverage,
+    componentRegistry: chapterComponentRegistry,
     // Evidence-backed reviewed kind changes for publication. A new-object
     // assignment is publishable only while its entity survived the downstream
     // claim gates (orphan prune / component review can drop a claimless new

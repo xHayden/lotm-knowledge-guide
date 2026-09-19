@@ -88,6 +88,11 @@ decisions, candidate sets, and complete historian tool arguments/results, and
 `pnpm audit:db -- --chapter N --entity <slug> --details` for the corresponding
 reader projection. With `--details`, the chapter report also includes the
 latest stored private chapter referent assignments and complete tool trace.
+The resolution command's `--tools` output also includes `claimRevisionReviews`
+for the selected run, including blocked chapters: original/proposed wording,
+the frozen registry, reviewer dispositions, and complete source/prior tools.
+Revisions return to the existing claim owner; Jev remains an independent
+read-only diagnostic, not a second publication authority.
 Use the experimental
 `pnpm audit:review -- --chapter N --tools` for a read-only, tool-using semantic
 probe of the final private Chapter N corpus. It records complete tool payloads

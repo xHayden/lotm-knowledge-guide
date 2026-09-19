@@ -30,8 +30,10 @@ flowchart TD
     C --> CR["Tool-bound object/edge component review<br/>accept | reject | defer"]
     CR -. "optional, no authority" .-> JS["Bounded Jev claim shadow<br/>private flags + suggested review routes"]
     CR --> T["Trusted structural checks"]
-    T --> CG["Claim-grounding gate (default on)<br/>review selected claims; revise or block unresolved"]
-    CG --> P["Atomic ledger publication + C=N"]
+    T --> CG["Claim-grounding gate (default on)<br/>review selected claims; propose revision or block unresolved"]
+    CG -- "wording unchanged" --> P["Atomic ledger publication + C=N"]
+    CG -- "wording changed" --> RR["Same component owner reviews revisions<br/>accept, or retain private work and stop"]
+    RR -- "all revisions accepted" --> P
     P --> E["Visible typed edge stores"]
     E --> A["Article/focused connections"]
     E --> G["Shared graph edge ledger → full graph + graph audit"]
@@ -320,6 +322,13 @@ source, controller readiness continues the same agent invocation with the
 exact missing indexes; the post-run coverage check is only a defensive
 invariant, not the normal retry path.
 
+`COMPONENT_REVIEW_CONTEXT_CACHE` (default on) keys the exact ordered source
+payload available to `get_component_source`, including target ±1 adjacent
+blocks. Changing exposed context invalidates the verdict; changing an
+unexposed block does not. `0` restores target-block-only cache inputs without
+changing model requests. Module fingerprints still rotate cache keys on code
+changes. Missing cited blocks fail before cache/model access, without retry.
+
 #### Jev claim shadow (explicit opt-in, no acceptance authority)
 
 `JEV_CLAIM_SHADOW=1`, a Gateway key, and an explicit
@@ -399,10 +408,37 @@ as generation; an unknown string such as `uncertain` cannot become boolean
 false through legacy coercion. Exhausted transport, empty, or generated
 protocol failures stop rather than producing accept-all; timeout retries use
 the full three-retry budget. Successful grounding cache entries are separated
-by the flag. `0` restores legacy protocol/failure handling. This does not yet
-remove the unverified-revision path: an eligible rewrite is still checked by
-the old lexical detector, not a new semantic verification. That ownership
-problem remains pending, independently of blocking unrepaired rejections.
+by the flag. `0` restores legacy protocol/failure handling.
+
+`CLAIM_GROUNDING_VERIFY_REVISIONS` (default on) returns changed `readerText`
+values to the **existing component reviewer**, using the same frozen registry,
+source tools, optional N−1 historian, schema and retry boundary. Only changed
+claims are reviewed; unchanged claims incur no additional model work. A
+repair-specific instruction contrasts complete claims with source fragments.
+The original wording stays in private audit, not model context: a tested
+before/after manifest made the reviewer confuse the original with the repair.
+Mechanical checks forbid revisions from changing IDs, endpoints, evidence or
+typed fields. No entity dependency pruning is repeated on the changed subset.
+
+Completed repair reviews are persisted before any publication decision in a
+`claim_ownership` work item with purpose `grounding_revision`: original and
+proposed claims, registry, dispositions, complete tool payloads and cache status.
+Any valid `reject`/`defer` blocks the chapter with
+`CLAIM_GROUNDING_REVISION_REVIEW_REQUIRED`, without retrying the verdict,
+deleting the claim, or silently restoring the rejected original. Successful
+reviews are cached; malformed/transport failures use the normal review retry
+policy. `0` restores unchecked revisions. The chapter error preserves its
+private cause chain. Inspect completed reviews, including blocked runs, with
+`pnpm audit:resolutions -- --chapter N --tools` (`claimRevisionReviews`).
+
+This closes the unreviewed-wording publication path, not the entire ownership
+conflict: the legacy grounding selector/lexical eligibility and its separate
+judgments remain. Rejected work still needs a bounded correction workflow;
+there is no automatic historical repair or guarantee that every model verdict
+is correct. Production does not perform the offline three-repeat battery.
+The opt-in Jev shadow still observes the original proposal review, not this
+repair re-entry; offline Jev repair experiments do not imply a second runtime
+check or silently increase the production shadow's chapter traffic cap.
 
 ### 9. Reader projections
 
