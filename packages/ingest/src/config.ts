@@ -342,6 +342,10 @@ const environmentSchema = z.object({
   // calls, no assignment rows, and the reader helper falls back to
   // internal_kind_hint on an assignment-free corpus.
   COMPONENT_KIND_REVIEW: z.enum(["0", "1"]).optional(),
+  // Exact, well-formed citations may accompany an unchanged kind. They remain
+  // in the private model receipt/cache, not a new kind-assignment claim.
+  // "0" restores rejection of evidence on keep decisions.
+  COMPONENT_KIND_KEEP_EVIDENCE: z.enum(["0", "1"]).optional(),
   // Zero-published-snapshot recovery: an entity whose snapshot publication
   // failed at an earlier boundary re-enters the projection population at every
   // later boundary until a snapshot publishes (closes the 7/308 black hole

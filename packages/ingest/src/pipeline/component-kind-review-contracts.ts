@@ -163,6 +163,7 @@ export class ComponentKindDecisionValidationError extends Error {
 
 export function assertComponentKindDecisionContract(input: {
   priorOrInitialKind: EntityKind;
+  allowUnchangedEvidence?: boolean;
   decision: {
     kind: EntityKind;
     evidence?: readonly { role: ComponentKindEvidenceRole }[];
@@ -170,14 +171,13 @@ export function assertComponentKindDecisionContract(input: {
 }) {
   const evidence = input.decision.evidence ?? [];
   if (input.decision.kind === input.priorOrInitialKind) {
-    if (evidence.length > 0) {
+    if (evidence.length > 0 && input.allowUnchangedEvidence === false) {
       throw new ComponentKindDecisionValidationError(
         "UNCHANGED_KIND_EVIDENCE_FORBIDDEN",
       );
     }
-    return;
-  }
-  if (input.decision.kind === "unknown") {
+    if (evidence.length === 0) return;
+  } else if (input.decision.kind === "unknown") {
     throw new ComponentKindDecisionValidationError(
       "CHANGED_KIND_UNKNOWN",
     );

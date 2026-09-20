@@ -61,6 +61,37 @@ beforeEach(() => {
 });
 
 describe("isolated accepted-component kind review", () => {
+  it("keeps the wire request identical across keep-evidence arms and separates their caches", async () => {
+    const packet = component({
+      handle: "component:keep-evidence-cache",
+      referentHandle: "r0",
+      name: "Hound Pub",
+      sourceOrder: 1,
+      targetText: "They met at Hound Pub.",
+      priorOrInitialKind: "place",
+    });
+    const answer = {
+      kind: "place",
+      evidence: [{ role: "primary", citationRef: "e0", exactQuote: "Hound Pub" }],
+      rationale: "The kind is unchanged.",
+    };
+    vi.mocked(structuredChat).mockResolvedValue(answer);
+    const on = { config, partition: partition([packet]) };
+    await reviewAcceptedIdentityComponentKinds(on);
+    const cached = await reviewAcceptedIdentityComponentKinds(on);
+    expect(cached.decisions[0]?.cacheHit).toBe(true);
+    expect(structuredChat).toHaveBeenCalledTimes(1);
+    expect([...cacheState.values.values()]).toEqual([answer]);
+
+    await expect(reviewAcceptedIdentityComponentKinds({
+      ...on, config: { ...config, COMPONENT_KIND_KEEP_EVIDENCE: "0" },
+    })).rejects.toMatchObject({ code: "UNCHANGED_KIND_EVIDENCE_FORBIDDEN" });
+    const [enabled, disabled] = vi.mocked(structuredChat).mock.calls;
+    expect(disabled![2]).toEqual(enabled![2]);
+    expect(disabled![1].toJSONSchema()).toEqual(enabled![1].toJSONSchema());
+    expect([...cacheState.values.values()]).toEqual([answer]);
+  });
+
   it("uses one fresh call per component and aggregates in source order", async () => {
     const apprentice = component({
       handle: "component:apprentice",

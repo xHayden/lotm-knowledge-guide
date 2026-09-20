@@ -239,6 +239,14 @@ There is therefore no downstream merge cleanup or second identity authority.
 
 #### Component-kind review (`COMPONENT_KIND_REVIEW`, default on)
 
+`COMPONENT_KIND_KEEP_EVIDENCE` (default on) allows optional evidence when the
+returned kind equals `priorOrInitialKind`. All supplied citations still pass
+the same role, source-reference, unique exact-span, and duplicate-span checks.
+The full response stays in the private model receipt and cache; a keep emits
+no new kind-assignment claim. Changed kinds still require evidence. This does
+not change the model prompt, schema, or input. `0` restores the previous
+unchanged-kind evidence rejection; the acceptance-policy cache keys differ.
+
 After the accepted partition and before materialization, a focused
 constrained-format model call (never a tool turn) reviews the object kind of
 each eligible component: every new root, plus prior roots whose stored kind is

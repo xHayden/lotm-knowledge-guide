@@ -105,7 +105,7 @@ describe("component kind final-kind normalization", () => {
     },
   );
 
-  it("forbids evidence when the final kind is unchanged", async () => {
+  it.each([true, false])("validates optional keep evidence (enabled=%s)", async (enabled) => {
     const packet = component({
       handle: "component:unchanged-with-evidence",
       referentHandle: "referent:unchanged-with-evidence",
@@ -126,13 +126,38 @@ describe("component kind final-kind normalization", () => {
       ],
     });
 
-    const error = await reviewAcceptedIdentityComponentKinds({
-      config,
+    const result = await reviewAcceptedIdentityComponentKinds({
+      config: { ...config, COMPONENT_KIND_KEEP_EVIDENCE: enabled ? "1" : "0" },
       partition: partition([packet]),
     }).catch((caught) => caught);
 
-    expect(error).toBeInstanceOf(ComponentKindDecisionValidationError);
-    expect(error).toMatchObject({ code: "UNCHANGED_KIND_EVIDENCE_FORBIDDEN" });
+    if (enabled) {
+      expect(structuredChat).toHaveBeenCalledTimes(1);
+      expect(result.decisions[0]).toMatchObject({
+        disposition: "keep", kind: "place", evidenceQuote: null, supportingEvidence: [],
+      });
+    } else {
+      expect(result).toBeInstanceOf(ComponentKindDecisionValidationError);
+      expect(result).toMatchObject({ code: "UNCHANGED_KIND_EVIDENCE_FORBIDDEN" });
+    }
+  });
+
+  it.each([
+    { label: "wrong source", code: "EVIDENCE_PROVENANCE_INVALID", evidence: [{ role: "primary", citationRef: "foreign", exactQuote: "Hound Pub" }] },
+    { label: "inexact quote", code: "EVIDENCE_NOT_EXACT", evidence: [{ role: "primary", citationRef: "e0", exactQuote: "Hound pub" }] },
+    { label: "missing primary", code: "EVIDENCE_ROLE_CARDINALITY_INVALID", evidence: [{ role: "supporting", citationRef: "e0", exactQuote: "Hound Pub" }] },
+    { label: "duplicate span", code: "EVIDENCE_DUPLICATE", evidence: [
+      { role: "primary", citationRef: "e0", exactQuote: "Hound Pub" },
+      { role: "supporting", citationRef: "e0", exactQuote: "Hound Pub" },
+    ] },
+  ])("still rejects $label on a keep", async ({ code, evidence }) => {
+    const packet = component({
+      handle: "component:keep-provenance", referentHandle: "r0", name: "Hound Pub",
+      sourceOrder: 1, targetText: "They met at Hound Pub.", priorOrInitialKind: "place",
+    });
+    vi.mocked(structuredChat).mockResolvedValue({ kind: "place", evidence, rationale: "Unchanged." });
+    await expect(reviewAcceptedIdentityComponentKinds({ config, partition: partition([packet]) }))
+      .rejects.toMatchObject({ code });
   });
 
   it("accepts an evidenced change to other", async () => {

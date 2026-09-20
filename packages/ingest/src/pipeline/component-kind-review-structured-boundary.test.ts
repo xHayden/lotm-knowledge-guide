@@ -470,7 +470,7 @@ describe("component kind raw structured-output boundary", () => {
       };
 
       const result = await reviewAcceptedIdentityComponentKinds({
-        config: identityReviewTestConfig,
+        config: { ...identityReviewTestConfig, COMPONENT_KIND_KEEP_EVIDENCE: "0" },
         partition: controlledPartition,
       });
 

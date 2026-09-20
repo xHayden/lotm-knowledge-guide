@@ -219,3 +219,42 @@ This work did not resolve that stop or restart the 0–50 run.
 
 Paths above are relative to ignored `.data/jev-audit/`. Preserve these private
 artifacts with the decision-trail archive; do not commit source-bearing data.
+
+## Restart preparation: unchanged-kind evidence (September 20)
+
+The earlier kind-prompt experiments added a language burden to satisfy a
+needless rejection rule. A keep does not publish a new type claim, so there is
+no reason to reject an otherwise valid source citation accompanying it. The
+pipeline now accepts that optional annotation after the same provenance,
+unique exact-span, duplicate-span, and role checks as changed-kind evidence.
+It retains the raw decision in the private receipt/cache and still emits no
+new type assignment for a keep. See the rollback flag and contract in
+[Current pipeline](./pipeline.md#component-kind-review-component_kind_review-default-on).
+No prompts, schemas, source ordering, or model settings changed.
+
+`keep-evidence-replay-1789864366709/` reconstructed seven original ordered
+production requests (three initial failures, three recovery controls, and the
+real unknown-to-other moon control). Each ran three times against the same
+local 26B model. The two production validator arms scored the *same* raw
+answers: 12/21 passed the legacy contract, 21/21 passed the new contract, and
+all 21 retained their prespecified kinds. All nine removed rejections were
+valid optional evidence on an unchanged kind. This is a protocol improvement,
+not a measured full-corpus semantic accuracy percentage.
+
+`keep-evidence-review-20260920/` independently evaluated all 21 answers three
+times with Jev. It supported the kind and citation answers for all 18
+failure/recovery responses. It consistently disagreed with both answers for
+the three unchanged moon control outputs (`other`): the current instruction
+also says physical objects are items. That taxonomy ambiguity remains; it was
+not caused or fixed by accepting optional keep evidence. Jev is not a blanket
+approval of these controls.
+
+The scoped tests cover both flag arms, identical wire inputs, raw evidence
+retention, cache separation, changed-kind evidence requirements, and invalid
+optional citations. At this checkpoint, 79 relevant tests, the full suite
+(971 passed, 3 skipped across 81 files), and the ingest typecheck passed.
+Advisory review: no additional semantic owner, lexical
+heuristic, model call, database mutation, or claim deletion was introduced.
+UI, migrations, and backup restoration are N/A for this isolated change.
+The Chapter 3 identity-review failure and fresh-run readiness are separate
+work; this evidence alone does not justify restarting ingestion.

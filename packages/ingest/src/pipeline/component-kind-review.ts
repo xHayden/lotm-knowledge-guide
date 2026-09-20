@@ -207,15 +207,17 @@ function evidenceLocation(
   return { member, location };
 }
 
-function normalizeDecision(
+export function normalizeComponentKindDecision(
   component: AcceptedIdentityComponentKindPacket,
   evidenceSources: readonly FocusedEvidenceSource[],
   modelDecision: ComponentKindReviewModelDecision,
   cacheHit: boolean,
+  allowUnchangedEvidence = true,
 ): ReviewedComponentKindDecision {
   assertComponentKindDecisionContract({
     priorOrInitialKind: component.priorOrInitialKind,
     decision: modelDecision,
+    allowUnchangedEvidence,
   });
   const wire = resolveWireDecision(evidenceSources, modelDecision);
   const sourceOrder = Math.min(
@@ -230,19 +232,6 @@ function normalizeDecision(
     rationale: wire.rationale,
     cacheHit,
   };
-  if (wire.kind === component.priorOrInitialKind) {
-    return {
-      ...common,
-      disposition: "keep",
-      kind: component.priorOrInitialKind,
-      evidenceReferentHandle: null,
-      evidenceCandidateId: null,
-      evidenceBlockId: null,
-      evidenceQuote: null,
-      supportingEvidence: [],
-    };
-  }
-
   const seenLocations = new Set<string>();
   const resolveEvidence = (evidence: ResolvedComponentKindEvidence) => {
     const { role, ...citation } = evidence;
@@ -257,6 +246,21 @@ function normalizeDecision(
     return { role, citation, member };
   };
   const resolved = wire.evidence.map(resolveEvidence);
+  if (wire.kind === component.priorOrInitialKind) {
+    // All optional citations have passed the same provenance checks as a
+    // changed kind. The raw decision remains in the private receipt/cache;
+    // publication needs no new kind assignment for a keep.
+    return {
+      ...common,
+      disposition: "keep",
+      kind: component.priorOrInitialKind,
+      evidenceReferentHandle: null,
+      evidenceCandidateId: null,
+      evidenceBlockId: null,
+      evidenceQuote: null,
+      supportingEvidence: [],
+    };
+  }
   const primary = resolved.find((evidence) => evidence.role === "primary");
   const supporting = resolved.filter(
     (evidence) => evidence.role === "supporting",
@@ -287,9 +291,12 @@ function decisionIsValid(
   component: AcceptedIdentityComponentKindPacket,
   evidenceSources: readonly FocusedEvidenceSource[],
   wire: ComponentKindReviewModelDecision,
+  allowUnchangedEvidence: boolean,
 ) {
   try {
-    normalizeDecision(component, evidenceSources, wire, false);
+    normalizeComponentKindDecision(
+      component, evidenceSources, wire, false, allowUnchangedEvidence,
+    );
     return true;
   } catch (error) {
     if (error instanceof ComponentKindDecisionValidationError) {
@@ -348,6 +355,8 @@ async function reviewOneComponent(input: {
   const evidenceSources = focusedEvidenceSources(evidenceScopes);
   const schema = scopedWireDecisionSchema(evidenceSources);
   const request = modelRequest(input.component, evidenceSources);
+  const allowUnchangedEvidence =
+    input.config.COMPONENT_KIND_KEEP_EVIDENCE !== "0";
   const modelIdentity = chatModelIdentity(input.config);
   const generationContract = focusedModelGenerationContract(
     modelIdentity.provider,
@@ -368,9 +377,12 @@ async function reviewOneComponent(input: {
       systemPrompt: componentKindReviewSystemPrompt,
       wireSchema: z.toJSONSchema(schema),
       request,
+      ...(allowUnchangedEvidence ? { allowUnchangedEvidence: true } : {}),
     },
     schema,
-    accept: (wire) => decisionIsValid(input.component, evidenceSources, wire),
+    accept: (wire) => decisionIsValid(
+      input.component, evidenceSources, wire, allowUnchangedEvidence,
+    ),
     generate: async () => {
       return retryFocusedModelOperation({
         operation: "component_kind_review",
@@ -392,11 +404,12 @@ async function reviewOneComponent(input: {
               ...generationContract,
               seed: 42 + retryIndex,
               validateOutput: (decision) => {
-                normalizeDecision(
+                normalizeComponentKindDecision(
                   input.component,
                   evidenceSources,
                   decision,
                   false,
+                  allowUnchangedEvidence,
                 );
               },
               repairFeedback: (error) =>
@@ -425,17 +438,20 @@ async function reviewOneComponent(input: {
               onInvalidOutput: input.onInvalidOutput,
             },
           );
-          normalizeDecision(input.component, evidenceSources, wire, false);
+          normalizeComponentKindDecision(
+            input.component, evidenceSources, wire, false, allowUnchangedEvidence,
+          );
           return wire;
         },
       });
     },
   });
-  return normalizeDecision(
+  return normalizeComponentKindDecision(
     input.component,
     evidenceSources,
     cached.value,
     cached.cacheHit,
+    allowUnchangedEvidence,
   );
 }
 
