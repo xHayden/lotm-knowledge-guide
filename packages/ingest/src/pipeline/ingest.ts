@@ -493,6 +493,8 @@ export async function ensureProvenanceVersions(
     // getExtractionPipelineFingerprint, so the proposal/review caches stay
     // byte-for-byte valid.
     componentReviewOwnsGrounding: config.COMPONENT_REVIEW_OWNS_GROUNDING !== "0",
+    componentReviewKeyedDecisions: config.COMPONENT_REVIEW_KEYED_DECISIONS !== "0",
+    componentReviewIdentityContext: config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0",
     claimGroundingGate: claimGroundingGateEnabled(config),
     claimGroundingBlockUnresolved: config.CLAIM_GROUNDING_BLOCK_UNRESOLVED !== "0",
     claimGroundingVerifyRevisions: config.CLAIM_GROUNDING_VERIFY_REVISIONS !== "0",

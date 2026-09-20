@@ -157,6 +157,21 @@ origins, design conclusions, and component-replacement experiments.
 
 ## Next experiments
 
+- Include reader-reported family-role names and missing family links in every
+  relevant audit scope. Inspect `Mother`, `Father`, and sibling designations
+  with their source-established speaker/family anchor, historical headings,
+  identity assignments, and both edge stores. Record an ambiguous heading or
+  loss of context separately from an actually observed role-holder capture;
+  a generic designation is not by itself a false merge. Check whether explicit
+  parent/child and sibling relations survive as typed connections, not just
+  names, prose, or unrelated event-timing edges. Distinguish proposal omission,
+  review rejection, wrong endpoint/identity fragmentation, and reader loss.
+  Include controls for an already-connected family member and another
+  character's parent: not every `Father` should connect to the protagonist.
+  Any future display-name qualification must preserve source mentions, stable
+  entity IDs, chapter visibility, and audit history; renaming alone does not
+  repair a missing or incorrect connection. These are audit requirements, not
+  automatic renaming, kinship parsing, or corpus-repair authority.
 - Grow a human-reviewed confusion matrix from real positives, negatives, and
   abstentions, including the existing failure-adjacent replay controls.
 - Compare resolver proposals with accepted partitions to measure which errors

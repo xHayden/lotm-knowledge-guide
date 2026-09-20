@@ -87,6 +87,14 @@ This is deliberately “grug-brained”: make the data flow visible, keep the
 contracts few, and prefer a system that completes and can be inspected over one
 that is theoretically elaborate but never reaches a useful corpus.
 
+One semantic owner does not require one large model call. When replay shows
+competing tasks or an overloaded packet, that owner may use two or more
+focused calls along explicit task, type, or source boundaries. Compare the
+combined outcome, controls, retries, and total tokens before adopting the
+split. Do not add a second acceptance authority or a universal extra pass
+merely to split work. Production costs remain bounded even when offline Jev
+testing is temporarily free.
+
 ## Authority map
 
 | Decision | Owner |

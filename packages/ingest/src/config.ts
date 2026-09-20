@@ -54,6 +54,12 @@ const environmentSchema = z.object({
   // beside evidence. "0" restores its old request and the legacy post-review
   // grounding verifier, repair and lexical veto for A/B.
   COMPONENT_REVIEW_OWNS_GROUNDING: z.enum(["0", "1"]).optional(),
+  // Generate multi-candidate decisions keyed by their indexes, with exact
+  // coverage. Singletons stay unchanged. "0" restores the named-object array.
+  COMPONENT_REVIEW_KEYED_DECISIONS: z.enum(["0", "1"]).optional(),
+  // Preserve frozen names/opaque endpoint handles in manifest and source tools.
+  // "0" restores the lossy display-name-only cards for A/B.
+  COMPONENT_REVIEW_IDENTITY_CONTEXT: z.enum(["0", "1"]).optional(),
   // Accepted identity mentions have one owner. "0" restores the downstream
   // entity/designation review and legacy mention/orphan cleanup for A/B.
   IDENTITY_OWNS_MENTIONS: z.enum(["0", "1"]).optional(),

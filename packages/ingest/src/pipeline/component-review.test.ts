@@ -7,6 +7,7 @@ import {
   buildReviewComponents,
   componentReviewDecisionSchema,
   componentReviewWireOutputSchema,
+  componentReviewKeyedOutputSchema,
   enforceAcceptedEntityDependencies,
   normalizeComponentReviewOutput,
   reviewExtractionComponents,
@@ -115,6 +116,22 @@ const output: ExtractionOutput = {
 };
 
 describe("terminal component review structure", () => {
+  it("normalizes exact keyed coverage without rescuing incomplete or foreign decisions", () => {
+    const accept = ["accept", "Supported."];
+    const reject = ["reject", "Wrong owner."];
+    expect(normalizeComponentReviewOutput(2, { decisions: { "1": reject, "0": accept } }, true)).toEqual({
+      decisions: [[0, "accept", "Supported."], [1, "reject", "Wrong owner."]],
+    });
+    for (const decisions of [{ "0": accept }, { "0": accept, "2": reject },
+      { "0": accept, "1": reject, "2": accept }, [accept, reject],
+      { "0": accept, "1": ["maybe", "Unknown disposition."] }]) {
+      expect(componentReviewKeyedOutputSchema(2).safeParse({ decisions }).success).toBe(false);
+    }
+    const collapsedDuplicateKeys = JSON.parse('{"decisions":{"0":["accept","A"],"0":["reject","B"]}}');
+    expect(() => normalizeComponentReviewOutput(2, collapsedDuplicateKeys, true)).toThrow();
+    const schema = z.toJSONSchema(componentReviewKeyedOutputSchema(2));
+    expect(schema).toMatchObject({ properties: { decisions: { required: ["0", "1"], additionalProperties: false } } });
+  });
   it("reviews one object's designations and owned claims together", () => {
     const components = buildReviewComponents(output, blocks);
     const entity = components.find(
@@ -275,21 +292,10 @@ describe("terminal component review structure", () => {
             message: {
               role: "assistant",
               content: JSON.stringify({
-                decisions: [
-                  {
-                    candidateIndex: 0,
-                    disposition: "accept",
-                    designationKind: "name",
-                    rationale: "The exact source names Oren.",
-                  },
-                  {
-                    candidateIndex: 1,
-                    disposition: "accept",
-                    designationKind: "title",
-                    rationale:
-                      "The exact source supports the observation.",
-                  },
-                ],
+                decisions: {
+                  "0": ["accept", "The exact source names Oren."],
+                  "1": ["accept", "The exact source supports the observation."],
+                },
               }),
               tool_calls: [],
             },

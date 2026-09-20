@@ -31,9 +31,12 @@ const input = { config, historian: {} as Historian, chapter: 1, blocks, original
 function model(disposition: "accept" | "reject" | "defer" = "accept") {
   vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, execute) => {
     const request = JSON.parse(messages[1]!.content!);
-    const indexes = request.candidates.map((candidate: { candidateIndex: number }) => candidate.candidateIndex);
+    const indexes: number[] = request.candidates.map((candidate: { candidateIndex: number }) => candidate.candidateIndex);
     await execute("get_component_source", { candidateIndexes: indexes });
-    return schema.parse({ decisions: indexes.map((candidateIndex: number) => ({ candidateIndex, disposition, rationale: "Fixture model judgment." })) });
+    const decisions = indexes.map((candidateIndex: number) => ({ candidateIndex, disposition, rationale: "Fixture model judgment." }));
+    return schema.parse({ decisions: indexes.length > 1
+      ? Object.fromEntries(decisions.map(({ candidateIndex, disposition, rationale }) => [String(candidateIndex), [disposition, rationale]]))
+      : decisions });
   });
 }
 beforeEach(() => {

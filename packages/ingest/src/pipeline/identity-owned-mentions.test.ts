@@ -25,9 +25,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, execute) => {
     const request = JSON.parse(messages[1]!.content as string);
-    const indexes = request.candidates.map((c: { candidateIndex: number }) => c.candidateIndex);
+    const indexes: number[] = request.candidates.map((c: { candidateIndex: number }) => c.candidateIndex);
     await execute("get_component_source", { candidateIndexes: indexes });
-    return schema.parse({ decisions: indexes.map((candidateIndex: number) => ({ candidateIndex, disposition: "reject", rationale: "Fixture semantic rejection." })) });
+    const decisions = indexes.map((candidateIndex: number) => ({ candidateIndex, disposition: "reject", rationale: "Fixture semantic rejection." }));
+    return schema.parse({ decisions: indexes.length > 1
+      ? Object.fromEntries(decisions.map(({ candidateIndex, disposition, rationale }) => [String(candidateIndex), [disposition, rationale]]))
+      : decisions });
   });
 });
 

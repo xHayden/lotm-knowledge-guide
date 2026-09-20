@@ -66,6 +66,16 @@ function decisionsAreComplete(
   );
 }
 
+export function componentReviewKeyedOutputSchema(candidateCount: number) {
+  const decisions = Object.fromEntries(
+    Array.from({ length: candidateCount }, (_, index) => [
+      String(index),
+      z.tuple([componentReviewDispositionSchema, z.string()]),
+    ]),
+  );
+  return z.object({ decisions: z.strictObject(decisions) });
+}
+
 export function componentReviewWireOutputSchema(candidateCount: number) {
   const decisionSchema = componentReviewWireDecisionSchema.extend({
     candidateIndex: z
@@ -122,7 +132,16 @@ function componentReviewOutputSchema(candidateCount: number) {
 export function normalizeComponentReviewOutput(
   candidateCount: number,
   value: unknown,
+  keyed = false,
 ) {
+  if (keyed) {
+    const wire = componentReviewKeyedOutputSchema(candidateCount).parse(value);
+    return componentReviewOutputSchema(candidateCount).parse({
+      decisions: Object.entries(wire.decisions).map(
+        ([index, [disposition, rationale]]) => [Number(index), disposition, rationale],
+      ),
+    });
+  }
   const wire = componentReviewWireOutputSchema(candidateCount).parse(value);
   return componentReviewOutputSchema(candidateCount).parse({
     decisions: wire.decisions.map(
@@ -169,6 +188,7 @@ interface ReviewComponent {
 export interface ComponentReviewRegistryEntry {
   ref: string;
   preferredName: string;
+  names?: readonly string[];
   kind: string;
   blockId?: string;
 }
@@ -213,6 +233,8 @@ export function identityOwnedCandidateIds(
 const componentReviewSystemPromptTemplate = (
   subjectBindingSentence: string,
   personaContractSentence: string,
+  decisionExample: string,
+  identityContextSentence: string,
 ) => `
 You are the terminal semantic reviewer for one resolved knowledge component.
 Candidate generation has no publication authority. You own exact source
@@ -233,8 +255,7 @@ decision. The exact evidenceQuote
 Use prior fact or neighbor tools only when prior state is needed to distinguish
    continuity, ownership, or endpoints.
 
-Return one object for every candidate index inside one decisions array:
-{"decisions":[{"candidateIndex":0,"disposition":"accept","rationale":"Exact source supports it."}]}
+${decisionExample}${identityContextSentence}
 
 Use accept only when the exact evidence supports the complete atomic claim,
 its epistemic stance, its semantic owner, and every endpoint. A readerText must
@@ -323,11 +344,12 @@ export function componentReviewPersonaContractEnabled(
  * file), and any edit to this file rotates it. "0" restores request bytes,
  * not cache keys, and regeneration at temp 0 is measurably nondeterministic
  * on marginal packets, so a "0" A/B arm is request-identical rather than
- * corpus-identical. The default arm adds only the subject-binding and
- * persona-contract sentences above.
+ * corpus-identical. The identity-context and multi-candidate wire contracts
+ * below have independent rollback arms; singleton wire requests stay unchanged.
  */
 export function componentReviewSystemPromptFor(
   config: IngestionConfig,
+  candidateCount = 1,
 ): string {
   return componentReviewSystemPromptTemplate(
     claimGroundingSubjectCheckEnabled(config)
@@ -335,6 +357,12 @@ export function componentReviewSystemPromptFor(
       : "",
     componentReviewPersonaContractEnabled(config)
       ? componentReviewPersonaContractSentence
+      : "",
+    config.COMPONENT_REVIEW_KEYED_DECISIONS !== "0" && candidateCount > 1
+      ? 'Return one [disposition, rationale] pair for every candidate index, keyed by that index inside the decisions object:\n{"decisions":{"0":["accept","Exact source supports it."],"1":["reject","Wrong endpoint."]}}\nUse the actual candidate indexes and judge each disposition independently.'
+      : 'Return one object for every candidate index inside one decisions array:\n{"decisions":[{"candidateIndex":0,"disposition":"accept","rationale":"Exact source supports it."}]}',
+    config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0"
+      ? '\n\nEndpoint objectHandle and names describe the frozen identity assignment. All names on one card designate that same object, not additional participants. Judge claim ownership and BOTH relationship endpoints against these cards and the source; readerText alone does not establish that the supplied endpoints are correct.'
       : "",
   );
 }
@@ -468,6 +496,7 @@ export function buildReviewComponents(
 function endpointSummary(
   reference: string | null,
   registry: ReadonlyMap<string, ComponentReviewRegistryEntry>,
+  identityContext = false,
 ) {
   if (!reference) return null;
   const entry = registry.get(reference);
@@ -476,6 +505,10 @@ function endpointSummary(
         name: entry.preferredName,
         kind: entry.kind,
         introducedInBlock: entry.blockId ?? null,
+        ...(identityContext ? {
+          objectHandle: `object:${[...registry.keys()].indexOf(reference)}`,
+          names: entry.names ?? [entry.preferredName],
+        } : {}),
       }
     : { status: "not_in_registry" as const };
 }
@@ -484,9 +517,10 @@ function safeCandidateManifest(
   candidate: ReviewCandidate,
   candidateIndex: number,
   registry: ReadonlyMap<string, ComponentReviewRegistryEntry>,
+  identityContext: boolean,
 ) {
-  const primary = endpointSummary(candidate.primaryRef, registry);
-  const secondary = endpointSummary(candidate.secondaryRef, registry);
+  const primary = endpointSummary(candidate.primaryRef, registry, identityContext);
+  const secondary = endpointSummary(candidate.secondaryRef, registry, identityContext);
   switch (candidate.candidateKind) {
     case "entity":
       return {
@@ -581,15 +615,19 @@ async function reviewOneComponent(input: {
   reviewingRevisions?: boolean;
 }) {
   const ownsGrounding = input.config.COMPONENT_REVIEW_OWNS_GROUNDING !== "0";
+  const keyedDecisions = input.config.COMPONENT_REVIEW_KEYED_DECISIONS !== "0" &&
+    input.component.candidates.length > 1;
+  const identityContext = input.config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0";
   const componentReviewSystemPrompt = componentReviewSystemPromptFor(
     input.config,
+    input.component.candidates.length,
   );
   const cacheOutputSchema = componentReviewOutputSchema(
     input.component.candidates.length,
   );
-  const wireOutputSchema = componentReviewWireOutputSchema(
-    input.component.candidates.length,
-  );
+  const wireOutputSchema: z.ZodType = keyedDecisions
+    ? componentReviewKeyedOutputSchema(input.component.candidates.length)
+    : componentReviewWireOutputSchema(input.component.candidates.length);
   const candidateCount = input.component.candidates.length;
   const sourceArgumentsSchema = z.object({
     // Tolerant of a weak model: dedup, drop out-of-range indexes, and clamp to
@@ -691,8 +729,14 @@ async function reviewOneComponent(input: {
           candidateIndex, targetBlockId: candidate.blockId, evidenceQuote: candidate.evidenceQuote,
           // Keep the existing page owner beside its evidence, not just in the
           // earlier manifest. These are registry values, not inferred subjects.
-          ...(ownsGrounding && ["observation", "structured_detail"].includes(candidate.candidateKind)
-            ? { subject: endpointSummary(candidate.primaryRef, input.registry) }
+          ...(identityContext || (ownsGrounding && ["observation", "structured_detail"].includes(candidate.candidateKind))
+            ? { subject: endpointSummary(candidate.primaryRef, input.registry, identityContext) }
+            : {}),
+          ...(identityContext && candidate.candidateKind === "relationship"
+            ? { object: endpointSummary(candidate.secondaryRef, input.registry, true) }
+            : {}),
+          ...(identityContext && candidate.candidateKind === "structured_detail"
+            ? { related: endpointSummary(candidate.secondaryRef, input.registry, true) }
             : {}),
         };
       }),
@@ -719,17 +763,21 @@ async function reviewOneComponent(input: {
     componentKind: input.component.componentKind,
     candidateCount: input.component.candidates.length,
     candidates: input.component.candidates.map((candidate, index) =>
-      safeCandidateManifest(candidate, index, input.registry),
+      safeCandidateManifest(candidate, index, input.registry, identityContext),
     ),
     sourceBlockIds: relevantBlocks.map((block) => block!.id),
     instruction:
-      "Inspect every candidate's source with the scoped tool, then return one exact named decision object per candidate index inside the decisions array." +
+      (keyedDecisions
+        ? "Inspect every candidate's source with the scoped tool, then return one decision per candidate index, keyed by that index inside the decisions object."
+        : "Inspect every candidate's source with the scoped tool, then return one exact named decision object per candidate index inside the decisions array.") +
       (ownsGrounding && input.component.candidates.some((candidate) =>
         candidate.candidateKind === "observation" || candidate.candidateKind === "structured_detail")
         ? " Check every assertion in readerText, including appositive names and titles. Membership, belief, service, or ownership is not identity with the organization, deity, or possession."
         : "") +
       (input.reviewingRevisions
-        ? ' These readerText values are proposed wording repairs. Before checking quotation overlap, judge each readerText as a standalone statement: its subject card and source paragraph are not part of that statement. For example, "toward the northern bridge" and "the courier she hired" are fragments even when copied exactly from evidence; reject them. "The estate includes an orchard" and "Mara believes her health will improve" are complete statements, but still require exact source support, correct ownership, and epistemic fit. Return the same named JSON decision format, for example {"decisions":[{"candidateIndex":0,"disposition":"reject","rationale":"Incomplete statement."}]}; choose the actual disposition independently for every candidate.'
+        ? ' These readerText values are proposed wording repairs. Before checking quotation overlap, judge each readerText as a standalone statement: its subject card and source paragraph are not part of that statement. For example, "toward the northern bridge" and "the courier she hired" are fragments even when copied exactly from evidence; reject them. "The estate includes an orchard" and "Mara believes her health will improve" are complete statements, but still require exact source support, correct ownership, and epistemic fit.' + (keyedDecisions
+          ? ' Return the same keyed JSON decision format, for example {"decisions":{"0":["reject","Incomplete statement."]}}; choose the actual disposition independently for every candidate.'
+          : ' Return the same named JSON decision format, for example {"decisions":[{"candidateIndex":0,"disposition":"reject","rationale":"Incomplete statement."}]}; choose the actual disposition independently for every candidate.')
         : ""),
   };
   const cacheSchema = z.object({
@@ -757,7 +805,7 @@ async function reviewOneComponent(input: {
             ...(candidate.secondaryRef ? [candidate.secondaryRef] : []),
           ]),
         ),
-      ].map((reference) => endpointSummary(reference, input.registry)),
+      ].map((reference) => endpointSummary(reference, input.registry, identityContext)),
       source: relevantBlocks,
       ...(input.config.COMPONENT_REVIEW_CONTEXT_CACHE !== "0"
         ? { sourceContext: sourceForCandidates(input.component.candidates.map((_, index) => index)) }
@@ -917,6 +965,7 @@ async function reviewOneComponent(input: {
             const review = normalizeComponentReviewOutput(
               input.component.candidates.length,
               wireReview,
+              keyedDecisions,
             );
             return { review, toolTrace };
           } catch (error) {
@@ -1289,7 +1338,8 @@ export async function reviewExtractionComponents(input: {
           shadowClaims.push({
             candidateId: candidate.candidateId,
             componentHandle: component.handle,
-            manifest: safeCandidateManifest(candidate, candidateIndex, registry),
+            manifest: safeCandidateManifest(candidate, candidateIndex, registry,
+              input.config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0"),
             evidenceQuote: candidate.evidenceQuote,
             sourceBlocks,
             priorContext,

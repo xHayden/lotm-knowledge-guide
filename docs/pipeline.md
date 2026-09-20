@@ -349,10 +349,32 @@ The semantic outcomes are `accept`, `reject`, and `defer`. The reviewer owns:
 details, the source tool repeats the existing bound-subject card beside the
 exact quote; the request explicitly includes appositive names/titles in what
 must be supported. These are the same frozen registry values, not inferred
-owners. Relationship requests and tools are unchanged. The existing source
-cache includes this payload. No new call, response field, repair loop, or
+owners. This flag alone does not change relationship requests or tools. The
+existing source cache includes this payload. No new call, response field, repair loop, or
 lexical exception is added. `0` restores the previous review request and the
 legacy post-review gate described below.
+
+`COMPONENT_REVIEW_IDENTITY_CONTEXT` defaults on. Endpoint cards retain the
+frozen registry's designation strings and a stable invocation-local opaque
+object handle, alongside the selected name and kind. The source tool repeats
+both relationship endpoints and any structured detail's related endpoint
+beside their evidence. These are existing registry values, not newly inferred
+aliases or names. The reviewer respects the frozen identity but still judges
+whether the actual claim belongs to those endpoints. Manifest, source payload,
+cache dependencies, and optional read-only Jev shadow share the same cards.
+`0` restores display-name-only cards and the prior source-tool payload.
+
+`COMPONENT_REVIEW_KEYED_DECISIONS` defaults on for multi-candidate components.
+Their generation schema requires an exact object key for every candidate
+index, each containing `[disposition, rationale]`. Single-candidate requests
+keep the previous named-object array. Both contracts normalize to the existing
+stored `[index, disposition, rationale]` decisions only after strict coverage
+validation; missing or foreign indexes never become a semantic result. The
+prompt, generation schema, parser, cache and wording-revision path agree on
+the selected contract. `0` restores the former array-of-named-objects contract;
+both flags at `0` reproduce the historical requests byte-for-byte. Both flags
+are captured in publication provenance. No new model
+pass, fallback, retry layer, database shape, or publication authority is added.
 
 Trusted code checks exact candidate coverage and supplied indexes.
 Component review cannot repartition identity, reject its accepted mentions, or
