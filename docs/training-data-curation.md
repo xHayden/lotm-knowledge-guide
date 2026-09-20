@@ -339,3 +339,44 @@ traces; save its output privately rather than sending it to reader logs.
 UI/build checks and backup restoration are N/A to the audit projection; a
 verified recovery point is still required before the eventual fresh 0–50
 run. Replay quality, not the unit-test count, remains the restart criterion.
+
+### Earlier revolver loss: verified claim-review boundary
+
+Following the missing Chapter 1 reader page back through the stored trace
+found an earlier, shared failure than the Chapter 3 continuity symptom.
+The Chapter 1 resolver proposed a new revolver and correctly attached the
+later brass-revolver mention to it. The identity-reviewed object reached
+terminal component `component:8e8325353ab8eb31`. In request
+`9b00f030-a26a-47e1-b1be-c06aadfdfe8e`, the reviewer rejected the entity
+because its source mention was not a self-contained proposition, and rejected
+its provisional designation because it was descriptive rather than a name
+adoption. It accepted the material observation, but
+`enforceAcceptedEntityDependencies` then removed that dependent acceptance
+along with the rejected new entity. The reader consequently had no revolver
+at Chapter 1. This is a demonstrated loss at the component-review boundary,
+not a guessed resolver failure.
+
+`mention-scope-review-20260920/` gave Jev these two recorded decisions plus
+three neighboring legitimate entity-mention controls under identical,
+candidate-type-aware questions. All five matched the prespecified answers
+unanimously (15/15 judgments). This narrow diagnostic supports the diagnosis,
+not complete identity correctness or any untested replacement design.
+
+`mention-scope-probe-1789866916583/` replayed both the original four-message
+request and its six-message protocol-repair continuation with three repeats
+per old/new arm. The added candidate-type clause fixed the entity rejection
+in the valid repair-continuation responses, but still rejected the provisional
+designation; the initial changed responses were malformed and also rejected
+the material observation. No prompt change shipped. The next structural
+question is whether source-attested mentions should remain solely with the
+identity owner instead of receiving a second semantic veto during claim
+review. That is an unimplemented ownership change requiring a complete
+provenance path and failure/control replays, not permission to accept
+unreviewed mentions or weaken exact evidence checks.
+
+The later serialized namespace stress replay
+`identity-namespace-probe-1789866539344/` also timed out on the recorded
+post-rejection request after 240 seconds. The remaining diagnostic batch was
+cancelled and its artifacts preserved. Thus the initial draft-acceptance
+responses do not establish that namespace changes repair the failing
+controller. The production controller remains unchanged.
