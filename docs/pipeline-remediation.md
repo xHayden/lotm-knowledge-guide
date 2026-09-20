@@ -27,6 +27,15 @@ unchanged. Case results are not a corpus-wide error-reduction percentage.
 
 ## Private identity experiments
 
+Restart revalidation later found the original distinct-revolver fix marginal
+(two false joins in three identical requests). The evidence-first item arm
+now quotes current-source context before comparison, with aligned existing
+demonstrations. It passed the complete 17-case blocking joint gate, three
+times per case. See the restart validation in
+[training-data-curation.md](./training-data-curation.md) for failed trials,
+exact-wire checks, Jev limitations and remaining diagnostics; the executable
+flag contract remains in [pipeline.md](./pipeline.md).
+
 `context-remedy-v1-live` reconstructs the Ch45 gun and Ch285 role decisions
 from stored audit rows. Restored pre-projection candidate key order is verified
 against each stored `candidateSetHash`; contexts use the production source

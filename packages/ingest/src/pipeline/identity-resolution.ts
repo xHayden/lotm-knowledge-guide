@@ -796,10 +796,14 @@ export function buildEntityResolutionModelInput(input: {
   const itemContinuity =
     input.config.RESOLVER_ITEM_CONTINUITY !== "0" &&
     input.referent.entity.kind === "item";
+  const itemSourceEvidence = itemContinuity &&
+    input.config.RESOLVER_ITEM_SOURCE_EVIDENCE !== "0";
   const outputSchema = itemContinuity
     ? z.object({
         currentReferent: z.string().describe(
-          "Identify the bearer of the current source occurrence using only its passage: who or what, including owner or role holder when established.",
+          itemSourceEvidence
+            ? "Quote the exact current-source passage attesting this object, including its locally stated possessor or actor. Use current source, not a candidate excerpt or merely the proposed noun."
+            : "Identify the bearer of the current source occurrence using only its passage: who or what, including owner or role holder when established.",
         ),
         candidateComparison: z.string().describe(
           "Compare that bearer with the best candidate using that candidate source context. State the source-supported continuity or distinction, or explicitly say evidence is insufficient. A shared label alone is not continuity.",
@@ -811,7 +815,9 @@ export function buildEntityResolutionModelInput(input: {
     systemPrompt =
       systemPrompt.replace(
         '{"decision":"new","candidateHandle":null,"designationKind":null}',
-        '{"currentReferent":"The source-local referent.","candidateComparison":"The source-supported comparison.","decision":"new","candidateHandle":null,"designationKind":null}',
+        itemSourceEvidence
+          ? '{"currentReferent":"Exact current-source evidence including its local possessor or actor.","candidateComparison":"The source-supported comparison.","decision":"new","candidateHandle":null,"designationKind":null}'
+          : '{"currentReferent":"The source-local referent.","candidateComparison":"The source-supported comparison.","decision":"new","candidateHandle":null,"designationKind":null}',
       ) +
       "\n\nReturn one JSON object. Include currentReferent and candidateComparison as JSON string fields before the decision fields; do not write unquoted labels or prose outside JSON." +
       "\n\nFor physical items, compare the current object with the candidate object using both source contexts. Two people carrying their respective items are not one item merely because both items share a type or name. Continuing possession or a source-supported transfer can identify one continuing object; do not invent a transfer to explain away different possessors.";
@@ -820,7 +826,14 @@ export function buildEntityResolutionModelInput(input: {
     ? baseDemonstrations.map((demonstration) => ({
         ...demonstration,
         assistant: {
-          currentReferent: demonstration.user.referent.proposedName,
+          // Copy the authored example's target passage exactly. This is
+          // demonstration assembly, not code deciding the live item's owner.
+          currentReferent: itemSourceEvidence
+            ? demonstration.user.sourceBlocks
+                .filter((block) => block.blockId === demonstration.user.referent.blockId)
+                .flatMap((block) => block.passages)
+                .join("\n\n")
+            : demonstration.user.referent.proposedName,
           candidateComparison:
             demonstration.assistant.decision === "existing"
               ? "The source establishes the same continuing referent."

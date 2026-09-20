@@ -65,7 +65,7 @@ describe("resolver item comparison request", () => {
   });
 
   it("aligns every demonstration and preserves source/candidate content", () => {
-    const built = build();
+    const built = build("item", { RESOLVER_ITEM_SOURCE_EVIDENCE: "0" });
     const old = build("item", { RESOLVER_ITEM_CONTINUITY: "0" });
     expect(built.request).toEqual(old.request);
     expect(built.tools).toEqual(old.tools);
@@ -88,6 +88,32 @@ describe("resolver item comparison request", () => {
       const old = build(kind, { RESOLVER_ITEM_CONTINUITY: "0" });
       expect(JSON.stringify(active.messages)).toBe(JSON.stringify(old.messages));
       expect(JSON.stringify(z.toJSONSchema(active.outputSchema))).toBe(JSON.stringify(z.toJSONSchema(old.outputSchema)));
+      const sourceArmOff = build(kind, { RESOLVER_ITEM_SOURCE_EVIDENCE: "0" });
+      expect(JSON.stringify(active.messages)).toBe(JSON.stringify(sourceArmOff.messages));
+      expect(JSON.stringify(z.toJSONSchema(active.outputSchema))).toBe(JSON.stringify(z.toJSONSchema(sourceArmOff.outputSchema)));
     },
   );
+
+  it("quotes each demonstration's exact target source without changing live evidence, candidates or tools", () => {
+    const active = build();
+    const old = build("item", { RESOLVER_ITEM_SOURCE_EVIDENCE: "0" });
+    expect(active.request).toEqual(old.request);
+    expect(active.tools).toEqual(old.tools);
+    expect(active.messages).toHaveLength(old.messages.length);
+    expect(active.messages.at(-1)).toEqual(old.messages.at(-1));
+    expect(active.systemPrompt).toContain("Exact current-source evidence");
+    expect(old.systemPrompt).toContain("The source-local referent.");
+    for (const [i, message] of active.messages.entries()) {
+      if (message.role !== "assistant") continue;
+      const user = JSON.parse(active.messages[i - 1]!.content as string);
+      const answer = JSON.parse(message.content as string);
+      const target = user.sourceBlocks.find((b: { blockId: string }) => b.blockId === user.referent.blockId);
+      expect(answer.currentReferent).toBe(target.passages.join("\n\n"));
+      expect(answer.currentReferent.length).toBeGreaterThan(0);
+      const prior = JSON.parse(old.messages[i]!.content as string);
+      expect({ ...answer, currentReferent: prior.currentReferent }).toEqual(prior);
+    }
+    // Evidence-first text is a model aid, never a deterministic identity rule.
+    expect(active.outputSchema.safeParse({ currentReferent: "Different holder", candidateComparison: "Distinct items", decision: "existing", candidateHandle: "candidate:0", designationKind: "provisional" }).success).toBe(true);
+  });
 });

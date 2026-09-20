@@ -464,3 +464,35 @@ to an isolated database and compared by row count and typed Chapter 2 audit;
 only the audit's unordered top-level suspect list required sorting. Private
 decision trails/caches and source EPUB are separately archived. Completing the
 remaining audit archive and passing the model gate still precede any reset.
+
+### Item restart blocker resolved: source evidence before comparison
+
+The item examples and source-last ordering trials did not pass their controls.
+The smaller successful change keeps the five-field item contract but asks
+`currentReferent` to quote the current scene, and makes the existing examples
+copy their target passage rather than echo their proposed noun. No new
+demonstrations, semantic parser, additional model pass, or identity override
+was retained. `RESOLVER_ITEM_SOURCE_EVIDENCE=0` restores the previous request.
+
+`restart-item-source-probe-1789872210434/` passed all eight item/neighbor cases,
+three repeats each. The committed request builder's on/off arms were then
+compared byte-for-byte with all 16 saved experiment/baseline requests. The
+complete production joint gate `restart-joint-gate-1789872400766/` passed
+**17/17 blocking cases, each 3/3**. This supersedes the failed readiness gate
+above without hiding it. The existing non-blocking Klein/priest diagnostic
+still fails. Scoring is at entity level: varying comparison prose and
+designation-kind choices are not certificates of naming accuracy.
+
+Jev's independent pair audit `restart-item-review-20260920/` supported the
+distinct-revolver diagnosis and six of seven prespecified pair labels across
+three repeats; it abstained on the Welch-heading continuity pair given only
+that pair's limited prior context. These are retained limitations, not an
+automatic reason to change the corpus or control labels.
+
+Final code-quality pass: 990 tests passed (3 skipped), ingestion type-check and
+production build passed, and `pnpm check` reported zero errors with the same
+three existing hints. The source-evidence flag is captured in provenance and
+request/cache identity; non-item request bytes, candidate membership/order,
+source values, tools, output fields and semantic authority are unchanged.
+The next step is the approved fresh 0–50 validation run, not a claim that all
+model mistakes or the retained wrong-owner claim cases have been solved.

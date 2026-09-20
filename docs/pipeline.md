@@ -133,6 +133,15 @@ output, never a code-scored identity rule. Non-item requests are unchanged;
 `0` restores the three-field contract. The flag is recorded in publication
 provenance. Request assembly is shared with recorded-failure replay tooling.
 
+`RESOLVER_ITEM_SOURCE_EVIDENCE` (default on within that item contract) makes
+`currentReferent` quote the current scene's evidence before the comparison.
+Its schema description, prompt example and existing demonstrations agree;
+demonstrations copy their authored target passage instead of echoing the noun.
+The actual source, candidates, candidate order, tools and five-field shape are
+unchanged. Code never interprets this private comparison text or overrides the
+chosen identity. `0` restores the earlier five-field item request; non-item
+requests remain byte-identical. The flag is recorded in publication provenance.
+
 `candidateHandle` is generated against a per-referent enum of that referent's
 exact candidate handles, so an out-of-set handle cannot be produced. Because
 this stage is a non-authoritative proposal, a single referent that still

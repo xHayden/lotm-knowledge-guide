@@ -157,6 +157,9 @@ const environmentSchema = z.object({
   // choosing identity, in the existing resolver call. "0" restores the old
   // three-field response contract. Person/role requests are unchanged.
   RESOLVER_ITEM_CONTINUITY: z.enum(["0", "1"]).optional(),
+  // Ground the item comparison in quoted current-source context. "0" restores
+  // the original five-field contract with name-echoing demonstrations.
+  RESOLVER_ITEM_SOURCE_EVIDENCE: z.enum(["0", "1"]).optional(),
   // Relationship-edge guards: demote matrix-fused causative predicates
   // (mechanical regex, zero corpus false positives) and model-labeled episodic
   // relationships to observations at wire normalization. Demote-never-drop.
