@@ -51,6 +51,7 @@ pnpm audit:trail -- --chapter 7 --out .data/audit-bundles/ch7
 pnpm audit:trail -- --chapter 7 --with-corpus --out .data/audit-bundles/ch7-with-db
 pnpm audit:trail -- --verify .data/audit-bundles/ch7
 pnpm audit:trail -- --verify .data/audit-bundles/ch7 --request REQUEST_UUID --out .data/replay/request-1
+pnpm audit:trail -- --verify .data/audit-bundles/ch7 --training-inventory --out .data/training-audits/ch7
 ```
 
 Exports never overwrite an existing destination. Optional `--session UUID`
@@ -69,6 +70,17 @@ unchanged `body.json` and safe endpoint/method/hash metadata. It deliberately
 does **not** execute a tool or send a request; credentials must be provided by
 an explicitly authorized replay harness. Jev can inspect selected records or
 reconstructed packets using the existing private audit workflow.
+
+`--training-inventory` writes an observational `inventory.json`: ordered request
+and response hashes, operation ancestry/outcome, chapter/run lineage, exact
+repeated-state groups, available token counts, and response representations.
+It makes no model or database calls. Every row remains `unreviewed`,
+`not_approved`, and `unassigned` for train/test purposes. It does not validate
+tool arguments, assign semantic labels, or export an SFT dataset. In this first
+version, response triage supports non-streaming Ollama chat and single-choice
+chat-completion responses; other transports remain explicit coverage gaps,
+not presumed model failures. See the
+[training-data audit](./training-data-audit.md) for curation and benchmarking.
 
 Verification reports integrity separately from coverage. Missing cache
 origins, missing blobs, incomplete responses, and unfinished operations are

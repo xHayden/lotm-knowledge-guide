@@ -38,7 +38,7 @@ export interface EntityDigest {
 
 export type DigestModelConfig = Parameters<typeof structuredChat>[0];
 
-const digestSchema = z.object({
+const legacyDigestSchema = z.object({
   status: z
     .string()
     .min(40)
@@ -60,6 +60,31 @@ const digestSystemPrompt = [
   "Entries marked { omitted: n } mean n recorded facts were elided for space; treat gaps as unknown, never as absence of events.",
   "No headings, no lists, no Markdown, no meta-commentary about the guide or the data.",
 ].join("\n");
+
+const evidenceProportionalDigestSchema = z.object({
+  status: z.string().min(1).describe(
+    "A concise account of the subject's latest known situation or defining property. One sentence is sufficient when little is known; use more only for supported information. Plain prose.",
+  ),
+  portrait: z.string().min(1).describe(
+    "A grounded summary of this subject across the supplied material. Match length to the available information: one sentence can fully describe a sparse subject; a richly documented subject warrants several paragraphs covering its development and important relationships. Preserve uncertainty. No minimum word count, padding, headings, lists, or Markdown.",
+  ),
+});
+
+export function digestWritingContract(
+  evidenceProportional = digestEvidenceLengthEnabled(),
+) {
+  return evidenceProportional
+    ? {
+        schema: evidenceProportionalDigestSchema,
+        systemPrompt: `${digestSystemPrompt}\nLet the supplied evidence determine length. Do not invent motivations, developments, relationships, or a present situation to fill a template. A sparse subject needs only its supported distinguishing information; a rich subject still needs a useful synthesis of its important history and relationships. Do not pad with statements about missing records or repeat the same fact to reach a length target.`,
+      }
+    : { schema: legacyDigestSchema, systemPrompt: digestSystemPrompt };
+}
+
+function digestEvidenceLengthEnabled() {
+  return ((import.meta as { env?: Record<string, string | undefined> }).env?.READER_DIGEST_EVIDENCE_LENGTH
+    ?? process.env.READER_DIGEST_EVIDENCE_LENGTH) !== "0";
+}
 
 /**
  * The chapters at which this article actually changed — its version list, and
@@ -132,8 +157,17 @@ export function digestInput(page: ReaderEntityPage, asOfChapter: number) {
   };
 }
 
-export function digestInputHash(input: ReturnType<typeof digestInput>) {
-  return createHash("sha256").update(JSON.stringify(input)).digest("hex");
+export function digestInputHash(
+  input: ReturnType<typeof digestInput>,
+  evidenceProportional = digestEvidenceLengthEnabled(),
+) {
+  const contract = digestWritingContract(evidenceProportional);
+  // All producers share this fingerprint. The 0 arm retains the historical
+  // input-only hash; a new writing contract cannot reuse an old digest as fresh.
+  const value = evidenceProportional
+    ? { input, systemPrompt: contract.systemPrompt, schema: z.toJSONSchema(contract.schema) }
+    : input;
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
 /**
@@ -176,11 +210,12 @@ export async function generateEntityDigest(
     () => auditOperation("reader_entity_digest", { page, asOfChapter }, async () => {
   const input = digestInput(page, asOfChapter);
   const inputHash = digestInputHash(input);
+  const contract = digestWritingContract();
   const output = await structuredChat(
     modelConfig,
-    digestSchema,
+    contract.schema,
     [
-      { role: "system", content: digestSystemPrompt },
+      { role: "system", content: contract.systemPrompt },
       {
         role: "user",
         content: `Everything known about "${input.name}" through Chapter ${asOfChapter}:\n${JSON.stringify(input)}`,

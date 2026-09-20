@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { exportAuditBundle, listAuditSessions, reconstructAuditRequest, verifyAuditBundle } from "@lotm/llm/audit-bundle";
 import { modelAuditRoot } from "@lotm/llm/audit";
+import { auditTrainingData } from "./training-data";
 
 const workspace = fileURLToPath(new URL("../../../../", import.meta.url));
 const privateRoot = resolve(workspace, ".data");
@@ -33,10 +34,11 @@ async function main() {
   const { values } = parseArgs({ args: process.argv.slice(2).filter((arg) => arg !== "--"), options: {
     list: { type: "boolean" }, chapter: { type: "string" }, book: { type: "string" }, session: { type: "string" },
     out: { type: "string" }, verify: { type: "string" }, request: { type: "string" },
-    "with-corpus": { type: "boolean" }, help: { type: "boolean" },
+    "with-corpus": { type: "boolean" }, "training-inventory": { type: "boolean" }, help: { type: "boolean" },
   } });
   if (values.help) {
     console.log("Private read-only decision trail (no model calls):\n--list\n--chapter N [--book SLUG_OR_ID] [--session UUID] [--with-corpus] --out .data/audit-bundles/NAME\n--verify .data/audit-bundles/NAME\n--verify .data/audit-bundles/NAME --request UUID --out .data/replay/NAME\nRequest reconstruction writes exact body.json plus metadata.json, never sends it. Credentials are not included.\nWithout --with-corpus, export/verify/reconstruction needs no database. Bundles may explicitly report missing historical origins or unfinished work.");
+    console.log("--verify BUNDLE --training-inventory --out .data/training-audits/NAME: private mechanical candidate inventory; no model calls, labels, training, or corpus writes.");
     return;
   }
   if (values.list) {
@@ -46,6 +48,17 @@ async function main() {
   }
   if (values.verify) {
     const directory = await privatePath(values.verify);
+    if (values["training-inventory"]) {
+      if (!values.out || values.request) throw new Error("TRAINING_INVENTORY_OUTPUT_REQUIRED_NO_REQUEST");
+      const result = await auditTrainingData(directory);
+      const out = await privatePath(values.out);
+      if (relative(modelAuditRoot, out) === "" || !relative(modelAuditRoot, out).startsWith("..")) throw new Error("AUDIT_EXPORT_OUTSIDE_LIVE_ARCHIVE_REQUIRED");
+      await mkdir(dirname(out), { recursive: true, mode: 0o700 });
+      await mkdir(out, { mode: 0o700 });
+      await writeFile(resolve(out, "inventory.json"), JSON.stringify(result, null, 2), { flag: "wx", mode: 0o600 });
+      console.log(JSON.stringify({ out, ...result.summary }, null, 2));
+      return;
+    }
     if (values.request) {
       if (!values.out) throw new Error("AUDIT_OUTPUT_REQUIRED");
       const request = await reconstructAuditRequest(directory, values.request);
@@ -62,6 +75,7 @@ async function main() {
     }
     return;
   }
+  if (values["training-inventory"]) throw new Error("TRAINING_INVENTORY_VERIFY_REQUIRED");
   if (values.request) throw new Error("AUDIT_VERIFY_BUNDLE_REQUIRED");
   if (!values.out) throw new Error("AUDIT_OUTPUT_REQUIRED");
   const chapter = values.chapter === undefined ? undefined : Number(values.chapter);

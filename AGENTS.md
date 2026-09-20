@@ -203,6 +203,47 @@ shared question wording for failure/control pairs. Preserve unsuccessful arms:
 measured Jev role-resolution controls can change from correct to false splits
 under neutral question wording, so broad identity authority is not validated.
 
+# Training-data curation and local benchmarking
+
+Use `pnpm audit:trail -- --verify BUNDLE --training-inventory --out
+.data/training-audits/NAME` to inventory recorded chat candidates without
+model or corpus writes. See [training-data audit](./docs/training-data-audit.md).
+Keep exact requests, raw responses, operation/controller outcomes, semantic
+judgments, and training approval distinct. A successful operation, valid JSON,
+published claim, or unanimous Jev answer is not a gold training label.
+Jev may classify, select, and evaluate candidates; a generative local teacher
+produces proposed corrections. Retain the original and corrected response,
+source/request hashes, teacher model digest, and independent review lineage.
+Use local `gemma4:31b-mlx` for ongoing offline teacher generation, without
+changing the production model. The September 19 writer approval covered one
+completed batch of 24 Gateway generations, not recurring remote tests or
+teacher generation. Existing approved Jev audits remain separate. See
+[curation replay findings](./docs/training-data-curation.md) for the bounded
+pilot, rejected changes, and remaining training-approval gates.
+Never train on a failed assistant action as a positive target; it can remain
+context for a separately verified recovery action.
+
+Keep provider metadata and auxiliary/encrypted reasoning out of portable targets
+and blinded judging packets; preserve the originals in the private wire archive.
+An API receipt may omit malformed native output discarded by the model server.
+Retain a scoped, correlated parser-failure artifact when available, and otherwise
+record that gap rather than treating the empty response as an intentional answer.
+
+Reserve benchmark and joint-gate cases against training. Related trajectories,
+retries, overlapping source, entities, and counterfactuals must not cross
+train/test splits. Teach evidence-conditioned behavior, not later book facts;
+chapter-gated prompts cannot prevent spoilers memorized during fine-tuning.
+Verify applicable model/data/provider training rights before an actual run or
+export. Keep all source-bearing examples and teacher outputs private.
+
+Benchmark raw JSON compliance separately from the existing production parser,
+semantic accuracy, and native-tool/controller success. Record exact weights,
+quantization, runtime, sampling, context, cache state, failed attempts, and
+end-to-end latency. A warm prefix can survive a timed-out prefill: that later
+completion is not a cold result. Do not infer a runtime-only speedup when the
+weights or quantization also changed. Offline teachers and benchmarks do not
+change the production model, stage authority, or production spending policy.
+
 # Validation and checkpoints
 
 Use Git for recoverable checkpoints. Commit a validated structural change

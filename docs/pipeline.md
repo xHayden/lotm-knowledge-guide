@@ -619,6 +619,17 @@ Gateway outage must never fail a committed chapter. The `baseline` command
 deliberately skips it; `pnpm recaps:backfill` / `pnpm digests:backfill` cover
 bulk catch-up.
 
+`READER_DIGEST_EVIDENCE_LENGTH` defaults on. The existing digest writer sizes
+status and portrait to the supplied evidence instead of a 300–600-word portrait
+target and character floors that forced sparse entries to expand. Both fields
+must still be nonempty; the model, chapter boundary, generation ceiling,
+publication owner, and failure behavior are unchanged. All digest producers
+share a freshness hash of the input plus the actual prompt/schema, so prose
+written under the old contract is not silently considered current. `0` restores
+the exact legacy prompt/schema and input-only hash. This fixes an incentive to
+pad, not upstream claim ownership or all writer hallucinations; see the
+[curation replay findings](./training-data-curation.md).
+
 ### Live telemetry on `/maintenance`
 
 The launchers bind the worker PID, log path, start time and chapter target in
