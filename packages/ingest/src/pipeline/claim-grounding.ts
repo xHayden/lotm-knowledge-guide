@@ -9,6 +9,9 @@ import {
   structuredOutputProtocolVersion,
 } from "./ollama";
 
+// Legacy claim-grounding gate, enabled only when
+// COMPONENT_REVIEW_OWNS_GROUNDING=0. The default path preserves the existing
+// source-aware component owner's accepted claims without a second judgment.
 // Two-stage claim-grounding gate, slotted in ingest.ts between extractChapter
 // and publishChapter. Stage 1 is a deterministic suspicion detector with ZERO
 // authority: it only SELECTS claims whose reader_text carries a capitalized
@@ -51,6 +54,11 @@ export const maximumClaimReaderTextLength = 800;
 
 export function claimGroundingModuleFingerprint() {
   return moduleSourceFingerprint(import.meta.url);
+}
+
+export function claimGroundingGateEnabled(config: IngestionConfig): boolean {
+  return config.COMPONENT_REVIEW_OWNS_GROUNDING === "0"
+    && config.CLAIM_GROUNDING_GATE !== "0";
 }
 
 /**
@@ -1315,6 +1323,11 @@ export async function applyClaimGroundingGate(input: {
   output: ExtractionOutput;
   priorNamesByRef: ReadonlyMap<string, readonly string[]>;
 }): Promise<ClaimGroundingGateResult> {
+  // Input is the component owner's accepted, structurally checked output.
+  // Do not re-judge, rewrite, or confidence-clamp it after that review.
+  if (!claimGroundingGateEnabled(input.config)) {
+    return { output: input.output, audits: [] };
+  }
   const subjectCheckEnabled = claimGroundingSubjectCheckEnabled(
     input.config,
   );

@@ -580,6 +580,7 @@ async function reviewOneComponent(input: {
   registry: ReadonlyMap<string, ComponentReviewRegistryEntry>;
   reviewingRevisions?: boolean;
 }) {
+  const ownsGrounding = input.config.COMPONENT_REVIEW_OWNS_GROUNDING !== "0";
   const componentReviewSystemPrompt = componentReviewSystemPromptFor(
     input.config,
   );
@@ -686,7 +687,14 @@ async function reviewOneComponent(input: {
     return {
       candidates: sourceIndexes.map((candidateIndex) => {
         const candidate = input.component.candidates[candidateIndex]!;
-        return { candidateIndex, targetBlockId: candidate.blockId, evidenceQuote: candidate.evidenceQuote };
+        return {
+          candidateIndex, targetBlockId: candidate.blockId, evidenceQuote: candidate.evidenceQuote,
+          // Keep the existing page owner beside its evidence, not just in the
+          // earlier manifest. These are registry values, not inferred subjects.
+          ...(ownsGrounding && ["observation", "structured_detail"].includes(candidate.candidateKind)
+            ? { subject: endpointSummary(candidate.primaryRef, input.registry) }
+            : {}),
+        };
       }),
       sourceBlocks: [...contextIndexes].sort((left, right) => left - right).map((index) => {
         const block = input.blocks[index]!;
@@ -716,6 +724,10 @@ async function reviewOneComponent(input: {
     sourceBlockIds: relevantBlocks.map((block) => block!.id),
     instruction:
       "Inspect every candidate's source with the scoped tool, then return one exact named decision object per candidate index inside the decisions array." +
+      (ownsGrounding && input.component.candidates.some((candidate) =>
+        candidate.candidateKind === "observation" || candidate.candidateKind === "structured_detail")
+        ? " Check every assertion in readerText, including appositive names and titles. Membership, belief, service, or ownership is not identity with the organization, deity, or possession."
+        : "") +
       (input.reviewingRevisions
         ? ' These readerText values are proposed wording repairs. Before checking quotation overlap, judge each readerText as a standalone statement: its subject card and source paragraph are not part of that statement. For example, "toward the northern bridge" and "the courier she hired" are fragments even when copied exactly from evidence; reject them. "The estate includes an orchard" and "Mara believes her health will improve" are complete statements, but still require exact source support, correct ownership, and epistemic fit. Return the same named JSON decision format, for example {"decisions":[{"candidateIndex":0,"disposition":"reject","rationale":"Incomplete statement."}]}; choose the actual disposition independently for every candidate.'
         : ""),

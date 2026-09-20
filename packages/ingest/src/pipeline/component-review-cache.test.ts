@@ -51,6 +51,43 @@ describe("component review evidence cache", () => {
     await review();
     expect(state.keys[0]!.sourceContext).toEqual(state.sources[0]);
   });
+  it("keeps the exact bound subject beside evidence without inferring from prose", async () => {
+    await review();
+    expect(state.sources[0]).toMatchObject({ candidates: [{
+      candidateIndex: 0, targetBlockId: "target", evidenceQuote: "She carried the lantern.",
+      subject: { name: "Mara", kind: "person", introducedInBlock: null },
+    }] });
+    const currentRequest = state.keys[0]!.request as { instruction: string };
+    expect(currentRequest.instruction).toContain("including appositive names and titles");
+    await review(blocks, { COMPONENT_REVIEW_OWNS_GROUNDING: "0" });
+    const legacySource = state.sources[1] as { candidates: Record<string, unknown>[] };
+    expect(legacySource.candidates[0]).not.toHaveProperty("subject");
+    const legacyRequest = state.keys[1]!.request as { instruction: string };
+    expect(legacyRequest.instruction).toBe("Inspect every candidate's source with the scoped tool, then return one exact named decision object per candidate index inside the decisions array.");
+    expect(currentRequest).toEqual({ ...legacyRequest, instruction: currentRequest.instruction });
+    expect(structuredAgentChat).toHaveBeenCalledTimes(2);
+  });
+  it("leaves relationship requests and source tools unchanged across owner arms", async () => {
+    const relationshipOutput = extractionOutputSchema.parse({
+      entities: [], aliases: [], observations: [], details: [], relationships: [{
+        candidateId: "edge:1", subjectRef: "prior:mara", objectRef: "prior:lantern",
+        predicate: "owns", durability: "durable", readerText: "Mara owns the lantern.",
+        importance: "context", epistemicStatus: "confirmed", confidence: 1,
+        blockId: "target", evidenceQuote: "She carried the lantern.",
+      }],
+    });
+    for (const flag of ["1", "0"] as const) {
+      state.values.clear();
+      await reviewExtractionComponents({
+        config: { ...config, COMPONENT_REVIEW_OWNS_GROUNDING: flag },
+        historian: {} as Historian, chapter: 2, blocks, output: relationshipOutput,
+        registry: [{ ref: "prior:mara", preferredName: "Mara", kind: "person" },
+          { ref: "prior:lantern", preferredName: "lantern", kind: "item" }],
+      });
+    }
+    expect(state.keys[0]!.request).toEqual(state.keys[1]!.request);
+    expect(state.sources[0]).toEqual(state.sources[1]);
+  });
   it("retains the explicit legacy cache arm with identical source-tool output", async () => {
     await review();
     const currentSource = state.sources[0];

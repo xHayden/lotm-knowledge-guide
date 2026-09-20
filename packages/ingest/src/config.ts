@@ -50,6 +50,10 @@ const environmentSchema = z.object({
   // Cache every bounded source block the component owner may inspect, including
   // adjacent context. "0" restores the legacy target-block-only cache inputs.
   COMPONENT_REVIEW_CONTEXT_CACHE: z.enum(["0", "1"]).optional(),
+  // Component review is the sole claim owner, with the bound subject kept
+  // beside evidence. "0" restores its old request and the legacy post-review
+  // grounding verifier, repair and lexical veto for A/B.
+  COMPONENT_REVIEW_OWNS_GROUNDING: z.enum(["0", "1"]).optional(),
   // Accepted identity mentions have one owner. "0" restores the downstream
   // entity/designation review and legacy mention/orphan cleanup for A/B.
   IDENTITY_OWNS_MENTIONS: z.enum(["0", "1"]).optional(),
@@ -170,14 +174,14 @@ const environmentSchema = z.object({
   // durability field.
   RELATIONSHIP_MATRIX_DEMOTION: z.enum(["0", "1"]).optional(),
   RELATIONSHIP_DURABILITY_DEMOTION: z.enum(["0", "1"]).optional(),
-  // Claim-grounding gate: a deterministic capitalized-phrase detector routes
+  // Legacy gate, used only with COMPONENT_REVIEW_OWNS_GROUNDING=0:
+  // a deterministic capitalized-phrase detector routes
   // publishable claims whose reader_text carries designations attested neither
   // by their own evidence quote nor by their cited subjects to a batched model
   // adjudication + repair pass (claim-grounding.ts). Never drops a claim:
-  // rejected claims take a detector-verified model revision or publish
-  // unchanged with clamped confidence + an audit adjudication. Default ON
-  // (undefined -> enabled) so the gate is exercised during testing; "0"
-  // bypasses it entirely for an old/new A/B.
+  // rejected claims take an eligible model revision or block publication
+  // (confidence-clamping requires its separate explicit rollback flag).
+  // "0" bypasses this legacy gate even in the rollback arm.
   CLAIM_GROUNDING_GATE: z.enum(["0", "1"]).optional(),
   // Inverse-binding arm of the grounding gate (claim-grounding.ts): the
   // forward detector is structurally blind to a claim whose readerText is

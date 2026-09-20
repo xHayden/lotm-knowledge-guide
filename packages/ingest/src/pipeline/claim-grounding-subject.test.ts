@@ -334,6 +334,7 @@ describe("flag and prompt contracts", () => {
 
 describe("gate wiring", () => {
   const baseConfig = {
+    COMPONENT_REVIEW_OWNS_GROUNDING: "0",
     BOOK_SLUG: "claim-grounding-subject-test",
     BOOK_SOURCE: "claim-grounding-subject-test.epub",
     INGEST_TARGET_CHAPTER: 3,

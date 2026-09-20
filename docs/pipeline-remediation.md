@@ -179,6 +179,9 @@ addresses rewrite verification without claiming an automatic correction loop.
 
 ## Changed wording returns to its owner
 
+Historical checkpoint: default runs now use the single-owner path documented
+below; these repair checks remain available only in the explicit legacy arm.
+
 The frozen corpus confirms that grounding—not only extraction—published
 fragments. Ch105's Daffodil Street and pendulum observations and Ch133's
 detective observation have `CLAIM_GROUNDING_REVISED` publication adjudications,
@@ -250,3 +253,59 @@ the existing Ch105 corpus without writing records. The standing combined
 identity gate again passes **17/17 blocking cases, three repeats each**; the
 known Ch26 Klein/priest diagnostic remains wrong. No fresh ingestion,
 historical repair, model switch or runtime Jev opt-in was performed.
+
+## September 20: one source-aware claim owner
+
+The fresh run stopped in Chapter 1 on a valid Hermes-language fact. The
+component reviewer inspected the full target block and accepted it; a later
+verifier saw only a predicate fragment and rejected it. The repair repeated
+the original text, which a capitalization heuristic rejected as containing an
+uncovered `The Hermes`. No claims were published. The private trail preserves
+the complete failure in `failed-ch1-diagnosis-20260920`.
+
+Removing the second judge alone was not sufficient: the reviewer accepted a
+wrong-owner control. A wording-only trial did not fix that; repeating the
+whole manifest beside source fixed ownership but regressed a false-title
+control. None of those intermediate arms shipped. The final change keeps only
+the existing subject card beside observation/detail evidence and explicitly
+includes embedded names/titles in the existing review instruction. It then
+removes the second verifier, repair and lexical veto from the default flow.
+There is no new pass, response schema, confidence threshold or repair loop.
+The executable flag/rollback contract is in [pipeline.md](./pipeline.md).
+
+The production controller passed **9/9 cases, three repeats each (27/27)**:
+the original Hermes claim, an unsupported addition, a wrong-page binding,
+the historical Leumi/title failure shape and its legitimate paraphrase, plus
+held-out language, genuine-title and actor/possession controls. The original
+Hermes request was first replayed byte-exactly; both production request turns
+of the changed controller match the passing experiment's ordered bytes. Other
+cases are explicitly source-bound reconstructions/counterfactuals, not claimed
+to be exact historical requests. Private fixtures, failed arms, complete tool
+traces and results live under `single-claim-owner-*` in `.data/jev-audit/`.
+The initial isolated fixtures measured decisions without their new-entity
+dependencies. A subsequent full handoff replay retained the identity mentions,
+verified every outgoing request against the three saved live trajectories,
+and proved accepted claims survive while rejected claims do not. This used
+recorded responses, not another 27 model generations. The rollback controller's
+two request turns also match the original failed run byte-for-byte.
+
+Independent Jev evaluation agreed on **8/9 cases, three repeats each**. It
+incorrectly accepted the Leumi false-title control in all three repeats; the
+local owner rejected it. This disagreement remains in
+`single-owner-independent-20260920`; neither unanimity nor Jev confidence is
+publication authority. This is a bounded regression battery, not a claim that
+all ownership mistakes or extraction omissions are solved.
+
+Advisory review: one existing semantic owner, exact source and registry IDs,
+unchanged relationship requests/tools and fail-closed retries; the source-tool
+payload and instruction participate in cache identity. Defaults bypass the
+old judgment cache and prior-name lookup without modifying them. Publication
+provenance records both the owner flag and effective gate state. No migration,
+corpus deletion, model switch, new remote production call, UI change or
+historical repair. Old code remains only for the required A/B rollback.
+The full suite passes **1,000 tests (3 skipped)**, ingest typecheck and build
+pass, and Astro check reports zero errors/warnings with three existing hints.
+The combined identity release gate passes **17/17 blocking cases, three repeats
+each**; the pre-existing Ch26 Klein/priest diagnostic remains wrong. Full output
+is retained in `single-owner-joint-gate-20260920.log`. No resolver changes were
+made in this checkpoint.

@@ -30,10 +30,7 @@ flowchart TD
     C --> CR["Tool-bound object/edge component review<br/>accept | reject | defer"]
     CR -. "optional, no authority" .-> JS["Bounded Jev claim shadow<br/>private flags + suggested review routes"]
     CR --> T["Trusted structural checks"]
-    T --> CG["Claim-grounding gate (default on)<br/>review selected claims; propose revision or block unresolved"]
-    CG -- "wording unchanged" --> P["Atomic ledger publication + C=N"]
-    CG -- "wording changed" --> RR["Same component owner reviews revisions<br/>accept, or retain private work and stop"]
-    RR -- "all revisions accepted" --> P
+    T --> P["Atomic ledger publication + C=N"]
     P --> E["Visible typed edge stores"]
     E --> A["Article/focused connections"]
     E --> G["Shared graph edge ledger → full graph + graph audit"]
@@ -72,7 +69,7 @@ designations must pass the same semantic identity review.
 The active wire schema is also the generation schema. It requires semantic
 enums, references, evidence, and nullable fields. It does not ask the model for
 publication confidence because reviewed candidates initially receive confidence 1
-(the later grounding gate may clamp it).
+(the legacy grounding rollback may clamp it).
 Narrow lossless numeric spellings are normalized for structured quantities.
 The contract forbids silently dropping an accepted record.
 
@@ -348,6 +345,15 @@ The semantic outcomes are `accept`, `reject`, and `defer`. The reviewer owns:
 - relationship endpoints;
 - epistemic fit.
 
+`COMPONENT_REVIEW_OWNS_GROUNDING` defaults on. For observations and structured
+details, the source tool repeats the existing bound-subject card beside the
+exact quote; the request explicitly includes appositive names/titles in what
+must be supported. These are the same frozen registry values, not inferred
+owners. Relationship requests and tools are unchanged. The existing source
+cache includes this payload. No new call, response field, repair loop, or
+lexical exception is added. `0` restores the previous review request and the
+legacy post-review gate described below.
+
 Trusted code checks exact candidate coverage and supplied indexes.
 Component review cannot repartition identity, reject its accepted mentions, or
 reclassify a designation. `IDENTITY_OWNS_MENTIONS=0` restores the previous
@@ -422,8 +428,20 @@ One transaction resolves every private/prior ref and writes evidence,
 designations, facts, typed edges, search inputs, adjudication events, and the
 published cursor `C=N`. The chapter publishes completely or not at all.
 
-Before that transaction, `ingest.ts` runs `applyClaimGroundingGate` on the
-post-review/post-cleanup extraction output unless `CLAIM_GROUNDING_GATE=0`.
+With default `COMPONENT_REVIEW_OWNS_GROUNDING`, reviewed claims proceed to
+publication without another semantic judgment, wording rewrite, or confidence
+clamp. The legacy grounding cache and its prior-name lookup are not consulted.
+The normal source/evidence/provenance checks, rejection/deferral handling and
+fail-closed model retry policy are unchanged. Private `grounding_output` records
+the unchanged handoff with an empty audit list, not a fabricated model verdict.
+Publication provenance records the owner flag and effective legacy-gate state.
+Historical audit records and cached rejected work remain intact.
+
+#### Legacy post-review gate (explicit rollback only)
+
+Only with `COMPONENT_REVIEW_OWNS_GROUNDING=0`, `ingest.ts` runs
+`applyClaimGroundingGate` on the post-review/post-cleanup extraction output
+unless `CLAIM_GROUNDING_GATE=0`.
 The gate routes selected claims to batched model judgments and possible model
 revisions. A rejected claim takes an eligible revision or blocks publication
 with `CLAIM_GROUNDING_REVIEW_REQUIRED`. This valid unresolved decision receives
@@ -465,9 +483,9 @@ policy. `0` restores unchecked revisions. The chapter error preserves its
 private cause chain. Inspect completed reviews, including blocked runs, with
 `pnpm audit:resolutions -- --chapter N --tools` (`claimRevisionReviews`).
 
-This closes the unreviewed-wording publication path, not the entire ownership
-conflict: the legacy grounding selector/lexical eligibility and its separate
-judgments remain. Rejected work still needs a bounded correction workflow;
+The rollback retains the old ownership conflict: its grounding selector,
+lexical eligibility and separate judgments remain. Rejected work still needs
+a bounded correction workflow;
 there is no automatic historical repair or guarantee that every model verdict
 is correct. Production does not perform the offline three-repeat battery.
 The opt-in Jev shadow still observes the original proposal review, not this
@@ -537,8 +555,8 @@ compiler assumption.
 
 The configured semantic chat model owns extraction and review. The intended
 controller boundary is mechanical verification. Current exceptions include the
-inventory normalization overrides, post-review grounding gate, and lexical
-reader behavior described above and in the Jev findings; they must not be
+inventory normalization overrides, rollback-only post-review grounding gate,
+and lexical reader behavior described above and in the Jev findings; they must not be
 mistaken for validated examples of that intended boundary.
 
 Every structured call receives the exact final JSON Schema in the system prompt

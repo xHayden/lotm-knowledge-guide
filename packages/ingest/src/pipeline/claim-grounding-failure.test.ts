@@ -12,7 +12,7 @@ vi.mock("../lib/cache", () => ({ cachedJsonArtifact: async (input: {
   return { value, cacheHit: false };
 } }));
 
-const config = { LLM_CHAT_PROVIDER: "ollama", OLLAMA_BASE_URL: "http://fixture.invalid", OLLAMA_EXTRACTION_MODEL: "fixture" } as IngestionConfig;
+const config = { COMPONENT_REVIEW_OWNS_GROUNDING: "0", LLM_CHAT_PROVIDER: "ollama", OLLAMA_BASE_URL: "http://fixture.invalid", OLLAMA_EXTRACTION_MODEL: "fixture" } as IngestionConfig;
 const output = extractionOutputSchema.parse({ entities: [], aliases: [], relationships: [], details: [], observations: [{
   candidateId: "claim:1", entityRef: "prior:mara", readerText: "Oren works at the docks.",
   importance: "context", epistemicStatus: "confirmed", confidence: 1, blockId: "b1", evidenceQuote: "Oren works at the docks.",

@@ -41,6 +41,7 @@ import { sha256 } from "../lib/hash";
 import { spoilerNeutralSeriesPrimer } from "../prompts/series-primer";
 import {
   applyClaimGroundingGate,
+  claimGroundingGateEnabled,
   claimGroundingModuleFingerprint,
   type ClaimGroundingAudit,
 } from "./claim-grounding";
@@ -491,7 +492,8 @@ export async function ensureProvenanceVersions(
     // ingest.ts (which no extraction cache key hashes) rather than in
     // getExtractionPipelineFingerprint, so the proposal/review caches stay
     // byte-for-byte valid.
-    claimGroundingGate: config.CLAIM_GROUNDING_GATE !== "0",
+    componentReviewOwnsGrounding: config.COMPONENT_REVIEW_OWNS_GROUNDING !== "0",
+    claimGroundingGate: claimGroundingGateEnabled(config),
     claimGroundingBlockUnresolved: config.CLAIM_GROUNDING_BLOCK_UNRESOLVED !== "0",
     claimGroundingVerifyRevisions: config.CLAIM_GROUNDING_VERIFY_REVISIONS !== "0",
     scopedInventoryRefs: config.EXTRACT_SCOPED_INVENTORY_REFS !== "0",
@@ -1703,13 +1705,11 @@ export async function ingestChapterRange(
             acceptedCount: extracted.acceptedCount,
           })
           .where(eq(ingestionRuns.id, run.id));
-        // Claim-grounding gate: between extraction and publication, so it sees
-        // exactly the publishable claim population (post-dedup, post-review)
-        // while every extraction/review cache stays byte-for-byte valid.
-        // Prior names arrive through the historian's receipts at the
-        // spoiler-safe N-1 boundary.
+        // The component owner already reviewed these claims with source tools.
+        // Only the explicit rollback arm runs the legacy second judgment.
+        // Do not load its prior names or read its cached verdicts by default.
         const grounded =
-          config.CLAIM_GROUNDING_GATE !== "0"
+          claimGroundingGateEnabled(config)
             ? await modelUsageLedger.scopeChapter(chapter, async () =>
                 applyClaimGroundingGate({
                   config,
