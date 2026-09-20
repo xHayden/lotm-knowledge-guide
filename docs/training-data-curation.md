@@ -258,3 +258,84 @@ heuristic, model call, database mutation, or claim deletion was introduced.
 UI, migrations, and backup restoration are N/A for this isolated change.
 The Chapter 3 identity-review failure and fresh-run readiness are separate
 work; this evidence alone does not justify restarting ingestion.
+
+## Restart readiness and reviewer diagnostics (September 20)
+
+The old corpus remains intact: published/reader boundary 2, failed Chapter 3,
+target 50, worker stopped. No database reset or new ingestion was performed.
+The standing combined resolver gate, run against checkpoint `74a62ca`, passed
+all 17 blocking cases three times (51/51 entity-level decisions). Its existing
+nonblocking `klein-ch26` diagnostic still chose the priest three times. This
+gate exercises the per-referent resolver, **not** the chapter identity
+controller or terminal claim reviewer. It cannot certify those later stages.
+Private gate log and manifest: `restart-joint-gate-1789865730259/`.
+
+The Chapter 3 failure is inside the complete identity review, not evidence
+that the initial extraction needs a larger output ceiling. The recorded
+controller supplied 48 referents, repeated prior cards and source contexts,
+and a full draft in roughly 58K input tokens. A revision mixed a revolver with
+people and duplicated two referents across destinations. Later attempts
+returned empty content or exhausted the 12,288-token output ceiling. The
+original ordered requests, candidate-to-entity mapping, source, successful
+and failed tool history are frozen in `ch3-stop-20260919.OIklbi/`.
+
+Read-only local experiments did not yet establish a replacement controller:
+
+| Diagnostic representation | Observed result; not a production gate |
+| --- | --- |
+| One chapter-wide handle per recorded prior entity | Three next responses accepted the draft without resolving the revolver; full controller completion was not tested by these responses. |
+| Same handles plus full chapter source once | Three empty next responses. |
+| Explicit mutually exclusive destinations and an invented example | Three malformed or semantically invalid revision calls. |
+| Lazy prior-card retrieval | Three invalid revisions; missing prior targets and incorrect new-object decisions. |
+| Focus one component, retain its original cards, compact other components | Three draft acceptances; the revolver remained unresolved. |
+| Object-specific claim prompt with frozen known names | Three malformed structured responses on the recorded 19-candidate ownership packet. |
+| Same claim prompt split by object/source block | 23/39 responses passed, ten malformed responses and six valid-but-mismatched groups; not a viable fix. |
+
+An unresolved semantic decision is an allowed pipeline outcome. Leaving it
+unchanged is not evidence that the reported continuity problem was repaired;
+likewise, a valid next tool call is not a complete controller replay. None of
+these experimental representations was shipped. One overlapping large local
+request timed out and was cancelled with the remaining batch; exclude that
+latency from serialized comparisons. The JSON-action variant of the lazy
+experiment also had a harness bug that removed retrieval instructions; that
+arm is quarantined, not evidence against correctly implemented action
+transport. The local server's schema format remains prompt-grounded, not a
+demonstrated grammar guarantee.
+
+The reader evidence audit found a concrete input weakness: the prior revolver
+card exposed only the observation about a yellow bullet near a wall, despite
+other stored observations about the revolver's contents. The claim reviewer
+also received only a heading for the resolved person, although the frozen
+registry had four designations. These are observed representation omissions,
+not permission to infer identity or ownership mechanically. Remedies still
+need joint local replay with legitimate neighboring controls.
+
+Jev stage-specific questions were more informative than a combined overall
+verdict. `owner-stage-review-20260920/` evaluated 19 single-candidate packets
+three times, separately asking ownership and source support, with frozen
+known names and exact evidence/context. Expected labels were withheld from
+Jev. It unanimously matched 16/17 prespecified ownership labels, including all
+11 legitimate controls and five of six wrong-owner cases. It missed the
+valve/switch structured detail, with provider confidence 0.09–0.25, and its
+source-support answers for one legitimate ritual mention were unstable.
+The two unscored claims stay diagnostic. This supports further calibration
+of separate questions; it does not authorize Jev to repair the ledger or
+establish a production confidence threshold.
+
+The typed entity audit now exposes already chapter-gated observations,
+structured facts, exact quotes, paragraph locations, and reader claim links
+with `--details`; see [Current pipeline](./pipeline.md). No new query or
+semantic selection was added. Live checks returned no revolver page at
+Chapter 1 and its existing facts at Chapter 2; private reports are in
+`restart-reader-inspection-1789865958784/`. Three new tests cover the compact
+contract, detail provenance, and unavailable/unrequested pages. The full
+suite passed 974 tests (3 skipped, 82 files), ingest typecheck passed, and
+`git diff --check` passed.
+
+Advisory review: audit projection only, no corpus mutation, new publication
+authority, migration, provider fallback, or extra production model call.
+Accepted limitation: `audit:db --details` includes large private chapter tool
+traces; save its output privately rather than sending it to reader logs.
+UI/build checks and backup restoration are N/A to the audit projection; a
+verified recovery point is still required before the eventual fresh 0–50
+run. Replay quality, not the unit-test count, remains the restart criterion.

@@ -10,6 +10,7 @@ import {
   loadVisibleReaderTopics,
   normalizeReaderTopicKey,
   resolveReaderScope,
+  type ReaderEntityPage,
 } from "@lotm/db";
 import {
   and,
@@ -33,6 +34,31 @@ function objectRecord(value: unknown) {
     !Array.isArray(value)
     ? value as Record<string, unknown>
     : null;
+}
+
+/** Project the already chapter-gated reader page; never re-judge its claims. */
+export function projectEntityPageAudit(
+  page: ReaderEntityPage | null | undefined,
+  includeDetails = false,
+) {
+  if (page === undefined || page === null) return page;
+  return {
+    topic: page.topic,
+    aliases: page.aliases,
+    relationships: page.relationships,
+    structuredConnections: page.structuredConnections,
+    contextualMentions: page.contextualMentions,
+    ...(includeDetails ? {
+      chapter: page.chapter,
+      overviewStatus: page.overviewStatus,
+      summary: page.summary,
+      summaryChapter: page.summaryChapter,
+      summaryHistory: page.summaryHistory,
+      observations: page.observations,
+      structuredDetails: page.structuredDetails,
+      chapterUpdates: page.chapterUpdates,
+    } : {}),
+  };
 }
 
 /**
@@ -230,20 +256,7 @@ export async function inspectCorpusDatabase(
         options.includeDetails
           ? newWithCurrentCandidate
           : undefined,
-      entity:
-        entityPage === undefined
-          ? undefined
-          : entityPage === null
-            ? null
-            : {
-                topic: entityPage.topic,
-                aliases: entityPage.aliases,
-                relationships: entityPage.relationships,
-                structuredConnections:
-                  entityPage.structuredConnections,
-                contextualMentions:
-                  entityPage.contextualMentions,
-              },
+      entity: projectEntityPageAudit(entityPage, options.includeDetails),
       chapterIdentityReview:
         options.includeDetails && identityReviewRow
           ? {

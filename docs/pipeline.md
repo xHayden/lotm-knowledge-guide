@@ -739,6 +739,12 @@ Use typed read-only commands:
 combined visible edge count, graph edges, parity, and the latest chapter
 assignment decisions. The experimental semantic review is a diagnostic probe,
 never publication or completeness authority.
+For `--entity <slug> --details`, the report also includes the chapter-gated
+reader summary/status/history, observations and structured facts with their
+claim IDs, exact quotes and paragraph locations, and chapter updates with
+claim links. These are the existing reader projection, not a second claim
+selector or the complete private source archive; use the decision trail for
+the latter. Without `--details`, the entity report stays compact.
 
 `pnpm audit:jev` adds an independent, read-only TypeSafe Jev classifier through
 AI Gateway. It observes chronological ledger/source packets, selected recorded
