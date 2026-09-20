@@ -201,6 +201,17 @@ Controller readiness keeps tools enabled when the model attempts a premature
 final answer. The final response is completion acknowledgement, not a second
 copy of the object partition.
 
+`IDENTITY_REVIEW_SHARED_PRIOR_HANDLES` (default on) gives each persistent prior
+entity one chapter-wide `pN` handle, shared by its candidate cards and draft
+root. The namespace explanation is supplied only when prior candidates exist;
+chapters with none keep their original model requests. Previously `p0` could
+mean a different entity on every referent card while
+the draft used another opaque handle. This changes representation, not candidate
+retrieval or semantic authority: each anchor remains limited to its original
+candidate set, and receipts retain that set's original candidate handle.
+`0` restores per-referent handles and the previous prompt. The prompt/card cache
+key and publication provenance distinguish these arms.
+
 This working-partition review is the only normal Chapter N identity
 freeze. It can:
 
@@ -308,10 +319,18 @@ support or ownership.
 
 ### 7. Tool-bound component review
 
-Each object owns its entity/designation/observation/detail component. Each
-relationship is an edge component. The complete compact manifest is supplied
-directly; the reviewer must inspect source for every candidate and may inspect
-prior facts or neighbors.
+`IDENTITY_OWNS_MENTIONS` defaults on. Entities and designations come exclusively
+from the accepted pre-claim identity output; the handoff must match it exactly,
+including IDs, refs, kinds, wording and evidence. Every retained mention still
+requires a unique exact source span. A changed, missing, extra, or
+evidence-invalid mention stops before cache/model access, without model retries.
+Claim review cannot veto those mentions a second time. Its private audit names
+`identityOwnedCandidateIds` separately from model-reviewed claim decisions.
+
+Each object owns its observation/detail component. Each relationship is an
+edge component. Mention-only objects require no claim-review call. The complete
+compact manifest is supplied directly; the reviewer must inspect source for
+every candidate and may inspect prior facts or neighbors.
 
 The semantic outcomes are `accept`, `reject`, and `defer`. The reviewer owns:
 
@@ -320,12 +339,13 @@ The semantic outcomes are `accept`, `reject`, and `defer`. The reviewer owns:
 - relationship endpoints;
 - epistemic fit.
 
-Trusted code checks exact candidate coverage and supplied indexes. If a new
-entity is not accepted, its dependent component candidates cannot publish.
-Component review cannot repartition identity or reclassify a designation.
-Identity review has already frozen every designation kind before claim
-extraction, and accepted component candidates preserve that classification
-unchanged. If the reviewer returns decisions before inspecting every candidate's
+Trusted code checks exact candidate coverage and supplied indexes.
+Component review cannot repartition identity, reject its accepted mentions, or
+reclassify a designation. `IDENTITY_OWNS_MENTIONS=0` restores the previous
+entity/designation/claim manifests and their dependency cascade, plus the
+legacy downstream mention and orphan cleanup. Claim-only manifests are
+unchanged; the prompt, model, and retry contract are unchanged in either arm.
+If the reviewer returns decisions before inspecting every candidate's
 source, controller readiness continues the same agent invocation with the
 exact missing indexes; the post-run coverage check is only a defensive
 invariant, not the normal retry path.
@@ -379,18 +399,15 @@ All requests disallow prompt training; this does not guarantee zero retention.
 
 ### 8. Trusted cleanup and atomic publication
 
-Final cleanup removes exact duplicate realizations, resolved self-edges, and
-orphaned new entities. These are structural operations, not semantic identity
-heuristics.
-
-Orphan pruning must not override component review. An entity whose designation
-was accepted by component review and is a proper source-attested name (a
-`name`/`alias`/`title`/`translation`, not a bare `provisional` relational
-heading) is retained even when all of its supporting observations and edges were
-rejected; it publishes as a searchable mention-only page rather than being
-silently deleted. Only bare provisional referents with no surviving fact are
-pruned. Every removed entity ref is reported on the `orphan_prune` gate so the
-drop is observable to the audit pass instead of vanishing without a record.
+Final cleanup removes duplicate fact realizations and resolved self-edges.
+With `IDENTITY_OWNS_MENTIONS`, there is no post-freeze entity canonicalization,
+designation deduplication, or orphan pruning: the identity owner's exact
+mentions survive even when all fact proposals are rejected. This includes
+provisional descriptions, which can publish as searchable mention-only pages.
+No later fact count or name-kind test can erase an accepted object.
+The flag's legacy arm retains the old cleanup: it preserves proper named
+entities but prunes claimless provisional entities, reporting their refs on
+the `orphan_prune` gate. Source inventory's pre-review cleanup is unchanged.
 
 One transaction resolves every private/prior ref and writes evidence,
 designations, facts, typed edges, search inputs, adjudication events, and the

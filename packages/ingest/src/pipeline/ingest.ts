@@ -499,6 +499,8 @@ export async function ensureProvenanceVersions(
     resolverItemContinuity: config.RESOLVER_ITEM_CONTINUITY !== "0",
     semanticReviewFailClosed: config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
     componentReviewContextCache: config.COMPONENT_REVIEW_CONTEXT_CACHE !== "0",
+    identityOwnsMentions: config.IDENTITY_OWNS_MENTIONS !== "0",
+    identityReviewSharedPriorHandles: config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES !== "0",
     claimGroundingFingerprint: await claimGroundingModuleFingerprint(),
     // Deterministic safety-net flags recorded on the same precedent as
     // claimGroundingGate: both change what a chapter adjudicates/publishes and

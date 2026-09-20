@@ -318,6 +318,7 @@ describe("terminal component review structure", () => {
           OLLAMA_VISION_MODEL: "vision-test",
           OLLAMA_EMBEDDING_MODEL: "embedding-test",
           OLLAMA_EMBEDDING_DIMENSIONS: 1024,
+          IDENTITY_OWNS_MENTIONS: "0",
         },
         historian: {} as Historian,
         chapter: 1,

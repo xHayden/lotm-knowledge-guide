@@ -97,6 +97,49 @@ const historianWithoutPriorCalls = {
 } as unknown as Historian;
 
 describe("pre-claim chapter identity review", () => {
+  it.each([undefined, "0"] as const)("keeps prior handles consistent without widening candidate membership (flag %s)", async (flag) => {
+    const prior = (id: string) => ({
+      candidateHandle: id, name: id, nameKind: "name" as const,
+      matchedDesignation: null, kind: "person", firstKnownChapter: 1,
+      exactMatch: false, lexicalMatch: false, semanticDistance: 0.1, excerpt: id,
+    });
+    const assignments = [
+      assignment({ candidateId: "a", ref: "new:a", preferredName: "Zhou Mingrui", blockId: "b1", evidenceQuote: "Zhou Mingrui", priorCandidates: [prior("a"), prior("b")] }),
+      assignment({ candidateId: "b", ref: "new:b", preferredName: "Klein Moretti", blockId: "b2", evidenceQuote: "Klein Moretti", priorCandidates: [prior("b"), prior("c")] }),
+      assignment({ candidateId: "c", ref: "new:c", preferredName: "Benson", blockId: "b3", evidenceQuote: "Benson", priorCandidates: [prior("a")] }),
+    ];
+    const requests: Array<{ messages: Array<{ role: string; content: string; tool_name?: string }> }> = [];
+    const names = ["inspect_chapter_referents", "review_identity_draft", "accept_identity_partition"];
+    vi.stubGlobal("fetch", vi.fn(async (_url, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)));
+      const name = names[requests.length - 1];
+      return { ok: true, json: async () => ({ done_reason: "stop", message: name
+        ? { role: "assistant", content: "", tool_calls: [{ function: { name, arguments: name === "inspect_chapter_referents" ? { offset: 0, limit: 24 } : {} } }] }
+        : { role: "assistant", content: '{"status":"complete"}' } }) };
+    }));
+    try {
+      const reviewed = await reviewChapterAssignments({
+        config: {
+          BOOK_SLUG: "handles", BOOK_SOURCE: "test.epub", INGEST_TARGET_CHAPTER: 2,
+          DATABASE_URL: "postgresql://test:test@localhost/test", SUPABASE_URL: "http://localhost:54321", SUPABASE_SERVICE_ROLE_KEY: "test",
+          OLLAMA_BASE_URL: "http://ollama.invalid", OLLAMA_EXTRACTION_MODEL: "test", OLLAMA_VISION_MODEL: "test", OLLAMA_EMBEDDING_MODEL: "test", OLLAMA_EMBEDDING_DIMENSIONS: 1024,
+          COMPONENT_KIND_REVIEW: "0", IDENTITY_REVIEW_SHARED_PRIOR_HANDLES: flag,
+        },
+        historian: { resolutionCandidateEntityId: (_set: string, handle: string) => `persistent:${handle}` } as unknown as Historian,
+        chapter: 2, blocks, assignments, priorReferenceOffset: 0,
+      });
+      expect(reviewed.output.entities).toHaveLength(3);
+      const inspected = requests[1]!.messages.find(m => m.tool_name === "inspect_chapter_referents")!;
+      const page = JSON.parse(inspected.content);
+      const manifests = page.referents;
+      expect(manifests.map((m: { priorCorpusTargets: Array<{ targetHandle: string }> }) => m.priorCorpusTargets.map(t => t.targetHandle)))
+        .toEqual(flag === "0" ? [["p0", "p1"], ["p0", "p1"], ["p0"]] : [["p0", "p1"], ["p1", "p2"], ["p0"]]);
+      expect(manifests.map((m: { priorCorpusTargets: Array<{ name: string }> }) => m.priorCorpusTargets.map(t => t.name)))
+        .toEqual([["a", "b"], ["b", "c"], ["a"]]);
+      expect(requests[0]!.messages[0]!.content.includes("one chapter-wide identity")).toBe(flag !== "0");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("reviews a multi-page draft and self-heals incomplete partition coverage", async () => {
     const assignments = Array.from({ length: 17 }, (_, index) =>
       assignment({
@@ -341,6 +384,8 @@ describe("pre-claim chapter identity review", () => {
       });
 
       expect(responseIndex).toBe(15);
+      expect((requests[0]!.messages as Array<{ content: string }>)[0]!.content)
+        .not.toContain("one chapter-wide identity");
       expect(reviewed.review.decisions).toHaveLength(17);
       expect(reviewed.output.entities).toHaveLength(14);
       expect(

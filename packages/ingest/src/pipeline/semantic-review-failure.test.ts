@@ -23,7 +23,11 @@ const blocks = [{ id: "b1", order: 0, text: "Mara arrived.", kind: "paragraph" a
 const historian = {} as Historian;
 const review = {
   component: (cfg: IngestionConfig) => reviewExtractionComponents({ config: cfg, historian, chapter: 1, blocks,
-    output: extractionOutputSchema.parse({ entities: [entity], aliases: [], observations: [], relationships: [], details: [] }), registry: [] }),
+    output: extractionOutputSchema.parse({ entities: [entity], aliases: [], observations: [{
+      candidateId: "arrival", entityRef: entity.ref, readerText: "Mara arrived.",
+      importance: "context", epistemicStatus: "observed", confidence: 1,
+      blockId: "b1", evidenceQuote: "Mara arrived.",
+    }], relationships: [], details: [] }), reviewedIdentity: { entities: [entity], aliases: [] }, registry: [] }),
   identity: (cfg: IngestionConfig) => reviewChapterAssignments({ config: cfg, historian, chapter: 1, blocks,
     priorReferenceOffset: 0, assignments: [{ entity, context: blocks[0]!.text, priorCandidateSetId: "set:1", priorCandidates: [],
       initialDecision: { referentId: "e", decision: "new", candidateHandle: null, designationKind: null },

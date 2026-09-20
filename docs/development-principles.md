@@ -98,6 +98,7 @@ that is theoretically elaborate but never reaches a useful corpus.
 | New fact support and ownership | One tool-bound component review plus exact Chapter N evidence |
 | Relationship endpoints | One tool-bound edge-component review |
 | Designation identity and kind | The complete pre-claim assignment review |
+| Source-attested entity/designation acceptance | The same pre-claim identity owner; claim review cannot veto these mentions again |
 | Article collapse | One resolved object, except an explicit later confirmed-identity event |
 | Canonical heading | Pure chapter-gated hierarchy over source-attested designations |
 | Article prose | Replaceable projection over the validated ledger |
@@ -128,8 +129,11 @@ turn. Every published designation, including a new root, is classified before
 claims are authored. Within an already-reviewed new-object component, trusted
 code folds one non-generic kind over `unknown`/`other` and falls back to
 `unknown` on conflict, so root direction has no classification authority.
-Claim review may then reject unsupported claims but cannot silently repartition
-objects or reclassify designations. Generated prose cannot rename an entity or
+Claim review may then reject unsupported facts and relationships but cannot
+silently repartition objects, veto accepted mentions, or reclassify designations.
+An approved mention remains useful even without a surviving fact; downstream
+cleanup must not erase it based on a missing proper name or claim count.
+Generated prose cannot rename an entity or
 reassign a reference.
 
 Candidate generation proposes work; one tool-bound semantic component review

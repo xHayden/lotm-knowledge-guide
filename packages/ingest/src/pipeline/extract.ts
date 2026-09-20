@@ -72,7 +72,7 @@ import {
   type ResolutionReviewAssignment,
 } from "./identity-resolution";
 import { reviewChapterAssignments } from "./identity-review";
-import { reviewExtractionComponents } from "./component-review";
+import { identityOwnsMentions, reviewExtractionComponents } from "./component-review";
 
 const extractionContract = {
   entities:
@@ -870,6 +870,7 @@ export function deduplicateValidatedClaims(
   output: ExtractionOutput,
   resolveReference: (reference: string) => string | undefined = () =>
     undefined,
+  preserveReviewedDesignations = false,
 ) {
   const referenceIdentity = (reference: string) =>
     resolveReference(reference) ?? reference;
@@ -877,7 +878,7 @@ export function deduplicateValidatedClaims(
     value === null ? "" : normalizedClaimIdentityText(value);
   return extractionOutputSchema.parse({
     entities: output.entities,
-    aliases: uniqueClaimsBy(
+    aliases: preserveReviewedDesignations ? output.aliases : uniqueClaimsBy(
       output.aliases,
       (claim) =>
         `${referenceIdentity(claim.entityRef)}\0${claim.nameKind}\0${text(claim.name)}`,
@@ -2460,7 +2461,10 @@ function namespaceChunkOutput(output: ExtractionOutput, chunkIndex: number) {
   });
 }
 
-export function pruneOrphanEntities(output: ExtractionOutput) {
+export function pruneOrphanEntities(output: ExtractionOutput, preserveReviewedMentions = false) {
+  // A model-approved source mention is useful even without a surviving fact.
+  // Only the explicit legacy arm treats missing facts as an entity veto.
+  if (preserveReviewedMentions) return output;
   // This is only an empty-page guard. Any distinct referent participating in
   // one surviving supported fact stays, including a related-only person whose
   // current chapter designation is relational rather than a proper name.
@@ -3645,7 +3649,12 @@ export async function extractChapter(input: {
     stage: "validate",
     state: "running",
   });
-  const canonicalized = mergeExactCurrentChapterEntities(accumulated);
+  const preserveReviewedMentions = identityOwnsMentions(input.config);
+  // Identity is frozen. Duplicate-emission cleanup belongs before that owner,
+  // not after it; do not rename, regroup, or discard its accepted mentions.
+  const canonicalized = preserveReviewedMentions
+    ? accumulated
+    : mergeExactCurrentChapterEntities(accumulated);
   auditRecord("extraction_transform", { stage: "canonicalize", before: accumulated, after: canonicalized });
   const resolvedSelfFiltered = filterResolvedSelfRelationships(
     canonicalized,
@@ -3680,6 +3689,7 @@ export async function extractChapter(input: {
     blocks: input.blocks,
     output: resolvedSelfFiltered,
     registry: chapterComponentRegistry,
+    reviewedIdentity: identityReview.output,
   });
   const reviewed = componentReview.output;
   auditRecord("component_review_output", componentReview);
@@ -3710,6 +3720,7 @@ export async function extractChapter(input: {
   const deduplicated = deduplicateValidatedClaims(
     reviewed,
     (reference) => input.historian.resolveReference(reference),
+    preserveReviewedMentions,
   );
   const duplicateCandidateIds = removedCandidateIds(
     reviewed,
@@ -3726,6 +3737,7 @@ export async function extractChapter(input: {
   deterministicRejectedCount += duplicateCandidateIds.length;
   const validated = pruneOrphanEntities(
     deduplicated,
+    preserveReviewedMentions,
   );
   auditRecord("extraction_transform", { stage: "post_review_cleanup", reviewed, deduplicated, validated });
   // Observability: the orphan guard used to delete entities with no reporting,
@@ -3769,6 +3781,7 @@ export async function extractChapter(input: {
       acceptedCount: candidates(reviewed).length,
       auditPayload: {
         componentCount: componentReview.componentCount,
+        identityOwnedCandidateIds: componentReview.identityOwnedCandidateIds,
         identityReview: {
           referentCount: identityReview.referentCount,
           decisions: identityReview.review.decisions,
@@ -3807,9 +3820,9 @@ export async function extractChapter(input: {
     coverage,
     componentRegistry: chapterComponentRegistry,
     // Evidence-backed reviewed kind changes for publication. A new-object
-    // assignment is publishable only while its entity survived the downstream
-    // claim gates (orphan prune / component review can drop a claimless new
-    // entity); a prior refinement stands on its own evidence.
+    // assignment requires its materialized entity. Identity-owned mentions
+    // survive claim review by default; the legacy flag arm can still prune
+    // them. A prior refinement stands on its own evidence.
     kindAssignments: identityReview.kindAssignments.filter(
       (assignment) =>
         assignment.source === "prior_refinement" ||

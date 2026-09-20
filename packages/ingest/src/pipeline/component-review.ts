@@ -10,6 +10,7 @@ import {
   type ExtractionOutput,
 } from "./contracts";
 import { completedCoverageWorkItem } from "./coverage";
+import { locateExactEvidenceSpan } from "./evidence";
 import { type Historian } from "./historian";
 import { runJevClaimShadow, type JevShadowClaim } from "./jev-claim-shadow";
 import {
@@ -170,6 +171,43 @@ export interface ComponentReviewRegistryEntry {
   preferredName: string;
   kind: string;
   blockId?: string;
+}
+
+export function identityOwnsMentions(config: IngestionConfig) {
+  return config.IDENTITY_OWNS_MENTIONS !== "0";
+}
+
+/** Transfer the identity owner's exact output, never infer mention validity. */
+export function identityOwnedCandidateIds(
+  output: ExtractionOutput,
+  reviewedIdentity: Pick<ExtractionOutput, "entities" | "aliases"> | undefined,
+  blocks: readonly SourceBlock[],
+) {
+  const mentions = { entities: output.entities, aliases: output.aliases };
+  const approved = {
+    entities: reviewedIdentity?.entities ?? [],
+    aliases: reviewedIdentity?.aliases ?? [],
+  };
+  if (!isDeepStrictEqual(mentions, approved)) {
+    throw new Error("COMPONENT_REVIEW_IDENTITY_HANDOFF_CHANGED");
+  }
+  const blockById = new Map(blocks.map((block) => [block.id, block]));
+  const ids = new Set<string>();
+  for (const mention of [...mentions.entities, ...mentions.aliases]) {
+    const block = blockById.get(mention.blockId);
+    if (!block || !locateExactEvidenceSpan(block, mention.evidenceQuote)) {
+      throw new Error("COMPONENT_REVIEW_IDENTITY_EVIDENCE_INVALID");
+    }
+    if (ids.has(mention.candidateId)) {
+      throw new Error("COMPONENT_REVIEW_IDENTITY_CANDIDATE_DUPLICATE");
+    }
+    ids.add(mention.candidateId);
+  }
+  const claims = [...output.observations, ...output.relationships, ...output.details];
+  if (claims.some((claim) => ids.has(claim.candidateId))) {
+    throw new Error("COMPONENT_REVIEW_IDENTITY_CANDIDATE_DUPLICATE");
+  }
+  return ids;
 }
 
 const componentReviewSystemPromptTemplate = (
@@ -1175,11 +1213,19 @@ export async function reviewExtractionComponents(input: {
   blocks: readonly SourceBlock[];
   output: ExtractionOutput;
   registry: readonly ComponentReviewRegistryEntry[];
+  reviewedIdentity?: Pick<ExtractionOutput, "entities" | "aliases">;
 }) {
-  const components = buildReviewComponents(input.output, input.blocks);
+  const identityCandidateIds = identityOwnsMentions(input.config)
+    ? identityOwnedCandidateIds(input.output, input.reviewedIdentity, input.blocks)
+    : new Set<string>();
+  const componentInput = identityOwnsMentions(input.config)
+    ? { ...input.output, entities: [], aliases: [] }
+    : input.output;
+  const components = buildReviewComponents(componentInput, input.blocks);
   const registry = componentRegistry(input);
   const { reviews, acceptedCandidateIds, cacheHit: allCacheHits } =
     await reviewComponents({ ...input, components, registry });
+  for (const id of identityCandidateIds) acceptedCandidateIds.add(id);
   const finalAcceptedCandidateIds =
     enforceAcceptedEntityDependencies(
       input.output,
@@ -1264,6 +1310,7 @@ export async function reviewExtractionComponents(input: {
       components: components.length,
       candidates: reviewCandidates(input.output).length,
       accepted: finalAcceptedCandidateIds.size,
+      identityOwned: identityCandidateIds.size,
       cacheHit: allCacheHits,
       decisionHash: sha256(
         JSON.stringify(
@@ -1277,6 +1324,7 @@ export async function reviewExtractionComponents(input: {
     jevShadow,
     reviews,
     acceptedCandidateIds: finalAcceptedCandidateIds,
+    identityOwnedCandidateIds: [...identityCandidateIds],
     cacheHit: allCacheHits,
     componentCount: components.length,
   };

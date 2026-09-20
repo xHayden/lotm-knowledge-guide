@@ -183,6 +183,7 @@ function compareAssignments(
 export function buildChapterAssignmentReviewItems(
   assignments: readonly ResolutionReviewAssignment[],
   blocks: readonly SourceBlock[],
+  priorHandleFor?: (candidateSetId: string, candidateHandle: string) => string,
 ) {
   const ordered = [...assignments].sort((left, right) =>
     compareAssignments(left, right, blocks),
@@ -213,7 +214,10 @@ export function buildChapterAssignmentReviewItems(
     ] of assignment.priorCandidates.entries()) {
       const target: PriorCandidateTarget = {
         kind: "prior_candidate",
-        handle: `p${priorIndex}`,
+        handle: priorHandleFor?.(
+          assignment.priorCandidateSetId,
+          candidate.candidateHandle,
+        ) ?? `p${priorIndex}`,
         candidateSetId: assignment.priorCandidateSetId,
         candidateHandle: candidate.candidateHandle,
         name: candidate.name,
@@ -1148,10 +1152,29 @@ export async function reviewChapterAssignments(input: {
   assignments: readonly ResolutionReviewAssignment[];
   priorReferenceOffset: number;
 }) {
+  const sharedPriorHandles = input.config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES !== "0";
+  const priorHandlesByEntity = new Map<string, string>();
+  const priorHandleFor = (candidateSetId: string, candidateHandle: string) => {
+    const entityId = input.historian.resolutionCandidateEntityId(
+      candidateSetId,
+      candidateHandle,
+    );
+    if (!entityId) throw new Error("IDENTITY_REVIEW_PRIOR_TARGET_NOT_EXPOSED");
+    let handle = priorHandlesByEntity.get(entityId);
+    if (!handle) {
+      handle = `p${priorHandlesByEntity.size}`;
+      priorHandlesByEntity.set(entityId, handle);
+    }
+    return handle;
+  };
   const items = buildChapterAssignmentReviewItems(
     input.assignments,
     input.blocks,
+    sharedPriorHandles ? priorHandleFor : undefined,
   );
+  const systemPrompt = identityReviewSystemPrompt + (sharedPriorHandles && priorHandlesByEntity.size > 0
+    ? "\n\nPrior pN handles have one chapter-wide identity. The same pN on two referent cards denotes the same stored prior object; each anchor must still use a target supplied on its own card. The draft root uses this same pN handle."
+    : "");
   if (items.length === 0) {
     return {
       output: extractionOutputSchema.parse({
@@ -1176,6 +1199,9 @@ export async function reviewChapterAssignments(input: {
   const priorObjectReviewHandle = (
     target: PriorCandidateTarget,
   ) => {
+    if (sharedPriorHandles) {
+      return priorHandleFor(target.candidateSetId, target.candidateHandle);
+    }
     const persistentEntityId =
       input.historian.resolutionCandidateEntityId(
         target.candidateSetId,
@@ -1534,7 +1560,7 @@ export async function reviewChapterAssignments(input: {
       structuredOutputProtocolVersion,
       model: chatModelIdentity(input.config).cacheTag,
       contextWindow: structuredAgentContextWindow,
-      prompt: identityReviewSystemPrompt,
+      prompt: systemPrompt,
       completionSchema: z.toJSONSchema(
         identityReviewCompletionSchema,
       ),
@@ -1808,7 +1834,7 @@ export async function reviewChapterAssignments(input: {
               [
                 {
                   role: "system",
-                  content: identityReviewSystemPrompt,
+                  content: systemPrompt,
                 },
                 { role: "user", content: JSON.stringify(request) },
               ],

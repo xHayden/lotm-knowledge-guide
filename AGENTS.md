@@ -93,6 +93,11 @@ for the selected run, including blocked chapters: original/proposed wording,
 the frozen registry, reviewer dispositions, and complete source/prior tools.
 Revisions return to the existing claim owner; Jev remains an independent
 read-only diagnostic, not a second publication authority.
+For new default-on runs, accepted entity/designation mentions belong to the
+identity review, not the downstream fact review. Its handoff IDs are recorded
+as `identityOwnedCandidateIds` in the private semantic-validation trail. An
+absent second claim-review verdict for those IDs is intentional; follow the
+original identity decisions and exact evidence instead.
 Use the experimental
 `pnpm audit:review -- --chapter N --tools` for a read-only, tool-using semantic
 probe of the final private Chapter N corpus. It records complete tool payloads

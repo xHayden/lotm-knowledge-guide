@@ -50,6 +50,12 @@ const environmentSchema = z.object({
   // Cache every bounded source block the component owner may inspect, including
   // adjacent context. "0" restores the legacy target-block-only cache inputs.
   COMPONENT_REVIEW_CONTEXT_CACHE: z.enum(["0", "1"]).optional(),
+  // Accepted identity mentions have one owner. "0" restores the downstream
+  // entity/designation review and legacy mention/orphan cleanup for A/B.
+  IDENTITY_OWNS_MENTIONS: z.enum(["0", "1"]).optional(),
+  // One prior-object handle across the chapter review. "0" restores scoped
+  // pN cards plus separate hashed prior roots, without changing candidate sets.
+  IDENTITY_REVIEW_SHARED_PRIOR_HANDLES: z.enum(["0", "1"]).optional(),
   // A failed proposal pass is not an empty successful inventory. "0" restores
   // the legacy empty-pass fallback and shorter timeout retry cap.
   EXTRACT_FAIL_CLOSED: z.enum(["0", "1"]).optional(),

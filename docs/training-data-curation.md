@@ -380,3 +380,87 @@ post-rejection request after 240 seconds. The remaining diagnostic batch was
 cancelled and its artifacts preserved. Thus the initial draft-acceptance
 responses do not establish that namespace changes repair the failing
 controller. The production controller remains unchanged.
+
+### Restart validation: ownership and identity presentation
+
+The subsequent implementation removes the duplicate mention authority instead
+of adding another semantic pass. `IDENTITY_OWNS_MENTIONS` transfers the accepted
+identity output unchanged, with exact handoff/evidence checks; facts and edges
+still require their existing reviewer. See `docs/pipeline.md` for the executable
+contract and the explicit legacy arm.
+
+`identity-owned-controller-replay-1789869133938/` reconstructs the stored
+Chapter 1 inputs and runs the complete production claim controller and cleanup,
+with live calls and isolated caches. The six cases include the revolver loss,
+the younger-sister description, and four neighboring mention/fact controls.
+All 18 default-on replays passed. Legacy passed 14/18; its intermittent revolver
+designation rejection and consistent relational-description rejection remain
+in the saved results. Mention-only objects require no second model call.
+The original first-request bytes and upstream accepted identity decisions are
+checked, not reconstructed from alphabetized database JSON.
+
+`shared-prior-controller-replay-1789869404618/` runs the full Chapter 3 identity
+controller, including kind review, three times with one prior handle per
+persistent entity across the chapter. All completed (23, 25, 25 model calls).
+The entity-level partition equals the recorded resolver draft in all repeats;
+this demonstrates controller recovery, not a fix for unresolved continuity.
+
+The neighboring Chapter 1 test caught an unnecessary perturbation: adding a
+prior-handle explanation when no prior candidates existed stalled. The shipped
+selection supplies that explanation only when prior cards exist. Three live
+legacy controls completed with their original entity assignments, sometimes
+after empty-response retries. `shared-prior-controller-replay-1789870628920/`
+then drove the default-on controller through those saved responses and checked
+every outgoing request byte (51, 43, 50 calls) against the three live controls.
+Thus the no-prior branch is request-identical, not an untested prompt variant.
+
+`restart-identity-review-20260920/` independently asked Jev about 13 complete
+multi-mention/unresolved Chapter 3 components, three times each. Ten groups
+were consistently supported; the person-name group was unstable; the two
+unresolved mentions were consistently flagged as defective. Those packets
+have limited prior history and are diagnostic leads, not completeness proofs
+or authority to change the partition. The revolver remains unresolved in this
+old frozen upstream input, and the compound-university mention requires further
+inspection. Neither is claimed solved by the namespace change.
+
+The Chapter 2 neighbor controller also completed three times (24, 24, 23 calls)
+in `shared-prior-controller-replay-1789870755373/`, retaining the recorded
+entity assignments after translating the prior handle namespace. Chapter 1
+had no prior targets; its complete default-on request equivalence check above
+is the no-prior control. These are controller tests, not a fresh ingestion.
+
+`identity-owned-controller-replay-1789870642893/` separately reran the existing
+Chapter 2 person/possession packet. The ownership handoff retained every
+prespecified legitimate mention/fact in all three default-on replays, including
+two that legacy rejected. It did **not** fix the six wrong-owner item facts;
+legacy accepted these in two repeats and rejected them in one. Jev independently
+flagged all six in `restart-owner-review-20260920/` with frozen designations
+supplied and local verdicts withheld; the unscored healing-time claim remained
+unstable. This is an existing acceptance weakness, not a claim of solved
+ownership. Names-only and two ownership-prompt experiments either kept wrong
+owners or rejected a legitimate person action, sometimes producing incomplete
+JSON. None of those prompt/card experiments shipped.
+
+The required standing gate `restart-joint-gate-1789871167559/` found another
+blocker: **16/17 blocking cases converged**, but the distinct-revolver fixture
+joined Klein's object twice and chose a new object once on identical requests.
+The pre-existing Klein/priest diagnostic also remains wrong. The two validated
+ownership/namespace changes do not change resolver request bytes. The failed
+gate is preserved and must be resolved before a fresh run; it is not being
+reclassified as a passing diagnostic. Item-example and ordering experiments
+are private and unshipped until the complete control battery converges.
+
+Advisory code-quality review for the ownership/namespace checkpoint: one
+identity owner, exact handoff and source checks, untouched claim semantics,
+source/candidate membership preserved, reversible flag arms, private receipts,
+and existing retry/fail-closed boundaries reviewed. 989 tests passed (3 skipped),
+ingestion type-check and production build passed; `pnpm check` reported no
+errors and three existing hints. The final focused boundary suite passed 45
+tests after the no-prior prompt selection adjustment. UI/accessibility,
+migrations, and new database query/index design are N/A. Accepted residuals are
+the documented model errors, not weaker validators or silent fallbacks.
+The stopped corpus remains intact. Its 39 application tables have been restored
+to an isolated database and compared by row count and typed Chapter 2 audit;
+only the audit's unordered top-level suspect list required sorting. Private
+decision trails/caches and source EPUB are separately archived. Completing the
+remaining audit archive and passing the model gate still precede any reset.
