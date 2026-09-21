@@ -628,7 +628,16 @@ stateDiagram-v2
 ```
 
 One malformed-argument repair is available per agent attempt, not per tool
-signature. An initial attempt plus at most three whole retries applies only to
+signature. Content-final agents also have one final-schema repair; when their
+controller supplies required-work feedback with a changed progress key, that
+answer phase receives a fresh schema-repair opportunity. Repeating the same
+progress state does not renew it. Repair includes the bounded diagnostic plus
+the first three schema issue paths/messages, including allowed enum values.
+The existing turn ceiling and consecutive incomplete-terminal limit still
+bound the operation; changing progress keys is not proof of semantic progress.
+Tool-committed agents retain their original repair budget and request bytes.
+See the [recorded transport replay](./content-final-repair-replay-2026-09-21.md).
+An initial attempt plus at most three whole retries applies only to
 transient model failures and invalid generated protocol. Every whole retry
 resets tool coverage and identity working-partition state. Ollama retries use a
 different deterministic seed; Gateway exposes no seed, so those retries reset

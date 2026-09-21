@@ -1721,7 +1721,14 @@ export async function structuredAgentChat<Output>(
     if (toolCalls.length === 0) {
       const readiness = incompleteReadiness();
       if (readiness) {
+        const progressed =
+          (readiness.progressKey ?? readiness.feedback) !== incompleteProgressKey;
         recordIncompleteTerminal(readiness);
+        // A content-final controller can supply new required evidence after a
+        // valid repaired answer. That new answer phase gets its own one-shot
+        // schema repair; repeated failures at the same progress state do not.
+        // Tool-committed agents retain their original per-operation budget.
+        if (options.contentFinal && progressed) repairAttempts = 0;
         options.onTrace?.({
           phase: "control",
           turn: turn + 1,
@@ -1780,7 +1787,12 @@ export async function structuredAgentChat<Output>(
           role: "user",
           content:
             "Repair the preceding answer. Return only one JSON object that exactly satisfies the supplied response schema. Preserve supported content but add no prose or fences." +
-            (options.contentFinal ? ` Validation error: ${error.message}` : ""),
+            (options.contentFinal
+              ? ` Validation error: ${error.message}` +
+                (error.cause instanceof z.ZodError
+                  ? ` Schema issues: ${JSON.stringify(error.cause.issues.slice(0, 3).map(({ path, message }) => ({ path, message })))}`
+                  : "")
+              : ""),
         });
         continue;
       }

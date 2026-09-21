@@ -982,8 +982,53 @@ describe("structured agent tool calls", () => {
       expect(repair).toContain(malformed === "not JSON"
         ? "OLLAMA_STRUCTURED_SCHEMA_INVALID:ROOT:INVALID_TYPE"
         : "OLLAMA_STRUCTURED_SCHEMA_INVALID:DECISION:INVALID_VALUE");
+      expect(repair).toContain("Schema issues:");
+      if (malformed !== "not JSON") {
+        expect(repair).toContain('"path":["decision"]');
+        expect(repair).toContain('same');
+        expect(repair).toContain('different');
+      }
     }
     expect(JSON.stringify(bodies[3]!.messages)).toContain("Additional exact source");
+  });
+
+  it.each([
+    [true, true, 6, true],
+    [true, false, 5, false],
+    [false, true, 3, false],
+  ] as const)("renews content-final schema repair only on new required-work progress (%s, %s)", async (contentFinal, newProgress, expectedCalls, succeeds) => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const invalid = '{"decision":"same_object"}', valid = '{"decision":"same"}';
+    const replies = [invalid, valid, invalid, valid, invalid, valid];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => ({ message: { role: "assistant", content: replies.shift() } }) };
+    }));
+    let validCount = 0, currentValid = false;
+    const operation = structuredAgentChat(
+      { OLLAMA_BASE_URL: "http://ollama.invalid", OLLAMA_EXTRACTION_MODEL: "test-model",
+        OLLAMA_VISION_MODEL: "test-vision", OLLAMA_EMBEDDING_MODEL: "test-embedding", OLLAMA_EMBEDDING_DIMENSIONS: 8 },
+      z.object({ decision: z.enum(["same", "different"]) }),
+      [{ role: "user", content: "Compare these objects." }], [], async () => ({}),
+      { contentFinal, maxTurns: 8,
+        onTrace: (event) => {
+          if (event.phase === "assistant") {
+            currentValid = event.content === valid;
+            if (currentValid) validCount++;
+          }
+        },
+        finalReadiness: () => currentValid && validCount <= 2
+          ? { ready: false, feedback: "Read the missing source and confirm.", progressKey: `source:${newProgress ? validCount : 1}` }
+          : { ready: true },
+      },
+    );
+    if (succeeds) await expect(operation).resolves.toEqual({ decision: "same" });
+    else await expect(operation).rejects.toThrow("OLLAMA_STRUCTURED_SCHEMA_INVALID:DECISION:INVALID_VALUE");
+    expect(bodies).toHaveLength(expectedCalls);
+    if (contentFinal) for (const body of bodies.slice(1)) {
+      expect(body).toHaveProperty("format");
+      expect(body).not.toHaveProperty("tools");
+    }
   });
 
   it("keeps revision tools available after readiness becomes true at the turn ceiling", async () => {
