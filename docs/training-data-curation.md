@@ -135,6 +135,12 @@ outcomes. It does not create prose targets. Strict JSON, production-parser
 acceptance, deterministic source/citation checks, semantic review, and training
 approval remain separate fields.
 
+Following Hayden's September 21 approval, 31B is also the configured local
+pipeline text model, not only an offline teacher. This selection does not
+approve its outputs for training or certify a full ingestion run. Follow the
+[31B validation record](./local-31b-validation-2026-09-21.md) for live gates;
+retain this pilot's original provenance and quarantine rules below.
+
 The first pilot generated **36 alternatives from 12 requests**: six kind tasks
 and six digest tasks, three times each. All 36 passed strict JSON/schema and
 the applicable mechanical contract checks. Blinded Jev judged all 36 supported

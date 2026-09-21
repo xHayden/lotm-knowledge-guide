@@ -22,7 +22,10 @@ corrects a shared 26B/31B kind error; neither that fix nor the teacher's naming
 results certifies the complete comparison owner.
 The [pipeline map](./pipeline.md#4-complete-pre-claim-assignment-review) owns
 the executable contract, retries, and `IDENTITY_REVIEW_COMPARISONS=0`
-rollback. The local model remains `gemma4:26b-mlx`.
+rollback. The experiments below used `gemma4:26b-mlx` unless labeled teacher.
+Hayden subsequently approved 31B for local pipeline generation; the separate
+[31B validation record](./local-31b-validation-2026-09-21.md) tracks that
+configuration and its new gates without relabeling historical results.
 
 ## Original failure and structural change
 
@@ -648,10 +651,10 @@ suite records 1,046 passed, zero failed and one skipped in
 The standing component-kind gate passes 54/54. Its smaller measured scope must
 not be reported as acceptance of the comparison-based identity controller.
 
-The next consequential choice is a bounded 31B identity-stage trial versus
-continued 26B input work. The completed offline teacher repeats support testing
-that option, not an automatic production switch. No model configuration has
-changed and no new ingestion was started. The comparison owner remains
+At the close of this experiment, the next choice was a bounded 31B identity
+trial versus continued 26B input work. Hayden subsequently approved 31B for
+all local text generation; configuration and new validation are tracked in
+the separate record linked above. No new ingestion was started. The comparison owner remains
 uncheckpointed for ingestion; existing mixed prior identities, missing
 continuations and incomplete three-repeat breadth validation remain explicit.
 

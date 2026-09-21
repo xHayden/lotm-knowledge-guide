@@ -231,8 +231,15 @@ published claim, or unanimous Jev answer is not a gold training label.
 Jev may classify, select, and evaluate candidates; a generative local teacher
 produces proposed corrections. Retain the original and corrected response,
 source/request hashes, teacher model digest, and independent review lineage.
-Use local `gemma4:31b-mlx` for ongoing offline teacher generation, without
-changing the production model. The September 19 writer approval covered one
+Following Hayden's September 21 approval, local `gemma4:31b-mlx` is the text
+generation default for pipeline work and offline teachers, not only identity
+review. Vision and embeddings retain their separate models. Selecting 31B is
+not a completed semantic gate: retain recorded failures and controls, validate
+the combined configuration before restarting ingestion, and keep generated
+training candidates separate from approved targets. Set
+`OLLAMA_EXTRACTION_MODEL=gemma4:26b-mlx` for historical 26B rollback replays;
+never silently replay a different model under the old label.
+The September 19 writer approval covered one
 completed batch of 24 Gateway generations, not recurring remote tests or
 teacher generation. Existing approved Jev audits remain separate. See
 [curation replay findings](./docs/training-data-curation.md) for the bounded

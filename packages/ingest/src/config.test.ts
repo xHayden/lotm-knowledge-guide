@@ -11,7 +11,18 @@ describe("ingestion chat provider configuration", () => {
 
     expect(config.LLM_CHAT_PROVIDER).toBeUndefined();
     expect(config.AI_GATEWAY_API_KEY).toBeUndefined();
-    expect(config.OLLAMA_EXTRACTION_MODEL).toBeTruthy();
+    expect(config.OLLAMA_EXTRACTION_MODEL).toBe("gemma4:31b-mlx");
+    expect(config.OLLAMA_VISION_MODEL).toBe("gemma4:26b-mlx");
+    expect(config.OLLAMA_EMBEDDING_MODEL).toBe("qwen3-embedding:8b");
+  });
+
+  it("allows the old local text model for exact rollback replays", () => {
+    const config = parseIngestionConfig({
+      ...requiredEnvironment,
+      OLLAMA_EXTRACTION_MODEL: "gemma4:26b-mlx",
+    });
+    expect(config.OLLAMA_EXTRACTION_MODEL).toBe("gemma4:26b-mlx");
+    expect(config.OLLAMA_VISION_MODEL).toBe("gemma4:26b-mlx");
   });
 
   it("requires a nonempty Gateway key when Gateway is selected", () => {

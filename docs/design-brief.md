@@ -237,11 +237,11 @@ does not expose a later classification, owner, ability, or identity.
 
 - Frontend/server: Astro
 - Database: local Supabase/PostgreSQL with pgvector
-- Extraction/synthesis: local Ollama `gemma4:26b-mlx` by default, with
+- Extraction/synthesis: local Ollama `gemma4:31b-mlx` by default, with
   opt-in Vercel AI Gateway semantic text chat
 - Extraction model context window: 262,144 tokens
 - Embeddings: `qwen3-embedding:8b` at 1,024 dimensions by default;
-  `gemma4:26b-mlx` does not expose embedding capability
+  the Gemma chat models do not expose embedding capability
 - Image processing is deterministic: EPUB extraction, storage, and canonical
   chapter placement are sufficient for publication
 - Pixel-level vision descriptions are deliberately not generated or displayed

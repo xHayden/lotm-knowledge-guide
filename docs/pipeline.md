@@ -578,7 +578,17 @@ a designation string match. Explicit typed connections keep their links.
 
 ## Model transport boundary
 
-Semantic text chat defaults to local Ollama/Gemma. Setting
+Semantic text chat defaults to local Ollama `gemma4:31b-mlx`, following the
+September 21 approval for higher-quality pipeline/data generation. This
+selects one local text model across stages, not a per-stage fallback. Vision
+remains `gemma4:26b-mlx`; embeddings remain `qwen3-embedding:8b`. The existing
+`OLLAMA_EXTRACTION_MODEL` override selects `gemma4:26b-mlx` for old-model A/B
+and byte-faithful historical replays. The standing resolver gate uses this
+same configured local model rather than a hard-coded 26B tag. Model selection
+participates in existing caches and private provenance; it does not certify
+semantic correctness or turn generated outputs into approved training data.
+See the [31B validation record](./local-31b-validation-2026-09-21.md).
+Setting
 `LLM_CHAT_PROVIDER=vercel-ai-gateway` routes the same extraction, identity,
 component-review, audit-review, and editorial controller calls
 through Vercel's fixed OpenAI-compatible endpoint. The current test model is

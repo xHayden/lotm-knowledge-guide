@@ -53,6 +53,7 @@ import {
   sortCurrentCardSegment,
 } from "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/packages/ingest/src/pipeline/identity-resolution.ts";
 import { parseStructuredContent } from "./packages/llm/src/index.ts";
+import { getConfig } from "./packages/ingest/src/config.ts";
 import {
   entityResolutionDemonstrationsV2Guarded,
   entityResolutionDemonstrationsV2GuardedSalient,
@@ -64,8 +65,9 @@ import {
 const REPO = "/Users/haydencarpenter/Books/LOTM/knowledge-tracker";
 const FIXTURE = `${REPO}/.replay-joint-gate-cases.json`;
 const DB_URL = "postgresql://postgres:postgres@127.0.0.1:55322/postgres";
-const OLLAMA = "http://127.0.0.1:11434";
-const MODEL = "gemma4:26b-mlx";
+const replayConfig = getConfig();
+const OLLAMA = replayConfig.OLLAMA_BASE_URL;
+const MODEL = replayConfig.OLLAMA_EXTRACTION_MODEL;
 const SEED = 42;
 
 // The combined production selection (identity-resolution.ts resolveWithModel,
@@ -728,6 +730,7 @@ async function run(keys, { dry, runs, armName, extraCases }) {
   const arm = arms[armName];
   if (!arm) throw new Error(`unknown arm ${armName}`);
   console.log(`arm: ${armName}`);
+  console.log(`local model: ${MODEL}`);
   const frozen = JSON.parse(readFileSync(FIXTURE, "utf8"));
   if (extraCases) frozen.push(...JSON.parse(readFileSync(extraCases, "utf8")));
   if (new Set(frozen.map((c) => c.key)).size !== frozen.length) throw new Error("Duplicate replay case key");
