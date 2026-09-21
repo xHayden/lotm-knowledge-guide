@@ -256,6 +256,17 @@ There is therefore no downstream merge cleanup or second identity authority.
 
 #### Component-kind review (`COMPONENT_KIND_REVIEW`, default on)
 
+`COMPONENT_KIND_POTION_SCOPE` defaults on. Only an accepted
+`priorOrInitialKind=potion` receives the formula/rank scope clarification:
+mentioning its formula does not by itself establish a new kind. Explicit
+rank or recipe evidence may still justify a model-owned change. The existing
+enum selects prompt context, never a verdict. Other kinds keep the previous
+prompt exactly; broad insertion regressed a person control. The selected
+prompt participates in cache identity. `0` restores the previous prompt for
+all kinds, with no extra call, output field, validator or retry.
+The [recorded replay](./potion-kind-scope-replay-2026-09-21.md) includes the
+rejected broad instruction and legitimate potion-to-rank/recipe controls.
+
 `COMPONENT_KIND_KEEP_EVIDENCE` (default on) allows optional evidence when the
 returned kind equals `priorOrInitialKind`. All supplied citations still pass
 the same role, source-reference, unique exact-span, and duplicate-span checks.

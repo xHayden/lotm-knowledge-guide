@@ -29,7 +29,7 @@ import {
   type FocusedEvidenceSource,
   type FocusedEvidenceWireCitation,
 } from "./focused-evidence-contracts";
-import { componentKindReviewSystemPrompt } from "./component-kind-review-prompt";
+import { selectComponentKindReviewPrompt } from "./component-kind-review-prompt";
 import {
   acceptedComponentKindReviewPartitionSchema,
   assertComponentKindDecisionContract,
@@ -355,6 +355,10 @@ async function reviewOneComponent(input: {
   const evidenceSources = focusedEvidenceSources(evidenceScopes);
   const schema = scopedWireDecisionSchema(evidenceSources);
   const request = modelRequest(input.component, evidenceSources);
+  const systemPrompt = selectComponentKindReviewPrompt(
+    input.config,
+    input.component.priorOrInitialKind,
+  );
   const allowUnchangedEvidence =
     input.config.COMPONENT_KIND_KEEP_EVIDENCE !== "0";
   const modelIdentity = chatModelIdentity(input.config);
@@ -374,7 +378,7 @@ async function reviewOneComponent(input: {
         timeoutMaxRetries: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0" ? modelOperationMaxRetries : undefined,
       },
       generationContract,
-      systemPrompt: componentKindReviewSystemPrompt,
+      systemPrompt,
       wireSchema: z.toJSONSchema(schema),
       request,
       ...(allowUnchangedEvidence ? { allowUnchangedEvidence: true } : {}),
@@ -396,7 +400,7 @@ async function reviewOneComponent(input: {
             [
               {
                 role: "system",
-                content: componentKindReviewSystemPrompt,
+                content: systemPrompt,
               },
               { role: "user", content: JSON.stringify(request) },
             ],

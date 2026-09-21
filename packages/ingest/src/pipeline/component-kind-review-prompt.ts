@@ -1,3 +1,5 @@
+import type { EntityKind } from "@lotm/db";
+import type { IngestionConfig } from "../config";
 import {
   maximumComponentKindSupportingEvidenceSpans,
 } from "./component-kind-review-contracts";
@@ -52,3 +54,23 @@ establishes a different category for this designation: a conflicting candidate
 hint is not evidence, and lineage wording such as a branch of X keeps X in its
 own established category (a branch of a language is a language).
 `.trim();
+
+const potionScopeInstruction =
+  "A reference to the formula for an established potion does not establish a change of that potion into a Sequence rank or recipe. Keep the accepted object at its own referent scope: sequence requires supplied source establishing the rank, not an inference from a potion name or later-story knowledge. If this is only a formula-for association, preserve priorOrInitialKind.\n";
+
+export function selectComponentKindReviewPrompt(
+  config: Pick<IngestionConfig, "COMPONENT_KIND_POTION_SCOPE">,
+  priorOrInitialKind: EntityKind,
+) {
+  // Select relevant context using the existing schema enum, not source words.
+  // The model may still reclassify a potion when source establishes the rank
+  // or recipe. Other kinds retain the exact previous prompt: broad insertion
+  // regressed a legitimate person control in the recorded replay battery.
+  return config.COMPONENT_KIND_POTION_SCOPE !== "0" &&
+    priorOrInitialKind === "potion"
+    ? componentKindReviewSystemPrompt.replace(
+        "An accepted specific priorOrInitialKind stays",
+        `${potionScopeInstruction}An accepted specific priorOrInitialKind stays`,
+      )
+    : componentKindReviewSystemPrompt;
+}

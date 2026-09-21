@@ -61,6 +61,33 @@ beforeEach(() => {
 });
 
 describe("isolated accepted-component kind review", () => {
+  it("keys potion-scope guidance with its prompt without changing the packet or schema", async () => {
+    const packet = component({
+      handle: "component:known-potion",
+      referentHandle: "r0",
+      name: "Moon tea",
+      sourceOrder: 1,
+      targetText: "She wanted the formula for Moon tea.",
+      priorOrInitialKind: "potion",
+    });
+    vi.mocked(structuredChat).mockResolvedValue({
+      kind: "potion", rationale: "The established kind is unchanged.",
+    });
+    const on = { config, partition: partition([packet]) };
+    await reviewAcceptedIdentityComponentKinds(on);
+    await reviewAcceptedIdentityComponentKinds(on);
+    expect(structuredChat).toHaveBeenCalledTimes(1);
+    await reviewAcceptedIdentityComponentKinds({
+      ...on, config: { ...config, COMPONENT_KIND_POTION_SCOPE: "0" },
+    });
+    expect(structuredChat).toHaveBeenCalledTimes(2);
+    const [enabled, disabled] = vi.mocked(structuredChat).mock.calls;
+    expect(enabled![2][0]).not.toEqual(disabled![2][0]);
+    expect(enabled![2].slice(1)).toEqual(disabled![2].slice(1));
+    expect(enabled![1].toJSONSchema()).toEqual(disabled![1].toJSONSchema());
+    expect(cacheState.values.size).toBe(2);
+  });
+
   it("keeps the wire request identical across keep-evidence arms and separates their caches", async () => {
     const packet = component({
       handle: "component:keep-evidence-cache",

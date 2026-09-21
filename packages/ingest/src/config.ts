@@ -356,6 +356,9 @@ const environmentSchema = z.object({
   // in the private model receipt/cache, not a new kind-assignment claim.
   // "0" restores rejection of evidence on keep decisions.
   COMPONENT_KIND_KEEP_EVIDENCE: z.enum(["0", "1"]).optional(),
+  // Scope clarification for an already-classified potion; the model still
+  // owns any kind change. "0" restores the previous prompt byte-for-byte.
+  COMPONENT_KIND_POTION_SCOPE: z.enum(["0", "1"]).optional(),
   // Zero-published-snapshot recovery: an entity whose snapshot publication
   // failed at an earlier boundary re-enters the projection population at every
   // later boundary until a snapshot publishes (closes the 7/308 black hole
