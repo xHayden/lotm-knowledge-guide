@@ -100,6 +100,14 @@ generation can vary. Tool results already observed are retained; rerunning a
 historical state-mutating controller needs its own isolated replay harness.
 Stored code is a process-start snapshot, not a vendored runtime or container.
 
+Source-block capture is not lossless EPUB-structure capture. The current parser
+flattens inline markup and does not retain footnote-reference links. A Chapter 6
+audit found the explicit `noteref` link from `Jotun1` to the separate
+`Language of Giants.` note missing from model input. Keep the original EPUB
+alongside its recorded source hash when backing up; the captured text alone
+cannot reconstruct that link. This is an input-coverage gap even when every
+model request and source-block hash verifies.
+
 Old missing traces cannot be recovered. Existing caches are not invalidated
 merely to fabricate provenance, and a legacy warm hit remains explicitly
 incomplete. Instrumented source files can change existing source-fingerprint

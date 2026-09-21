@@ -184,7 +184,39 @@ unchanged by the question-binding experiment, and no ingestion authority or
 new production call was added. Private artifacts are
 `comparison-bound-pair-probe-20260921`, `comparison-breadth-ch1-20260921`,
 `comparison-breadth-ch2-20260921`, and the two
-`comparison-bound-breadth-ch{1,2}-20260921` runs.
+`comparison-bound-breadth-ch{1,2}-20260921` runs. The same bound questions
+agreed on 167/173 Chapter 3 comparisons and 66/75 Chapter 7 comparisons
+(`comparison-bound-breadth-ch{3,7}-20260921`). Chapter 7 correctly flagged
+both person/code-name splits, but still produced false card/person and
+potion/person joins. These are diagnostic leads, not automatic corrections.
+Chapter 4's completed replay agreed on 203/208 comparisons; all five remaining
+questions chose insufficient identity context rather than an opposite join
+(`comparison-bound-breadth-ch4-20260921`). This still does not audit omitted
+comparisons or certify the local decisions.
+
+Explicit endpoint names also improved the all-candidate continuation probe:
+eight of nine cases matched their source-reviewed expectation in all three
+repeats (`comparison-bound-continuation-probe-20260921`). The full-formula-span
+contrast remained unstable. The earlier potion-name-only span and the full
+formula span must not be treated as interchangeable, and this result is still
+not calibration for a production confidence threshold.
+
+A later 14-case endpoint battery adds the physical namesake and exact
+full-formula-span contrasts explicitly. Bound identity wording passed 12/14
+cases unanimously: it wrongly joined the borrowed persona to the physical
+card 3/3 and was unstable on the formula/potion contrast. Asking whether the
+occurrence belongs among the candidate's **designations** passed 13/14,
+correcting the formula contrast but retaining the card false join 3/3.
+Quoting the candidate's supplied evidence directly in that question did not
+repair it (13/14 after retrying one failed packet). Correct description/father
+continuations and wrong card joins had overlapping confidence ranges.
+Artifacts are `scope-pair-controls-audit-20260921`,
+`scope-filing-controls-audit-20260921`,
+`scope-filing-evidence-controls-audit-20260921`, and its separate
+`scope-filing-evidence-controls-retry-20260921` continuation. These are
+source-reviewed controls, not whole-corpus accuracy estimates; none establishes
+an automatic identity-repair gate. Preserve the negative namesake control even
+when a wording fixes the positive person/name comparison.
 
 `--replay` verifies the question-contract hash; use the original contract for
 an exact replay. `--failed-only` skips matching completed packet receipts even
