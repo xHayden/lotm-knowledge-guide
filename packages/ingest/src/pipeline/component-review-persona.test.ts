@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { IngestionConfig } from "../config";
 import {
   componentReviewPersonaContractSentence,
+  componentReviewIdentityEndpointSentence,
   componentReviewSubjectBindingSentence,
   componentReviewSystemPromptFor,
 } from "./component-review";
@@ -16,10 +17,11 @@ const personaOff = {
 } as unknown as IngestionConfig;
 const subjectOff = {
   CLAIM_GROUNDING_SUBJECT_CHECK: "0",
+  COMPONENT_REVIEW_IDENTITY_ENDPOINTS: "0",
 } as unknown as IngestionConfig;
-const bothOn = {} as IngestionConfig;
+const bothOn = { COMPONENT_REVIEW_IDENTITY_ENDPOINTS: "0" } as IngestionConfig;
 
-// The extraction contract's shared fragments the review mirror must keep
+// The legacy extraction contract's shared fragments its rollback mirror keeps
 // byte-identical (extract.ts personaAdoptionSentence is module-private, but
 // relationshipsDetailsPersonaTask embeds it verbatim).
 const adoptionTriggerFragment =
@@ -28,6 +30,17 @@ const epithetGuardFragment =
   "A description, reputation, or epithet — the mysterious man, a veteran, the one they call the Grey Fox — is not an adoption; it never supports confirmed same_identity_as, and a card or title merely read out, listed, or displayed is not adopted by anyone.";
 
 describe("component review persona-adoption contract", () => {
+  it.each(["0", "1"] as const)("replaces only the unsafe adoption clause with identity context %s", (identityContext) => {
+    const config = { COMPONENT_REVIEW_IDENTITY_CONTEXT: identityContext } as IngestionConfig;
+    const previous = componentReviewSystemPromptFor({ ...config, COMPONENT_REVIEW_IDENTITY_ENDPOINTS: "0" });
+    const current = componentReviewSystemPromptFor(config);
+    expect(current).toBe(previous.replace(componentReviewPersonaContractSentence, componentReviewIdentityEndpointSentence));
+    expect(current).toContain("BOTH primary and secondary endpoints");
+    expect(current).not.toContain("adoption utterance is itself confirmed durable identity");
+    expect(componentReviewSystemPromptFor({ ...config, COMPONENT_REVIEW_PERSONA_CONTRACT: "0" }))
+      .not.toContain(componentReviewIdentityEndpointSentence);
+  });
+
   it("keeps the pre-contract prompt byte-identical under the 0 arm", () => {
     const prompt = componentReviewSystemPromptFor(personaOff);
     expect(prompt).toContain(
@@ -41,7 +54,7 @@ describe("component review persona-adoption contract", () => {
     );
   });
 
-  it("adds exactly one persona sentence in the default arm", () => {
+  it("preserves the legacy adoption sentence in the endpoint rollback arm", () => {
     const legacy = componentReviewSystemPromptFor(personaOff);
     const extended = componentReviewSystemPromptFor(bothOn);
     // The ONLY difference between arms is the persona-contract sentence
@@ -70,7 +83,7 @@ describe("component review persona-adoption contract", () => {
     expect(subjectOnly).not.toContain("in-scene adoption");
   });
 
-  it("mirrors the validated extraction contract fragments verbatim", () => {
+  it("keeps the legacy extraction contract fragments verbatim for rollback", () => {
     // Fix-reversal guard: the reviewer's sentence must stay in sync with the
     // claims-phase persona contract it mirrors. Both the adoption trigger
     // list and the epithet/read-out guard are byte-identical between the

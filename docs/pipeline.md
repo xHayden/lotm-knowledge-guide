@@ -364,6 +364,18 @@ whether the actual claim belongs to those endpoints. Manifest, source payload,
 cache dependencies, and optional read-only Jev shadow share the same cards.
 `0` restores display-name-only cards and the prior source-tool payload.
 
+`COMPONENT_REVIEW_IDENTITY_ENDPOINTS` defaults on within the existing
+`COMPONENT_REVIEW_PERSONA_CONTRACT`. A naming utterance establishes a
+designation of its bearer, not identity with another object that supplied the
+name. The terminal reviewer judges the actual endpoints and is instructed to
+inspect both existing endpoints' prior facts before accepting a confirmed
+identity edge. This is model judgment, not a kind-based veto or a new pass;
+the existing scoped tools and retry contract are unchanged. Legitimate later
+identity revelations remain admissible. `0` restores the legacy adoption
+sentence byte-for-byte; disabling the parent contract removes either sentence.
+The selected prompt keys the review cache, and the effective flag is recorded
+in publication provenance. See the [endpoint replay](./identity-endpoint-replay-2026-09-21.md).
+
 `COMPONENT_REVIEW_KEYED_DECISIONS` defaults on for multi-candidate components.
 Their generation schema requires an exact object key for every candidate
 index, each containing `[disposition, rationale]`. Single-candidate requests

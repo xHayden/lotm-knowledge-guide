@@ -283,43 +283,21 @@ export const componentReviewSubjectBindingSentence =
   " Observation and structured-detail subject correctness is equally yours: the manifest subject is the entity this fact will publish under, so when the readerText or the evidence names its subject and that subject is a different registry entity than the manifest subject, the fact belongs to another referent — reject.";
 
 /**
- * Persona-adoption identity contract mirrored from the claims phase
- * (extract.ts personaAdoptionSentence, flag EXTRACT_PERSONA_IDENTITY_CONTRACT,
- * replay-validated 3/3 on the real ch6 Fool / ch7 Hanged Man adoption scenes).
- * Without the mirror this reviewer REVERSES that validated fix: its
- * momentary-event/speech-act doctrine plus the quote-entailment mandate
- * rejected every adopted-persona confirmed same_identity_as edge extraction
- * emitted on the audited ch1-10 corpus (ch6 zhou-mingrui-the-fool, ch7
- * gleaning fool edge, ch7 alger-hanged-man; recorded rationales cite exactly
- * the two clauses above), leaving zero identity rows for the reader union.
- * The first sentence adapts the extraction contract's emit instruction to
- * review authority (the utterance IS the evidence; accept rather than emit)
- * and names the cross-block shape the audited ch6 packet needs (addressing
- * formula "You can address me as…" in the adjacent block, spoken name in the
- * target block). The closing epithet/read-out guard is VERBATIM from the
- * extraction sentence so analogy and card-enumeration controls stay rejected.
- * Gated by COMPONENT_REVIEW_PERSONA_CONTRACT (config.ts, default ON); the
- * leading space splices it after "graph relationship.".
- *
- * DOCUMENTED RESIDUAL (not chased, per the validation ethic): the sentence
- * repairs the adoption EDGES whose packets contain the adoption evidence
- * (ch6 Fool cross-block, ch7 gleaning Fool — both prior-entity endpoints, so
- * the reader union repair is complete for Klein<->The Fool). It does NOT
- * flip (a) the ch7 Alger/Hanged Man packets, whose designation-question
- * formula (b38/b40) lies OUTSIDE the reviewer's deterministic +/-1 adjacent
- * block window around b42 — an information-insufficiency in the packet, not
- * a prompt failure (a window/representation change needs its own battery) —
- * or (b) the persona ENTITY candidates (Justice/Hanged Man, minted as NEW
- * person/item entities at ch7): three replayed wordings, including explicit
- * accept-the-persona-entity and frozen-kind clauses, all failed 3/3 with the
- * reviewer consistently reasoning the persona is "not a separate registry
- * person" — so accepted Audrey<->Justice edges still cascade-drop with their
- * rejected entity (enforceAcceptedEntityDependencies), matching baseline
- * (no regression). The unshipped clause variants and their 3/3 failures are
- * recorded in the .replay-persona-review.mjs battery logs.
+ * Legacy adoption contract, retained for exact request rollback. Earlier
+ * validation checked adoption text without identifying the stored endpoint;
+ * Chapter 6's accepted edge actually joined a person to a physical card.
+ * See docs/identity-endpoint-replay-2026-09-21.md. The leading space is part
+ * of the archived prompt bytes.
  */
 export const componentReviewPersonaContractSentence =
   " An in-scene adoption is the exception: when a person adopts, is assigned, or thereafter answers to a code name, card name, title, or persona — call me X, my designation shall be X, you shall be X — the adoption utterance is itself confirmed durable identity, and it is exact support for a same_identity_as relationship with confirmed epistemicStatus between that person and the adopted designation's registry topic, even when the addressing formula and the spoken name sit in adjacent dialogue blocks. A description, reputation, or epithet — the mysterious man, a veteran, the one they call the Grey Fox — is not an adoption; it never supports confirmed same_identity_as, and a card or title merely read out, listed, or displayed is not adopted by anyone.";
+
+/** Terminal endpoint judgment, not a second designation assignment. The old
+ * contract above remains only for byte-identical rollback. A borrowed name
+ * cannot establish identity with the object that supplied it. Replay covers
+ * both historical cards and the current identity-context configuration. */
+export const componentReviewIdentityEndpointSentence =
+  " An in-scene naming or adoption establishes a designation of its bearer. This supports confirmed same_identity_as only when BOTH registry endpoints denote that same bearer: adopting a name borrowed from a card, organization, role, or other object does not make the person that other object. Check the actual registry topics, not merely the words in readerText. If the adopted name's registry topic instead denotes the object that supplied the name, reject that wrong-endpoint identity edge even though the adoption itself is real. When endpoint scope is unclear, inspect its prior facts; prior state identifies the endpoint but is not evidence for a new current-chapter claim. An addressing formula and spoken name in adjacent dialogue blocks can establish adoption. A name merely listed or displayed, or a reputation, description, or comparison, does not establish confirmed identity. Before accepting confirmed same_identity_as between existing registry endpoints, use get_prior_component_facts for BOTH primary and secondary endpoints to establish what each stored object denotes. Frozen names describe each object; they do not prove identity between different object handles. If either endpoint cannot be identified, defer instead of assuming its name denotes the newly adopted persona.";
 
 /**
  * COMPONENT_REVIEW_PERSONA_CONTRACT flag read (registered in config.ts).
@@ -356,7 +334,9 @@ export function componentReviewSystemPromptFor(
       ? componentReviewSubjectBindingSentence
       : "",
     componentReviewPersonaContractEnabled(config)
-      ? componentReviewPersonaContractSentence
+      ? config.COMPONENT_REVIEW_IDENTITY_ENDPOINTS !== "0"
+        ? componentReviewIdentityEndpointSentence
+        : componentReviewPersonaContractSentence
       : "",
     config.COMPONENT_REVIEW_KEYED_DECISIONS !== "0" && candidateCount > 1
       ? 'Return one [disposition, rationale] pair for every candidate index, keyed by that index inside the decisions object:\n{"decisions":{"0":["accept","Exact source supports it."],"1":["reject","Wrong endpoint."]}}\nUse the actual candidate indexes and judge each disposition independently.'

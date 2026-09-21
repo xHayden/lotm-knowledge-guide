@@ -207,23 +207,14 @@ const environmentSchema = z.object({
   // the real Fool/Hanged Man adoption scenes; epithet controls clean. "0"
   // restores the prior task+demonstration.
   EXTRACT_PERSONA_IDENTITY_CONTRACT: z.enum(["0", "1"]).optional(),
-  // Persona-adoption identity contract for the terminal component reviewer
-  // (component-review.ts): mirrors the replay-validated extraction sentence
-  // above into the review system prompt, whose momentary-event/speech-act
-  // doctrine plus quote-entailment mandate otherwise REVERSE the extraction
-  // fix — on the audited ch1-10 corpus the reviewer rejected every adopted-
-  // persona confirmed same_identity_as edge extraction emitted (ch6/ch7 Fool
-  // and Hanged Man adoptions, recorded rationales citing "speech act"),
-  // leaving zero identity rows for the reader union. Replay-validated 3/3
-  // against the RECORDED, byte-proven review packets with controls
-  // (.replay-persona-review.mjs): the Fool adoption edges accept and the
-  // analogy/endpoint/collective rejections hold; the ch7 Hanged Man packets
-  // (adoption formula outside the reviewer's adjacent-block window) and the
-  // persona ENTITY candidates remain documented residuals — see the sentence
-  // comment in component-review.ts. "0" restores the prior system prompt
-  // byte-for-byte (request-identical; review cache keys still rotate on the
-  // module fingerprint).
+  // Includes a naming/adoption contract in terminal review. "0" removes it;
+  // IDENTITY_ENDPOINTS below selects the scoped or legacy wording. Earlier
+  // adoption-only validation missed a physical-card endpoint; see the
+  // endpoint replay report before using the legacy wording.
   COMPONENT_REVIEW_PERSONA_CONTRACT: z.enum(["0", "1"]).optional(),
+  // Require identity of the actual stored endpoints, not merely adoption of
+  // their spelling. "0" restores the legacy persona-adoption sentence.
+  COMPONENT_REVIEW_IDENTITY_ENDPOINTS: z.enum(["0", "1"]).optional(),
   // Extraction task-string contract symmetry (extract.ts): mirrors contract
   // clauses that existed in only one sibling task into the RECALL claim
   // channels (claim_recall, targeted_gleaning) that emit the same claim
