@@ -238,6 +238,10 @@ their shared writer selector includes boundary, lazy, backfill and ask-tool
 recap paths. `READER_LOCAL_WRITER=0` explicitly restores the former Gateway
 writer, not an automatic fallback. The interactive ask agent and Jev remain
 separate. Existing stored prose is not rewritten by a model-setting change.
+The local digest writer disables thinking after its recorded failure/control
+replay (`READER_DIGEST_LOCAL_NO_THINK=0` restores `low`). Do not apply that
+setting to recaps or other stages by analogy; the recap comparison had mixed
+results and was not adopted. See the 31B validation record for both arms.
 Vision and embeddings retain their separate models. Selecting 31B is
 not a completed semantic gate: retain recorded failures and controls, validate
 the combined configuration before restarting ingestion, and keep generated

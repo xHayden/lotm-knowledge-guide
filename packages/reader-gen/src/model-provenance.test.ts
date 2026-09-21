@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   chapterRecaps,
   createReaderScope,
@@ -59,12 +59,14 @@ function memoryDatabase() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv("READER_DIGEST_LOCAL_NO_THINK", "1");
   vi.mocked(resolveReaderScope).mockResolvedValue(scope);
   vi.mocked(getMentionedReaderTopics).mockResolvedValue([]);
   vi.mocked(structuredChat).mockResolvedValue({
     status: "The mirror is cracked.", portrait: "Mara has found a cracked mirror.", recap: "Mara found a cracked mirror.",
   });
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe.each([
   {name: "local with an inactive Gateway model", config: {...local, AI_GATEWAY_MODEL: "remote-inactive"}, expected: "gemma4:31b-mlx"},
@@ -75,6 +77,9 @@ describe.each([
     const {db, writes} = memoryDatabase();
     await generateEntityDigest(db, config, scope, page, 1);
     expect(vi.mocked(structuredChat).mock.calls[0]?.[0]).toBe(config);
+    expect(vi.mocked(structuredChat).mock.calls[0]?.[3]?.think).toBe(
+      config.LLM_CHAT_PROVIDER === "vercel-ai-gateway" ? "low" : false,
+    );
     expect(writes).toHaveLength(1);
     expect(writes[0]?.table).toBe(entityDigests);
     expect(writes[0]?.row.model).toBe(expected);
@@ -85,8 +90,19 @@ describe.each([
     const result = await getChapterRecap(db, scope, 1, config);
     expect(result?.body).toBe("Mara found a cracked mirror.");
     expect(vi.mocked(structuredChat).mock.calls[0]?.[0]).toBe(config);
+    expect(vi.mocked(structuredChat).mock.calls[0]?.[3]?.think).toBeUndefined();
     expect(writes).toHaveLength(1);
     expect(writes[0]?.table).toBe(chapterRecaps);
     expect(writes[0]?.row.model).toBe(expected);
+  });
+});
+
+it("restores the former local digest thinking policy without switching providers", async () => {
+  vi.stubEnv("READER_DIGEST_LOCAL_NO_THINK", "0");
+  const {db} = memoryDatabase();
+  await generateEntityDigest(db, local, scope, page, 1);
+  expect(vi.mocked(structuredChat).mock.calls[0]?.[0]).toBe(local);
+  expect(vi.mocked(structuredChat).mock.calls[0]?.[3]).toMatchObject({
+    operation: "entity_digest", think: "low", numPredict: 4096, timeoutMs: 180_000,
   });
 });

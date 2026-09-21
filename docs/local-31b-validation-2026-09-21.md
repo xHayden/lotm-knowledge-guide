@@ -48,7 +48,7 @@ Jev confidence do not turn them into approved training targets. See
 - Configuration tests: 4/4, including explicit old-model override and unchanged
   vision/embedding settings.
 - Ingestion typecheck and production build pass.
-- Full unit suite: 1,047 passed, zero failed, one skipped. Private JSON:
+- Initial model-selection unit suite: 1,047 passed, zero failed, one skipped. Private JSON:
   `.data/jev-audit/local-31b-full-tests-20260921.json`.
 - Kind controller: **63/63**, all 21 cases unanimous over three repetitions.
   This includes all 18 standing cases, the exact recorded formula-context
@@ -162,26 +162,88 @@ selection, evidence-length policy, writer output ceilings, retry boundaries,
 concurrency and fail-soft publication behavior stay unchanged. No migrations,
 source mutation, reader UI redesign or identity authority are involved.
 
-The focused routing/provenance suite has 24 passing tests: no-key local paths,
+The focused routing/provenance suite has 25 passing tests: no-key local paths,
 explicit remote rollback, local model overrides, correct stored model labels,
 publication gating, stage disabling, failure without remote fallback, and
-independent ask-model selection. Three app-configuration tests run in Node to
+independent ask-model selection, plus the local digest thinking rollback.
+Three app-configuration tests run in Node to
 exercise the actual backfill environment branch rather than Vite's static
 environment snapshot. Typechecks pass for ingestion and reader generation;
 Astro check has zero errors and three pre-existing hints.
 
-A read-only local writer replay is in progress in
-`.data/jev-audit/local-31b-writers-vnsIiE`: four previously audited digest inputs
-and two complete chapter-recap inputs, three repeats each. Ordered source,
-current prompt/schema and schema key order are checked against archived wires
-before sending; production local transport, structured parser, retries and
-the existing 180-second writer timeout are exercised. No prose is published.
-Outputs remain unapproved training candidates; schema success is not a
-semantic quality certificate.
+Final full unit suite: **1,070 passed, zero failed, one skipped**, recorded in
+`.data/jev-audit/local-31b-final-tests-20260921.json`. Ingestion and reader-gen
+typechecks and the production build pass after the digest-only policy change.
+
+Two read-only local writer arms completed: four previously audited digest
+inputs and two complete chapter-recap inputs, three repeats each. Ordered
+source, current prompt/schema and schema key order were checked against
+archived wires before sending; production local transport, structured parser,
+retries and the existing 180-second writer timeout were exercised. All 18
+operations in each arm eventually completed, but first-call outcomes differ:
+
+| Stage / thinking arm | Completed | One-call completions | Total calls | Summed operation time |
+| --- | --- | --- | --- | --- |
+| Digest / original `low` | 12/12 | 5/12 | 21 | 736.2 s |
+| Digest / `false` | 12/12 | 12/12 | 12 | 72.8 s |
+| Recap / original `low` | 6/6 | 5/6 | 7 | 460.6 s |
+| Recap / `false` | 6/6 | 3/6 | 9 | 164.3 s |
+
+The second arm asserted **exact first-request byte equality with only `think`
+changed**, including model, source order, prompts, schemas, key order, seed
+and output ceilings. Raw requests, responses, failed first answers, repairs,
+whole-operation retries and before/after model digests remain in
+`local-31b-writers-vnsIiE` (`low`) and `local-31b-writers-fYbC8R` (`false`).
+Times include warmed repeats and repairs; this is not a cold throughput
+benchmark. No GPU model tests ran concurrently with these writer arms.
+
+Adopted **only for local entity digests**: `READER_DIGEST_LOCAL_NO_THINK=1`,
+with `0` restoring the exact prior `low` policy. Gateway digests are unchanged.
+No prompt, parser, token ceiling or retry was added. Unit coverage checks the
+actual generator's options and stored provenance. The recap arm was not
+adopted: all three Chapter 2 trials needed a repair where the original arm
+needed none, and semantic results remained mixed. Faster generation alone is
+not sufficient reason to change that stage. All recaps still use local 31B
+under the approved provider switch, with their original thinking policy.
+
+Blinded Jev reviewed each unique final-output packet three times, retaining
+lineage for all generated repeats: 19 packets including four controls for
+`low`, 15 for `false`. The four faithfulness controls (supported sparse prose
+and deliberately unsupported properties) matched all 12 expected answers in
+each batch. The no-thinking digests retain the supported sparse properties
+and ritual quantities, order and qualified effect; all three richer character
+outputs still receive unsupported-content flags. All final generated outputs
+in both batches were judged adequate in coverage and free of padding, but
+recap faithfulness includes failures and disagreement. These are diagnostic
+judgments, not independently verified accuracy labels or approved targets.
+
+Direct inspection also finds risks beyond JSON: synthesis can attach language
+learning to university studies without that link in the supplied ledger.
+Some recaps in **both** arms frame Chapter 2 as another awakening although its
+supplied opening continues an already-awake character's reaction. Existing
+ledger contamination is separate: repeating its uncertain ritual purpose or
+mixed character identity is not evidence the writer independently verified
+the source. Retain these as curation/audit leads; none of the replay outputs
+is approved for training. No generated prose was published.
+
+Complete Jev packets and results are `local-writer-jev-cases-0s9XmE` /
+`local-writer-jev-low-complete-20260921` and `local-writer-jev-cases-8r1ylQ` /
+`local-writer-jev-off-complete-20260921`. An earlier seven-output partial probe
+is retained as `local-writer-jev-cases-WnazpK` /
+`local-writer-jev-low-partial-20260921`, explicitly incomplete. Its generated
+lineage reused the `id` key for the original case rather than the packet;
+the complete manifests distinguish `packetId` and source `id` and supply the
+correct exact-state correlation, without changing old requests or judgments.
+Across all three writer Jev batches: 132 successful evaluations, 484,938 input
+tokens, 22,305 output tokens, $0 reported actual charges and $0.020367396
+reported market cost. These repeated offline audits are not production work.
 
 Advisory review: one shared provider selection replaces three remote-only
 assemblies, existing chat identity owns provenance, and the rollback is
-explicit. Accepted risks are local throughput/contention and cold recap
+explicit. The digest-only generation policy is an evidence-backed exception
+to leaving all writer sampling settings unchanged; it has its own default-on
+rollback, with no story-specific rule or additional semantic authority.
+Accepted risks are local throughput/contention and cold recap
 latency, not a claimed speedup. Existing caches intentionally retain prior
 prose; the switch applies to new/stale work. Migrations, destructive recovery,
 UI changes and GitHub actions are N/A. Full ingestion remains stopped pending

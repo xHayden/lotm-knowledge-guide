@@ -211,6 +211,9 @@ export async function generateEntityDigest(
   const input = digestInput(page, asOfChapter);
   const inputHash = digestInputHash(input);
   const contract = digestWritingContract();
+  const identity = chatModelIdentity(modelConfig);
+  const localNoThink = ((import.meta as { env?: Record<string, string | undefined> }).env?.READER_DIGEST_LOCAL_NO_THINK
+    ?? process.env.READER_DIGEST_LOCAL_NO_THINK) !== "0";
   const output = await structuredChat(
     modelConfig,
     contract.schema,
@@ -221,10 +224,13 @@ export async function generateEntityDigest(
         content: `Everything known about "${input.name}" through Chapter ${asOfChapter}:\n${JSON.stringify(input)}`,
       },
     ],
-    { operation: "entity_digest", numPredict: 4096, timeoutMs: 180_000 },
+    {
+      operation: "entity_digest", numPredict: 4096, timeoutMs: 180_000,
+      think: identity.provider === "ollama" && localNoThink ? false : "low",
+    },
   );
 
-  const model = chatModelIdentity(modelConfig).model;
+  const model = identity.model;
   await db
     .insert(entityDigests)
     .values({

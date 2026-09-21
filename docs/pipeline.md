@@ -759,6 +759,16 @@ new model does not erase or mass-regenerate it. New/stale generation uses the
 selected writer. Local latency, especially lazy recap calls, remains a
 measured rollout risk; the boundary producer and backfills pre-warm that cache.
 
+`READER_DIGEST_LOCAL_NO_THINK` defaults on: local entity-digest calls request
+`think: false`; `0` restores their previous `low` setting without changing
+provider, model, prompt, schema, seed, limits, or retry ownership. Gateway
+digest calls and all chapter-recap calls retain their original policy. This
+stage-specific setting reduced the recorded digest battery from 21 calls to
+12, with all 12 operations completing in one call; the analogous recap arm
+was not adopted because a control required more repairs and semantic results
+were mixed. See the [31B validation record](./local-31b-validation-2026-09-21.md).
+This is not a semantic acceptance gate or permission to train on the outputs.
+
 `READER_DIGEST_EVIDENCE_LENGTH` defaults on. The existing digest writer sizes
 status and portrait to the supplied evidence instead of a 300–600-word portrait
 target and character floors that forced sparse entries to expand. Both fields
