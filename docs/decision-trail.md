@@ -23,6 +23,9 @@ stored once. This is observation, not another semantic review or database.
   Response receipt and successful parsing/acceptance are separate events.
 - Whole-operation retry attempts, structured errors with nested causes,
   successful normalized outputs, and incremental agent tool/controller events.
+  Typed output failures retain the original schema issues in the private cause
+  chain (including field paths and allowed enum values); their operational
+  diagnostic codes remain structural and unchanged.
 - Cache inputs and outputs. A sidecar binds a cached file's content hash to its
   generating operation. A warm run references that original operation; a legacy
   cache without a sidecar explicitly has **unknown generation provenance**.

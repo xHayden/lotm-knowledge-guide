@@ -1241,6 +1241,7 @@ export function parseStructuredContent<Output>(
       `OLLAMA_STRUCTURED_SCHEMA_INVALID:${issueSummary}:ROOT_${rootShape}`
         .toLocaleUpperCase()
         .replace(/[^A-Z0-9_:.-]/g, "_"),
+      { cause: parsed.error },
     );
   }
   return parsed.data;

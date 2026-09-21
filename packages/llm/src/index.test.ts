@@ -104,6 +104,24 @@ describe("structured Ollama response parsing", () => {
     );
   });
 
+  it("preserves exact schema issues privately without expanding the diagnostic code", () => {
+    const schema = z.object({ choice: z.enum(["new", "unresolved"]) });
+    try {
+      parseStructuredContent(schema, '{"choice":"private rejected text"}');
+      throw new Error("Expected a schema failure");
+    } catch (error) {
+      expect(error).toBeInstanceOf(Error);
+      const failure = error as Error;
+      expect(failure.message).toMatch(/^OLLAMA_STRUCTURED_SCHEMA_INVALID:CHOICE:INVALID_VALUE:/);
+      expect(failure.message).not.toContain("private rejected text");
+      expect(failure.cause).toBeInstanceOf(z.ZodError);
+      expect((failure.cause as z.ZodError).issues[0]).toMatchObject({
+        code: "invalid_value", path: ["choice"], values: ["new", "unresolved"],
+      });
+      expect(isRetryableModelFailure(failure)).toBe(true);
+    }
+  });
+
   it("recovers a dropped single-array response envelope", () => {
     expect(
       parseStructuredContent(
