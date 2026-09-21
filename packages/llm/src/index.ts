@@ -1544,6 +1544,10 @@ export async function structuredAgentChat<Output>(
     timeoutMs?: number;
     operation?: string;
     onTrace?: (event: StructuredAgentTraceEvent) => void;
+    /** The decision is returned as content, not committed by tools. After a
+     * content final, keep repair/readiness turns schema-constrained. Use only
+     * when readiness supplies missing evidence rather than demanding tools. */
+    contentFinal?: boolean;
     finalReadiness?: () =>
       | { ready: true }
       | {
@@ -1676,7 +1680,10 @@ export async function structuredAgentChat<Output>(
       // (OLLAMA_AGENT_REQUIRED_WORK_STALLED). Leave working turns unconstrained
       // so the model can call tools; the forced-final turn runs with tools
       // disabled and is constrained normally. Content-final agents (the
-      // resolver, which has no finalReadiness) are unaffected.
+      // resolver, which has no finalReadiness) are unaffected. A content-final
+      // controller with readiness can select contentFinal: its optional lookup
+      // stays unconstrained, then repair/supplied-evidence turns close tools
+      // and use the response schema instead of unconstrained generation.
       format:
         toolsEnabled && options.finalReadiness
           ? undefined
@@ -1726,7 +1733,7 @@ export async function structuredAgentChat<Output>(
           role: "user",
           content: readiness.feedback,
         });
-        toolsEnabled = true;
+        toolsEnabled = !options.contentFinal;
         continue;
       }
       if (!payload.message.content) {
@@ -1767,10 +1774,12 @@ export async function structuredAgentChat<Output>(
           throw error;
         }
         repairAttempts += 1;
+        if (options.contentFinal) toolsEnabled = false;
         history.push(payload.message, {
           role: "user",
           content:
-            "Repair the preceding answer. Return only one JSON object that exactly satisfies the supplied response schema. Preserve supported content but add no prose or fences.",
+            "Repair the preceding answer. Return only one JSON object that exactly satisfies the supplied response schema. Preserve supported content but add no prose or fences." +
+            (options.contentFinal ? ` Validation error: ${error.message}` : ""),
         });
         continue;
       }

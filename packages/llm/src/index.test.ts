@@ -911,6 +911,63 @@ describe("structured agent tool calls", () => {
     expect(firstMessages[0]?.content).toContain("\"status\"");
   });
 
+  it.each([
+    [false, "not JSON"],
+    [true, "not JSON"],
+    [false, '{"decision":"same_object"}'],
+    [true, '{"decision":"same_object"}'],
+  ] as const)("constrains content-final repair and supplied-evidence turns only when selected (%s, %s)", async (contentFinal, malformed) => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const responses = [
+      { message: { role: "assistant", content: "", tool_calls: [{ function: { name: "inspect", arguments: {} } }] } },
+      { message: { role: "assistant", content: malformed } },
+      { message: { role: "assistant", content: '{"decision":"same"}' } },
+      { message: { role: "assistant", content: '{"decision":"same"}' } },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => responses.shift() };
+    }));
+    let proposed = false, supplied = false;
+    const inspect = vi.fn(async () => ({ source: "Initial exact source." }));
+    await expect(structuredAgentChat(
+      { OLLAMA_BASE_URL: "http://ollama.invalid", OLLAMA_EXTRACTION_MODEL: "test-model",
+        OLLAMA_VISION_MODEL: "test-vision", OLLAMA_EMBEDDING_MODEL: "test-embedding", OLLAMA_EMBEDDING_DIMENSIONS: 8 },
+      z.object({ decision: z.enum(["same", "different"]) }),
+      [{ role: "user", content: "Compare the supplied objects." }],
+      [{ type: "function", function: { name: "inspect", parameters: { type: "object", properties: {} } } }],
+      inspect,
+      { contentFinal,
+        onTrace: (event) => {
+          if (event.phase === "assistant" && event.content === '{"decision":"same"}') proposed = true;
+          if (event.phase === "control" && event.action === "continue_required_work") supplied = true;
+        },
+        finalReadiness: () => proposed && !supplied
+          ? { ready: false, feedback: "Additional exact source. Confirm or correct your decision.", progressKey: "source:pending" }
+          : { ready: true },
+      },
+    )).resolves.toEqual({ decision: "same" });
+    expect(inspect).toHaveBeenCalledOnce();
+    expect(bodies).toHaveLength(4);
+    expect(bodies.every(body => body.think === false)).toBe(true);
+    for (const body of bodies.slice(0, 2)) {
+      expect(body).toHaveProperty("tools");
+      expect(body).not.toHaveProperty("format");
+    }
+    for (const body of bodies.slice(2)) {
+      expect(Object.hasOwn(body, "tools")).toBe(!contentFinal);
+      expect(Object.hasOwn(body, "format")).toBe(contentFinal);
+    }
+    const repair = (bodies[2]!.messages as Array<{ content: string }>).at(-1)!.content;
+    expect(repair.includes("Validation error:")).toBe(contentFinal);
+    if (contentFinal) {
+      expect(repair).toContain(malformed === "not JSON"
+        ? "OLLAMA_STRUCTURED_SCHEMA_INVALID:ROOT:INVALID_TYPE"
+        : "OLLAMA_STRUCTURED_SCHEMA_INVALID:DECISION:INVALID_VALUE");
+    }
+    expect(JSON.stringify(bodies[3]!.messages)).toContain("Additional exact source");
+  });
+
   it("keeps revision tools available after readiness becomes true at the turn ceiling", async () => {
     const responses = [
       {
