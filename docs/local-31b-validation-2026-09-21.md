@@ -59,6 +59,60 @@ Jev confidence do not turn them into approved training targets. See
 - The live resolver gate is being evaluated; full identity/controller
   validation remains separate from these focused checks.
 
+### Resolver audit correction and runtime limit
+
+The first run, `local-31b-resolver-S5T61I`, completed the Chapter 42 b80 case
+three times. 31B selected `current:43`, an already-audited chain to the correct
+Leonard entity. The standing grader only listed those equivalent handles for
+the neighboring b84 case and incorrectly reported three failures for b80.
+The two frozen cases contain byte-identical candidate cards for all six
+documented chains, with the same expected prior root. The proof is retained
+in `leonard-root-score-proof-xP3lnr`. The grader now applies those existing
+entity-level mappings to both cases; no expected entity or model input changes.
+The wrong Klee and conjoined-name candidates remain excluded.
+
+That Bun 1.2.22 run then timed out after 254 seconds on its first b84 request,
+before a response was available. The initial b80 request spent 222.0 of its
+223.3 server seconds evaluating 26,825 input tokens; warm repeats took about
+one second. These are not interchangeable throughput measurements. The
+original wrapper's `completion.json` says exit code 0 because its `finally`
+ran before an uncaught exception set the process exit status; the actual
+process failed with `TimeoutError` and the full gate did **not** complete.
+The original files are retained. The wrapper now records exceptional
+completion as failed and preserves error name/message/cause as well as stack.
+
+The continuation uses Node 22.16, the ingestion runtime, with the existing
+production chat's 15-minute whole-request ceiling on the audit call. This
+changes no production transport deadline. Bun also has a separate socket idle
+timer; do not confuse an idle timeout with the operation's explicit deadline
+([Bun fetch timeout reference](https://bun.com/reference/globals/BunFetchRequestInit/timeout)).
+`local-31b-resolver-PwX7q6` reuses the first three completed responses only
+after verifying exact request bytes; the corrected grader returns 3/3 at
+entity level. Its remaining requests are live. They may benefit from the
+failed request's partial prefill and are not a new cold benchmark. Frozen
+expected labels are unchanged and this is not three additional generations
+of the first case.
+
+The b84 continuation selects `current:62` in all three live responses. Unlike
+the first scorer defect, this candidate's frozen historical chain really does
+point to Klee. Its source occurrence can denote Leonard while its historical
+filing destination is wrong. The independent b80 replay proposes a corrected
+chain, but that correction is not part of b84's frozen prefix. Do not silently
+accept the old binding or pretend this gate is a sequentially rebuilt chapter.
+The b84 gate remains failed under its declared historical bindings; the effect
+of a corrected prefix requires a separate production-controller test.
+
+Jev separately evaluated source-occurrence identity and historical destination
+on the two cases: two packets, three repetitions, four questions across the
+pair. All twelve answers agree with held-out labels: both selected source
+occurrences denote Leonard, but the b84 stored destination does not. Artifacts:
+`local-31b-binding-cases-zqqOhQ` and `local-31b-binding-audit-20260921`.
+This is read-only diagnosis, not a publication gate or validated training set.
+Confidence remains separate (the supported b80 destination has relatively low
+confidence despite being correct). Training review must distinguish a source
+interpretation mistake from inherited binding contamination instead of
+labeling every failed trajectory step as a bad language-model answer.
+
 No new model selection is a claim of higher quality on every task. The broader
 comparison owner remains unaccepted for ingestion until its combined semantic
 gate passes. Existing mixed prior identities are not automatically repaired

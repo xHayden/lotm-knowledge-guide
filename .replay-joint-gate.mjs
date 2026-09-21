@@ -591,6 +591,18 @@ const entityEquivalentHandles = {
   //   b70 -> current:51   (existing candidate:0 -> 1cda9658)
   // NOT equivalent: current:56 (b77 conjoined "Klee and Leonard Mitchell")
   // and current:62 (b80 — the audited Leonard->Klee failure, new:c0:klee).
+  // The b80 and b84 fixtures contain byte-identical cards for all six audited
+  // chains below. Apply entity-level scoring to BOTH cases, not only b84;
+  // 31B selects current:43 at b80, which reaches the same expected prior ID.
+  // Verified against the frozen fixtures in the September 21 31B audit.
+  "leonard-b80": [
+    "current:5",
+    "current:36",
+    "current:38",
+    "current:43",
+    "current:48",
+    "current:51",
+  ],
   "leonard-b84": [
     "current:5",
     "current:36",
@@ -684,6 +696,9 @@ async function ask(request, handles, arm, production) {
   ];
   const response = await fetch(`${OLLAMA}/api/chat`, {
     method: "POST",
+    // Match the production chat operation's whole-request deadline. The gate
+    // can also run under Node/tsx, the ingestion runtime, for latency checks.
+    signal: AbortSignal.timeout(15 * 60_000),
     body: JSON.stringify({
       model: MODEL,
       stream: false,
