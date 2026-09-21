@@ -133,6 +133,47 @@ gate passes. Existing mixed prior identities are not automatically repaired
 by changing weights. A backed-up fresh run and Hayden's reader pass remain
 necessary before a reader-quality or full-corpus cost claim.
 
+### Binding follow-up and fresh controller trial
+
+Five mechanical tests now exercise `resolveInventoryEntities` itself with
+explicit model decisions: a same-window chain to either supplied prior root,
+a resolved chain across a chunk boundary, an unresolved predecessor, and a
+model-selected new homonym. The returned review assignments and recorded audit
+destinations follow the newly selected root. The wrong-root control also stays
+wrong: code does not repair identity from a name. Across chunk boundaries,
+resolved entries sharing a reference combine into one candidate, so old
+candidate handles cannot simply be reused. The focused resolver suites pass
+37/37 and ingestion typechecking passes.
+
+This supports the explanation for the Leonard continuation but is **not** an
+exact sequential Chapter 42 model replay. It does not change the standing
+gate's frozen gold, waive that gate, or prove that all rebuilt earlier choices
+and candidate packets remain the same. No production behavior changed.
+
+A bounded fresh Chapter 7 identity-and-kind controller trial started at
+2026-09-21 23:02 UTC. It uses the configured 31B from its first response, the
+current combined comparison owner, frozen historical source/drafts/candidates
+and prior tools, and the existing v14 entity-level controls. Up to three fresh
+repeats run sequentially; controller failure or a failed blocking semantic
+check stops the trial. There is no archived response prefix or transport
+prompt patch, and no cache, publication, ingestion, or training-target write.
+This is not fresh inventory extraction or a rebuilt Chapter 1–7 history.
+
+Private job metadata and eventual completion status:
+`fresh-31b-controller-job-jEpNm1`; ordered requests, complete responses and
+controller results: `focused-identity-production-fresh-31b-55Vz84`, both under
+`.data/jev-audit/`. The job preserves a source snapshot, before/after model
+digest checks, and a real exit status. The harness now also records transport
+exceptions with their nested causes. At launch, no completed repeat is claimed;
+inspect the job's completion and per-repeat results before acceptance.
+The 0–50 ingestion run remains stopped.
+
+Advisory review: this follow-up adds contract tests and private read-only
+diagnostics, not another semantic owner or production fallback. Production
+schema, prompts, retries, publication, database migration, UI and destructive
+recovery changes are N/A. Historical-prefix limits and incomplete controller
+coverage remain explicit accepted risks, not passing results.
+
 ## Advisory engineering review
 
 One existing setting owns the local text-model selection. Configuration,
