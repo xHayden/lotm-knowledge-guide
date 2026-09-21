@@ -1,4 +1,5 @@
 import { defaultAIGatewayModel } from "@lotm/llm";
+import { readerContentModelConfig } from "@lotm/reader-gen";
 import runtimeDefaults from "../../config/runtime-defaults.json";
 
 // Astro provides import.meta.env; the backfill scripts run under plain tsx
@@ -9,13 +10,9 @@ const env: Record<string, string | undefined> =
   process.env;
 
 /**
- * The one model configuration for reader-facing generation.
- *
- * Three features share it — the ask agent, chapter recaps, and entity
- * digests — and they are the only places a reader-facing request may reach a
- * language model. All three pin the Vercel AI Gateway regardless of
- * LLM_CHAT_PROVIDER: a person is waiting on the response, and the local
- * extraction model that serves ingestion is far too slow for that.
+ * The interactive ask agent retains its Gateway transport. Derived recaps
+ * and digests use readerWriterConfig below, including the ask agent's recap
+ * tool; they no longer inherit the interactive agent's provider.
  *
  * The OLLAMA_* fields are still required by the transport's config shape (and
  * serve embeddings); env first, shared runtime defaults after, exactly as
@@ -47,4 +44,11 @@ export function gatewayModelConfig() {
 
 export function gatewayIsConfigured() {
   return Boolean(env.AI_GATEWAY_API_KEY?.trim());
+}
+
+export function readerWriterConfig() {
+  return readerContentModelConfig(
+    gatewayModelConfig(),
+    env.READER_LOCAL_WRITER !== "0",
+  );
 }

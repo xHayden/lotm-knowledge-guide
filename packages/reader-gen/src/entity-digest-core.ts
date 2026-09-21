@@ -7,7 +7,7 @@ import {
   type ReaderEntityPage,
   type ReaderScope,
 } from "@lotm/db";
-import { structuredChat } from "@lotm/llm";
+import { chatModelIdentity, structuredChat } from "@lotm/llm";
 import { auditScope, auditOperation } from "@lotm/llm/audit";
 import { factsWindow } from "./facts-window";
 
@@ -224,8 +224,7 @@ export async function generateEntityDigest(
     { operation: "entity_digest", numPredict: 4096, timeoutMs: 180_000 },
   );
 
-  const model =
-    modelConfig.AI_GATEWAY_MODEL ?? modelConfig.OLLAMA_EXTRACTION_MODEL;
+  const model = chatModelIdentity(modelConfig).model;
   await db
     .insert(entityDigests)
     .values({

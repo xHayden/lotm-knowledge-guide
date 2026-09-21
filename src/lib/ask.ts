@@ -9,7 +9,7 @@ import { structuredAgentChat } from "@lotm/llm";
 import { db } from "./database";
 import { embedSearchQuery } from "./embedding";
 import { factsWindow } from "./facts-window";
-import { gatewayIsConfigured, gatewayModelConfig } from "./gateway";
+import { gatewayIsConfigured, gatewayModelConfig, readerWriterConfig } from "./gateway";
 import { getChapterRecap } from "./recaps";
 
 /**
@@ -207,7 +207,7 @@ export async function askGuide(
         db,
         scope,
         chapter,
-        gatewayModelConfig(),
+        readerWriterConfig(),
       );
       if (!recap) {
         return {

@@ -9,7 +9,7 @@ import {
   type Database,
   type ReaderScope,
 } from "@lotm/db";
-import { structuredChat } from "@lotm/llm";
+import { chatModelIdentity, structuredChat } from "@lotm/llm";
 import { auditScope, auditOperation } from "@lotm/llm/audit";
 
 /**
@@ -143,8 +143,7 @@ async function generateRecap(
       }))
     : [];
 
-  const model =
-    modelConfig.AI_GATEWAY_MODEL ?? modelConfig.OLLAMA_EXTRACTION_MODEL;
+  const model = chatModelIdentity(modelConfig).model;
   await db
     .insert(chapterRecaps)
     .values({ bookId: scope.bookId, chapter, body: recap, mentions, model })

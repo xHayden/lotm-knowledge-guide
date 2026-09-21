@@ -42,7 +42,7 @@ const { articleMilestones, ensureEntityDigest, entityDigestEnabled } =
 
 if (!entityDigestEnabled()) {
   process.stderr.write(
-    "Digests disabled (READER_ENTITY_DIGEST=0 or no AI_GATEWAY_API_KEY).\n",
+    "Digests disabled (READER_ENTITY_DIGEST=0 or Gateway rollback selected without a key).\n",
   );
   process.exit(1);
 }
@@ -59,7 +59,7 @@ process.stdout.write(
 let generated = 0;
 let cached = 0;
 let skipped = 0;
-// Small worker pool: polite to the Gateway, still much faster than serial.
+// Bounded worker pool, shared with the lazy generation scheduler.
 const queue = [...topics];
 await Promise.all(
   Array.from({ length: 3 }, async () => {

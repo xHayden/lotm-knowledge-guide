@@ -15,7 +15,7 @@ import { resolve } from "node:path";
 import process from "node:process";
 
 // The generation lib is env-agnostic (config injected); this script assembles
-// the same Gateway config the app uses, from .env.local + shared defaults.
+// the same reader writer config the app uses, from .env.local + shared defaults.
 // Paths resolve from the repo root, not the invoking cwd — pnpm runs this
 // from packages/db.
 const repoRoot = resolve(fileURLToPath(import.meta.url), "..", "..");
@@ -36,34 +36,16 @@ const { createDatabase, resolveReaderScope } = await import(
   "../packages/db/src/index.ts"
 );
 const { getChapterRecap } = await import("../src/lib/recaps.ts");
+const { readerWriterConfig } = await import("../src/lib/gateway.ts");
 const runtimeDefaults = (
   await import("../config/runtime-defaults.json", { with: { type: "json" } })
 ).default;
 
-const apiKey = process.env.AI_GATEWAY_API_KEY?.trim();
-if (!apiKey) {
-  process.stderr.write("AI_GATEWAY_API_KEY is not set; nothing to do.\n");
+const modelConfig = readerWriterConfig();
+if (!modelConfig) {
+  process.stderr.write("Gateway writer selected but AI_GATEWAY_API_KEY is not set.\n");
   process.exit(1);
 }
-
-const modelConfig = {
-  LLM_CHAT_PROVIDER: "vercel-ai-gateway" as const,
-  AI_GATEWAY_API_KEY: apiKey,
-  AI_GATEWAY_MODEL: process.env.AI_GATEWAY_MODEL ?? "openai/gpt-5.6-luna",
-  AI_GATEWAY_REASONING_EFFORT: "low" as const,
-  OLLAMA_BASE_URL: process.env.OLLAMA_BASE_URL ?? runtimeDefaults.ollamaBaseUrl,
-  OLLAMA_EXTRACTION_MODEL:
-    process.env.OLLAMA_EXTRACTION_MODEL ?? runtimeDefaults.extractionModel,
-  OLLAMA_VISION_MODEL:
-    process.env.OLLAMA_VISION_MODEL ?? runtimeDefaults.visionModel,
-  OLLAMA_EMBEDDING_MODEL:
-    process.env.OLLAMA_EMBEDDING_MODEL ?? runtimeDefaults.embeddingModel,
-  OLLAMA_EMBEDDING_DIMENSIONS: Number.parseInt(
-    process.env.OLLAMA_EMBEDDING_DIMENSIONS ??
-      String(runtimeDefaults.embeddingDimensions),
-    10,
-  ),
-};
 
 const bookSlug = process.env.BOOK_SLUG ?? runtimeDefaults.bookSlug;
 const { db, connection } = createDatabase(

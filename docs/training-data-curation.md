@@ -141,6 +141,13 @@ approve its outputs for training or certify a full ingestion run. Follow the
 [31B validation record](./local-31b-validation-2026-09-21.md) for live gates;
 retain this pilot's original provenance and quarantine rules below.
 
+For identity examples, distinguish interpretation of the selected source
+occurrence from correctness of its resolved stored destination. A valid
+reading can inherit a wrong upstream binding. Such a trajectory remains
+unapproved; do not turn the bad filing into a positive action target or
+mislabel the source reading as wrong. Preserve both judgments and their
+supplied-state boundary (see the 31B validation record).
+
 The first pilot generated **36 alternatives from 12 requests**: six kind tasks
 and six digest tasks, three times each. All 36 passed strict JSON/schema and
 the applicable mechanical contract checks. Blinded Jev judged all 36 supported

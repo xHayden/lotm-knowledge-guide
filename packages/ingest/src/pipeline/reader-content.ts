@@ -12,7 +12,7 @@ import {
   articleMilestones,
   ensureEntityDigestFresh,
   getChapterRecap,
-  type DigestModelConfig,
+  readerContentModelConfig,
 } from "@lotm/reader-gen";
 import { and, eq } from "drizzle-orm";
 import type { IngestionConfig } from "../config";
@@ -25,31 +25,21 @@ import type { IngestionConfig } from "../config";
  * ingested before this wiring), but the pipeline is the primary producer.
  *
  * Fail-soft by design: this prose is derived, regenerable data with two other
- * producers — a Gateway outage must never fail a chapter whose corpus
+ * producers — a model outage must never fail a chapter whose corpus
  * publication already committed. Everything is logged; nothing is retried
  * here (the next boundary, page visit, or backfill retries naturally).
  *
  * Gated by READER_BOUNDARY_CONTENT (default on, "0" restores the previous
- * boundary behavior) and skipped entirely without an AI_GATEWAY_API_KEY.
+ * boundary behavior). READER_LOCAL_WRITER=0 restores the Gateway writer,
+ * which requires an AI_GATEWAY_API_KEY; the default local writer does not.
  */
 export async function generateReaderContentBoundary(
   config: IngestionConfig,
   chapter: number,
 ) {
   if (process.env.READER_BOUNDARY_CONTENT === "0") return;
-  if (!config.AI_GATEWAY_API_KEY) return;
-
-  const modelConfig: DigestModelConfig = {
-    LLM_CHAT_PROVIDER: "vercel-ai-gateway",
-    AI_GATEWAY_API_KEY: config.AI_GATEWAY_API_KEY,
-    AI_GATEWAY_MODEL: config.AI_GATEWAY_MODEL,
-    AI_GATEWAY_REASONING_EFFORT: "low",
-    OLLAMA_BASE_URL: config.OLLAMA_BASE_URL,
-    OLLAMA_EXTRACTION_MODEL: config.OLLAMA_EXTRACTION_MODEL,
-    OLLAMA_VISION_MODEL: config.OLLAMA_VISION_MODEL,
-    OLLAMA_EMBEDDING_MODEL: config.OLLAMA_EMBEDDING_MODEL,
-    OLLAMA_EMBEDDING_DIMENSIONS: config.OLLAMA_EMBEDDING_DIMENSIONS,
-  };
+  const modelConfig = readerContentModelConfig(config);
+  if (!modelConfig) return;
 
   const { db, connection } = createDatabase(config.DATABASE_URL);
   const startedAt = Date.now();

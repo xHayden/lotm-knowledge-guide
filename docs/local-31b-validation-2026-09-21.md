@@ -14,8 +14,11 @@ Both `config/runtime-defaults.json` and the local environment select 31B;
 `637cc0ff15709212de4aa694be67e3af5e80533ca538c86ad69c53c511e40840`.
 The local server advertises completion, tools and thinking for this model,
 not vision. Vision retains `gemma4:26b-mlx`, and embeddings retain
-`qwen3-embedding:8b` with 1,024 dimensions. Gateway configuration, source
-sharing consent, Jev authority and remote writer authorization are unchanged.
+`qwen3-embedding:8b` with 1,024 dimensions. Hayden subsequently approved
+switching the separate recap/digest writer to local 31B as well. The shared
+writer selector now covers boundary, lazy, backfill and ask-tool recap paths;
+the interactive ask agent and Jev remain unchanged. Source-sharing consent
+and Jev authority are unchanged; there is no renewed remote writer test batch.
 
 Rollback or an exact historical 26B replay explicitly sets
 `OLLAMA_EXTRACTION_MODEL=gemma4:26b-mlx`. The standing resolver gate previously
@@ -56,8 +59,13 @@ Jev confidence do not turn them into approved training targets. See
   results, fixtures and harness are in private
   `.data/jev-audit/local-31b-kind-o9fqpN`. Summed operation time is 327.7 seconds,
   including warmed repetitions; this is not a cold throughput comparison.
-- The live resolver gate is being evaluated; full identity/controller
-  validation remains separate from these focused checks.
+- Resolver first-response gate: **16/17 blocking cases converge**, plus the
+  existing nonblocking diagnostic passes; all three repeats agree at entity
+  level. The one remaining failure is the frozen b84 binding discussed below.
+  Across all 18 cases this is 51/54 successful evaluations, not a production
+  accuracy estimate. Three exact archived responses plus 51 live requests
+  make up this completed Node run. Its exit code is 1, correctly reflecting
+  the unconverged gate; full identity/controller validation remains separate.
 
 ### Resolver audit correction and runtime limit
 
@@ -107,6 +115,12 @@ on the two cases: two packets, three repetitions, four questions across the
 pair. All twelve answers agree with held-out labels: both selected source
 occurrences denote Leonard, but the b84 stored destination does not. Artifacts:
 `local-31b-binding-cases-zqqOhQ` and `local-31b-binding-audit-20260921`.
+That first packet wording called a separate replay's result a "correction",
+which was an avoidable correctness cue. A neutral repeat removes that wording
+without changing source, bindings, questions, or expected labels:
+`local-31b-binding-cases-wDTLcr` and
+`local-31b-binding-neutral-audit-20260921`. All twelve answers still match;
+retain the first batch as a wording-limited diagnostic, not a blinded control.
 This is read-only diagnosis, not a publication gate or validated training set.
 Confidence remains separate (the supported b80 destination has relatively low
 confidence despite being correct). Training review must distinguish a source
@@ -129,3 +143,46 @@ configuration patch. Migrations, destructive recovery, UI and GitHub actions
 are N/A. Accepted risks are slower local work, model-specific regressions and
 incomplete semantic coverage; replay results must report those rather than
 quietly changing gold or reverting to 26B mid-operation.
+
+### Subsequently approved local recap/digest writer
+
+The old boundary stage, app and recap backfill each pinned Gateway. They now
+share `readerContentModelConfig`; app and backfill reuse the same environment
+assembly. Local generation does not require a Gateway key and does not pass
+Gateway credentials or database settings to the model. `READER_LOCAL_WRITER=0`
+restores the previous explicit remote writer and missing-key gate. The ask
+agent's own model remains remote, but its recap-generation tool uses the local
+writer. There is no automatic paid fallback.
+
+Two stored-prose metadata sites incorrectly preferred any configured Gateway
+model even if the active provider was local (and could label Gateway's default
+as the local model). Both now use the transport's existing `chatModelIdentity`.
+Historical rows are neither relabeled nor regenerated. Prompt/schema, source
+selection, evidence-length policy, writer output ceilings, retry boundaries,
+concurrency and fail-soft publication behavior stay unchanged. No migrations,
+source mutation, reader UI redesign or identity authority are involved.
+
+The focused routing/provenance suite has 24 passing tests: no-key local paths,
+explicit remote rollback, local model overrides, correct stored model labels,
+publication gating, stage disabling, failure without remote fallback, and
+independent ask-model selection. Three app-configuration tests run in Node to
+exercise the actual backfill environment branch rather than Vite's static
+environment snapshot. Typechecks pass for ingestion and reader generation;
+Astro check has zero errors and three pre-existing hints.
+
+A read-only local writer replay is in progress in
+`.data/jev-audit/local-31b-writers-vnsIiE`: four previously audited digest inputs
+and two complete chapter-recap inputs, three repeats each. Ordered source,
+current prompt/schema and schema key order are checked against archived wires
+before sending; production local transport, structured parser, retries and
+the existing 180-second writer timeout are exercised. No prose is published.
+Outputs remain unapproved training candidates; schema success is not a
+semantic quality certificate.
+
+Advisory review: one shared provider selection replaces three remote-only
+assemblies, existing chat identity owns provenance, and the rollback is
+explicit. Accepted risks are local throughput/contention and cold recap
+latency, not a claimed speedup. Existing caches intentionally retain prior
+prose; the switch applies to new/stale work. Migrations, destructive recovery,
+UI changes and GitHub actions are N/A. Full ingestion remains stopped pending
+the separate identity/controller validation.

@@ -233,7 +233,12 @@ produces proposed corrections. Retain the original and corrected response,
 source/request hashes, teacher model digest, and independent review lineage.
 Following Hayden's September 21 approval, local `gemma4:31b-mlx` is the text
 generation default for pipeline work and offline teachers, not only identity
-review. Vision and embeddings retain their separate models. Selecting 31B is
+review. Hayden also approved local 31B for chapter recaps and entity digests;
+their shared writer selector includes boundary, lazy, backfill and ask-tool
+recap paths. `READER_LOCAL_WRITER=0` explicitly restores the former Gateway
+writer, not an automatic fallback. The interactive ask agent and Jev remain
+separate. Existing stored prose is not rewritten by a model-setting change.
+Vision and embeddings retain their separate models. Selecting 31B is
 not a completed semantic gate: retain recorded failures and controls, validate
 the combined configuration before restarting ingestion, and keep generated
 training candidates separate from approved targets. Set

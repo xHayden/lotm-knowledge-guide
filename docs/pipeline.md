@@ -736,14 +736,28 @@ because the reader degrades to internal slugs rather than to dead links.
 The boundary also generates reader content (`generateReaderContentBoundary`,
 pipeline/reader-content.ts, shared core in `@lotm/reader-gen`): the chapter's
 recap into `reader.chapter_recaps`, and a fresh digest for every article that
-gained a claim at this chapter into `reader.entity_digests`. Both run through
-the Vercel AI Gateway; the stage is skipped without `AI_GATEWAY_API_KEY`,
-disabled by `READER_BOUNDARY_CONTENT=0`, and fail-soft per item
+gained a claim at this chapter into `reader.entity_digests`. Both use the
+configured local text model (`gemma4:31b-mlx` by default), without requiring a
+Gateway key. `readerContentModelConfig` owns this selection for boundary,
+lazy page, backfill, and ask-tool recap generation. `READER_LOCAL_WRITER=0`
+explicitly restores the previous low-reasoning Gateway writer and its key
+requirement; local failures never fall back to Gateway. The interactive ask
+agent and Jev audit provider are separate and unchanged.
+The stage is disabled by `READER_BOUNDARY_CONTENT=0` and fail-soft per item
 (`reader_content_boundary` log line carries the tallies) — this prose is
 regenerable derived data with lazy and backfill producers behind it, and a
-Gateway outage must never fail a committed chapter. The `baseline` command
+model outage must never fail a committed chapter. The `baseline` command
 deliberately skips it; `pnpm recaps:backfill` / `pnpm digests:backfill` cover
 bulk catch-up.
+
+Writer prompts, schemas, 180-second per-call ceilings, existing retry policy,
+concurrency, chapter gates, and publication ownership are unchanged by the
+provider switch. Stored prose records obtain their model label from
+`chatModelIdentity`, the same provider-aware selection used by the transport.
+Existing cached prose is retained with its original provenance; selecting a
+new model does not erase or mass-regenerate it. New/stale generation uses the
+selected writer. Local latency, especially lazy recap calls, remains a
+measured rollout risk; the boundary producer and backfills pre-warm that cache.
 
 `READER_DIGEST_EVIDENCE_LENGTH` defaults on. The existing digest writer sizes
 status and portrait to the supplied evidence instead of a 300–600-word portrait

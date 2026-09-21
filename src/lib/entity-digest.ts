@@ -8,7 +8,7 @@ import {
 } from "@lotm/reader-gen";
 import type { ReaderEntityPage, ReaderScope } from "@lotm/db";
 import { db } from "./database";
-import { gatewayIsConfigured, gatewayModelConfig } from "./gateway";
+import { readerWriterConfig } from "./gateway";
 
 export { articleMilestones, type EntityDigest };
 
@@ -25,7 +25,7 @@ export { articleMilestones, type EntityDigest };
  *   pipeline generating at every boundary this path is a safety net for
  *   adjudication staleness, not the primary producer.
  * - Coalescing + a small semaphore, so concurrent misses cost one call and a
- *   crawler cannot fan out paid generations.
+ *   crawler cannot fan out model generations.
  * - A regeneration cooldown, so two scopes that ever disagreed about the
  *   input cannot ping-pong regenerations.
  *
@@ -46,7 +46,7 @@ let activeGenerations = 0;
 const regenerationCooldownMs = 60 * 60 * 1000;
 
 export function entityDigestEnabled() {
-  return env.READER_ENTITY_DIGEST !== "0" && gatewayIsConfigured();
+  return env.READER_ENTITY_DIGEST !== "0" && readerWriterConfig() !== null;
 }
 
 export async function getEntityDigest(
@@ -55,6 +55,8 @@ export async function getEntityDigest(
   asOfChapter: number,
 ): Promise<EntityDigest | null> {
   if (!entityDigestEnabled()) return null;
+  const modelConfig = readerWriterConfig();
+  if (!modelConfig) return null;
   if (!Number.isSafeInteger(asOfChapter) || asOfChapter < 1) return null;
 
   const entityId = page.topic.entityId;
@@ -79,7 +81,7 @@ export async function getEntityDigest(
   if (!inFlight.has(key) && activeGenerations < maxConcurrentGenerations) {
     const generation = generateEntityDigest(
       db,
-      gatewayModelConfig(),
+      modelConfig,
       scope,
       page,
       asOfChapter,

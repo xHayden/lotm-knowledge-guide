@@ -387,6 +387,11 @@ source context. Add them to the standing gate with:
 pnpm --filter @lotm/ingest exec node --import tsx ../../.replay-joint-gate.mjs run --cases ../../.data/jev-audit/item-continuity-cases.json
 ```
 
+The gate now reads the configured local model. The historical result below
+used 26B; it does not certify the subsequently approved 31B configuration.
+See the [31B validation record](./local-31b-validation-2026-09-21.md), and set
+`OLLAMA_EXTRACTION_MODEL=gemma4:26b-mlx` to reproduce an old-model run.
+
 The final standing combined run passes **17/17 blocking cases, 3/3 each**,
 with the existing Ch26 diagnostic still failing. The gun comparison's wording
 varies across repeats but its entity decision is unanimously `new`; the gate

@@ -67,11 +67,12 @@ Private artifacts under `.data/jev-audit/`:
 - `potion-kind-controller-jS7a80`: implemented flag, same artifacts and
   byte-equivalence assertions; old 24/27, default-on 27/27.
 
-Reproduce using the retained private fixtures, with no ingestion worker:
+Reproduce using the retained private fixtures, with no ingestion worker.
+Pin the historical 26B model explicitly now that the local default is 31B:
 
 ```sh
-SCOPE_KNOWN_POTIONS_ONLY=1 PRODUCTION_SCOPE=1 bun .data/jev-audit/replay-potion-kind-scope-20260921.mjs
-bun .replay-component-kind.mjs --runs 3
+OLLAMA_EXTRACTION_MODEL=gemma4:26b-mlx SCOPE_KNOWN_POTIONS_ONLY=1 PRODUCTION_SCOPE=1 bun .data/jev-audit/replay-potion-kind-scope-20260921.mjs
+OLLAMA_EXTRACTION_MODEL=gemma4:26b-mlx bun .replay-component-kind.mjs --runs 3
 ```
 
 ## Jev cross-check
