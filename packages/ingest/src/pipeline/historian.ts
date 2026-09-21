@@ -406,9 +406,7 @@ export class Historian {
         name: seed.name,
         kind: seed.kind ?? "unknown",
       }],
-      // Write-time consumer: the reader-side name union must not silently
-      // change what the extraction model is shown mid-corpus. Promoting it
-      // here is a separate, separately-flagged decision (HISTORIAN_NAME_UNION).
+      // Facts stay ledger-only even during reader name-union rollback.
       { nameUnion: false },
     );
     const members = identity.resolve(entityId).memberEntityIds;

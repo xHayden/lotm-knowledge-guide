@@ -1,12 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { drizzle } from "drizzle-orm/pg-proxy";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Database } from "../client";
 import { isIdentityPredicate } from "../domain";
 import {
   computeNameUnionGroups,
   readerIdentityComponentStatusValues,
+  resolveReaderIdentityIndex,
   selectReaderIdentityPolicyWithinComponent,
   type NameUnionRow,
 } from "./identity";
 import type { EligibleReaderDesignation } from "./policies";
+import { createReaderScope } from "./scope";
 
 function designation(
   id: string,
@@ -144,7 +148,141 @@ describe("reader identity component eligibility", () => {
   });
 });
 
-describe("computeNameUnionGroups", () => {
+describe("ledger-only reader identity authority", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const scope = createReaderScope({
+    bookId: "book-id",
+    bookSlug: "test-book",
+    requestedChapter: 4,
+    publishedThroughChapter: 20,
+  });
+  const names = [
+    designation("first-name", "first", "Shared Name", 1, "name", 1),
+    designation("second-name", "second", "Shared Name", 2, "name", 1),
+  ];
+  const seeds = names.map((name) => ({
+    entityId: name.entityId,
+    name: name.displayName,
+  }));
+
+  // Real Drizzle SQL generation and row decoding; no live database or writes.
+  // The supplied edge rows represent the result of the eligibility query,
+  // whose book/chapter/status/adjudication predicates are asserted below.
+  function fixture(
+    options: { confirmedEdge?: boolean; futureName?: boolean } = {},
+  ) {
+    const queries: Array<{ sql: string; params: unknown[] }> = [];
+    const db = drizzle(async (sql, params) => {
+      queries.push({ sql, params });
+      if (sql.includes('from "knowledge"."relationship_observations"')) {
+        return {
+          rows: options.confirmedEdge
+            ? [["first", "second", 3, "2026-01-01T00:00:00.000Z"]]
+            : [],
+        };
+      }
+      if (sql.includes('"evidence_spans"')) {
+        return {
+          rows: names.map((name) => [
+            name.id, name.entityId, name.normalizedName, name.displayName,
+            name.slug, name.firstKnownChapter, name.nameKind, name.sourceOrder, 0,
+          ]),
+        };
+      }
+      if (sql.includes('from "knowledge"."entity_names"')) {
+        return {
+          rows: [
+            ...names.map((name) => [
+              name.entityId, name.normalizedName, name.displayName,
+              name.firstKnownChapter, "person",
+            ]),
+            ...(options.futureName
+              ? [["first", "shared name junior", "Shared Name Junior", 20, "person"]]
+              : []),
+          ],
+        };
+      }
+      throw new Error(`Unexpected identity query: ${sql}`);
+    }) as unknown as Database;
+    return { db, queries };
+  }
+
+  it.each([undefined, "1"])("keeps equal-name entities separate with gate=%s", async (gate) => {
+    vi.stubEnv("READER_LEDGER_IDENTITY_ONLY", gate);
+    vi.stubEnv("READER_NAME_UNION", "1");
+    const { db, queries } = fixture();
+    const index = await resolveReaderIdentityIndex(db, scope, seeds, { nameUnion: true });
+
+    expect(index.resolve("first").memberEntityIds).toEqual(["first"]);
+    expect(index.resolve("second").memberEntityIds).toEqual(["second"]);
+    expect(index.resolve("first").canonicalName?.id).toBe("first-name");
+    expect(index.resolve("second").canonicalName?.id).toBe("second-name");
+    // No unbounded name-union query, even with an explicit legacy opt-in.
+    expect(queries).toHaveLength(2);
+  });
+
+  it("still collapses a confirmed ledger identity with scoped active evidence", async () => {
+    vi.stubEnv("READER_LEDGER_IDENTITY_ONLY", "1");
+    const { db, queries } = fixture({ confirmedEdge: true });
+    const index = await resolveReaderIdentityIndex(db, scope, seeds);
+
+    expect(index.resolve("first").memberEntityIds).toEqual(["first", "second"]);
+    expect(index.resolve("first")).toEqual(index.resolve("second"));
+    const edgeQuery = queries[0]!;
+    expect(edgeQuery.sql).toContain('"book_id" = $');
+    expect(edgeQuery.sql).toContain('"publication_state" = $');
+    expect(edgeQuery.sql).toContain('"visible_from_chapter" <= $');
+    expect(edgeQuery.sql).toContain('"epistemic_status" in (');
+    expect(edgeQuery.sql).toContain('"claim_adjudications" adjudication');
+    expect(edgeQuery.params).toEqual([
+      "book-id", "published", 4, "is_identity_of", "same_identity_as",
+      "is_same_as", "confirmed", "relationship",
+    ]);
+    expect(queries[1]!.sql).toContain('"visible_from_chapter" <= $');
+    expect(queries[1]!.params).toContain(4);
+  });
+
+  it("does not let future name rows change earlier component membership", async () => {
+    vi.stubEnv("READER_LEDGER_IDENTITY_ONLY", "1");
+    const before = fixture();
+    const after = fixture({ futureName: true });
+    const left = await resolveReaderIdentityIndex(before.db, scope, seeds);
+    const right = await resolveReaderIdentityIndex(after.db, scope, seeds);
+    for (const seed of seeds) {
+      expect(right.resolve(seed.entityId)).toEqual(left.resolve(seed.entityId));
+    }
+    expect(after.queries).toEqual(before.queries);
+    expect(after.queries).toHaveLength(2);
+  });
+
+  it("restores the old name-union behavior only through explicit rollback", async () => {
+    vi.stubEnv("READER_LEDGER_IDENTITY_ONLY", "0");
+    vi.stubEnv("READER_NAME_UNION", undefined);
+    const { db, queries } = fixture();
+    const index = await resolveReaderIdentityIndex(db, scope, seeds);
+    expect(index.resolve("first").memberEntityIds).toEqual(["first", "second"]);
+    expect(queries).toHaveLength(3);
+    // Reproduce the old future-row suppression at the same Chapter 4 boundary.
+    // This behavior is retained for rollback, not endorsed as spoiler-safe.
+    const future = fixture({ futureName: true });
+    const changed = await resolveReaderIdentityIndex(future.db, scope, seeds);
+    expect(changed.resolve("first").memberEntityIds).toEqual(["first"]);
+  });
+
+  it.each(["environment", "caller"])("respects the old %s opt-out during rollback", async (optOut) => {
+    vi.stubEnv("READER_LEDGER_IDENTITY_ONLY", "0");
+    vi.stubEnv("READER_NAME_UNION", optOut === "environment" ? "0" : "1");
+    const { db, queries } = fixture();
+    const index = await resolveReaderIdentityIndex(
+      db, scope, seeds, optOut === "caller" ? { nameUnion: false } : undefined,
+    );
+    expect(index.resolve("first").memberEntityIds).toEqual(["first"]);
+    expect(queries).toHaveLength(2);
+  });
+});
+
+describe("legacy rollback computeNameUnionGroups", () => {
   // Fixtures mirror the real corpus poison cases the guards were validated on.
   const row = (
     entityId: string,

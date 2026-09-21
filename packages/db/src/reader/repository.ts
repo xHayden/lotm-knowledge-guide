@@ -491,11 +491,10 @@ export async function getEntityPage(
   slug: string,
   options?: {
     /**
-     * Whether the guarded name-union may collapse duplicate entities for this
-     * page. Reader callers leave it undefined (the READER_NAME_UNION env flag
-     * decides); WRITE-TIME consumers (editorial projection, audits mirroring
-     * it) must pin `false` so the reader-side flag can never silently change
-     * what the extraction/editorial models see mid-corpus.
+     * Legacy rollback option, ignored while READER_LEDGER_IDENTITY_ONLY is on
+     * (the default). With that gate set to 0, this option or READER_NAME_UNION
+     * controls the old name-based union. Editorial projection and audits
+     * mirroring it pin false, including during rollback.
      */
     nameUnion?: boolean;
   },

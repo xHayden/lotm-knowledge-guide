@@ -76,9 +76,9 @@ export function selectReaderIdentityPolicyWithinComponent(
   const componentDesignations = designations.filter((name) =>
     memberSet.has(name.entityId),
   );
-  // For a name-union component, the heading pool is restricted to the SHARED
-  // union-key designation(s) — the name that proved the union is the honest
-  // heading for the merged page. Without this, latest-proper-primary recency
+  // Legacy name-union rollback only: restrict the heading pool to the SHARED
+  // union-key designation(s). Name equality does not prove identity. Without
+  // this legacy restriction, latest-proper-primary recency
   // lets a chimera member's foreign designation win the merged heading
   // ("Unit Five" heading the merged Klein page). Falls back to the full pool
   // only if no key designation is chapter-visible (cannot happen for a union
@@ -203,13 +203,11 @@ export interface NameUnionRow {
 }
 
 /**
- * Deterministic duplicate-entity healing: entities sharing an exact MULTI-TOKEN
- * strong name (`name_kind='name'`) of the same kind are one reader topic. Exact
- * string equality is mechanical, but a naive rule chains through wrong-merge
- * chimeras (an entity wrongly carrying both "Klein Moretti" AND "Ince Zangwill"
- * would fuse Klein with Ince Zangwill). Four mechanical guards make it safe —
- * validated against the live corpus, where they yield exactly 7 disjoint
- * pairwise unions, all genuine:
+ * Legacy name-union heuristic, retained ONLY for explicit rollback through
+ * READER_LEDGER_IDENTITY_ONLY=0. It violates the identity authority boundary:
+ * matching names/kinds do not establish a shared referent, and future rows can
+ * change an earlier chapter's component membership. These historical guards
+ * are not proof of identity or spoiler safety:
  *   G1 no apostrophe — kills possessive descriptors mislabeled as names
  *      ("klein's sister" would fuse the real Melissa into the Klein absorber);
  *   G2 no article lead — kills title-shaped names ("the hanged man": genuine
@@ -219,8 +217,8 @@ export interface NameUnionRow {
  *      ("klein moretti" added at ch20 to an entity born as "Ince Zangwill");
  *   G4 superset guard — a row is void when a sibling row's tokens strictly
  *      contain it ("2 Daffodil Street" blocks the house⊕street merge).
- * Guards are computed over ALL active rows (using future rows only to SUPPRESS
- * a union is spoiler-safe); pair VISIBILITY is chapter-gated by the caller.
+ * Guards are computed over ALL active rows; pair visibility is chapter-gated
+ * by the caller, which does not prevent future-dependent suppression.
  * Returns groups of member entity ids with each member's earliest eligible-row
  * chapter (a pair becomes visible at the max of the two).
  */
@@ -297,8 +295,7 @@ export function computeNameUnionGroups(rows: readonly NameUnionRow[]) {
   return [...groups.entries()]
     .filter(([, members]) => members.size > 1)
     .map(([key, members]) => ({
-      // The shared normalized name that PROVED the union — also the honest
-      // heading for the merged component (see the canonical-selection guard).
+      // Legacy heuristic key, not evidence of identity.
       normalizedName: key.split("\0")[0]!,
       members: [...members.entries()]
         .map(([entityId, chapter]) => ({ entityId, chapter }))
@@ -391,15 +388,14 @@ export async function resolveReaderIdentityIndex(
     union(row.subjectEntityId, row.objectEntityId);
   }
 
-  // Guarded name-based duplicate healing (see computeNameUnionGroups). Enabled
-  // for testing by default; READER_NAME_UNION=0 disables for A/B. A pair only
-  // unions once BOTH members' shared-name rows are chapter-visible, so a ch13
-  // reader still sees two Klein pages while a ch14 reader sees one — by which
-  // point the book itself has called both "Klein Moretti". The historian's
-  // write-time consumer pins this off (changing what the extraction model sees
-  // is a separately flagged decision).
+  // The ledger owns identity. Equal designations never authorize a union,
+  // including when this projection supplies historian candidates/neighbors.
+  // The default-on gate also overrides an explicit legacy nameUnion:true.
+  // Its rollback restores the previous option/env behavior without changing
+  // any entity, designation, claim, or confirmed identity edge.
   const nameUnionEnabled =
-    options?.nameUnion ?? process.env.READER_NAME_UNION !== "0";
+    process.env.READER_LEDGER_IDENTITY_ONLY === "0" &&
+    (options?.nameUnion ?? process.env.READER_NAME_UNION !== "0");
   const unionKeysByEntity = new Map<string, Set<string>>();
   if (nameUnionEnabled) {
     const nameRows = await loadNameUnionRows(db, scope);
@@ -419,7 +415,8 @@ export async function resolveReaderIdentityIndex(
     }
   }
 
-  // Only source-backed identity edges may form a reader identity component.
+  // With the default ledger-only policy, only source-backed confirmed identity
+  // edges may form a reader identity component.
   // Editorial policies choose
   // a preferred designation *within* an established component; they must
   // never reveal that two otherwise disconnected designations are one topic.
@@ -655,4 +652,3 @@ export async function presentReaderTopics(
   });
   return { topics, bySourceEntityId, identity };
 }
-

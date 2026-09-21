@@ -528,6 +528,16 @@ check or silently increase the production shadow's chapter traffic cap.
 
 ### 9. Reader projections
 
+`READER_LEDGER_IDENTITY_ONLY` defaults on: reader components join only through
+active, published, confirmed identity edges visible at the requested chapter.
+Equal names or kinds do not establish identity. The shared projection also
+supplies historian search/neighbor cards; fact lookup and editorial page inputs
+already explicitly excluded name-based unions. No entity, name, or claim is
+deleted by this change. Genuine duplicates without an identity edge remain
+separate until semantically reviewed. Setting the flag to `0` restores the
+legacy `READER_NAME_UNION` / `nameUnion` option behavior, including its lexical
+guards and future-row-dependent suppression; that arm is not spoiler-safe.
+
 Reader headings use this chapter-gated hierarchy:
 
 1. latest chapter-visible source-attested `name`;
