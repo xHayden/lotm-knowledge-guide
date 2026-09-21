@@ -159,6 +159,12 @@ spans and IDs mechanically; semantic judgment remains the model's job.
 Inspect positives AND negatives: measured failures include stable false
 positives, false negatives, and contradictory independent answers even after
 simple controls pass. Unanimity measures stability, not accuracy.
+For a narrow identity comparison, explicitly bind both endpoints in the
+question using their supplied occurrence/block and candidate designations;
+do not rely on a generic reference to "the candidate" in a large state packet.
+Validate the wording against both false-merge and valid-continuation controls.
+This changes what Jev is shown, never turns name strings into identity rules.
+See the endpoint-binding experiment in the audit workflow for measured limits.
 
 Report earliest *observed* chapter/stage separately from a proven origin.
 Story chronology, ingestion timestamps, Git history, and historical rebuilds

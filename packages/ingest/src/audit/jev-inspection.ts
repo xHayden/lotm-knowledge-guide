@@ -23,11 +23,27 @@ export function buildJevTracePackets(corpus: JevCorpus, trace: Awaited<ReturnTyp
     const reviewWork = trace.work.find((w) => w.ingestionRunId === r.ingestionRunId && w.protocol === "semantic_validation");
     const review = object(reviewWork?.auditPayload?.identityReview);
     const events = array(review.toolTrace);
-    const referents = events.flatMap((e) => array(object(e.result).referents)).filter((ref) => {
+    const comparisonEvents: Array<Record<string, unknown> & { eventIndex: number }> = events.flatMap((event, eventIndex) =>
+      event.toolName === "identity_comparison_decision" ? [{ eventIndex, ...event }] : []);
+    const referents = [
+      ...events.flatMap((e) => array(object(e.result).referents)),
+      ...comparisonEvents.map((e): Record<string, unknown> => {
+        const current = object(object(e.arguments).currentReferent);
+        return { ...current, exactEvidence: { blockId: current.blockId, evidenceQuote: current.evidenceQuote } };
+      }),
+    ].filter((ref) => {
       const span = object(ref.exactEvidence);
       return span.blockId === r.blockId && span.evidenceQuote === r.evidenceQuote;
     });
     const handles = referents.map((x) => x.referentHandle);
+    const relatedComparisons = comparisonEvents.filter((event) => {
+      const args = object(event.arguments);
+      if (handles.includes(object(args.currentReferent).referentHandle)) return true;
+      const compared = array(object(event.result).comparisons).map((c) => c.candidateHandle);
+      return array(args.candidateBindings).some((binding) =>
+        compared.includes(binding.candidateHandle) && Array.isArray(binding.referentHandles)
+          && binding.referentHandles.some((handle) => handles.includes(handle)));
+    });
     const finalDecisions = array(review.decisions).filter((d) => handles.includes(d.referentHandle));
     const componentStates = events.flatMap((event, eventIndex) => array(object(event.result).components)
       .filter((c) => array(c.members).some((m) => handles.includes(m.referentHandle)))
@@ -49,6 +65,7 @@ export function buildJevTracePackets(corpus: JevCorpus, trace: Awaited<ReturnTyp
       context: { sourceBlocks: corpus.blocks.filter((b) => b.chapter === trace.chapter).map((b) => ({ id: b.id, blockId: b.blockId, text: b.text })),
         priorDesignationEvidence: historyEvidence, inspectedReferents: referents,
         acceptanceEvents: events.filter((e) => e.toolName === "accept_identity_partition"),
+        comparisonEvents: relatedComparisons,
         candidateLookup: trace.tools.find((t) => t.id === r.candidateToolInvocationId),
         receipts: trace.receipts.filter((receipt) => receipt.entityId === entityId),
         publishedRecords: corpus.records.filter((p) => p.runId === r.ingestionRunId && p.entityIds.includes(entityId)),

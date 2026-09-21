@@ -53,6 +53,15 @@ receipts, and final identity-review traces. Jev receives a smaller projection
 with the selected card, prior lookup, source, affected decisions, and published
 records. Only that projection counts as model-inspected evidence. It is not a
 byte-exact reconstruction of the original local-model request.
+Both the working-partition and focused-comparison review formats are supported.
+Comparison packets retain the occurrence's decision and later comparisons
+that actually address its object, including candidate bindings and complete
+recorded control/tool payloads. Merely appearing in a candidate list is not
+reported as a model comparison.
+This remains a selected-prior-entity projection: resolver rows with no selected
+persistent entity do not automatically become Jev trace packets. They remain
+in the complete private chapter export; use source-coverage packets and the
+typed resolution audit to investigate new or unresolved objects.
 
 Projection packets use the reader repository, cached digests, and production
 article/linker functions to compare stored and rendered strings under current
@@ -109,6 +118,74 @@ results, and `summary.json`. Finished calls survive interruption.
 Results keep provider confidence separately from choice probabilities; missing
 confidence is null, not zero. Confidence in `inspect` or `unresolved` can be
 useful. No universal acceptance threshold is assumed.
+The September 21 identity comparison experiment illustrates both limits:
+Jev rejected one false join and flagged an uncertain later continuation that
+led source inspection to another, both missed by the initial local controls. It
+also confidently disagreed with source-established role/person aliases.
+Removing inventory labels and supplying the full chapter did not eliminate
+those disagreements and regressed another valid alias control. More context
+is not automatically better evidence presentation. Preserve the question and
+packet arm, inspect the actual source, and calibrate any proposed production
+routing on that specific contract; repeated agreement or high provider
+confidence is not an automatic merge/retraction license. Private runs are
+`comparison-controls-audit-20260921`, `comparison-decisions-ch8-first-20260921`,
+and `source-only-jev-controls-20260921` under `.data/jev-audit/`.
+
+Audit omissions as well as emitted comparisons. An accepted-comparisons-only
+audit could not see a supplied father candidate that the local owner never
+compared with a sergeant. A separate question asking Jev to choose a supported
+continuation from **all supplied candidates**, plus `new_object` and
+`uncertain`, found that omitted continuation in three repetitions and preserved
+four adjacent positive/negative controls (15/15 evaluations). The expected
+labels and local verdict were withheld. This small question-design probe is
+`comparison-missed-continuation-20260921`; it is not production calibration or
+a new ingestion pass. The father case's provider confidence was only
+0.42–0.46 despite being correct. Score equivalent candidates at entity level,
+check the final partition for a later correction, and retain ambiguity rather
+than turning a candidate-selection score into an automatic merge.
+A second five-case omission probe in Chapter 5 was only 6/15 correct:
+Jev preserved a valid alias and the city/country distinction but missed the
+speaker's role continuation and proposed wrong continuations for a second
+woman and an unrelated father. Wrong-answer confidence overlapped the correct
+father result above. Results are in `comparison-ch5-omissions-20260921`;
+this evidence rules out treating the promising first sample as a calibrated
+production gate.
+An independent Chapter 7 comparison audit completed 144 evaluations across
+48 comparisons (`comparison-scope-ch7-20260921`). Twenty-six comparisons
+had unanimous agreement and 22 had disagreements; these are agreement counts,
+not accuracy. Its useful leads included a person/code-name split and a quoted
+potion name incorrectly expanded to the surrounding formula. It also proposed
+false card/person and bar/borough/harbor joins. Inspect the source behind
+disagreements before changing either production behavior or evaluation gold.
+A subsequent all-candidate omission probe matched five of eight expected
+choices three times each (15/24). Explicit coreference wording corrected the
+two person/code-name choices but regressed a subset control; an added exact
+full-formula-span contrast also failed (18/27 across nine cases). The inherited
+city/country candidate remained misleading under both wordings. Those private
+runs are `comparison-scope-omissions-20260921` and
+`comparison-coreference-wording-20260921`. Neither wording is a calibrated
+production gate, and a better result on names must not hide regressions on
+collections or formula scope.
+
+Bind narrow identity questions to their actual endpoints. A generic
+"compare the current occurrence with the candidate" question produced 62/154
+disagreements in Chapter 1 and 31/89 in Chapter 2, including obvious false
+joins between a pen and a revolver or a university and a person. Repeating
+the supplied occurrence, block ID and candidate designations in the question
+passed ten source-reviewed positive/negative controls three times each.
+Applying that wording to all 243 comparisons yielded 154/154 agreements in
+Chapter 1 and 80/89 in Chapter 2. These broader numbers measure agreement
+with local decisions, **not accuracy**; the ten controls are a subset, not
+independent holdouts. Remaining leads include incantation/name scope and
+body/continuing-actor identity; some packets also omit the narrative bridge
+needed to interpret a family-role continuation. Do not resolve those through
+confidence or label agreement alone. The source and candidate evidence were
+unchanged by the question-binding experiment, and no ingestion authority or
+new production call was added. Private artifacts are
+`comparison-bound-pair-probe-20260921`, `comparison-breadth-ch1-20260921`,
+`comparison-breadth-ch2-20260921`, and the two
+`comparison-bound-breadth-ch{1,2}-20260921` runs.
+
 `--replay` verifies the question-contract hash; use the original contract for
 an exact replay. `--failed-only` skips matching completed packet receipts even
 if the earlier run was interrupted before writing its summary. Partial repeats
