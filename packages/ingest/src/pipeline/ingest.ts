@@ -37,7 +37,8 @@ import {
 } from "drizzle-orm";
 import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
-import { sha256 } from "../lib/hash";
+import { moduleSourceFingerprint, sha256 } from "../lib/hash";
+import { identityComparisonReviewEnabled } from "./identity-review-comparisons";
 import { spoilerNeutralSeriesPrimer } from "../prompts/series-primer";
 import {
   applyClaimGroundingGate,
@@ -508,6 +509,15 @@ export async function ensureProvenanceVersions(
     componentReviewContextCache: config.COMPONENT_REVIEW_CONTEXT_CACHE !== "0",
     identityOwnsMentions: config.IDENTITY_OWNS_MENTIONS !== "0",
     identityReviewSharedPriorHandles: config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES !== "0",
+    identityReviewComparisons: identityComparisonReviewEnabled(config),
+    ...(identityComparisonReviewEnabled(config) ? {
+      identityReviewComparisonsFingerprint: await moduleSourceFingerprint(
+        new URL("./identity-review-comparisons.ts", import.meta.url),
+      ),
+      identityReviewComparisonTransportFingerprint: await moduleSourceFingerprint(
+        import.meta.resolve("@lotm/llm"),
+      ),
+    } : {}),
     claimGroundingFingerprint: await claimGroundingModuleFingerprint(),
     // Deterministic safety-net flags recorded on the same precedent as
     // claimGroundingGate: both change what a chapter adjudicates/publishes and

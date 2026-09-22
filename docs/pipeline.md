@@ -24,7 +24,7 @@ independent identity authorities.
 flowchart TD
     S["Chapter N source blocks"] --> I["Strict source-local referent inventory"]
     I --> R["Per-referent proposal<br/>existing | new | unresolved"]
-    R --> IR["Full paged identity inspection<br/>controller-owned working partition<br/>focused component revision + acceptance"]
+    R --> IR["One identity owner<br/>focused source-backed comparisons per referent<br/>assemble explicit equivalence"]
     IR --> F["Freeze one object partition<br/>all designations on each object"]
     F --> C["Strict fact and typed-edge proposals"]
     C --> CR["Tool-bound object/edge component review<br/>accept | reject | defer"]
@@ -47,6 +47,12 @@ Database entity IDs are allocated only during publication. `new:`, `prior:`,
 Normalized EPUB blocks carry stable IDs, source order, code-point boundaries,
 and content hashes. Every published candidate must cite a unique contiguous
 substring of one Chapter N block.
+
+Inline markup is currently flattened; EPUB footnote-reference links are not
+retained in the model source representation. A linked note may consequently
+appear as an unrelated end-of-chapter paragraph. Exact text/hash provenance
+does not certify preservation of that structure; retain the original EPUB.
+See the [audit limitation](./decision-trail.md#limits-and-operations).
 
 Source, evidence, and chapter-boundary failures are trusted failures and stop
 immediately.
@@ -150,6 +156,86 @@ not apply to the authoritative identity review or component review, which remain
 fail-closed. The degrade is not cached, so a re-run retries the referent.
 
 ### 4. Complete pre-claim assignment review
+
+`IDENTITY_REVIEW_COMPARISONS` defaults on. One identity owner reviews every
+original referent in source order, using a fresh, focused conversation per
+referent. There is no second downstream identity acceptance pass.
+
+Each call receives the current occurrence, its resolver proposal, all earlier
+reviewed chapter objects, and its own bounded prior candidates. A single `cN`
+candidate namespace avoids mixing current-referent and prior-target handles.
+Current-object cards carry every member's designation, exact quote and block
+ID; deduplicated exact source blocks accompany them. Generated interpretations
+are retained in the audit result, not recycled as candidate evidence. The
+read-ahead catalog contains source locations, not selectable identity handles.
+Earlier explicit distinctions are shown before generation as labeled decision
+history in the same `cN` vocabulary, not as additional source evidence. They
+are projected from the model's own enum decisions; code does not infer them
+from names or rationale text.
+
+The model describes the current referent and plausible candidates, then emits
+`same_object`, `different_objects`, or `uncertain` comparisons. Identity is
+judged at the same referent scope: a subset or category is not its entire
+collection or system, while another name for the same object can continue it.
+The prompt distinguishes a mention's referent from its wording: a code name
+can name its bearer, and a named substance inside a recipe phrase need not
+denote the recipe itself.
+It must address its resolver's proposed target when available, and chapter
+candidates with a member in the current source-context neighborhood (the same
+three preceding/following blocks used by `sourceContextForEntity`). Block
+positions select comparisons, not identity; the model may judge them different
+or uncertain.
+This requires a judgment on those source-local candidates even when the model
+rejects the resolver's proposal. Other omitted continuations remain an audit
+concern. The model also owns new/unresolved status and designation kind. Only explicit `same_object` labels
+join groups; code never interprets the descriptions or rationales.
+Comparisons retain the shared agent's non-thinking generation policy. The
+reasoning-enabled trial was withdrawn after repeated output-budget exhaustion;
+sampling experiments remain audit-only. The controller remains experimental.
+The fresh 31B Chapter 7 trial passed 27/27 identity checks across three repeats;
+Hayden approved a backed-up 0–50 run with the separate historical binding
+validation gap explicitly retained. See the [restart record](./local-31b-validation-2026-09-21.md#september-22-experimental-restart)
+and [experiment report](./identity-review-split-experiment-2026-09-20.md).
+
+Selected chapter objects require complete member source inspection. Read-only
+tools provide chapter blocks, member evidence, or chapter-gated prior facts and
+neighbors. If an early final selects an unread chapter object, the controller
+delivers its exact evidence and requires another model answer. Structural
+feedback covers missing required comparisons, duplicate handles, incompatible
+stored prior identities, and joins contradicting earlier explicit differences.
+Optional evidence lookup is tool-enabled. After a content final, source
+confirmation and JSON repair use the structured response schema with tools
+closed; repair includes the exact parser/schema diagnostic, and the controller
+delivers missing selected-source evidence directly.
+The local server's schema request is not a grammar guarantee; typed parsing
+and the same bounded retry policy remain necessary.
+The scoped transport option is not enabled for the rollback or tool-committed
+reviewers, whose readiness may still require further tool actions.
+An uncertain comparison can resolve later; an earlier explicit difference is
+not silently overridden. Published prior identities cannot be merged here.
+
+A later designation can join an earlier group and bind it through its own
+prior candidate set. Receipt issuance retains that original anchor and candidate
+set. Every original referent survives in the complete reviewed assignment set,
+including unresolved ones. Only the complete chapter result is durably cached
+and passed to component-kind review and materialization; no partial chapter is
+published. A blocking model failure retries only the failed referent three
+times from fresh invocation state, preserving earlier accepted private work.
+This arm never degrades to the resolver draft. Deterministic evidence and
+historian failures are not retried.
+
+Private per-referent audit spans record candidate-to-referent/prior bindings
+before generation, including interrupted or failed chapters. Successful review
+traces retain packets, bindings, model meanings, and complete tool/control
+payloads. Comparison-owner and shared-transport source fingerprints and the flag are cache/publication
+provenance. `IDENTITY_REVIEW_COMPARISONS=0` restores the original request and
+working-partition controller below; it does not change corpus records.
+The existing global `SEMANTIC_REVIEW_FAIL_CLOSED=0` rollback also selects that
+original controller, preserving its resolver-draft degradation behavior.
+
+#### Working-partition rollback arm
+
+With `IDENTITY_REVIEW_COMPARISONS=0`, the previous workflow is retained:
 
 One chapter-level tool-bound semantic reviewer receives every original source
 referent, including every independently inventoried designation and any
@@ -329,6 +415,14 @@ Identity uncertainty remains a typed relationship using the canonical
 silently repartition objects. A later source-confirmed identity between two
 already published objects may join their reader identity component from that
 chapter onward.
+
+Legacy proposal clauses still encourage identity edges for naming/adoption
+scenes (`EXTRACT_PERSONA_IDENTITY_CONTRACT` and its recall mirrors). They have
+no acceptance authority. A Chapter 6 trace shows the former terminal contract
+accepted a person/card join, exposing mixed history in Chapter 7. The endpoint
+contract below addresses that acceptance path; existing rows are not repaired.
+See the
+[recorded failure](./identity-review-split-experiment-2026-09-20.md#confirmed-identity-edge-contamination).
 
 Trusted checks enforce strict refs, exact evidence, unique candidate IDs,
 complete gap responses, and typed nullable fields. They do not judge semantic
@@ -632,13 +726,16 @@ reuse artifacts generated under an older contract. Ordinary calls return their
 typed payload directly. Packet-specific closed sets such as opaque claim
 references are encoded as enums in that visible schema, not introduced only as
 a post-generation custom rejection. The
-chapter identity reviewer instead writes substantive decisions through bounded
-tools and uses the deliberately tiny final schema
+working-partition rollback identity reviewer instead writes substantive
+decisions through bounded tools and uses the deliberately tiny final schema
 `{"status":"complete"}`. Its completion is accepted only when controller
 readiness proves that full inspection, draft review, and one exact-coverage
 replacement partition have occurred. Readiness never disables revision tools:
 The reviewer receives the normalized partition result and unrestricted turns to
 replace it again before voluntarily acknowledging completion.
+The comparison owner returns its bounded substantive decisions in the final
+response instead; its readiness checks source inspection and comparison
+coverage. These are alternative protocols, not two consecutive reviewers.
 
 ## Retry state
 
@@ -698,9 +795,11 @@ Identical-call suppression applies only to read-only fixed-boundary lookups.
 Identity actions that review, revise, or accept controller state always
 execute; readiness and the turn ceiling bound that workflow.
 Structured agent calls request a named 131,072-token context window, and that
-contract participates in semantic cache keys. Review manifests stay linear in
-the number of referents instead of repaying context for a quadratic target
-matrix.
+contract participates in semantic cache keys. The working-partition rollback
+manifest is linear in the number of referents. Focused comparisons bound each
+response, but repeat earlier chapter objects and explicit distinction history
+across calls; total context is not linear in chapter size. A smaller maximum
+request must not be reported as lower total token cost without measurement.
 
 ## Token accounting
 

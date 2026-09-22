@@ -654,9 +654,13 @@ not be reported as acceptance of the comparison-based identity controller.
 At the close of this experiment, the next choice was a bounded 31B identity
 trial versus continued 26B input work. Hayden subsequently approved 31B for
 all local text generation; configuration and new validation are tracked in
-the separate record linked above. No new ingestion was started. The comparison owner remains
-uncheckpointed for ingestion; existing mixed prior identities, missing
-continuations and incomplete three-repeat breadth validation remain explicit.
+the separate record linked above. The fresh Chapter 7 controller trial then
+passed 27/27 identity checks. Hayden approved a backed-up experimental 0–50
+restart on September 22 despite the discussed Chapter 42 historical-binding
+validation gap. The comparison owner is checkpointed for that trial, not
+declared fully validated; existing mixed prior identities, missing continuations
+and incomplete three-repeat breadth validation remain explicit. See the
+[restart record](./local-31b-validation-2026-09-21.md#september-22-experimental-restart).
 
 Accepted design risks: repeated chapter context increases total input; fresh
 conversations are not universally cheaper or faster; groups are monotonic

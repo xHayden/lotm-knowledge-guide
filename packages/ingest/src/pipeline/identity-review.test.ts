@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SourceBlock } from "../epub/contracts";
+import { parseIngestionConfig } from "../config";
 import type { ExtractionOutput } from "./contracts";
 import { buildChapterObjectRegistry } from "./extract";
 import type { Historian } from "./historian";
@@ -97,6 +98,39 @@ const historianWithoutPriorCalls = {
 } as unknown as Historian;
 
 describe("pre-claim chapter identity review", () => {
+  it("uses focused comparisons by default and materializes only the accepted chapter", async () => {
+    const requests: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url, init: RequestInit) => {
+      const request = JSON.parse(String(init.body));
+      requests.push(request);
+      const packet = JSON.parse(request.messages[1].content);
+      const value = {
+        currentMeaning: "The continuing actor named by this occurrence.",
+        comparisons: packet.currentReferent.referentHandle === "r0" ? [] : [{
+          candidateHandle: "c0", candidateMeaning: "The continuing actor.",
+          relationship: "same_object", rationale: "The source establishes continuity.",
+        }],
+        ifNoPriorMatch: "new", designationKind: "name",
+      };
+      return { ok: true, json: async () => ({ done_reason: "stop", message: { role: "assistant", content: JSON.stringify(value) } }) };
+    }));
+    try {
+      const reviewed = await reviewChapterAssignments({
+        config: { ...parseIngestionConfig({ SUPABASE_SERVICE_ROLE_KEY: "test" }), OLLAMA_BASE_URL: "http://ollama.invalid", COMPONENT_KIND_REVIEW: "0" },
+        historian: {} as Historian, chapter: 1, blocks, priorReferenceOffset: 0,
+        assignments: [
+          assignment({ candidateId: "a", ref: "new:a", preferredName: "Zhou Mingrui", blockId: "b1", evidenceQuote: "Zhou Mingrui" }),
+          assignment({ candidateId: "b", ref: "new:b", preferredName: "Klein Moretti", blockId: "b2", evidenceQuote: "Klein Moretti" }),
+        ],
+      });
+      expect(requests).toHaveLength(3);
+      expect(requests[2]!.messages.at(-1)!.content).toContain("The disoriented man remembered");
+      expect(reviewed.output.entities).toHaveLength(1);
+      expect(reviewed.referenceMap.get("new:a")).toBe(reviewed.referenceMap.get("new:b"));
+      expect(reviewed.toolTrace[1]).toMatchObject({ toolName: "identity_comparison_decision", arguments: { candidateBindings: [{ candidateHandle: "c0", referentHandles: ["r0"] }] } });
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it.each([undefined, "0"] as const)("keeps prior handles consistent without widening candidate membership (flag %s)", async (flag) => {
     const prior = (id: string) => ({
       candidateHandle: id, name: id, nameKind: "name" as const,
@@ -123,7 +157,7 @@ describe("pre-claim chapter identity review", () => {
           BOOK_SLUG: "handles", BOOK_SOURCE: "test.epub", INGEST_TARGET_CHAPTER: 2,
           DATABASE_URL: "postgresql://test:test@localhost/test", SUPABASE_URL: "http://localhost:54321", SUPABASE_SERVICE_ROLE_KEY: "test",
           OLLAMA_BASE_URL: "http://ollama.invalid", OLLAMA_EXTRACTION_MODEL: "test", OLLAMA_VISION_MODEL: "test", OLLAMA_EMBEDDING_MODEL: "test", OLLAMA_EMBEDDING_DIMENSIONS: 1024,
-          COMPONENT_KIND_REVIEW: "0", IDENTITY_REVIEW_SHARED_PRIOR_HANDLES: flag,
+          COMPONENT_KIND_REVIEW: "0", IDENTITY_REVIEW_COMPARISONS: "0", IDENTITY_REVIEW_SHARED_PRIOR_HANDLES: flag,
         },
         historian: { resolutionCandidateEntityId: (_set: string, handle: string) => `persistent:${handle}` } as unknown as Historian,
         chapter: 2, blocks, assignments, priorReferenceOffset: 0,
@@ -375,6 +409,7 @@ describe("pre-claim chapter identity review", () => {
           // This fixture drives identity tool turns only; kind review has its
           // own production-boundary tests and must not silently degrade here.
           COMPONENT_KIND_REVIEW: "0",
+          IDENTITY_REVIEW_COMPARISONS: "0",
         },
         historian: {} as Historian,
         chapter: 1,
@@ -748,6 +783,7 @@ describe("pre-claim chapter identity review", () => {
           OLLAMA_EMBEDDING_MODEL: "embedding-test",
           OLLAMA_EMBEDDING_DIMENSIONS: 1024,
           COMPONENT_KIND_REVIEW: "0",
+          IDENTITY_REVIEW_COMPARISONS: "0",
         },
         historian: {} as Historian,
         chapter: 1,
@@ -977,6 +1013,7 @@ describe("pre-claim chapter identity review", () => {
           OLLAMA_VISION_MODEL: "vision-test",
           OLLAMA_EMBEDDING_MODEL: "embedding-test",
           OLLAMA_EMBEDDING_DIMENSIONS: 1024,
+          IDENTITY_REVIEW_COMPARISONS: "0",
         },
         historian,
         chapter: 1,

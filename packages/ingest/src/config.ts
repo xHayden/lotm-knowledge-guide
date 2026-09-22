@@ -66,6 +66,9 @@ const environmentSchema = z.object({
   // One prior-object handle across the chapter review. "0" restores scoped
   // pN cards plus separate hashed prior roots, without changing candidate sets.
   IDENTITY_REVIEW_SHARED_PRIOR_HANDLES: z.enum(["0", "1"]).optional(),
+  // Review one referent through explicit same-object comparisons. "0" restores
+  // the whole-chapter mutable-partition review and its original model requests.
+  IDENTITY_REVIEW_COMPARISONS: z.enum(["0", "1"]).optional(),
   // A failed proposal pass is not an empty successful inventory. "0" restores
   // the legacy empty-pass fallback and shorter timeout retry cap.
   EXTRACT_FAIL_CLOSED: z.enum(["0", "1"]).optional(),

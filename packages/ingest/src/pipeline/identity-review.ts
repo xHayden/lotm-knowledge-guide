@@ -8,6 +8,7 @@ import {
   type ExtractionOutput,
 } from "./contracts";
 import type { Historian } from "./historian";
+import { identityComparisonReviewEnabled, reviewIdentityComparisons } from "./identity-review-comparisons";
 import {
   resolvedDesignationKindSchema,
   type ResolvedDesignationKind,
@@ -1153,6 +1154,7 @@ export async function reviewChapterAssignments(input: {
   priorReferenceOffset: number;
 }) {
   const sharedPriorHandles = input.config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES !== "0";
+  const comparisonReview = identityComparisonReviewEnabled(input.config);
   const priorHandlesByEntity = new Map<string, string>();
   const priorHandleFor = (candidateSetId: string, candidateHandle: string) => {
     const entityId = input.historian.resolutionCandidateEntityId(
@@ -1557,6 +1559,14 @@ export async function reviewChapterAssignments(input: {
       phase: "chapter_assignment_review",
       failClosed: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
       compilerFingerprint: await moduleSourceFingerprint(import.meta.url),
+      ...(comparisonReview ? {
+        comparisonReviewFingerprint: await moduleSourceFingerprint(
+          new URL("./identity-review-comparisons.ts", import.meta.url).href,
+        ),
+        comparisonTransportFingerprint: await moduleSourceFingerprint(
+          import.meta.resolve("@lotm/llm"),
+        ),
+      } : {}),
       structuredOutputProtocolVersion,
       model: chatModelIdentity(input.config).cacheTag,
       contextWindow: structuredAgentContextWindow,
@@ -1593,6 +1603,14 @@ export async function reviewChapterAssignments(input: {
     },
     schema: cacheSchema,
     generate: async () => {
+      if (comparisonReview) {
+        return reviewIdentityComparisons({
+          ...input,
+          items,
+          draftDecisions,
+          priorObjectHandle: priorObjectReviewHandle,
+        });
+      }
       try {
         return await retryTransientModelOperation(
           async (retryIndex) => {

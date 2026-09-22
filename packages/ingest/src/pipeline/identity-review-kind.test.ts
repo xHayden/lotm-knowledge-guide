@@ -762,52 +762,12 @@ describe("review seam flag arms", () => {
       {
         message: {
           role: "assistant",
-          content: "",
-          tool_calls: [
-            {
-              function: {
-                name: "inspect_chapter_referents",
-                arguments: { offset: 0, limit: 8 },
-              },
-            },
-          ],
-        },
-        done_reason: "stop",
-      },
-      {
-        message: {
-          role: "assistant",
-          content: "",
-          tool_calls: [
-            {
-              function: {
-                name: "review_identity_draft",
-                arguments: {},
-              },
-            },
-          ],
-        },
-        done_reason: "stop",
-      },
-      {
-        message: {
-          role: "assistant",
-          content: "",
-          tool_calls: [
-            {
-              function: {
-                name: "accept_identity_partition",
-                arguments: {},
-              },
-            },
-          ],
-        },
-        done_reason: "stop",
-      },
-      {
-        message: {
-          role: "assistant",
-          content: '{"status":"complete"}',
+          content: JSON.stringify({
+            currentMeaning: "Daly Simone, the person named in the source.",
+            comparisons: [],
+            ifNoPriorMatch: "new",
+            designationKind: "name",
+          }),
           tool_calls: [],
         },
         done_reason: "stop",
@@ -840,8 +800,8 @@ describe("review seam flag arms", () => {
         assignments,
         priorReferenceOffset: 0,
       });
-      // Exactly the four identity-agent calls; the island was never invoked.
-      expect(fetchMock).toHaveBeenCalledTimes(4);
+      // One focused identity call; the kind-review island was never invoked.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(reviewed.kindAssignments).toEqual([]);
       expect(reviewed.output.entities[0]).toMatchObject({
         ref: "new:daly",

@@ -7,7 +7,8 @@ Hayden first approved an identity-only trial, then explicitly approved using
 model is now `gemma4:31b-mlx` across pipeline stages and offline teachers.
 This uses the existing single-model setting, not a new router or fallback.
 The [pipeline map](./pipeline.md#model-transport-boundary) owns that contract.
-Ingestion has not been restarted and no corpus record has changed.
+The model-selection and replay work changed no corpus records. The subsequent
+September 22 experimental restart authorization is recorded below.
 
 Both `config/runtime-defaults.json` and the local environment select 31B;
 `.env.example` matches. The installed model digest is
@@ -127,9 +128,10 @@ confidence despite being correct). Training review must distinguish a source
 interpretation mistake from inherited binding contamination instead of
 labeling every failed trajectory step as a bad language-model answer.
 
-No new model selection is a claim of higher quality on every task. The broader
-comparison owner remains unaccepted for ingestion until its combined semantic
-gate passes. Existing mixed prior identities are not automatically repaired
+No new model selection is a claim of higher quality on every task. Before the
+September 22 experimental-run authorization below, the broader comparison
+owner remained unaccepted for ingestion pending its combined semantic gate.
+Existing mixed prior identities are not automatically repaired
 by changing weights. A backed-up fresh run and Hayden's reader pass remain
 necessary before a reader-quality or full-corpus cost claim.
 
@@ -175,6 +177,41 @@ recovery changes are N/A. Historical-prefix limits and incomplete controller
 coverage remain explicit accepted risks, not passing results.
 
 ## Advisory engineering review
+
+### September 22 experimental restart
+
+The fresh Chapter 7 identity-and-kind trial completed **three repeats, 9/9
+identity checks each (27/27)**. They used 64, 62 and 64 model calls, taking
+39.6, 43.5 and 46.8 minutes. The job finished at 2026-09-22 01:11:54 UTC with
+exit code zero and the expected 31B digest. This is not whole-book accuracy.
+
+After explicit discussion of the Chapter 42 frozen-binding failure and the
+missing exact sequential replay, Hayden instructed a fresh start. The target
+remains Chapter 50. This authorizes **one backed-up experimental run despite
+that validation gap**; the standing gate remains 16/17, not relabeled as
+passing, and the ordinary gate policy is unchanged. The comparison owner is
+checkpointed exactly as tested; 21 snapshotted package/config files match.
+Earlier broader semantic limitations remain in the experiment report.
+
+Restart checks: **1,075 unit tests passed, zero failed, one skipped**;
+ingestion typechecking and production build pass. The stopped corpus contains
+published Chapter 1–7 and the failed Chapter 8 attempt. Its 39 application
+tables were dumped and restored into an isolated local database; all counts
+and the typed Chapter 7 detailed audit match. Private recovery directory:
+`.data/run-archives/pre-restart-20260922-Cz7Ojw`. It preserves the source,
+model/cache/log/audit archives, verification, code and explicit authorization.
+Read its reset receipt and live worker status for completion; authorization
+alone does not mean the reset or launch occurred.
+
+Restart advisory review: scoped reset under the compiler lock only after
+verified recovery; accounts, administrator/correction records, migrations and
+Supabase infrastructure retained; private original trails retained; caches
+moved aside rather than deleted. No new production prompt, semantic rule,
+retry, schema, UI or paid writer fallback is introduced. Audit capture remains
+default-on. The accepted gate exception is specific to this experiment;
+reader review, broader accuracy and full-run cost remain unproven.
+
+### Model configuration review
 
 One existing setting owns the local text-model selection. Configuration,
 rollback, cache/provenance separation and the test harness's actual model

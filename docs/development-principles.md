@@ -102,7 +102,7 @@ testing is temporarily free.
 | Chapter visibility | Source provenance and database query boundary |
 | Prior-topic lookup | One mandatory, bounded Chapter N−1 candidate tool |
 | Initial entity extension or creation | One pre-claim, mention-and-candidate-set-bound tool-using resolver |
-| Final private Chapter N object partition | One complete semantic review over every original referent; the controller owns the working partition, applies only exact affected-component revisions, and records explicit acceptance |
+| Final private Chapter N object partition | One complete semantic review over every original referent; focused model comparisons own equivalence, and the controller assembles only those explicit decisions |
 | New fact support and ownership | One tool-bound component review plus exact Chapter N evidence |
 | Relationship endpoints | One tool-bound edge-component review |
 | Designation identity and kind | The complete pre-claim assignment review |
@@ -118,22 +118,19 @@ Initial referent resolution is deliberately revisable while Chapter N remains
 private. Inventory emits every source designation as an independent referent;
 it has no authority to attach an alias, title, persona, short form, or later
 name to another object. A compatibility alias is promoted to an independent
-referent before resolution. The chapter identity reviewer pages through every
-original referent, designation, exact source context, every other Chapter N
-referent, and that referent's own bounded prior candidates with optional prior
-facts/neighbors. The controller preserves the exact source-local resolver
-assignments as an actionable draft instead of making the chapter reviewer
-recreate every assignment from an empty ledger. Only after full inspection may
-the reviewer either accept the working partition or transactionally repartition
-only the complete components affected by a semantic correction. A revision
-uses short invocation-local handles; the controller expands those selections
-to their current component union, requires exact replacement coverage, and
-preserves every unselected decision unchanged. There is no model-authored
-current-referent chain, full-partition echo, receipt echo, or confirm-only
-component checklist. The controller accepts the tiny completion response only
-after complete source inspection, draft review, explicit acceptance, and—when
-a correction was attempted—a valid atomic revision inspected on an earlier
-turn. Every published designation, including a new root, is classified before
+referent before resolution. The chapter identity owner reviews every original
+referent through focused same-object comparisons against earlier reviewed
+chapter objects and its own bounded prior candidates. Exact source remains
+candidate evidence; an earlier model's broad interpretation must not replace
+it. Read-ahead source and optional prior facts/neighbors remain available.
+The source-local proposal is explicitly reviewed, not accepted as authority.
+Later names can continue earlier descriptions and introduce a prior anchor
+through that later referent's own candidate set. The controller assembles only
+model-declared equivalence, preserves unresolved referents, and never decides
+identity from prose. Full chapter completion is required before downstream
+materialization; partial progress is private and auditable. The executable
+contract, retries and rollback arm are documented in [Stage 4](./pipeline.md#4-complete-pre-claim-assignment-review).
+Every published designation, including a new root, is classified before
 claims are authored. Within an already-reviewed new-object component, trusted
 code folds one non-generic kind over `unknown`/`other` and falls back to
 `unknown` on conflict, so root direction has no classification authority.
