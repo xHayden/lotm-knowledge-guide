@@ -677,17 +677,27 @@ September 21 approval for higher-quality pipeline/data generation. This
 selects one local text model across stages, not a per-stage fallback. Vision
 remains `gemma4:26b-mlx`; embeddings remain `qwen3-embedding:8b`. The existing
 `OLLAMA_EXTRACTION_MODEL` override selects `gemma4:26b-mlx` for old-model A/B
-and byte-faithful historical replays. The standing resolver gate uses this
-same configured local model rather than a hard-coded 26B tag. Model selection
-participates in existing caches and private provenance; it does not certify
+and byte-faithful historical replays. The standing resolver gate uses the
+configured text provider/model, including the production Gateway adapter.
+It scores the first response without executing tools against a different
+corpus; a lookup request is reported as `TOOL_CALL`, not a passing decision.
+Model selection participates in existing caches and private provenance; it does not certify
 semantic correctness or turn generated outputs into approved training data.
 See the [31B validation record](./local-31b-validation-2026-09-21.md).
 Setting
 `LLM_CHAT_PROVIDER=vercel-ai-gateway` routes the same extraction, identity,
 component-review, audit-review, and editorial controller calls
-through Vercel's fixed OpenAI-compatible endpoint. The current test model is
-`openai/gpt-5.6-luna`. Vision and embeddings remain on their local Ollama
-models.
+through Vercel's fixed OpenAI-compatible endpoint. For the requested fresh
+20-chapter Luna trial, explicitly select `AI_GATEWAY_MODEL=openai/gpt-6-luna`
+and `AI_GATEWAY_REASONING_EFFORT=none`: Luna's Chat Completions tool calling
+requires non-reasoning mode. Select `READER_LOCAL_WRITER=0` to include recaps
+and digests; these content-only calls retain their existing low-reasoning
+policy. `pnpm setup` preserves that writer selection in `.env.local`.
+Vision and embeddings remain on their local Ollama models. This is an
+explicit run configuration, not a change to the default local provider or
+an automatic promotion of model output into training labels.
+See the [Luna preflight record](./luna-validation-2026-09-22.md) for the
+first-response replay's unresolved tool-lookup coverage and restart status.
 
 `pnpm ingest:images` is model-free. It publishes every stored asset with a
 canonical chapter placement through the parsed corpus boundary, records that

@@ -38,8 +38,9 @@
 // .replay-joint-gate-cases.json so the battery can be rerun after the rebuild
 // wipes the knowledge schema.
 //
-// run replays each frozen case against live gemma (temp 0, seed 42), three
-// times by default, through the production prompt/demo/transform exports.
+// run replays each frozen case against the configured text model, three times
+// by default, through production prompt/demo/transform exports. Local requests
+// use temp 0/seed 42; Gateway uses its production adapter (no seed support).
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { z } from "zod";
 import { createDatabase } from "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/packages/db/src/index.ts";
@@ -52,7 +53,7 @@ import {
   entityResolutionOutputSchemaForHandles,
   sortCurrentCardSegment,
 } from "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/packages/ingest/src/pipeline/identity-resolution.ts";
-import { parseStructuredContent } from "./packages/llm/src/index.ts";
+import { auditScope, chatModelIdentity, parseStructuredContent, structuredAgentChat } from "./packages/llm/src/index.ts";
 import { getConfig } from "./packages/ingest/src/config.ts";
 import {
   entityResolutionDemonstrationsV2Guarded,
@@ -676,6 +677,38 @@ async function ask(request, handles, arm, production) {
   // audit candidate enum order (not the reordered display-card order). Other
   // arms remain historical diagnostic experiments, not release certificates.
   const outputSchema = production?.outputSchema ?? entityResolutionOutputSchemaForHandles(handles);
+  if (replayConfig.LLM_CHAT_PROVIDER === "vercel-ai-gateway") {
+    const firstResponse = new Error("REPLAY_FIRST_RESPONSE_CAPTURED");
+    let answer;
+    // Use the production adapter and prompt contract without replaying tools
+    // against a different corpus. Like the local arm below, score the first
+    // response only: a lookup request is TOOL_CALL, not a fabricated decision.
+    try {
+      await structuredAgentChat(replayConfig, outputSchema,
+        production?.messages ?? [
+          { role: "system", content: arm.prompt },
+          ...arm.demos.flatMap((demo) => [
+            { role: "user", content: JSON.stringify(demo.user) },
+            { role: "assistant", content: JSON.stringify(demo.assistant) },
+          ]),
+          { role: "user", content: JSON.stringify(request) },
+        ], production?.tools ?? resolverToolDefinitions,
+        async () => { throw new Error("REPLAY_TOOL_EXECUTION_FORBIDDEN"); },
+        { seed: SEED, numContext: 131072, operation: "joint-resolver-gate",
+          onTrace(event) {
+            if (event.phase !== "assistant") return;
+            answer = event.toolCalls.length
+              ? { toolCalls: event.toolCalls }
+              : { content: event.content ?? "" };
+            throw firstResponse;
+          },
+        });
+    } catch (error) {
+      if (error !== firstResponse) throw error;
+    }
+    if (!answer) throw new Error("REPLAY_RESPONSE_MISSING");
+    return answer;
+  }
   const responseSchema = z.toJSONSchema(outputSchema);
   const contract = [
     "FINAL RESPONSE CONTRACT:",
@@ -745,7 +778,7 @@ async function run(keys, { dry, runs, armName, extraCases }) {
   const arm = arms[armName];
   if (!arm) throw new Error(`unknown arm ${armName}`);
   console.log(`arm: ${armName}`);
-  console.log(`local model: ${MODEL}`);
+  console.log(`model: ${JSON.stringify(chatModelIdentity(replayConfig))}`);
   const frozen = JSON.parse(readFileSync(FIXTURE, "utf8"));
   if (extraCases) frozen.push(...JSON.parse(readFileSync(extraCases, "utf8")));
   if (new Set(frozen.map((c) => c.key)).size !== frozen.length) throw new Error("Duplicate replay case key");
@@ -857,7 +890,8 @@ if (mode === "snapshot") {
   const keys = rest.filter(
     (argument, index) => !argument.startsWith("--") && !consumed.has(index),
   );
-  await run(keys, { dry, runs, armName, extraCases });
+  await auditScope({ context: { command: "joint-resolver-gate", arm: armName } },
+    () => run(keys, { dry, runs, armName, extraCases }));
 } else {
   throw new Error(`unknown mode ${mode}`);
 }

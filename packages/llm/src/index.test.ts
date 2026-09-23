@@ -1420,6 +1420,38 @@ describe("Vercel AI Gateway chat transport", () => {
     ).not.toHaveProperty("tool_name");
   });
 
+  it.each(["tool", "invalid-final"])("lets a read-only replay capture the first %s response without tools or repair", async (kind) => {
+    const toolCalls = kind === "tool" ? [{
+      id: "call_replay_1", type: "function",
+      function: { name: "lookup", arguments: "{}" },
+    }] : [];
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ choices: [{
+        message: { role: "assistant", content: kind === "tool" ? null : "not JSON", tool_calls: toolCalls },
+        finish_reason: kind === "tool" ? "tool_calls" : "stop",
+      }] }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const executeTool = vi.fn(async () => ({}));
+    const captured = new Error("REPLAY_FIRST_RESPONSE_CAPTURED");
+    await expect(structuredAgentChat(
+      { ...gatewayConfig, AI_GATEWAY_MODEL: "openai/gpt-6-luna", AI_GATEWAY_REASONING_EFFORT: "none" },
+      z.object({ status: z.literal("complete") }),
+      [{ role: "user", content: "Inspect the supplied fictional object." }],
+      [{ type: "function", function: { name: "lookup", parameters: { type: "object", properties: {} } } }],
+      executeTool,
+      { onTrace(event) {
+        if (event.phase !== "assistant") return;
+        expect(event.toolCalls).toHaveLength(kind === "tool" ? 1 : 0);
+        expect(event.content).toBe(kind === "tool" ? null : "not JSON");
+        throw captured;
+      } },
+    )).rejects.toBe(captured);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(executeTool).not.toHaveBeenCalled();
+  });
+
   it("requires a key only when Gateway is selected", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

@@ -217,6 +217,9 @@ async function syncEnvironment() {
     ...(gatewayApiKey
       ? [["AI_GATEWAY_API_KEY", gatewayApiKey]]
       : []),
+    ...(existing.has("READER_LOCAL_WRITER")
+      ? [["READER_LOCAL_WRITER", existing.get("READER_LOCAL_WRITER")]]
+      : []),
     ["OLLAMA_BASE_URL", runtimeDefaults.ollamaBaseUrl],
     ["OLLAMA_EXTRACTION_MODEL", runtimeDefaults.extractionModel],
     ["OLLAMA_VISION_MODEL", runtimeDefaults.visionModel],
