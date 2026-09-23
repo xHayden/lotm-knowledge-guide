@@ -1558,8 +1558,10 @@ export async function reviewChapterAssignments(input: {
     key: {
       phase: "chapter_assignment_review",
       failClosed: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
+      agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
       compilerFingerprint: await moduleSourceFingerprint(import.meta.url),
       ...(comparisonReview ? {
+        comparisonToolScopes: input.config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
         comparisonReviewFingerprint: await moduleSourceFingerprint(
           new URL("./identity-review-comparisons.ts", import.meta.url).href,
         ),

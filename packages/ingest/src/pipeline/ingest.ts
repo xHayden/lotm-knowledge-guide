@@ -510,6 +510,8 @@ export async function ensureProvenanceVersions(
     identityOwnsMentions: config.IDENTITY_OWNS_MENTIONS !== "0",
     identityReviewSharedPriorHandles: config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES !== "0",
     identityReviewComparisons: identityComparisonReviewEnabled(config),
+    identityReviewToolScopes: config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
+    agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
     ...(identityComparisonReviewEnabled(config) ? {
       identityReviewComparisonsFingerprint: await moduleSourceFingerprint(
         new URL("./identity-review-comparisons.ts", import.meta.url),

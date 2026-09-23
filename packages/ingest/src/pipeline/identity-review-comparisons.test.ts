@@ -97,10 +97,10 @@ function receiveSource(options: Options) {
   });
   return readiness.feedback;
 }
-function run(input = assignments, historian = {} as Historian) {
+function run(input = assignments, historian = {} as Historian, runtimeConfig = config) {
   const items = buildChapterAssignmentReviewItems(input, blocks);
   return reviewIdentityComparisons({
-    config,
+    config: runtimeConfig,
     chapter: 2,
     items,
     blocks,
@@ -112,6 +112,46 @@ function run(input = assignments, historian = {} as Historian) {
 beforeEach(() => vi.clearAllMocks());
 
 describe("comparison identity owner", () => {
+  it.each([undefined, "1", "0"])("advertises each lookup's actual scope, including dual-scope candidates (%s)", async (flag) => {
+    const prior = (handle: string) => ({
+      candidateHandle: handle, name: "Earlier person", nameKind: "name" as const,
+      matchedDesignation: null, kind: "person", firstKnownChapter: 1,
+      exactMatch: false, lexicalMatch: false, semanticDistance: 0.2, excerpt: "Earlier source.",
+    });
+    const input = assignments.map((a, i) => ({
+      ...a, priorCandidates: i === 0 ? [prior("prior:0")] : i === 2 ? [prior("prior:0"), prior("prior:1")] : [],
+    }));
+    const historian = {
+      resolutionCandidateEntityId: (_set: string, handle: string) => handle,
+      call: vi.fn(async () => ({ status: "ok" })),
+    } as unknown as Historian;
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, tools, execute, options = {}) => {
+      const packet = JSON.parse(messages[1]!.content!);
+      const definitions = tools as Array<{function: {name: string; parameters: {properties: {candidateHandle?: {enum: string[]}}}}}>;
+      const handles = (name: string) => definitions.find(t => t.function.name === name)?.function.parameters.properties.candidateHandle?.enum;
+      const first = packet.currentReferent.referentHandle === "r0";
+      if (first) {
+        expect(handles("inspect_candidate")).toBeUndefined();
+        expect(handles("inspect_prior_target")).toEqual(["c0"]);
+      }
+      if (packet.currentReferent.referentHandle === "r2") {
+        expect(handles("inspect_candidate")).toEqual(flag === "0" ? ["c0", "c1", "c2"] : ["c0", "c1"]);
+        expect(handles("inspect_prior_target")).toEqual(flag === "0" ? ["c0", "c1", "c2"] : ["c0", "c2"]);
+        await expect(execute("inspect_candidate", {candidateHandle: "c2"})).rejects.toMatchObject({issues: expect.any(Array)});
+        await expect(execute("inspect_prior_target", {candidateHandle: "c1", query: "Evidence"})).rejects.toMatchObject({issues: expect.any(Array)});
+        for (const candidateHandle of ["c0", "c1"]) await execute("inspect_candidate", {candidateHandle});
+        for (const candidateHandle of ["c0", "c2"]) await execute("inspect_prior_target", {candidateHandle, query: "Evidence"});
+      }
+      const value = result(packet.candidates.map((c: {candidateHandle: string}) => ({
+        candidateHandle: c.candidateHandle, relationship: first ? "same_object" : "different_objects",
+      })));
+      final(options, value);
+      return schema.parse(value);
+    });
+    await run(input, historian, {...config, IDENTITY_REVIEW_TOOL_SCOPES: flag as "0" | "1" | undefined});
+    expect(historian.call).toHaveBeenCalledTimes(4);
+  });
+
   it("returns an empty review without model work when no referents exist", async () => {
     expect(await run([])).toEqual({ review: { decisions: [] }, toolTrace: [] });
     expect(structuredAgentChat).not.toHaveBeenCalled();

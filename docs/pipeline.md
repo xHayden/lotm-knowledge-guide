@@ -199,7 +199,12 @@ and [experiment report](./identity-review-split-experiment-2026-09-20.md).
 
 Selected chapter objects require complete member source inspection. Read-only
 tools provide chapter blocks, member evidence, or chapter-gated prior facts and
-neighbors. If an early final selects an unread chapter object, the controller
+neighbors. `IDENTITY_REVIEW_TOOL_SCOPES` defaults on: `inspect_candidate`
+advertises only current-chapter objects, and `inspect_prior_target` only objects
+with a prior-corpus anchor. A current object with a prior anchor supports both.
+These enums match the existing handler scopes; they do not judge identity.
+`IDENTITY_REVIEW_TOOL_SCOPES=0` restores the overbroad advertised enums for A/B.
+If an early final selects an unread chapter object, the controller
 delivers its exact evidence and requires another model answer. Structural
 feedback covers missing required comparisons, duplicate handles, incompatible
 stored prior identities, and joins contradicting earlier explicit differences.
@@ -227,7 +232,8 @@ historian failures are not retried.
 Private per-referent audit spans record candidate-to-referent/prior bindings
 before generation, including interrupted or failed chapters. Successful review
 traces retain packets, bindings, model meanings, and complete tool/control
-payloads. Comparison-owner and shared-transport source fingerprints and the flag are cache/publication
+payloads. Comparison-owner and shared-transport source fingerprints, tool-scope
+and batch-repair flags are cache/publication
 provenance. `IDENTITY_REVIEW_COMPARISONS=0` restores the original request and
 working-partition controller below; it does not change corpus records.
 The existing global `SEMANTIC_REVIEW_FAIL_CLOSED=0` rollback also selects that
@@ -752,9 +758,9 @@ coverage. These are alternative protocols, not two consecutive reviewers.
 ```mermaid
 stateDiagram-v2
     [*] --> Attempt
-    Attempt --> ArgumentRepair: first malformed model tool call
-    ArgumentRepair --> Attempt: corrected call
-    ArgumentRepair --> WholeRetry: another malformed call
+    Attempt --> ArgumentRepair: first batch with malformed arguments
+    ArgumentRepair --> Attempt: corrected next response
+    ArgumentRepair --> WholeRetry: malformed arguments in a later response
     Attempt --> WholeRetry: transport / empty / budget / generated-schema failure
     WholeRetry --> Attempt: retries remain
     WholeRetry --> FailedProtocol: initial + 3 retries exhausted
@@ -766,14 +772,23 @@ stateDiagram-v2
 ```
 
 One malformed-argument repair is available per agent attempt, not per tool
-signature. Content-final agents also have one final-schema repair; when their
+signature. With default-on `AGENT_TOOL_BATCH_REPAIR`, all malformed calls in
+one assistant response receive their own correlated error results before the
+model gets its one corrective turn. Valid calls in that response still run in
+order. The repeated-lookup guard cannot close tools before that feedback turn;
+malformed arguments in any later response exhaust the allowance. Trusted
+handler failures still stop immediately. `AGENT_TOOL_BATCH_REPAIR=0` restores
+the old per-call consumption, which could exhaust repair within one response
+before the model saw any feedback.
+Content-final agents also have one final-schema repair; when their
 controller supplies required-work feedback with a changed progress key, that
 answer phase receives a fresh schema-repair opportunity. Repeating the same
 progress state does not renew it. Repair includes the bounded diagnostic plus
 the first three schema issue paths/messages, including allowed enum values.
 The existing turn ceiling and consecutive incomplete-terminal limit still
 bound the operation; changing progress keys is not proof of semantic progress.
-Tool-committed agents retain their original repair budget and request bytes.
+Tool-committed agents retain their original final-schema repair budget; the
+batch-argument correction above applies to all shared agents.
 See the [recorded transport replay](./content-final-repair-replay-2026-09-21.md).
 An initial attempt plus at most three whole retries applies only to
 transient model failures and invalid generated protocol. Every whole retry

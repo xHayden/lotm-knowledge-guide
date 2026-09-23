@@ -69,6 +69,10 @@ const environmentSchema = z.object({
   // Review one referent through explicit same-object comparisons. "0" restores
   // the whole-chapter mutable-partition review and its original model requests.
   IDENTITY_REVIEW_COMPARISONS: z.enum(["0", "1"]).optional(),
+  // Advertise each identity lookup's actual candidate scope, not all candidates.
+  IDENTITY_REVIEW_TOOL_SCOPES: z.enum(["0", "1"]).optional(),
+  // One argument-repair opportunity per assistant batch, not per parallel call.
+  AGENT_TOOL_BATCH_REPAIR: z.enum(["0", "1"]).optional(),
   // A failed proposal pass is not an empty successful inventory. "0" restores
   // the legacy empty-pass fallback and shorter timeout retry cap.
   EXTRACT_FAIL_CLOSED: z.enum(["0", "1"]).optional(),

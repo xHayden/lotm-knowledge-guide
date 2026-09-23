@@ -910,6 +910,7 @@ async function resolveWithModel(input: {
     directory: resolutionCacheDirectory,
     key: {
       phase: "entity_resolution",
+      agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
       compilerFingerprint:
         await getIdentityResolutionPipelineFingerprint(),
       structuredOutputProtocolVersion,

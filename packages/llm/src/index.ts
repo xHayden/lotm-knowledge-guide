@@ -1571,6 +1571,7 @@ export async function structuredAgentChat<Output>(
   );
   let repairAttempts = 0;
   let toolArgumentRepairUsed = false;
+  const batchArgumentRepair = process.env.AGENT_TOOL_BATCH_REPAIR !== "0";
   let toolsEnabled = true;
   let usedTools = false;
   const toolCallCounts = new Map<string, number>();
@@ -1801,6 +1802,9 @@ export async function structuredAgentChat<Output>(
     history.push(payload.message);
     usedTools = true;
     let forceFinalResponse = false;
+    // Every call in this response was emitted before any of its error results
+    // could reach the model. One batch shares one corrective model turn.
+    const repairUsedBeforeBatch = toolArgumentRepairUsed;
     for (const call of toolCalls) {
       if (!declaredToolNames.has(call.function.name)) {
         throw new Error("OLLAMA_TOOL_NAME_INVALID");
@@ -1819,7 +1823,7 @@ export async function structuredAgentChat<Output>(
           arguments: call.function.arguments,
           error: "OLLAMA_TOOL_ARGUMENTS_JSON_INVALID",
         });
-        if (toolArgumentRepairUsed) {
+        if (batchArgumentRepair ? repairUsedBeforeBatch : toolArgumentRepairUsed) {
           throw new Error("OLLAMA_TOOL_ARGUMENTS_JSON_INVALID");
         }
         toolArgumentRepairUsed = true;
@@ -1880,7 +1884,7 @@ export async function structuredAgentChat<Output>(
           // to the whole-operation retry boundary. Restarting immediately
           // discards useful inspected state and tends to reproduce the same
           // malformed call on every retry.
-          if (toolArgumentRepairUsed) {
+          if (batchArgumentRepair ? repairUsedBeforeBatch : toolArgumentRepairUsed) {
             throw new Error("OLLAMA_TOOL_ARGUMENTS_SCHEMA_INVALID", {
               cause: error,
             });
@@ -1927,6 +1931,9 @@ export async function structuredAgentChat<Output>(
         forceFinalResponse = true;
       }
     }
+    // Deliver argument feedback before a repeated-lookup guard closes tools.
+    // The next invalid batch still exhausts the same single repair allowance.
+    if (batchArgumentRepair && !repairUsedBeforeBatch && toolArgumentRepairUsed) continue;
     if (forceFinalResponse) {
       const readiness = incompleteReadiness();
       if (readiness) {

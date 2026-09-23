@@ -233,9 +233,19 @@ export async function reviewIdentityComparisons(input: {
       .strict();
     const currentCandidates = candidates.filter((c) => c.group);
     const priorCandidates = candidates.filter((c) => c.prior);
-    const inspectSchema = z.object({ candidateHandle: candidateEnum }).strict();
+    const scopedTools = input.config.IDENTITY_REVIEW_TOOL_SCOPES !== "0";
+    const inspectSchema = z.object({
+      candidateHandle: scopedTools
+        ? z.enum(currentCandidates.map((c) => c.handle))
+        : candidateEnum,
+    }).strict();
     const priorSchema = z
-      .object({ candidateHandle: candidateEnum, query: z.string().min(1) })
+      .object({
+        candidateHandle: scopedTools
+          ? z.enum(priorCandidates.map((c) => c.handle))
+          : candidateEnum,
+        query: z.string().min(1),
+      })
       .strict();
     const sourceSchema = z
       .object({

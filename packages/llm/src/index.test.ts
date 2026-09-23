@@ -251,6 +251,7 @@ describe("structured Ollama response parsing", () => {
 describe("structured agent tool calls", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it("recognizes the same arguments regardless of object key order", () => {
@@ -736,6 +737,53 @@ describe("structured agent tool calls", () => {
     ).resolves.toEqual({ result: "supported" });
     expect(calls).toEqual([{ query: "supported" }]);
   });
+
+  it.each(["repair", "default", "still-invalid", "trusted-failure", "rollback"])(
+    "gives one correction turn to a mixed invalid tool batch (%s)", async (mode) => {
+      vi.stubEnv("AGENT_TOOL_BATCH_REPAIR", mode === "default" ? undefined : mode === "rollback" ? "0" : "1");
+      const completes = mode === "repair" || mode === "default";
+      const call = (id: string, args: string) => ({ id, type: "function", function: { name: "lookup", arguments: args } });
+      const batches = [
+        [call("bad-json", "{"), call("bad-schema", "{}"), call("duplicate-bad-schema", "{}"), call("valid", '{"query":"valid"}')],
+        [call("corrected", mode === "still-invalid" ? "{}" : '{"query":"corrected"}')],
+        [],
+      ];
+      const bodies: Array<{ messages: Array<{role: string; tool_call_id?: string; content?: string}>; tools?: unknown }> = [];
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        const tool_calls = batches.shift()!;
+        return { ok: true, json: async () => ({ choices: [{
+          message: { role: "assistant", content: tool_calls.length ? null : '{"status":"complete"}', tool_calls },
+          finish_reason: tool_calls.length ? "tool_calls" : "stop",
+        }] }) };
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const executed: string[] = [];
+      const operation = structuredAgentChat(
+        { ...gatewayConfig, AI_GATEWAY_REASONING_EFFORT: "none" },
+        z.object({ status: z.literal("complete") }),
+        [{ role: "user", content: "Look up the supplied objects." }],
+        [{ type: "function", function: { name: "lookup", parameters: { type: "object" } } }],
+        async (_name, args) => {
+          const {query} = z.object({query: z.string().min(1)}).parse(args);
+          if (mode === "trusted-failure") throw new Error("INGEST_EVIDENCE_SPAN_INVALID");
+          executed.push(query);
+          return {query};
+        },
+      );
+      if (completes) await expect(operation).resolves.toEqual({status: "complete"});
+      else await expect(operation).rejects.toThrow(mode === "trusted-failure"
+        ? "INGEST_EVIDENCE_SPAN_INVALID" : "OLLAMA_TOOL_ARGUMENTS_SCHEMA_INVALID");
+      expect(fetchMock).toHaveBeenCalledTimes(completes ? 3 : mode === "still-invalid" ? 2 : 1);
+      if (bodies.length > 1) {
+        expect(bodies[1]!.tools).toBeDefined();
+        const results = bodies[1]!.messages.filter(m => m.role === "tool");
+        expect(results.map(m => m.tool_call_id)).toEqual(["bad-json", "bad-schema", "duplicate-bad-schema", "valid"]);
+        expect(results.slice(0, 3).map(m => JSON.parse(m.content!).status)).toEqual(Array(3).fill("invalid_arguments"));
+      }
+      expect(executed).toEqual(completes ? ["valid", "corrected"] : mode === "still-invalid" ? ["valid"] : []);
+    },
+  );
 
   it("allows only one malformed-argument repair per agent attempt", async () => {
     const responses = [
