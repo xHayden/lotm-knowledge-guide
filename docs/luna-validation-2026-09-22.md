@@ -42,10 +42,18 @@ The previous 31B worker was stopped during Chapter 5 after publishing Chapter
 39 application table counts and the typed Chapter 4 report matched. Separate
 state/source and audit archives passed integrity checks; originals remain.
 
-The database has not been reset, persistent model settings remain unchanged,
-and the Luna ingestion run has not started. Proceed only after faithful
-tool-capable validation or an explicit one-run experimental gate exception.
-The previous 31B exception does not cover this trial.
+After reviewing the distinction between unavailable historical lookups and
+wrong final decisions, Hayden instructed: “oh ok lets run the real pipleine
+to 20”. This approves one backed-up fresh experiment despite the explicitly
+recorded replay gap. The standing gate remains 8/17, not relabeled as passing;
+the ordinary gate policy is unchanged. Authorization and launch/reset receipts
+are retained in the recovery directory. Consult those receipts and live worker
+status for actual reset/launch completion rather than inferring it from approval.
+
+The explicit configuration is Gateway `openai/gpt-6-luna`, main reasoning
+`none`, `READER_LOCAL_WRITER=0`, and target Chapter 20. Recaps/digests retain
+the separately tested existing `low` policy; reasoning is not off everywhere.
+Vision and embeddings remain local. Full private tracing remains enabled.
 
 ## Advisory review
 
