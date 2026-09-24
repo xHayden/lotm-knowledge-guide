@@ -185,8 +185,13 @@ denote the recipe itself.
 It must address its resolver's proposed target when available, and chapter
 candidates with a member in the current source-context neighborhood (the same
 three preceding/following blocks used by `sourceContextForEntity`). Block
-positions select comparisons, not identity; the model may judge them different
-or uncertain.
+positions select comparisons, not identity. With
+`IDENTITY_REVIEW_EXACT_WORD_COMPARISONS` enabled by default,
+exact equality between the current source designation and any existing chapter
+member designation also requires a comparison, including across distant source
+blocks. Equality is a routing fact only: the model may judge the referents
+different or uncertain. `IDENTITY_REVIEW_EXACT_WORD_COMPARISONS=0` restores the
+former required-comparison set.
 This requires a judgment on those source-local candidates even when the model
 rejects the resolver's proposal. Other omitted continuations remain an audit
 concern. The model also owns new/unresolved status and designation kind. Only explicit `same_object` labels
@@ -219,7 +224,7 @@ payloads retain `namingDecisions` and `mentionBindings`, with complete transport
 requests/results and cache origins in the decision trail. There is no new Jev
 acceptance authority or three-repeat multiplier in production.
 
-`0` skips both naming calls and preserves the former materialization and
+`IDENTITY_REVIEW_DESIGNATION_SCOPE=0` skips both naming calls and preserves the former materialization and
 publication behavior. Effective `identityReviewObjectNaming` and module
 fingerprints participate in publication provenance. Hayden explicitly approved
 a fresh 0–10 experimental run instead of further local/historical replays;
@@ -271,8 +276,8 @@ historian failures are not retried.
 Private per-referent audit spans record candidate-to-referent/prior bindings
 before generation, including interrupted or failed chapters. Successful review
 traces retain packets, bindings, model meanings, and complete tool/control
-payloads. Comparison-owner and shared-transport source fingerprints, tool-scope
-and batch-repair flags are cache/publication
+payloads. Comparison-owner and shared-transport source fingerprints, tool-scope,
+exact-word-comparison, and batch-repair flags are cache/publication
 provenance. `IDENTITY_REVIEW_COMPARISONS=0` restores the original request and
 working-partition controller below; it does not change corpus records.
 The existing global `SEMANTIC_REVIEW_FAIL_CLOSED=0` rollback also selects that

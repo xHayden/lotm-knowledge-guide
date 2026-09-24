@@ -71,6 +71,9 @@ const environmentSchema = z.object({
   IDENTITY_REVIEW_COMPARISONS: z.enum(["0", "1"]).optional(),
   // Advertise each identity lookup's actual candidate scope, not all candidates.
   IDENTITY_REVIEW_TOOL_SCOPES: z.enum(["0", "1"]).optional(),
+  // Require exact-word chapter candidates to be compared, never auto-joined.
+  // "0" restores the old required-comparison set.
+  IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: z.enum(["0", "1"]).optional(),
   // Resolve contextual mentions without admitting them as reusable names.
   // "0" restores the comparison owner's former naming contract.
   IDENTITY_REVIEW_DESIGNATION_SCOPE: z.enum(["0", "1"]).optional(),

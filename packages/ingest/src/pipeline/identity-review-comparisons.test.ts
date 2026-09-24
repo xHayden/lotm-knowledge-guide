@@ -59,7 +59,7 @@ const assignments = ["Nera", "The captain", "Nera's face"].map(
 );
 // Keep the original controller battery on its original wire contract. The
 // default-on contract has its own controls below, not upgraded legacy mocks.
-const config = { OLLAMA_EXTRACTION_MODEL: "fixture", IDENTITY_REVIEW_DESIGNATION_SCOPE: "0" } as IngestionConfig;
+const config = { OLLAMA_EXTRACTION_MODEL: "fixture", IDENTITY_REVIEW_DESIGNATION_SCOPE: "0", IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: "0" } as IngestionConfig;
 const result = (
   comparisons: Array<{
     candidateHandle: string;
@@ -560,6 +560,82 @@ describe("comparison identity owner", () => {
       blocks: sourceBlocks, draftDecisions: buildDraftChapterAssignmentDecisions(items),
       historian: {} as Historian, priorObjectHandle: target => target.candidateHandle });
     expect(reviewed.review.decisions.map(d => d.decision)).toEqual(["new", "new", "new", "new"]);
+  });
+
+  it.each([
+    { flag: "1" as const, relationship: "different_objects" as const, decisions: ["new", "new"] },
+    { flag: "1" as const, relationship: "same_object" as const, decisions: ["new", "existing"] },
+    { flag: "0" as const, relationship: "different_objects" as const, decisions: ["new", "new"] },
+  ])("routes distant equal wording while the model owns $relationship (flag $flag)", async ({ flag, relationship, decisions }) => {
+    const sourceBlocks = Array.from({ length: 10 }, (_, index) => ({
+      ...blocks[0]!, id: `b${index}`, order: index,
+      text: index === 0 ? "Morgan arrived from the north." : index === 9 ? "Morgan arrived from the south." : `Other event ${index}.`,
+    }));
+    const input = [0, 9].map((blockIndex, index) => ({
+      ...assignments[0]!,
+      entity: { ...assignments[0]!.entity, candidateId: `e${index}`, ref: `new:${index}`,
+        preferredName: "Morgan", evidenceQuote: "Morgan", blockId: `b${blockIndex}` },
+      context: sourceBlocks[blockIndex]!.text,
+    }));
+    const items = buildChapterAssignmentReviewItems(input, sourceBlocks);
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, _execute, options = {}) => {
+      const packet = JSON.parse(messages[1]!.content!);
+      const first = packet.currentReferent.referentHandle === "r0";
+      expect(packet.requiredComparisons).toEqual(first || flag === "0" ? [] : ["c0"]);
+      expect(createHash("sha256").update(messages[0]!.content!).digest("hex")).toBe(
+        "fddc16fc74deea9cf9360af4dcac857f28461c24816bd4e3ae0bea3a2ce3edc7",
+      );
+      const value = result(first ? [] : [{ candidateHandle: "c0", relationship }]);
+      final(options, value);
+      if (!first && relationship === "same_object") {
+        receiveSource(options);
+        final(options, value, 2);
+      }
+      return schema.parse(value);
+    });
+    const reviewed = await reviewIdentityComparisons({
+      config: { ...config, IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: flag }, chapter: 2,
+      items, blocks: sourceBlocks, draftDecisions: buildDraftChapterAssignmentDecisions(items),
+      historian: {} as Historian, priorObjectHandle: target => target.candidateHandle,
+    });
+    expect(reviewed.review.decisions.map(decision => decision.decision)).toEqual(decisions);
+  });
+
+  it("can keep a continuing actor distinct from an original bearer while reusing the original bearer", async () => {
+    const sourceBlocks = Array.from({ length: 9 }, (_, index) => ({
+      ...blocks[0]!, id: `b${index}`, order: index,
+      text: index === 0 ? "The continuing actor spoke." :
+        index === 1 ? "The original bearer was remembered." :
+          index === 8 ? "The original bearer was remembered again." : `Other event ${index}.`,
+    }));
+    const names = ["the continuing actor", "the original bearer", "the original bearer"];
+    const input = [0, 1, 8].map((blockIndex, index) => ({
+      ...assignments[0]!,
+      entity: { ...assignments[0]!.entity, candidateId: `e${index}`, ref: `new:${index}`,
+        preferredName: names[index]!, evidenceQuote: names[index]!, blockId: `b${blockIndex}` },
+      context: sourceBlocks[blockIndex]!.text,
+    }));
+    const items = buildChapterAssignmentReviewItems(input, sourceBlocks);
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, _execute, options = {}) => {
+      const packet = JSON.parse(messages[1]!.content!);
+      const handle = packet.currentReferent.referentHandle;
+      expect(packet.requiredComparisons).toEqual(handle === "r0" ? [] : handle === "r1" ? ["c0"] : ["c1"]);
+      const value = result(handle === "r0" ? [] : [{
+        candidateHandle: handle === "r1" ? "c0" : "c1",
+        relationship: handle === "r1" ? "different_objects" : "same_object",
+      }]);
+      final(options, value);
+      if (handle === "r2") { receiveSource(options); final(options, value, 2); }
+      return schema.parse(value);
+    });
+    const reviewed = await reviewIdentityComparisons({
+      config: { ...config, IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: "1" }, chapter: 2,
+      items, blocks: sourceBlocks, draftDecisions: buildDraftChapterAssignmentDecisions(items),
+      historian: {} as Historian, priorObjectHandle: target => target.candidateHandle,
+    });
+    expect(reviewed.review.decisions.map(decision => [decision.decision, decision.targetHandle])).toEqual([
+      ["new", null], ["new", null], ["existing", "r1"],
+    ]);
   });
 
   it("retries the failed referent with fresh invocation state, retaining earlier accepted work", async () => {

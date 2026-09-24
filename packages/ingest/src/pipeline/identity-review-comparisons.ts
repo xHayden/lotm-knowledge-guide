@@ -88,6 +88,7 @@ export async function reviewIdentityComparisons(input: {
 }) {
   const { items, blocks } = input;
   const designationScope = input.config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0";
+  const exactWordComparisons = input.config.IDENTITY_REVIEW_EXACT_WORD_COMPARISONS !== "0";
   const draftByHandle = new Map(
     input.draftDecisions.map((d) => [d.referentHandle, d]),
   );
@@ -215,7 +216,9 @@ export async function reviewIdentityComparisons(input: {
       .filter((c) =>
         c.group?.members.some(
           (m) =>
-            contextBlockIds.has(m.item.assignment.entity.blockId),
+            contextBlockIds.has(m.item.assignment.entity.blockId) ||
+            (exactWordComparisons &&
+              m.item.assignment.entity.preferredName === item.assignment.entity.preferredName),
         ) ||
         (draftTarget?.kind === "prior_candidate"
           ? c.prior?.key === input.priorObjectHandle(draftTarget)
