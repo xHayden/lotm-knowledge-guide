@@ -26,6 +26,29 @@ const emptyOutput = (): ExtractionOutput => ({
 });
 
 describe("chapter coverage scaffold", () => {
+  it("covers only the reviewed occurrence, not other words in its evidence or another use of its wording", () => {
+    const first = block("Captain greeted Mara.");
+    const second = { ...block("Captain waited elsewhere."), id: "block-2", order: 1 };
+    const sources = [first, second];
+    const reconciled = reconcileMentionCoverage({
+      blocks: sources, scaffold: inventoryDeterministicMentions(sources), output: emptyOutput(), priorReferences: [],
+      resolvedMentions: [{ candidateId: "contextual:captain", text: "Captain", blockId: first.id, evidenceQuote: first.text }],
+    });
+    expect(reconciled.find(m => m.detector === "deterministic_capitalized" && m.blockId === first.id && m.exactText === "Captain")).toMatchObject({ disposition: "covered", candidateIds: ["contextual:captain"] });
+    expect(reconciled.find(m => m.exactText === "Mara")).toMatchObject({ disposition: "unresolved" });
+    expect(reconciled.find(m => m.blockId === second.id && m.exactText === "Captain")).toMatchObject({ disposition: "unresolved" });
+  });
+
+  it("does not guess which repeated expression an occurrence binding covered", () => {
+    const source = block("Captain greeted Captain.");
+    const scaffold = inventoryDeterministicMentions([source]);
+    const reconciled = reconcileMentionCoverage({
+      blocks: [source], scaffold, output: emptyOutput(), priorReferences: [],
+      resolvedMentions: [{ candidateId: "contextual:captain", text: "Captain", blockId: source.id, evidenceQuote: source.text }],
+    });
+    expect(reconciled).toEqual(scaffold);
+  });
+
   it("inventories lookup-shaped capitalized spans without making facts", () => {
     const mentions = inventoryDeterministicMentions([
       block("He greeted Benson Moretti near Khoy University."),

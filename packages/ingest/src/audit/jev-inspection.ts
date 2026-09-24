@@ -45,6 +45,7 @@ export function buildJevTracePackets(corpus: JevCorpus, trace: Awaited<ReturnTyp
           && binding.referentHandles.some((handle) => handles.includes(handle)));
     });
     const finalDecisions = array(review.decisions).filter((d) => handles.includes(d.referentHandle));
+    const mentionBindings = array(review.mentionBindings).filter((binding) => handles.includes(binding.referentHandle));
     const componentStates = events.flatMap((event, eventIndex) => array(object(event.result).components)
       .filter((c) => array(c.members).some((m) => handles.includes(m.referentHandle)))
       .map((component) => ({ eventIndex, toolName: event.toolName, component })));
@@ -64,6 +65,7 @@ export function buildJevTracePackets(corpus: JevCorpus, trace: Awaited<ReturnTyp
         ...finalDecisions.map((decision, i) => ({ id: `${reviewWork?.id}:decision:${i}`, type: "identity_review", chapter: trace.chapter, entityIds: [entityId], text: `${r.proposedName}: final identity assignment`, runId: r.ingestionRunId, data: { decision, componentStates } }))],
       context: { sourceBlocks: corpus.blocks.filter((b) => b.chapter === trace.chapter).map((b) => ({ id: b.id, blockId: b.blockId, text: b.text })),
         priorDesignationEvidence: historyEvidence, inspectedReferents: referents,
+        ...(mentionBindings.length ? { mentionBindings } : {}),
         acceptanceEvents: events.filter((e) => e.toolName === "accept_identity_partition"),
         comparisonEvents: relatedComparisons,
         candidateLookup: trace.tools.find((t) => t.id === r.candidateToolInvocationId),

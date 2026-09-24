@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { sql } from "drizzle-orm";
+import { entityNames, ingestionRuns, modelVersions } from "../schema";
 import {
   isCollectiveDescriptor,
   isDescriptorDesignation,
@@ -43,6 +45,7 @@ export interface EligibleReaderDesignation {
   slug: string;
   firstKnownChapter: number;
   nameKind?: ResolutionDesignationKind;
+  namingReviewed?: boolean;
   sourceOrder?: number;
   evidenceStartCodePoint?: number;
 }
@@ -73,7 +76,19 @@ export function normalizeReaderDesignationKey(value: string) {
 }
 
 export function readerIdentityPolicyFingerprint(_bookSlug: string) {
-  return "designation-hierarchy-v1";
+  return process.env.READER_REVIEWED_DESIGNATIONS === "0" ? "designation-hierarchy-v1" : "designation-hierarchy-reviewed-v2";
+}
+
+/** Only runs that completed the separate naming owner may bypass the legacy
+ * lexical selector. Missing/old provenance remains on the historical path. */
+export function reviewedDesignationSql() {
+  return sql<boolean>`exists (
+    select 1 from ${ingestionRuns} naming_run
+    join ${modelVersions} naming_model on naming_model.id = naming_run.model_version_id
+    where naming_run.id = ${entityNames.extractionRunId}
+      and naming_run.book_id = ${entityNames.bookId}
+      and naming_model.configuration -> 'identityReviewObjectNaming' = 'true'::jsonb
+  )`;
 }
 
 export interface ReaderDesignationCandidate {
@@ -81,6 +96,7 @@ export interface ReaderDesignationCandidate {
   text: string;
   chapter: number;
   nameKind?: string;
+  namingReviewed?: boolean;
   sourceOrder?: number;
   evidenceStartCodePoint?: number;
 }
@@ -130,8 +146,8 @@ export function selectReaderDesignation<
   // when every primary name is a descriptor.
   const properPrimary = primary.filter(
     (name) =>
-      !isDescriptorDesignation(name.text) &&
-      !isCollectiveDescriptor(name.text),
+      (process.env.READER_REVIEWED_DESIGNATIONS !== "0" && name.namingReviewed === true) ||
+      (!isDescriptorDesignation(name.text) && !isCollectiveDescriptor(name.text)),
   );
   const pool =
     properPrimary.length > 0

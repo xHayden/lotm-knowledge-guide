@@ -5,14 +5,14 @@ import { buildJevTracePackets } from "./jev-inspection";
 const corpus = { names: [], evidence: [], blocks: [], records: [] } as unknown as JevCorpus;
 type ChapterTrace = Awaited<ReturnType<typeof loadJevChapterTrace>>;
 const decision = { referentHandle: "r0", decision: "new", targetHandle: null };
-function trace(toolTrace: unknown[]): ChapterTrace {
+function trace(toolTrace: unknown[], mentionBindings?: unknown[]): ChapterTrace {
   return {
     chapter: 8, runs: [], tools: [], receipts: [],
     resolutions: [{ id: "proposal", ingestionRunId: "run", selectedEntityId: "entity",
       proposedName: "The captain", blockId: "b3", evidenceQuote: "the captain",
       candidateSet: [], decision: "existing" }],
     work: [{ id: "work", ingestionRunId: "run", protocol: "semantic_validation",
-      auditPayload: { identityReview: { decisions: [decision], toolTrace } } }],
+      auditPayload: { identityReview: { decisions: [decision], toolTrace, mentionBindings } } }],
   } as unknown as ChapterTrace;
 }
 function comparison(handle: string, compared: boolean) {
@@ -29,6 +29,14 @@ function comparison(handle: string, compared: boolean) {
 }
 
 describe("Jev identity trace projection", () => {
+  it("keeps occurrence-only ownership separate from reusable names in the audit packet", () => {
+    const binding = { referentHandle: "r0", candidateId: "mention:captain", entityRef: "prior:0", text: "The captain", blockId: "b3", evidenceQuote: "the captain", designation: null };
+    const [packet] = buildJevTracePackets(corpus, trace([comparison("r0", false)], [binding, { ...binding, referentHandle: "r9" }]), ["entity"]);
+    expect(packet!.context.mentionBindings).toEqual([binding]);
+    const [legacy] = buildJevTracePackets(corpus, trace([comparison("r0", false)]), ["entity"]);
+    expect(legacy!.context).not.toHaveProperty("mentionBindings");
+  });
+
   it("includes the focused decision and later comparisons that actually address its object", () => {
     const events = [comparison("r0", false), comparison("r1", true), comparison("r2", false)];
     const [packet] = buildJevTracePackets(corpus, trace(events), ["entity"]);

@@ -27,6 +27,7 @@ import {
 import { visibleEntityKindSql } from "./entity-kinds";
 import {
   selectReaderDesignation,
+  reviewedDesignationSql,
   type EligibleReaderDesignation,
 } from "./policies";
 import type { ReaderScope } from "./scope";
@@ -159,6 +160,7 @@ async function loadEligibleDesignations(
       slug: sql<string>`coalesce(${artifactSlugs.slug}, ${entityNames.slug})`,
       firstKnownChapter: entityNames.visibleFromChapter,
       nameKind: entityNames.nameKind,
+      namingReviewed: reviewedDesignationSql(),
       sourceOrder: sourceBlocks.order,
       evidenceStartCodePoint: evidenceSpans.startCodePoint,
     })
@@ -531,6 +533,7 @@ export async function presentReaderTopics(
         firstKnownChapter: entityNames.visibleFromChapter,
         kind: visibleEntityKindSql(scope),
         nameKind: entityNames.nameKind,
+        namingReviewed: reviewedDesignationSql(),
         sourceOrder: sourceBlocks.order,
         evidenceStartCodePoint: evidenceSpans.startCodePoint,
       })

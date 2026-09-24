@@ -25,7 +25,7 @@ flowchart TD
     S["Chapter N source blocks"] --> I["Strict source-local referent inventory"]
     I --> R["Per-referent proposal<br/>existing | new | unresolved"]
     R --> IR["One identity owner<br/>focused source-backed comparisons per referent<br/>assemble explicit equivalence"]
-    IR --> F["Freeze one object partition<br/>all designations on each object"]
+    IR --> F["Freeze one object partition<br/>admitted designations and occurrence bindings"]
     F --> C["Strict fact and typed-edge proposals"]
     C --> CR["Tool-bound object/edge component review<br/>accept | reject | defer"]
     CR -. "optional, no authority" .-> JS["Bounded Jev claim shadow<br/>private flags + suggested review routes"]
@@ -164,8 +164,10 @@ referent. There is no second downstream identity acceptance pass.
 Each call receives the current occurrence, its resolver proposal, all earlier
 reviewed chapter objects, and its own bounded prior candidates. A single `cN`
 candidate namespace avoids mixing current-referent and prior-target handles.
-Current-object cards carry every member's designation, exact quote and block
-ID; deduplicated exact source blocks accompany them. Generated interpretations
+Current-object cards carry every member's source wording, exact quote and block
+ID; deduplicated exact source blocks accompany them. With designation scope
+enabled, each member also carries its admitted designation or explicit null.
+Generated interpretations
 are retained in the audit result, not recycled as candidate evidence. The
 read-ahead catalog contains source locations, not selectable identity handles.
 Earlier explicit distinctions are shown before generation as labeled decision
@@ -189,6 +191,43 @@ This requires a judgment on those source-local candidates even when the model
 rejects the resolver's proposal. Other omitted continuations remain an audit
 concern. The model also owns new/unresolved status and designation kind. Only explicit `same_object` labels
 join groups; code never interprets the descriptions or rationales.
+
+`IDENTITY_REVIEW_DESIGNATION_SCOPE` defaults on at the identity owner. The
+production comparison call keeps the validated identity-only prompt/schema;
+the earlier coupled comparison/naming prototype is not selected there.
+After partition and kind review, `identity-review-naming.ts` makes two focused
+calls per resolved object: occurrence-level reusable-name admission, then
+identifying-heading selection. The second receives the first's decisions but
+cannot overwrite them. Neither changes identity decisions, references, receipts
+or kind assignments. Unresolved objects do not receive naming calls.
+
+Packets retain exact member evidence, adjacent source, same-word current
+objects, the prior heading's stored kind/chapter/matched designation/excerpt,
+and supplied prior candidates for new objects. These are model context, not
+code-based identity or name judgments. A new object needs a model-selected
+name or qualified provisional heading; the supporting occurrence may be later
+than the identity root. The root ID stays unchanged. Admitted source spellings
+materialize independently as secondary names when different from the selected
+heading, including when both judgments cite the SAME occurrence. Contextual
+wording retains its occurrence binding without becoming a reusable name.
+
+Each focused call uses the existing structured transport and initial-plus-three
+retry contract, non-thinking generation, a minimum 4096-token output ceiling,
+and its own exact prompt/schema/packet/model-keyed private cache. Failed work
+is not cached. Exact source errors stop before calls. Private semantic audit
+payloads retain `namingDecisions` and `mentionBindings`, with complete transport
+requests/results and cache origins in the decision trail. There is no new Jev
+acceptance authority or three-repeat multiplier in production.
+
+`0` skips both naming calls and preserves the former materialization and
+publication behavior. Effective `identityReviewObjectNaming` and module
+fingerprints participate in publication provenance. Hayden explicitly approved
+a fresh 0–10 experimental run instead of further local/historical replays;
+this is not a declaration that the standing gate passed. See the
+[restart decision](./naming-fresh-run-2026-09-24.md), the
+[prior verification](./identity-naming-verification-2026-09-23.md), and the
+[experiment history](./designation-scope-experiment-2026-09-23.md).
+
 Comparisons retain the shared agent's non-thinking generation policy. The
 reasoning-enabled trial was withdrawn after repeated output-budget exhaustion;
 sampling experiments remain audit-only. The controller remains experimental.
@@ -393,14 +432,17 @@ pre-review pipeline byte-for-byte.
 
 ### 5. Freeze one claim registry
 
-Only the reviewed `existing` assignments materialize designations on another
-object. The resulting partition becomes one registry record per object:
+Only admitted designations from reviewed `existing` assignments materialize
+names on another object. All resolved occurrences retain an entity binding,
+including those that admitted no name. The resulting partition becomes one
+registry record per object:
 
 ```text
 opaque claim handle
 ├── final local or prior reference
 ├── latest eligible primary name as preferredName
 ├── every known designation in source order
+├── source-bound contextual mentions, separate from names
 └── root-order-independent kind hint
 ```
 
@@ -410,6 +452,11 @@ vague heading, and an unreviewed alias can never change claim ownership.
 Claims receive only the opaque registry handle. Prior receipts remain
 provenance context keyed by that handle and are not a second selectable
 reference namespace.
+Contextual bindings also survive in the private identity-review payload and
+publication plan (with final entity IDs), not in the searchable alias list.
+Coverage marks only an unambiguous exact occurrence within its evidence quote,
+not other uses of the same word or other entities inside that quote. Ambiguous
+locations remain uncovered diagnostics without discarding the identity binding.
 
 ### 6. Strict fact and typed-edge proposals
 
@@ -654,10 +701,15 @@ Reader headings use this chapter-gated hierarchy:
 1. latest chapter-visible source-attested `name`;
 2. otherwise latest visible designation.
 
-The current selector additionally favors primary names not classified as
-descriptors by lexical helpers before applying recency, falling back to all
-primary names when none survives. Consequently the implementation is not yet
-the purely model-enum-based selector described by the development principles.
+Names from runs whose stored model configuration has
+`identityReviewObjectNaming=true` keep the owner's name kind at publication.
+The shared reader selector recognizes this provenance through the name's
+extraction run and does not lexically downgrade its primary names.
+`READER_REVIEWED_DESIGNATIONS=0` restores the former read-side preference.
+Legacy/missing-provenance rows retain that preference for non-descriptor primary
+names, with the previous fallback; existing corpus rows are not rewritten.
+No new column, migration, mutable canonical-name flag, or name-based union is
+introduced. Search keeps the independently admitted names on their entity IDs.
 
 All other aliases, titles/personas, translations, and provisional headings
 remain searchable.

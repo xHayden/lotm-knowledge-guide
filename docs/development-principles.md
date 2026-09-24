@@ -165,8 +165,9 @@ private run log, and successful model artifacts remain content-addressed.
 Normal mention continuity is first proposed per referent. A complete
 chapter-level review then assigns every original referent
 `existing | new | unresolved` before claim extraction. Only an affirmative
-final `new` begins a private Chapter N object; `existing` stores the current
-designation on its target, and `unresolved` publishes nothing. Exact-name
+final `new` begins a private Chapter N object; `existing` binds the occurrence
+to its target and stores a designation only when the identity owner admits
+one; `unresolved` publishes nothing. Exact-name
 equality, containment, proximity, kind, and retrieval score never decide that
 assignment. Database IDs are allocated only after this reviewed partition and
 claim review. There is no routine post-publication duplicate reconciler. An
@@ -174,8 +175,10 @@ explicit later identity revelation may publish a chapter-stamped
 confirmed-identity event, while uncertainty remains a relationship between
 separate entities.
 
-Every designation assigned `existing` by the complete identity review extends
-the resolved object. At reader boundary N, the latest eligible source-attested
+Every admitted designation assigned `existing` by the complete identity review
+extends the resolved object. Contextual references retain their entity binding
+and exact source without becoming reusable names; unnamed real entities retain
+model-approved qualified provisional labels. At reader boundary N, the latest eligible source-attested
 primary `name` is the heading; if no primary name exists, the latest eligible
 provisional or secondary designation is the fallback. Aliases, titles, and
 translations remain searchable but do not replace an established primary

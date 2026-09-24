@@ -530,6 +530,7 @@ export function reconcileMentionCoverage(input: {
   blocks: readonly SourceBlock[];
   scaffold: readonly MentionCoverageCandidate[];
   output: ExtractionOutput;
+  resolvedMentions?: readonly { candidateId: string; text: string; blockId: string; evidenceQuote: string }[];
   priorReferences: readonly {
     currentMention: string;
     blockId: string;
@@ -590,6 +591,31 @@ export function reconcileMentionCoverage(input: {
   input.output.aliases.forEach((candidate) =>
     addAccepted(candidate, candidate.name, "accepted_alias"),
   );
+  // Exact identity-owner bindings cover only their attested occurrence, never
+  // every other use of the same generic word in this chapter.
+  for (const mention of input.resolvedMentions ?? []) {
+    const block = blocksById.get(mention.blockId);
+    const evidence = block && locateExactEvidenceSpan(block, mention.evidenceQuote);
+    if (!block || !evidence) continue;
+    const locations = locateAllAttestedNames(block, mention.text).filter(location =>
+      location.startCodePoint >= evidence.startCodePoint && location.endCodePoint <= evidence.endCodePoint,
+    );
+    // A broad evidence quote can mention other entities or repeat this word.
+    // Only an unambiguous exact occurrence is covered; the binding is retained
+    // separately even when the source cannot mechanically locate its wording.
+    if (locations.length !== 1) continue;
+    const location = locations[0]!;
+    acceptedMentions.push({
+      blockId: mention.blockId,
+      ...location,
+      exactTextHash: sha256(location.exactText),
+      normalizedText: normalizeMention(location.exactText),
+      detector: "accepted_entity",
+      disposition: "covered",
+      reasonCode: "REVIEWED_OCCURRENCE_BINDING",
+      candidateIds: [mention.candidateId],
+    });
+  }
   // MATCHED_ACCEPTED_CLAIM designation check (COVERAGE_CLAIM_DESIGNATION_MATCH,
   // default ON; "0" restores the prior adjudication byte-identically). The
   // audited ch3 shape: observations ABOUT Melissa were bound to Klein/Benson/

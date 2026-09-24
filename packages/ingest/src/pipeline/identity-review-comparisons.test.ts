@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { z } from "zod";
 import { auditOperation } from "@lotm/llm/audit";
 import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
@@ -55,7 +57,9 @@ const assignments = ["Nera", "The captain", "Nera's face"].map(
     initialPriorReference: null,
   }),
 );
-const config = { OLLAMA_EXTRACTION_MODEL: "fixture" } as IngestionConfig;
+// Keep the original controller battery on its original wire contract. The
+// default-on contract has its own controls below, not upgraded legacy mocks.
+const config = { OLLAMA_EXTRACTION_MODEL: "fixture", IDENTITY_REVIEW_DESIGNATION_SCOPE: "0" } as IngestionConfig;
 const result = (
   comparisons: Array<{
     candidateHandle: string;
@@ -112,6 +116,100 @@ function run(input = assignments, historian = {} as Historian, runtimeConfig = c
 beforeEach(() => vi.clearAllMocks());
 
 describe("comparison identity owner", () => {
+  it("preserves the verified legacy prompt and contract when naming scope is disabled", async () => {
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, execute, options = {}) => {
+      // Verified against HEAD 8401502 and the exact 145-request Chapter 6
+      // reconstruction, not a hash blessed from an unvalidated new prompt.
+      expect(createHash("sha256").update(messages[0]!.content!).digest("hex")).toBe(
+        "fddc16fc74deea9cf9360af4dcac857f28461c24816bd4e3ae0bea3a2ce3edc7",
+      );
+      expect(z.toJSONSchema(schema).properties).not.toHaveProperty("designationText");
+      const packet = JSON.parse(messages[1]!.content!);
+      const first = packet.currentReferent.referentHandle === "r0";
+      for (const candidate of packet.candidates) {
+        for (const member of candidate.currentChapterObject ?? []) {
+          expect(member).not.toHaveProperty("admittedDesignation");
+          expect(packet.reviewedSourceBlocks.map((block: { id: string }) => block.id)).toContain(member.blockId);
+        }
+      }
+      if (!first) await execute("inspect_candidate", { candidateHandle: "c0" });
+      const value = result(first ? [] : [{ candidateHandle: "c0", relationship: "same_object" }]);
+      final(options, value);
+      return schema.parse(value);
+    });
+    const reviewed = await run(assignments.slice(0, 2));
+    expect(reviewed.review.decisions).toMatchObject([
+      { referentHandle: "r0", decision: "new", targetHandle: null, designationKind: "provisional" },
+      { referentHandle: "r1", decision: "existing", targetHandle: "r0", designationKind: "provisional" },
+    ]);
+    for (const decision of reviewed.review.decisions) expect(decision).not.toHaveProperty("designationText");
+  });
+
+  it.each([null, "alias"] as const)("keeps identity when the naming owner returns %s", async (designationKind) => {
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, execute, options = {}) => {
+      const packet = JSON.parse(messages[1]!.content!);
+      const first = packet.currentReferent.referentHandle === "r0";
+      expect(messages[0]!.content).toContain('Use Captain as my code name');
+      expect(messages[0]!.content).toContain('A named physical star remains a different entity');
+      if (!first) {
+        expect(packet.candidates[0].currentChapterObject[0].admittedDesignation).toEqual({ text: "Nera", kind: "name" });
+        await execute("inspect_candidate", { candidateHandle: "c0" });
+      }
+      const value = {
+        ...result(first ? [] : [{ candidateHandle: "c0", relationship: "same_object" }]),
+        designationKind: first ? "name" : designationKind,
+        designationText: first ? "Nera" : designationKind ? "The captain" : null,
+      };
+      final(options, value);
+      return schema.parse(value);
+    });
+    const reviewed = await run(assignments.slice(0, 2), {} as Historian, { ...config, IDENTITY_REVIEW_DESIGNATION_SCOPE: undefined });
+    expect(reviewed.review.decisions).toMatchObject([
+      { decision: "new", targetHandle: null, designationKind: "name", designationText: "Nera" },
+      { decision: "existing", targetHandle: "r0", designationKind, designationText: designationKind ? "The captain" : null },
+    ]);
+  });
+
+  it("keeps an unnamed new object and repairs missing or inconsistent naming fields in-context", async () => {
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, _messages, _tools, _execute, options = {}) => {
+      const unnamed = { ...result(), designationKind: null, designationText: null };
+      final(options, unnamed);
+      expect(options.finalReadiness?.()).toMatchObject({ ready: false, feedback: expect.stringContaining('"newObjectNeedsLabel":true') });
+      final(options, { ...unnamed, designationText: "Nera" }, 2);
+      expect(options.finalReadiness?.()).toMatchObject({ ready: false, feedback: expect.stringContaining('"inconsistentDesignation":true') });
+      const labeled = { ...result(), designationText: "Nera" };
+      final(options, labeled, 3);
+      expect(options.finalReadiness?.()).toEqual({ ready: true });
+      return schema.parse(labeled);
+    });
+    const reviewed = await run(assignments.slice(0, 1), {} as Historian, { ...config, IDENTITY_REVIEW_DESIGNATION_SCOPE: "1" });
+    expect(reviewed.review.decisions[0]).toMatchObject({ decision: "new", designationKind: "provisional", designationText: "Nera" });
+    expect(structuredAgentChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains an unresolved occurrence when a later named referent supplies its new-object anchor", async () => {
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, execute, options = {}) => {
+      const packet = JSON.parse(messages[1]!.content!);
+      const first = packet.currentReferent.referentHandle === "r0";
+      if (!first) {
+        expect(packet.candidates[0].currentChapterObject[0].admittedDesignation).toBeNull();
+        await execute("inspect_candidate", { candidateHandle: "c0" });
+      }
+      const value = {
+        ...result(first ? [] : [{ candidateHandle: "c0", relationship: "same_object" }], first ? "unresolved" : "new"),
+        designationKind: first ? null : "name",
+        designationText: first ? null : "Nera",
+      };
+      final(options, value);
+      return schema.parse(value);
+    });
+    const reviewed = await run(assignments.slice(0, 2), {} as Historian, { ...config, IDENTITY_REVIEW_DESIGNATION_SCOPE: "1" });
+    expect(reviewed.review.decisions).toMatchObject([
+      { decision: "existing", targetHandle: "r1", designationKind: null, designationText: null },
+      { decision: "new", targetHandle: null, designationKind: "name", designationText: "Nera" },
+    ]);
+  });
+
   it.each([undefined, "1", "0"])("advertises each lookup's actual scope, including dual-scope candidates (%s)", async (flag) => {
     const prior = (handle: string) => ({
       candidateHandle: handle, name: "Earlier person", nameKind: "name" as const,

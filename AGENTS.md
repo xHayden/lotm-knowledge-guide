@@ -165,6 +165,11 @@ do not rely on a generic reference to "the candidate" in a large state packet.
 Validate the wording against both false-merge and valid-continuation controls.
 This changes what Jev is shown, never turns name strings into identity rules.
 See the endpoint-binding experiment in the audit workflow for measured limits.
+Audit naming admission separately from reader identification: a legitimate
+personal-name alias can still erase a needed qualified heading. Include
+non-person names, homonyms, and an initially unnamed entity that receives a
+name later in the same chapter. A correct contextual-only verdict must not
+remove that entity or make its first occurrence supply an unnecessary alias.
 
 Report earliest *observed* chapter/stage separately from a proven origin.
 Story chronology, ingestion timestamps, Git history, and historical rebuilds

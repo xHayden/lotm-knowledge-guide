@@ -9,6 +9,7 @@ import {
 } from "./contracts";
 import type { Historian } from "./historian";
 import { identityComparisonReviewEnabled, reviewIdentityComparisons } from "./identity-review-comparisons";
+import { buildObjectNamingRequest, identityObjectNamingEnabled, materializeReviewedObjectNames, reviewObjectNaming, type ReviewedObjectNaming } from "./identity-review-naming";
 import {
   resolvedDesignationKindSchema,
   type ResolvedDesignationKind,
@@ -50,29 +51,44 @@ const finalAssignmentDecisionSchema = z
     decision: z.enum(["existing", "new", "unresolved"]),
     targetHandle: z.string().min(1).nullable(),
     designationKind: resolvedDesignationKindSchema.nullable(),
+    // Absent only in historical/rollback decisions; null is occurrence-only.
+    designationText: z.string().trim().min(1).max(160).nullable().optional(),
     rationale: z.string().trim().min(1),
   })
   .superRefine((decision, context) => {
     const valid =
       decision.decision === "existing"
         ? decision.targetHandle !== null &&
-          decision.designationKind !== null
+          (decision.designationKind !== null || decision.designationText === null)
         : decision.decision === "new"
           ? decision.targetHandle === null &&
             decision.designationKind !== null
           : decision.targetHandle === null &&
             decision.designationKind === null;
-    if (valid) return;
+    const consistentText = decision.designationText === undefined ||
+      (decision.designationKind === null) === (decision.designationText === null);
+    if (valid && consistentText) return;
     context.addIssue({
       code: "custom",
       message:
-        "existing requires targetHandle and designationKind; new requires designationKind and a null targetHandle; unresolved requires both fields null.",
+        "existing requires targetHandle and either a designation or an explicit null designationText; new requires a designation and a null targetHandle; unresolved requires null fields. Designation kind and text must agree.",
     });
   });
 
 export type ChapterAssignmentDecision = z.infer<
   typeof finalAssignmentDecisionSchema
 >;
+
+/** Source occurrence ownership is retained even when no name is admitted. */
+export interface ReviewedMentionBinding {
+  referentHandle: string;
+  candidateId: string;
+  entityRef: string;
+  text: string;
+  blockId: string;
+  evidenceQuote: string;
+  designation: { text: string; kind: ResolvedDesignationKind } | null;
+}
 
 function finalReviewSchema(referentCount: number) {
   return z.object({
@@ -414,7 +430,7 @@ function finalDecisionSetIsValid(
     if (decision.decision === "existing") {
       if (
         !decision.targetHandle ||
-        !decision.designationKind ||
+        (!decision.designationKind && decision.designationText !== null) ||
         !item.targets.has(decision.targetHandle)
       ) {
         return false;
@@ -542,7 +558,7 @@ function assignmentPartitionIssues(
   return issues;
 }
 
-function assignmentPartitionComponents(
+export function assignmentPartitionComponents(
   items: readonly ChapterAssignmentReviewItem[],
   decisions: readonly ChapterAssignmentDecision[],
   priorObjectHandle: (target: PriorCandidateTarget) => string,
@@ -550,6 +566,7 @@ function assignmentPartitionComponents(
     string,
     ResolvedDesignationKind
   >,
+  includePriorDesignationContext = false,
 ) {
   const itemByHandle = new Map(
     items.map((item) => [item.handle, item] as const),
@@ -605,6 +622,10 @@ function assignmentPartitionComponents(
           source: "prior_corpus" as const,
           targetHandle: priorObjectHandle(target),
           name: target.name,
+          ...(includePriorDesignationContext ? { priorDesignation: {
+            nameKind: target.nameKind, matchedDesignation: target.matchedDesignation,
+            firstKnownChapter: target.firstKnownChapter, excerpt: target.excerpt,
+          } } : {}),
         };
       }
       currentHandle = target.referentHandle;
@@ -708,6 +729,7 @@ export async function materializeChapterAssignments(input: {
   const aliases: ExtractionOutput["aliases"] = [];
   const priorReferences: ResolvedPriorReference[] = [];
   const referenceMap = new Map<string, string>();
+  const mentionBindings: ReviewedMentionBinding[] = [];
   let nextPriorIndex = input.priorReferenceOffset;
 
   const resolvePriorRoot = async (
@@ -819,7 +841,7 @@ export async function materializeChapterAssignments(input: {
       }
       const root: AssignmentRoot = {
         ref: item.assignment.entity.ref,
-        name: item.assignment.entity.preferredName,
+        name: decision.designationText ?? item.assignment.entity.preferredName,
         kind: item.assignment.entity.kind,
         nameKind: decision.designationKind,
         source: "new",
@@ -831,7 +853,7 @@ export async function materializeChapterAssignments(input: {
     const target = decision.targetHandle
       ? item.targets.get(decision.targetHandle)
       : undefined;
-    if (!target || !decision.designationKind) {
+    if (!target || (!decision.designationKind && decision.designationText !== null)) {
       throw new Error("IDENTITY_REVIEW_EXISTING_TARGET_INVALID");
     }
     resolvingReferents.add(referentHandle);
@@ -945,6 +967,19 @@ export async function materializeChapterAssignments(input: {
     if (!root) continue;
 
     referenceMap.set(item.assignment.entity.ref, root.ref);
+    if (decision.designationText !== undefined) {
+      mentionBindings.push({
+        referentHandle: item.handle,
+        candidateId: item.assignment.entity.candidateId,
+        entityRef: root.ref,
+        text: item.assignment.entity.preferredName,
+        blockId: item.assignment.entity.blockId,
+        evidenceQuote: item.assignment.entity.evidenceQuote,
+        designation: decision.designationKind ? {
+          text: decision.designationText!, kind: decision.designationKind,
+        } : null,
+      });
+    }
     if (decision.decision === "new") {
       if (!decision.designationKind) {
         throw new Error(
@@ -954,6 +989,7 @@ export async function materializeChapterAssignments(input: {
       const reviewedChange = reviewedKindChange(root.ref);
       entities.push({
         ...item.assignment.entity,
+        ...(decision.designationText ? { preferredName: decision.designationText } : {}),
         kind: reviewedChange
           ? reviewedChange.kind
           : materializedNewKind(root.ref),
@@ -979,18 +1015,18 @@ export async function materializeChapterAssignments(input: {
           source: "new_object",
         });
       }
-    } else if (!decision.designationKind) {
+    } else if (!decision.designationKind && decision.designationText !== null) {
       throw new Error("IDENTITY_REVIEW_EXISTING_TARGET_INVALID");
-    } else if (
+    } else if (decision.designationKind && (
       normalizeIdentityText(
-        item.assignment.entity.preferredName,
+        decision.designationText ?? item.assignment.entity.preferredName,
       ) !== normalizeIdentityText(root.name) ||
       decision.designationKind !== root.nameKind
-    ) {
+    )) {
       aliases.push({
         candidateId: `${item.assignment.entity.candidateId}:reviewed-designation`,
         entityRef: root.ref,
-        name: item.assignment.entity.preferredName,
+        name: decision.designationText ?? item.assignment.entity.preferredName,
         nameKind: decision.designationKind,
         blockId: item.assignment.entity.blockId,
         evidenceQuote: item.assignment.entity.evidenceQuote,
@@ -1076,6 +1112,7 @@ export async function materializeChapterAssignments(input: {
       ).values(),
     ],
     referenceMap,
+    mentionBindings,
     kindAssignments,
   };
 }
@@ -1192,6 +1229,8 @@ export async function reviewChapterAssignments(input: {
       cacheHit: false,
       referentCount: 0,
       referenceMap: new Map<string, string>(),
+      mentionBindings: [] as ReviewedMentionBinding[],
+      namingDecisions: [] as ReviewedObjectNaming[],
       kindAssignments: [] as ReviewedEntityKindAssignment[],
     };
   }
@@ -1562,6 +1601,7 @@ export async function reviewChapterAssignments(input: {
       compilerFingerprint: await moduleSourceFingerprint(import.meta.url),
       ...(comparisonReview ? {
         comparisonToolScopes: input.config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
+        designationScope: input.config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0",
         comparisonReviewFingerprint: await moduleSourceFingerprint(
           new URL("./identity-review-comparisons.ts", import.meta.url).href,
         ),
@@ -1608,6 +1648,9 @@ export async function reviewChapterAssignments(input: {
       if (comparisonReview) {
         return reviewIdentityComparisons({
           ...input,
+          // Naming is a separate, lossless subtask after the fixed partition.
+          // Preserve the validated identity-only request in either flag arm.
+          config: { ...input.config, IDENTITY_REVIEW_DESIGNATION_SCOPE: "0" },
           items,
           draftDecisions,
           priorObjectHandle: priorObjectReviewHandle,
@@ -2545,13 +2588,28 @@ export async function reviewChapterAssignments(input: {
     priorObjectHandle: priorObjectReviewHandle,
     componentKindReviewEnabled,
   });
-  const materialized = await materializeChapterAssignments({
+  const namingDecisions: ReviewedObjectNaming[] = [];
+  let namingCacheHit = true;
+  const namingComponents = identityObjectNamingEnabled(input.config)
+    ? assignmentPartitionComponents(items, cached.value.review.decisions, priorObjectReviewHandle, undefined, true) : [];
+  for (const component of namingComponents) {
+    if (component.root.source !== "new" && component.root.source !== "prior_corpus") continue;
+    const naming = await reviewObjectNaming(input.config, buildObjectNamingRequest({
+      chapter: input.chapter, component, components: namingComponents, blocks: input.blocks, items,
+    }));
+    namingCacheHit &&= naming.cacheHit;
+    namingDecisions.push({ rootHandle: component.root.targetHandle, memberHandles: component.members.map(m => m.referentHandle), admissions: naming.admissions, primary: naming.primary });
+  }
+  let materialized = await materializeChapterAssignments({
     items,
     decisions: cached.value.review.decisions,
     blocks: input.blocks,
     historian: input.historian,
     priorReferenceOffset: input.priorReferenceOffset,
     kindDecisions,
+  });
+  if (identityObjectNamingEnabled(input.config)) materialized = materializeReviewedObjectNames({
+    materialized, items, components: namingComponents, naming: namingDecisions,
   });
   if (componentKindReviewEnabled) {
     process.stdout.write(
@@ -2592,9 +2650,11 @@ export async function reviewChapterAssignments(input: {
     priorReferences: materialized.priorReferences,
     review: cached.value.review,
     toolTrace: cached.value.toolTrace,
-    cacheHit: cached.cacheHit && kindReviewCacheHit,
+    cacheHit: cached.cacheHit && kindReviewCacheHit && namingCacheHit,
     referentCount: items.length,
     referenceMap: materialized.referenceMap,
+    mentionBindings: materialized.mentionBindings,
+    namingDecisions,
     kindAssignments: materialized.kindAssignments,
   };
 }

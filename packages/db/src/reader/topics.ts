@@ -16,7 +16,7 @@ import type { ReaderTopic } from "./contracts";
 import { activeClaimSql } from "./eligibility";
 import { visibleEntityKindSql } from "./entity-kinds";
 import { presentReaderTopics } from "./identity";
-import { selectReaderDesignation } from "./policies";
+import { reviewedDesignationSql, selectReaderDesignation } from "./policies";
 import type { ReaderScope } from "./scope";
 
 export interface VisibleReaderNameRow extends ReaderTopic {
@@ -78,6 +78,7 @@ export async function loadVisiblePreferredNameRows(
       kind: visibleEntityKindSql(scope),
       nameId: entityNames.id,
       nameKind: entityNames.nameKind,
+      namingReviewed: reviewedDesignationSql(),
       sourceOrder: sourceBlocks.order,
       evidenceStartCodePoint: evidenceSpans.startCodePoint,
     })

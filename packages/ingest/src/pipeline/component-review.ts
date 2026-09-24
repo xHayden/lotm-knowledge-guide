@@ -189,6 +189,7 @@ export interface ComponentReviewRegistryEntry {
   ref: string;
   preferredName: string;
   names?: readonly string[];
+  contextualMentions?: readonly { text: string; blockId: string; evidenceQuote: string }[];
   kind: string;
   blockId?: string;
 }
@@ -488,6 +489,7 @@ function endpointSummary(
         ...(identityContext ? {
           objectHandle: `object:${[...registry.keys()].indexOf(reference)}`,
           names: entry.names ?? [entry.preferredName],
+          ...(entry.contextualMentions?.length ? { contextualMentions: entry.contextualMentions } : {}),
         } : {}),
       }
     : { status: "not_in_registry" as const };

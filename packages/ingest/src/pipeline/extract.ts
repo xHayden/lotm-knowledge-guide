@@ -71,7 +71,7 @@ import {
   type ResolvedPriorReference,
   type ResolutionReviewAssignment,
 } from "./identity-resolution";
-import { reviewChapterAssignments } from "./identity-review";
+import { reviewChapterAssignments, type ReviewedMentionBinding } from "./identity-review";
 import { identityOwnsMentions, reviewExtractionComponents } from "./component-review";
 
 const extractionContract = {
@@ -398,6 +398,7 @@ export async function getExtractionPipelineFingerprint() {
     moduleSourceFingerprint(
       new URL("./identity-review.ts", import.meta.url),
     ),
+    moduleSourceFingerprint(new URL("./identity-review-naming.ts", import.meta.url)),
   ]);
   return sha256(fingerprints.join("\0"));
 }
@@ -941,6 +942,7 @@ export function buildChapterObjectRegistry(
     kind?: string;
     nameKind?: ResolvedPriorReference["knownNameKind"];
   }[] = [],
+  mentionBindings: readonly ReviewedMentionBinding[] = [],
 ) {
   const blockOrder = new Map(
     blocks.map((block) => [block.id, block.order]),
@@ -1044,6 +1046,11 @@ export function buildChapterObjectRegistry(
         ),
       ],
       kind: kindByRef.get(objectRef) ?? "unknown",
+      ...(mentionBindings.some(m => m.entityRef === objectRef && m.designation === null) ? {
+        contextualMentions: mentionBindings
+          .filter(m => m.entityRef === objectRef && m.designation === null)
+          .map(({ text, blockId, evidenceQuote }) => ({ text, blockId, evidenceQuote })),
+      } : {}),
     };
   });
   return { registry, referenceMap };
@@ -3166,6 +3173,7 @@ export async function extractChapter(input: {
         ]),
       ).values(),
     ],
+    identityReview.mentionBindings,
   );
   const chapterComponentRegistry = claimRegistry.map((entry) => ({
     ...entry,
@@ -3785,7 +3793,9 @@ export async function extractChapter(input: {
         identityReview: {
           referentCount: identityReview.referentCount,
           decisions: identityReview.review.decisions,
+          ...(identityReview.namingDecisions.length ? { namingDecisions: identityReview.namingDecisions } : {}),
           toolTrace: identityReview.toolTrace,
+          ...(identityReview.mentionBindings.length ? { mentionBindings: identityReview.mentionBindings } : {}),
         },
         reviews: componentReview.reviews,
         jevShadow: componentReview.jevShadow,
@@ -3802,6 +3812,7 @@ export async function extractChapter(input: {
       scaffold: coverageScaffold,
       output: validated,
       priorReferences,
+      resolvedMentions: identityReview.mentionBindings,
       referentGaps: referentCoverageGaps,
       noDurableReferentGapIds,
       targetedGaps: targetedCoverageGaps,
@@ -3819,6 +3830,7 @@ export async function extractChapter(input: {
     output: validated,
     coverage,
     componentRegistry: chapterComponentRegistry,
+    mentionBindings: identityReview.mentionBindings,
     // Evidence-backed reviewed kind changes for publication. A new-object
     // assignment requires its materialized entity. Identity-owned mentions
     // survive claim review by default; the legacy flag arm can still prune

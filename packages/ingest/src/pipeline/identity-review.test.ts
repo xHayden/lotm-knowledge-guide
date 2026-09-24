@@ -98,13 +98,84 @@ const historianWithoutPriorCalls = {
 } as unknown as Historian;
 
 describe("pre-claim chapter identity review", () => {
+  it("retains occurrence ownership without adding a contextual expression to names", async () => {
+    const localBlocks = ["Nera entered.", "Captain, welcome, said Mara.", "Call me North Star, Nera said."].map((text, index) => ({
+      id: `local:${index}`, order: index, kind: "paragraph" as const, text,
+      startCodePoint: index * 100, endCodePoint: index * 100 + text.length,
+    }));
+    const items = buildChapterAssignmentReviewItems(
+      ["Nera", "Captain", "North Star"].map((preferredName, index) => assignment({
+        candidateId: `entity:${index}`, ref: `new:${index}`, preferredName,
+        blockId: localBlocks[index]!.id, evidenceQuote: localBlocks[index]!.text,
+      })), localBlocks,
+    );
+    const materialized = await materializeChapterAssignments({
+      items, blocks: localBlocks, historian: historianWithoutPriorCalls, priorReferenceOffset: 0,
+      decisions: [
+        { referentHandle: "r0", decision: "new", targetHandle: null, designationKind: "name", designationText: "Nera", rationale: "Named person." },
+        { referentHandle: "r1", decision: "existing", targetHandle: "r0", designationKind: null, designationText: null, rationale: "Ordinary address in this occurrence." },
+        { referentHandle: "r2", decision: "existing", targetHandle: "r0", designationKind: "alias", designationText: "North Star", rationale: "Explicitly adopted code name." },
+      ],
+    });
+    expect(materialized.output.entities).toHaveLength(1);
+    expect(materialized.output.aliases.map(a => a.name)).toEqual(["North Star"]);
+    expect([...materialized.referenceMap.values()]).toEqual(["new:0", "new:0", "new:0"]);
+    expect(materialized.mentionBindings).toHaveLength(3);
+    expect(materialized.mentionBindings[1]).toMatchObject({ candidateId: "entity:1", entityRef: "new:0", text: "Captain", designation: null });
+    const { registry } = buildChapterObjectRegistry(materialized.output, localBlocks, [], materialized.mentionBindings);
+    expect(registry[0]).toMatchObject({
+      preferredName: "Nera", names: ["Nera", "North Star"],
+      contextualMentions: [{ text: "Captain", blockId: "local:1", evidenceQuote: localBlocks[1]!.text }],
+    });
+  });
+
+  it("retains the identity owner's qualified provisional label for a real unnamed entity", async () => {
+    const source = [{ ...blocks[0]!, text: "Mara's mother arrived." }];
+    const items = buildChapterAssignmentReviewItems([assignment({
+      candidateId: "mother", ref: "new:mother", preferredName: "Mother", blockId: source[0]!.id, evidenceQuote: source[0]!.text,
+    })], source);
+    const materialized = await materializeChapterAssignments({
+      items, blocks: source, historian: historianWithoutPriorCalls, priorReferenceOffset: 0,
+      decisions: [{ referentHandle: "r0", decision: "new", targetHandle: null, designationKind: "provisional", designationText: "Mara's mother", rationale: "Distinct unnamed person with source-supported qualification." }],
+    });
+    expect(materialized.output.entities[0]).toMatchObject({ ref: "new:mother", preferredName: "Mara's mother", nameKind: "provisional" });
+    expect(materialized.mentionBindings[0]).toMatchObject({ text: "Mother", designation: { text: "Mara's mother", kind: "provisional" } });
+  });
+
+  it("keeps a prior receipt and registry entry even when the only occurrence admits no name", async () => {
+    const source = [{ ...blocks[0]!, text: "Captain replied." }];
+    const priorReference = { currentMention: "Captain", blockId: "b1", receiptId: "prior:0", knownName: "Nera", knownKind: "person", knownNameKind: "name" as const };
+    const items = buildChapterAssignmentReviewItems([assignment({
+      candidateId: "captain", ref: "new:captain", preferredName: "Captain", blockId: "b1", evidenceQuote: source[0]!.text,
+      priorCandidates: [{ candidateHandle: "candidate:0", name: "Nera", nameKind: "name", matchedDesignation: null, kind: "person", firstKnownChapter: 1, exactMatch: false, lexicalMatch: false, semanticDistance: 0.2, excerpt: "Nera commands the ship." }],
+      initialDecision: { referentId: "captain", decision: "existing", candidateHandle: "candidate:0", designationKind: "title" },
+      initialTarget: { ref: "prior:0", preferredName: "Nera", kind: "person", nameKind: "name" },
+      initialPriorReference: priorReference,
+    })], source);
+    const materialized = await materializeChapterAssignments({
+      items, blocks: source, historian: historianWithoutPriorCalls, priorReferenceOffset: 1,
+      decisions: [{ referentHandle: "r0", decision: "existing", targetHandle: items[0]!.manifest.priorCorpusTargets[0]!.targetHandle, designationKind: null, designationText: null, rationale: "Contextual address of the prior captain, not naming." }],
+    });
+    expect(materialized.output.entities).toEqual([]);
+    expect(materialized.output.aliases).toEqual([]);
+    expect(materialized.priorReferences).toEqual([priorReference]);
+    expect(materialized.referenceMap.get("new:captain")).toBe("prior:0");
+    const { registry } = buildChapterObjectRegistry(materialized.output, source,
+      materialized.priorReferences.map(r => ({ ref: r.receiptId, preferredName: r.knownName, nameKind: r.knownNameKind, kind: r.knownKind })), materialized.mentionBindings);
+    expect(registry).toMatchObject([{ preferredName: "Nera", names: ["Nera"], contextualMentions: [{ text: "Captain", blockId: "b1" }] }]);
+  });
+
   it("uses focused comparisons by default and materializes only the accepted chapter", async () => {
     const requests: Array<{ messages: Array<{ role: string; content: string }> }> = [];
     vi.stubGlobal("fetch", vi.fn(async (_url, init: RequestInit) => {
       const request = JSON.parse(String(init.body));
       requests.push(request);
       const packet = JSON.parse(request.messages[1].content);
-      const value = {
+      const value = !packet.currentReferent
+        ? packet.admissions
+          ? { primary: { referentHandle: "r1", text: "Klein Moretti", kind: "name" } }
+          : { admissions: { r0: "reusable", r1: "reusable" } }
+        : {
         currentMeaning: "The continuing actor named by this occurrence.",
         comparisons: packet.currentReferent.referentHandle === "r0" ? [] : [{
           candidateHandle: "c0", candidateMeaning: "The continuing actor.",
@@ -123,9 +194,12 @@ describe("pre-claim chapter identity review", () => {
           assignment({ candidateId: "b", ref: "new:b", preferredName: "Klein Moretti", blockId: "b2", evidenceQuote: "Klein Moretti" }),
         ],
       });
-      expect(requests).toHaveLength(3);
+      expect(requests).toHaveLength(5);
       expect(requests[2]!.messages.at(-1)!.content).toContain("The disoriented man remembered");
       expect(reviewed.output.entities).toHaveLength(1);
+      expect(reviewed.output.entities[0]).toMatchObject({ ref: "new:a", preferredName: "Klein Moretti", blockId: "b2" });
+      expect(reviewed.output.aliases.map(a => a.name)).toEqual(["Zhou Mingrui"]);
+      expect(reviewed.namingDecisions[0]?.admissions).toEqual({ r0: "reusable", r1: "reusable" });
       expect(reviewed.referenceMap.get("new:a")).toBe(reviewed.referenceMap.get("new:b"));
       expect(reviewed.toolTrace[1]).toMatchObject({ toolName: "identity_comparison_decision", arguments: { candidateBindings: [{ candidateHandle: "c0", referentHandles: ["r0"] }] } });
     } finally { vi.unstubAllGlobals(); }

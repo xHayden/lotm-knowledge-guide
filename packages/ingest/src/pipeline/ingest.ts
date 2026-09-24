@@ -24,6 +24,7 @@ import {
   relationshipObservations,
   searchDocuments,
   selectReaderDesignation,
+  reviewedDesignationSql,
   sourceBlocks,
   structuredObservations,
 } from "@lotm/db";
@@ -39,6 +40,7 @@ import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { moduleSourceFingerprint, sha256 } from "../lib/hash";
 import { identityComparisonReviewEnabled } from "./identity-review-comparisons";
+import { identityObjectNamingEnabled } from "./identity-review-naming";
 import { spoilerNeutralSeriesPrimer } from "../prompts/series-primer";
 import {
   applyClaimGroundingGate,
@@ -62,6 +64,7 @@ import {
 } from "./coverage";
 import { Historian } from "./historian";
 import type { ReviewedEntityKindAssignment } from "./identity-review-kind";
+import type { ReviewedMentionBinding } from "./identity-review";
 import { publishChapterImages } from "./images";
 import { modelUsageLedger } from "./model-usage";
 import {
@@ -511,6 +514,9 @@ export async function ensureProvenanceVersions(
     identityReviewSharedPriorHandles: config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES !== "0",
     identityReviewComparisons: identityComparisonReviewEnabled(config),
     identityReviewToolScopes: config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
+    identityReviewDesignationScope: config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0",
+    identityReviewObjectNaming: identityObjectNamingEnabled(config),
+    identityReviewNamingFingerprint: await moduleSourceFingerprint(new URL("./identity-review-naming.ts", import.meta.url).href),
     agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
     ...(identityComparisonReviewEnabled(config) ? {
       identityReviewComparisonsFingerprint: await moduleSourceFingerprint(
@@ -952,7 +958,7 @@ async function loadPriorAttestedNamesByRef(input: {
   );
 }
 
-async function publishChapter(input: {
+export async function publishChapter(input: {
   db: ReturnType<typeof createDatabase>["db"];
   config: IngestionConfig;
   bookId: string;
@@ -965,6 +971,7 @@ async function publishChapter(input: {
   blocks: PersistedSourceBlock[];
   output: ExtractionOutput;
   kindAssignments: readonly ReviewedEntityKindAssignment[];
+  mentionBindings: readonly ReviewedMentionBinding[];
   claimGroundingAudits: readonly ClaimGroundingAudit[];
   historian: Historian;
 }) {
@@ -973,6 +980,7 @@ async function publishChapter(input: {
 
   const priorRefs = new Set<string>();
   for (const item of [
+    ...input.mentionBindings.map((value) => value.entityRef),
     ...input.output.aliases.map((value) => value.entityRef),
     ...input.output.observations.map((value) => value.entityRef),
     ...input.output.relationships.flatMap((value) => [
@@ -1005,6 +1013,7 @@ async function publishChapter(input: {
     text: string;
     chapter: number;
     nameKind: string;
+    namingReviewed: boolean;
     sourceOrder: number;
     evidenceStartCodePoint: number;
   };
@@ -1017,6 +1026,7 @@ async function publishChapter(input: {
         text: entityNames.displayName,
         chapter: entityNames.visibleFromChapter,
         nameKind: entityNames.nameKind,
+        namingReviewed: reviewedDesignationSql(),
         sourceOrder: sourceBlocks.order,
         evidenceStartCodePoint: evidenceSpans.startCodePoint,
       })
@@ -1084,6 +1094,7 @@ async function publishChapter(input: {
     text: string;
     chapter: number;
     nameKind: string;
+    namingReviewed: boolean;
     sourceOrder: number;
     evidenceStartCodePoint: number;
   }
@@ -1107,6 +1118,7 @@ async function publishChapter(input: {
         text: name.text,
         chapter: name.chapter,
         nameKind: name.nameKind,
+        namingReviewed: name.namingReviewed,
         sourceOrder: name.sourceOrder,
         evidenceStartCodePoint: name.evidenceStartCodePoint,
       });
@@ -1122,6 +1134,7 @@ async function publishChapter(input: {
       text: entity.preferredName,
       chapter: input.chapter,
       nameKind: entity.nameKind ?? "provisional",
+      namingReviewed: identityObjectNamingEnabled(input.config),
       sourceOrder: block?.order ?? Number.MAX_SAFE_INTEGER,
       evidenceStartCodePoint:
         block?.text.indexOf(entity.evidenceQuote) ?? -1,
@@ -1137,6 +1150,7 @@ async function publishChapter(input: {
       text: alias.name,
       chapter: input.chapter,
       nameKind: alias.nameKind,
+      namingReviewed: identityObjectNamingEnabled(input.config),
       sourceOrder: block?.order ?? Number.MAX_SAFE_INTEGER,
       evidenceStartCodePoint:
         block?.text.indexOf(alias.evidenceQuote) ?? -1,
@@ -1227,6 +1241,13 @@ async function publishChapter(input: {
     claims: [...claimIdsByCandidate],
     evidence: resolvedEvidence.rows,
     kindAssignments: input.kindAssignments,
+    ...(input.mentionBindings.length ? {
+      mentionBindings: input.mentionBindings.map(binding => {
+        const entityId = refToEntityId.get(binding.entityRef);
+        if (!entityId) throw new Error("INGEST_MENTION_MAPPING_MISSING");
+        return { ...binding, entityId };
+      }),
+    } : {}),
   });
   try {
     await input.db.transaction(async (transaction) => {
@@ -1265,8 +1286,8 @@ async function publishChapter(input: {
         // the write chokepoint so it applies to every source path, not just the
         // extract new-entity branch.
         nameKind:
-          isDescriptorDesignation(entity.preferredName) ||
-          isCollectiveDescriptor(entity.preferredName)
+          !identityObjectNamingEnabled(input.config) && (isDescriptorDesignation(entity.preferredName) ||
+          isCollectiveDescriptor(entity.preferredName))
             ? "provisional"
             : entity.nameKind ?? "provisional",
         confidence: 1,
@@ -1363,8 +1384,8 @@ async function publishChapter(input: {
           // and identity-resolution synthetic aliases ("the original Klein"),
           // which previously bypassed the downgrade entirely.
           nameKind:
-            isDescriptorDesignation(alias.name) ||
-            isCollectiveDescriptor(alias.name)
+            !identityObjectNamingEnabled(input.config) && (isDescriptorDesignation(alias.name) ||
+            isCollectiveDescriptor(alias.name))
               ? "provisional"
               : alias.nameKind,
           confidence: 1,
@@ -1781,6 +1802,7 @@ export async function ingestChapterRange(
             blocks: persistedBlocks,
             output: grounded.output,
             kindAssignments: extracted.kindAssignments,
+            mentionBindings: extracted.mentionBindings,
             claimGroundingAudits: grounded.audits,
             historian,
           }),

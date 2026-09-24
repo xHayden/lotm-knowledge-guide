@@ -793,6 +793,7 @@ describe("review seam flag arms", () => {
         config: {
           ...identityReviewTestConfig,
           COMPONENT_KIND_REVIEW: "0",
+          IDENTITY_REVIEW_DESIGNATION_SCOPE: "0",
         },
         historian: {} as Historian,
         chapter: 1,
@@ -822,7 +823,7 @@ describe("review seam flag arms", () => {
     });
     try {
       const reviewed = await reviewChapterAssignments({
-        config: identityReviewTestConfig,
+        config: { ...identityReviewTestConfig, IDENTITY_REVIEW_DESIGNATION_SCOPE: "0" },
         historian: {} as Historian,
         chapter: 1,
         blocks,
@@ -870,7 +871,7 @@ describe("review seam flag arms", () => {
     );
     try {
       const reviewed = await reviewChapterAssignments({
-        config: identityReviewTestConfig,
+        config: { ...identityReviewTestConfig, IDENTITY_REVIEW_DESIGNATION_SCOPE: "0" },
         historian: {} as Historian,
         chapter: 1,
         blocks,
