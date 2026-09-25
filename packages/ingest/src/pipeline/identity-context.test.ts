@@ -1,0 +1,223 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { sha256 } from "../lib/hash";
+import type { ChapterAssignmentDecision, ReviewedMentionBinding } from "./identity-review";
+import {
+  buildReviewedIdentityContext,
+  type AcceptedIdentityComparison,
+  type ReviewedIdentityContextInput,
+} from "./identity-context";
+
+const bookId = randomUUID();
+const documentId = randomUUID();
+const runId = randomUUID();
+const modelVersionId = randomUUID();
+const continuingId = randomUUID();
+const originalId = randomUUID();
+
+const blockTexts = [
+  "🕯 Zhou looked at the mirror.",
+  "The original Klein studied for university.",
+  "Klein remembered the examination.",
+];
+const blocks = blockTexts.map((text, index) => ({
+  databaseId: randomUUID(),
+  id: `b${index}`,
+  order: index,
+  kind: "paragraph" as const,
+  text,
+  textHash: sha256(text),
+  startCodePoint: index * 100,
+  endCodePoint: index * 100 + [...text].length,
+}));
+
+const finalDecisions: ChapterAssignmentDecision[] = [
+  { referentHandle: "r0", decision: "existing", targetHandle: "p0", designationKind: null, designationText: null, rationale: "Accepted." },
+  { referentHandle: "r1", decision: "new", targetHandle: null, designationKind: "name", designationText: "Klein", rationale: "Accepted." },
+  { referentHandle: "r2", decision: "existing", targetHandle: "r1", designationKind: null, designationText: null, rationale: "Accepted." },
+  { referentHandle: "r3", decision: "unresolved", targetHandle: null, designationKind: null, designationText: null, rationale: "Insufficient source." },
+];
+const mentionBindings: ReviewedMentionBinding[] = [
+  { referentHandle: "r0", candidateId: "e0", entityRef: "prior:0", text: "Zhou", blockId: "b0", evidenceQuote: "Zhou looked", designation: null },
+  { referentHandle: "r1", candidateId: "e1", entityRef: "new:0", text: "Klein", blockId: "b1", evidenceQuote: "The original Klein", designation: { text: "Klein", kind: "name" } },
+  { referentHandle: "r2", candidateId: "e2", entityRef: "new:0", text: "Klein", blockId: "b2", evidenceQuote: "Klein remembered", designation: null },
+];
+const acceptedComparisons: AcceptedIdentityComparison[] = [
+  { referentHandle: "r0", currentMeaning: "The continuing actor.", shownCompleteCurrentSourceBlockIds: ["b0"], inspectedCompleteCurrentSourceBlockIds: [], candidateBindings: [], comparisons: [] },
+  {
+    referentHandle: "r1", currentMeaning: "The original person with the university history.",
+    shownCompleteCurrentSourceBlockIds: ["b0", "b1"], inspectedCompleteCurrentSourceBlockIds: ["b1"],
+    candidateBindings: [{ candidateHandle: "c0", referentHandles: [], priorTarget: { candidateSetId: "set:1", candidateHandle: "candidate:0" } }],
+    comparisons: [{ candidateHandle: "c0", candidateMeaning: "The continuing actor.", rationale: "The source distinguishes the actor from the person whose memories he sees.", relationship: "different_objects" }],
+  },
+  {
+    referentHandle: "r2", currentMeaning: "The original person again.",
+    shownCompleteCurrentSourceBlockIds: ["b2"], inspectedCompleteCurrentSourceBlockIds: [],
+    candidateBindings: [{ candidateHandle: "c0", referentHandles: ["r1"], priorTarget: null }],
+    comparisons: [{ candidateHandle: "c0", candidateMeaning: "The original person.", rationale: "The source continues the same person.", relationship: "same_object" }],
+  },
+  { referentHandle: "r3", currentMeaning: "An unidentified person.", shownCompleteCurrentSourceBlockIds: [], inspectedCompleteCurrentSourceBlockIds: [], candidateBindings: [], comparisons: [] },
+];
+
+function fixture(): ReviewedIdentityContextInput {
+  return {
+    bookId, chapter: 2, runId, documentId,
+    documentContentHash: sha256(blockTexts.join("\n")),
+    modelVersionId, reviewInputHash: sha256("review input"),
+    sourceBlocks: blocks, finalDecisions, mentionBindings,
+    finalEntityIdByRef: new Map([["prior:0", continuingId], ["new:0", originalId]]),
+    acceptedComparisons,
+    priorCandidateBindings: [{ candidateSetId: "set:1", candidateHandle: "candidate:0", entityId: continuingId, bookId, boundaryChapter: 1 }],
+  };
+}
+
+describe("reviewed identity context mapping", () => {
+  it("maps accepted contextual and named occurrences to final IDs and exact quote coordinates", () => {
+    const output = buildReviewedIdentityContext(fixture());
+    expect(output.occurrences).toHaveLength(3);
+    expect(output.occurrences[0]).toMatchObject({
+      entityId: continuingId,
+      designation: null,
+      occurrenceText: "Zhou",
+      startCodePoint: 2,
+      endCodePoint: 13,
+      reviewedMeaning: "The continuing actor.",
+      shownCompleteCurrentSources: [{ sourceBlockId: "b0" }],
+      inspectedCompleteCurrentSources: [],
+    });
+    expect(output.occurrences[0]!.exactTextHash).toBe(sha256("Zhou looked"));
+    expect(output.occurrences[1]).toMatchObject({
+      entityId: originalId,
+      sourceBlockDatabaseId: blocks[1]!.databaseId,
+      shownCompleteCurrentSources: [{ sourceBlockId: "b0" }, { sourceBlockId: "b1" }],
+      inspectedCompleteCurrentSources: [{ sourceBlockId: "b1" }],
+    });
+    expect(output.occurrences[2]!.entityId).toBe(originalId);
+    expect(output.occurrences.some((row) => row.referentHandle === "r3")).toBe(false);
+    expect(output.distinctions).toHaveLength(1);
+    expect(output.distinctions[0]).toMatchObject({
+      subjectEntityId: originalId,
+      candidateEntityId: continuingId,
+      sourceOccurrenceCandidateId: "e1",
+      comparisonIndex: 0,
+      candidateBinding: {
+        candidateHandle: "c0",
+        referentHandles: [],
+        priorTarget: { candidateSetId: "set:1", candidateHandle: "candidate:0" },
+      },
+      priorCandidateProvenance: {
+        candidateSetId: "set:1", candidateHandle: "candidate:0",
+        entityId: continuingId, bookId, boundaryChapter: 1,
+      },
+      rationale: acceptedComparisons[1]!.comparisons[0]!.rationale,
+    });
+    expect([output.distinctions[0]!.leftEntityId, output.distinctions[0]!.rightEntityId])
+      .toEqual([continuingId, originalId].sort());
+  });
+
+  it("keeps an alternate candidate handle bound to the same final prior ID", () => {
+    const input = fixture();
+    input.acceptedComparisons = [input.acceptedComparisons[0]!, {
+      ...input.acceptedComparisons[1]!,
+      candidateBindings: [{ candidateHandle: "c7", referentHandles: ["r0"], priorTarget: { candidateSetId: "set:1", candidateHandle: "candidate:0" } }],
+      comparisons: [{ ...input.acceptedComparisons[1]!.comparisons[0]!, candidateHandle: "c7" }],
+    }, ...input.acceptedComparisons.slice(2)];
+    expect(buildReviewedIdentityContext(input).distinctions[0]!.candidateEntityId)
+      .toBe(continuingId);
+  });
+
+  it("rejects absent, foreign, or wrong-boundary prior candidate provenance", () => {
+    const absent = fixture();
+    absent.priorCandidateBindings = [];
+    expect(() => buildReviewedIdentityContext(absent)).toThrow("IDENTITY_CONTEXT_PRIOR_CANDIDATE_NOT_EXPOSED");
+    const foreign = fixture();
+    foreign.priorCandidateBindings = [{ ...foreign.priorCandidateBindings[0]!, bookId: randomUUID() }];
+    expect(() => buildReviewedIdentityContext(foreign)).toThrow("IDENTITY_CONTEXT_PRIOR_BINDING_INVALID");
+    const future = fixture();
+    future.priorCandidateBindings = [{ ...future.priorCandidateBindings[0]!, boundaryChapter: 2 }];
+    expect(() => buildReviewedIdentityContext(future)).toThrow("IDENTITY_CONTEXT_PRIOR_BINDING_INVALID");
+  });
+
+  it("fails closed on nonunique contextual evidence or a missing accepted binding", () => {
+    const repeated = fixture();
+    const text = "Zhou looked, then Zhou looked again.";
+    repeated.sourceBlocks = [{ ...blocks[0]!, text, textHash: sha256(text), endCodePoint: [...text].length }, ...blocks.slice(1)];
+    expect(() => buildReviewedIdentityContext(repeated)).toThrow("IDENTITY_CONTEXT_MENTION_SPAN_NOT_UNIQUE");
+    const missing = fixture();
+    missing.mentionBindings = missing.mentionBindings.slice(1);
+    expect(() => buildReviewedIdentityContext(missing)).toThrow("IDENTITY_CONTEXT_MENTION_MISSING");
+    const unmapped = fixture();
+    unmapped.finalEntityIdByRef = new Map([["prior:0", continuingId]]);
+    expect(() => buildReviewedIdentityContext(unmapped)).toThrow("IDENTITY_CONTEXT_FINAL_ID_MISSING");
+    const changedSource = fixture();
+    changedSource.sourceBlocks = [{ ...blocks[0]!, textHash: sha256("different source") }, ...blocks.slice(1)];
+    expect(() => buildReviewedIdentityContext(changedSource)).toThrow("IDENTITY_CONTEXT_SOURCE_INVALID");
+  });
+
+  it("rejects final-review conflicts rather than dropping a contradictory distinction", () => {
+    const sameId = fixture();
+    sameId.finalEntityIdByRef = new Map([["prior:0", originalId], ["new:0", originalId]]);
+    sameId.priorCandidateBindings = [{ ...sameId.priorCandidateBindings[0]!, entityId: originalId }];
+    expect(() => buildReviewedIdentityContext(sameId)).toThrow("IDENTITY_CONTEXT_DIFFERENT_OBJECTS_FINAL_ID_CONFLICT");
+    const foreignFullBlock = fixture();
+    foreignFullBlock.acceptedComparisons = [foreignFullBlock.acceptedComparisons[0]!, {
+      ...foreignFullBlock.acceptedComparisons[1]!, shownCompleteCurrentSourceBlockIds: ["other-chapter"],
+    }, ...foreignFullBlock.acceptedComparisons.slice(2)];
+    expect(() => buildReviewedIdentityContext(foreignFullBlock)).toThrow("IDENTITY_CONTEXT_SHOWN_SOURCE_MISSING");
+  });
+
+  it("retains quote evidence when only clipped context, not a complete block, was shown", () => {
+    const input = fixture();
+    input.acceptedComparisons = [input.acceptedComparisons[0]!, {
+      ...input.acceptedComparisons[1]!,
+      shownCompleteCurrentSourceBlockIds: [],
+      inspectedCompleteCurrentSourceBlockIds: [],
+    }, ...input.acceptedComparisons.slice(2)];
+    const output = buildReviewedIdentityContext(input);
+    expect(output.occurrences[1]).toMatchObject({
+      exactText: "The original Klein",
+      exactTextHash: sha256("The original Klein"),
+      shownCompleteCurrentSources: [],
+      inspectedCompleteCurrentSources: [],
+    });
+    expect(output.distinctions[0]).toMatchObject({
+      shownCompleteCurrentSources: [], inspectedCompleteCurrentSources: [],
+    });
+  });
+
+  it("reports comparisons with known unresolved endpoints without inventing IDs", () => {
+    const input = fixture();
+    input.acceptedComparisons = [
+      ...input.acceptedComparisons.slice(0, 2),
+      {
+        ...input.acceptedComparisons[2]!,
+        candidateBindings: [
+          ...input.acceptedComparisons[2]!.candidateBindings,
+          { candidateHandle: "c1", referentHandles: ["r3"], priorTarget: null },
+        ],
+        comparisons: [
+          ...input.acceptedComparisons[2]!.comparisons,
+          { candidateHandle: "c1", candidateMeaning: "An unidentified person.", rationale: "They are distinct in the source.", relationship: "different_objects" },
+        ],
+      },
+      {
+        ...input.acceptedComparisons[3]!,
+        candidateBindings: [{ candidateHandle: "c0", referentHandles: ["r1"], priorTarget: null }],
+        comparisons: [{ candidateHandle: "c0", candidateMeaning: "The original person.", rationale: "This mention remains unresolved.", relationship: "uncertain" }],
+      },
+    ];
+    const output = buildReviewedIdentityContext(input);
+    expect(output.distinctions).toHaveLength(1);
+    expect(output.withoutPublishedPair).toEqual([
+      { referentHandle: "r2", candidateHandle: "c1", relationship: "different_objects", reason: "unresolved_candidate" },
+      { referentHandle: "r3", candidateHandle: "c0", relationship: "uncertain", reason: "unresolved_subject" },
+    ]);
+    const foreignHandle = fixture();
+    foreignHandle.acceptedComparisons = [foreignHandle.acceptedComparisons[0]!, {
+      ...foreignHandle.acceptedComparisons[1]!,
+      candidateBindings: [{ candidateHandle: "c0", referentHandles: ["unknown"], priorTarget: null }],
+    }, ...foreignHandle.acceptedComparisons.slice(2)];
+    expect(() => buildReviewedIdentityContext(foreignHandle))
+      .toThrow("IDENTITY_CONTEXT_CANDIDATE_REFERENT_UNKNOWN");
+  });
+});
