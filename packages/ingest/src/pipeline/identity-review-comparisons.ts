@@ -343,7 +343,7 @@ export async function reviewIdentityComparisons(input: {
         ? {
             earlierDifferentObjects: {
               instruction: compactDifferences
-                ? "Earlier decisions separated these candidate pairs. Each [leftCandidate, rightCandidate] uses this turn's cN handles. This is decision history, not source evidence. Compare the current referent with each separately; it cannot be same_object as both candidates in a pair."
+                ? "Earlier decisions separated these candidate pairs. Each [leftCandidate, rightCandidate] uses this turn's cN handles. This is decision history, not source evidence or extra required comparisons. Compare required and plausible candidates as instructed above. If considering a pair, the current referent cannot be same_object as both candidates."
                 : "Earlier decisions by this identity owner separated these candidate objects. This is decision history, not extra source evidence. Compare the current referent with each separately; it cannot be same_object as both candidates in a pair.",
               pairs: compactDifferences
                 ? earlierDifferences.map(({ leftCandidate, rightCandidate }) => [leftCandidate, rightCandidate])

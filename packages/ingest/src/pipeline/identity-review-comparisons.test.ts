@@ -761,6 +761,7 @@ describe("comparison identity owner", () => {
     }]);
     expect(compact.earlierDifferentObjects.pairs).toEqual([["c1", "c0"]]);
     expect(compact.earlierDifferentObjects.instruction).toContain("[leftCandidate, rightCandidate]");
+    expect(compact.earlierDifferentObjects.instruction).toContain("not source evidence or extra required comparisons");
     expect(compact.earlierDifferentObjects).not.toHaveProperty("rationale");
     const { earlierDifferentObjects: _legacyHistory, ...legacyOther } = legacy;
     const { earlierDifferentObjects: _compactHistory, ...compactOther } = compact;

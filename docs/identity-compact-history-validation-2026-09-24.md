@@ -20,8 +20,8 @@ or token counts.
 
 | Recorded packet | Pairs retained | Original bytes | Compact bytes | Reduction |
 | --- | ---: | ---: | ---: | ---: |
-| Chapter 2, r49 | 207 | 47,464 | 23,447 | 50.6% |
-| Chapter 3, r69 | 331 | 69,838 | 30,368 | 56.5% |
+| Chapter 2, r49 | 207 | 47,464 | 23,520 | 50.4% |
+| Chapter 3, r69 | 331 | 69,838 | 30,441 | 56.4% |
 
 Focused offline tests cover the rollback packet hash, unchanged candidate and
 source bindings, full private rationale retention before failed calls, valid
@@ -34,4 +34,10 @@ controls with production request order, source and dependent earlier decisions,
 tool definitions/results, prompt/schema, seed, and all layered default-on flags.
 Run at least three repeats per case, score at entity level, and include the
 standing joint gate. The offline packet and unit checks do not establish that
-the local model makes equally good identity decisions after rationale removal.
+the production model makes equally good identity decisions after rationale removal.
+
+Advisory code-quality review: the identity owner and its existing readiness
+check retain sole decision authority; all source/candidate IDs and publication
+paths are unchanged. No database migration, reader change, or extra model pass
+is involved. The measured packet reduction is the relevant cost evidence;
+full-run tokens, latency, retry rate, and semantic quality remain unmeasured.
