@@ -1549,6 +1549,9 @@ export async function structuredAgentChat<Output>(
      * content final, keep repair/readiness turns schema-constrained. Use only
      * when readiness supplies missing evidence rather than demanding tools. */
     contentFinal?: boolean;
+    /** Reserve completion turns for content finals with readiness checks.
+     * Defaults on; false restores the former full lookup budget. */
+    contentFinalPhaseReserve?: boolean;
     finalReadiness?: () =>
       | { ready: true }
       | {
@@ -1598,8 +1601,16 @@ export async function structuredAgentChat<Output>(
   const maxCallsPerToolSignature =
     options.maxCallsPerToolSignature ?? 2;
   const maxIncompleteTerminalsPerProgressState = 2;
+  const contentFinalPhaseReserve =
+    options.contentFinalPhaseReserve ??
+    process.env.CONTENT_FINAL_PHASE_RESERVE !== "0";
+  // A content-final agent needs room for its decision, a schema repair,
+  // required source feedback, and a corrected decision within maxTurns.
+  const contentFinalTurns = 4;
   const forceFinalFeedback =
     "The lookup phase is complete. Do not call more tools. Return the best supported final JSON now; omit anything unresolved.";
+  const contentFinalFeedback =
+    "The optional lookup phase is complete. Do not call more tools. Return one final JSON object that satisfies the response schema and includes every required disposition. Preserve uncertainty where the schema allows it. The controller will check required work and provide any corrective feedback before acceptance.";
   const repeatedCallFeedback =
     "You repeated an identical fixed-boundary lookup. Its result cannot change. Do not call more tools; return the best supported final JSON now and omit unresolved mappings.";
   let incompleteProgressKey: string | null = null;
@@ -1640,17 +1651,25 @@ export async function structuredAgentChat<Output>(
   };
 
   for (let turn = 0; turn < maxTurns; turn += 1) {
+    const reserveContentFinal =
+      contentFinalPhaseReserve &&
+      options.contentFinal &&
+      options.finalReadiness;
     if (
       toolsEnabled &&
-      !options.finalReadiness &&
-      turn >= maxTurns - 2
+      (reserveContentFinal
+        ? turn >= maxTurns - contentFinalTurns
+        : !options.finalReadiness && turn >= maxTurns - 2)
     ) {
+      const feedback = reserveContentFinal
+        ? contentFinalFeedback
+        : forceFinalFeedback;
       options.onTrace?.({
         phase: "control",
         turn: turn + 1,
         action: "force_final",
         reason: "turn_ceiling",
-        feedback: forceFinalFeedback,
+        feedback,
       });
       process.stdout.write(
         `${JSON.stringify({
@@ -1664,7 +1683,7 @@ export async function structuredAgentChat<Output>(
       );
       history.push({
         role: "user",
-        content: forceFinalFeedback,
+        content: feedback,
       });
       toolsEnabled = false;
     }
@@ -1747,16 +1766,19 @@ export async function structuredAgentChat<Output>(
       }
       if (!payload.message.content) {
         if (toolsEnabled && usedTools) {
+          const feedback = reserveContentFinal
+            ? contentFinalFeedback
+            : forceFinalFeedback;
           options.onTrace?.({
             phase: "control",
             turn: turn + 1,
             action: "force_final",
             reason: "model_ended_lookup",
-            feedback: forceFinalFeedback,
+            feedback,
           });
           history.push(payload.message, {
             role: "user",
-            content: forceFinalFeedback,
+            content: feedback,
           });
           toolsEnabled = false;
           continue;
@@ -1951,13 +1973,16 @@ export async function structuredAgentChat<Output>(
           content: readiness.feedback,
         });
         toolsEnabled = true;
-      } else if (!options.finalReadiness) {
+      } else if (!options.finalReadiness || reserveContentFinal) {
+        const feedback = reserveContentFinal
+          ? contentFinalFeedback
+          : repeatedCallFeedback;
         options.onTrace?.({
           phase: "control",
           turn: turn + 1,
           action: "force_final",
           reason: "repeated_fixed_boundary_call",
-          feedback: repeatedCallFeedback,
+          feedback,
         });
         process.stdout.write(
           `${JSON.stringify({
@@ -1969,7 +1994,7 @@ export async function structuredAgentChat<Output>(
         );
         history.push({
           role: "user",
-          content: repeatedCallFeedback,
+          content: feedback,
         });
         toolsEnabled = false;
       }

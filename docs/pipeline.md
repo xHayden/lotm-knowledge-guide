@@ -266,6 +266,14 @@ Optional evidence lookup is tool-enabled. After a content final, source
 confirmation and JSON repair use the structured response schema with tools
 closed; repair includes the exact parser/schema diagnostic, and the controller
 delivers missing selected-source evidence directly.
+`CONTENT_FINAL_PHASE_RESERVE` defaults on for content-final agents with a
+readiness check. It closes optional tools with four of the existing 16 turns
+remaining, leaving room for a complete decision, one schema repair, required
+source feedback, and a corrected decision. The readiness check still requires
+all comparisons and evidence; the controller cannot omit an unresolved item
+or invent a disposition. `CONTENT_FINAL_PHASE_RESERVE=0` restores optional
+lookups through the full turn budget for A/B. Tool-committed reviewers retain
+their action tools because their readiness checks may require more tool calls.
 The local server's schema request is not a grammar guarantee; typed parsing
 and the same bounded retry policy remain necessary.
 The scoped transport option is not enabled for the rollback or tool-committed

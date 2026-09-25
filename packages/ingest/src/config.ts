@@ -80,6 +80,10 @@ const environmentSchema = z.object({
   // Resolve contextual mentions without admitting them as reusable names.
   // "0" restores the comparison owner's former naming contract.
   IDENTITY_REVIEW_DESIGNATION_SCOPE: z.enum(["0", "1"]).optional(),
+  // Reserve part of the existing agent turn budget for a content final and
+  // required evidence/schema correction. "0" restores optional lookups until
+  // the full turn ceiling.
+  CONTENT_FINAL_PHASE_RESERVE: z.enum(["0", "1"]).optional(),
   // One argument-repair opportunity per assistant batch, not per parallel call.
   AGENT_TOOL_BATCH_REPAIR: z.enum(["0", "1"]).optional(),
   // A failed proposal pass is not an empty successful inventory. "0" restores

@@ -1079,6 +1079,118 @@ describe("structured agent tool calls", () => {
     }
   });
 
+  it("reserves decision, source feedback, and repair turns after bounded optional lookups", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const responses = [
+      ...[1, 2, 3, 4].map((index) => ({ message: {
+        role: "assistant", content: "", tool_calls: [{
+          function: { name: "inspect", arguments: { index } },
+        }],
+      } })),
+      { message: { role: "assistant", content: '{"decision":"unknown"}' } },
+      { message: { role: "assistant", content: '{"decision":"same"}' } },
+      { message: { role: "assistant", content: '{"decision":"unknown"}' } },
+      { message: { role: "assistant", content: '{"decision":"different"}' } },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => responses.shift() };
+    }));
+    const inspect = vi.fn(async () => ({ source: "Exact source." }));
+    const controls: Array<{ action?: string; reason?: string; feedback?: string }> = [];
+    let supplied = false;
+    let validProposal = false;
+    await expect(structuredAgentChat(
+      { OLLAMA_BASE_URL: "http://ollama.invalid", OLLAMA_EXTRACTION_MODEL: "test-model",
+        OLLAMA_VISION_MODEL: "test-vision", OLLAMA_EMBEDDING_MODEL: "test-embedding", OLLAMA_EMBEDDING_DIMENSIONS: 8 },
+      z.object({ decision: z.enum(["same", "different"]) }),
+      [{ role: "user", content: "Compare every required candidate." }],
+      [{ type: "function", function: { name: "inspect", parameters: { type: "object", properties: { index: { type: "number" } } } } }],
+      inspect,
+      { contentFinal: true, maxTurns: 8,
+        onTrace: (event) => {
+          if (event.phase === "assistant") {
+            validProposal = event.content === '{"decision":"same"}';
+          }
+          if (event.phase === "control") {
+            controls.push(event);
+            if (event.action === "continue_required_work") supplied = true;
+          }
+        },
+        finalReadiness: () => validProposal && !supplied
+          ? { ready: false, feedback: "Additional exact source. Confirm or correct every comparison.", progressKey: "source:4" }
+          : { ready: true },
+      },
+    )).resolves.toEqual({ decision: "different" });
+    expect(inspect).toHaveBeenCalledTimes(4);
+    expect(bodies).toHaveLength(8);
+    expect(bodies.slice(0, 4).every((body) => Object.hasOwn(body, "tools"))).toBe(true);
+    expect(bodies.slice(4).every((body) => !Object.hasOwn(body, "tools") && Object.hasOwn(body, "format"))).toBe(true);
+    expect(controls[0]).toMatchObject({ action: "force_final", reason: "turn_ceiling" });
+    expect(controls[0]!.feedback).toContain("every required disposition");
+    expect(controls[0]!.feedback).not.toContain("omit");
+    expect(controls).toContainEqual(expect.objectContaining({ action: "continue_required_work", reason: "application_incomplete" }));
+    expect((bodies[6]!.messages as Array<{ content: string }>).at(-1)!.content).toContain("Additional exact source");
+    expect((bodies[7]!.messages as Array<{ content: string }>).at(-1)!.content).toContain("Validation error:");
+  });
+
+  it("restores the original readiness-gated lookup budget when the reserve flag is off", async () => {
+    vi.stubEnv("CONTENT_FINAL_PHASE_RESERVE", "0");
+    const bodies: Array<Record<string, unknown>> = [];
+    let index = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      index += 1;
+      return { ok: true, json: async () => ({ message: {
+        role: "assistant", content: "", tool_calls: [{
+          function: { name: "inspect", arguments: { index } },
+        }],
+      } }) };
+    }));
+    const inspect = vi.fn(async () => ({ source: "Exact source." }));
+    await expect(structuredAgentChat(
+      { OLLAMA_BASE_URL: "http://ollama.invalid", OLLAMA_EXTRACTION_MODEL: "test-model",
+        OLLAMA_VISION_MODEL: "test-vision", OLLAMA_EMBEDDING_MODEL: "test-embedding", OLLAMA_EMBEDDING_DIMENSIONS: 8 },
+      z.object({ decision: z.enum(["same", "different"]) }),
+      [{ role: "user", content: "Compare every required candidate." }],
+      [{ type: "function", function: { name: "inspect", parameters: { type: "object", properties: { index: { type: "number" } } } } }],
+      inspect,
+      { contentFinal: true, maxTurns: 8, finalReadiness: () => ({ ready: true }) },
+    )).rejects.toThrow("OLLAMA_AGENT_TURN_BUDGET_EXHAUSTED");
+    expect(inspect).toHaveBeenCalledTimes(8);
+    expect(bodies.every((body) => Object.hasOwn(body, "tools") && !Object.hasOwn(body, "format"))).toBe(true);
+  });
+
+  it.each([true, false])("ends repeated optional lookups only with the content-final reserve enabled (%s)", async (reserve) => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const replies = [
+      { message: { role: "assistant", content: "", tool_calls: [{ function: { name: "inspect", arguments: { index: 1 } } }] } },
+      { message: { role: "assistant", content: "", tool_calls: [{ function: { name: "inspect", arguments: { index: 1 } } }] } },
+      { message: { role: "assistant", content: '{"decisions":["same","different"]}' } },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => replies.shift() };
+    }));
+    const inspect = vi.fn(async () => ({ source: "Exact source." }));
+    await expect(structuredAgentChat(
+      { OLLAMA_BASE_URL: "http://ollama.invalid", OLLAMA_EXTRACTION_MODEL: "test-model",
+        OLLAMA_VISION_MODEL: "test-vision", OLLAMA_EMBEDDING_MODEL: "test-embedding", OLLAMA_EMBEDDING_DIMENSIONS: 8 },
+      z.object({ decisions: z.tuple([z.enum(["same", "different"]), z.enum(["same", "different"])]) }),
+      [{ role: "user", content: "Decide both comparisons." }],
+      [{ type: "function", function: { name: "inspect", parameters: { type: "object", properties: { index: { type: "number" } } } } }],
+      inspect,
+      { contentFinal: true, contentFinalPhaseReserve: reserve, maxTurns: 8,
+        finalReadiness: () => ({ ready: true }) },
+    )).resolves.toEqual({ decisions: ["same", "different"] });
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(Object.hasOwn(bodies[2]!, "tools")).toBe(!reserve);
+    expect(Object.hasOwn(bodies[2]!, "format")).toBe(reserve);
+    if (reserve) {
+      expect((bodies[2]!.messages as Array<{ content: string }>).at(-1)!.content).toContain("every required disposition");
+    }
+  });
+
   it("keeps revision tools available after readiness becomes true at the turn ceiling", async () => {
     const responses = [
       {

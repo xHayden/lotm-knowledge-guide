@@ -557,6 +557,7 @@ export async function reviewIdentityComparisons(input: {
                   maxTurns: 16,
                   maxCallsPerToolSignature: 2,
                   contentFinal: true,
+                  contentFinalPhaseReserve: input.config.CONTENT_FINAL_PHASE_RESERVE !== "0",
                   finalReadiness: ready,
                   onTrace: (event) => {
                     trace.push(event);

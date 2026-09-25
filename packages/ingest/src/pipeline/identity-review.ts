@@ -1604,6 +1604,7 @@ export async function reviewChapterAssignments(input: {
         comparisonExactWordComparisons: input.config.IDENTITY_REVIEW_EXACT_WORD_COMPARISONS !== "0",
         comparisonCompactDifferences: input.config.IDENTITY_REVIEW_COMPACT_DIFFERENCES !== "0",
         designationScope: input.config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0",
+        contentFinalPhaseReserve: input.config.CONTENT_FINAL_PHASE_RESERVE !== "0",
         comparisonReviewFingerprint: await moduleSourceFingerprint(
           new URL("./identity-review-comparisons.ts", import.meta.url).href,
         ),
