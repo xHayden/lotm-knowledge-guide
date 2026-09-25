@@ -1738,6 +1738,11 @@ export async function structuredAgentChat<Output>(
     }
 
     const toolCalls = payload.message.tool_calls ?? [];
+    if (reserveContentFinal && !toolsEnabled && toolCalls.length > 0) {
+      // A tool call in a schema-only response is a malformed model reply;
+      // never execute an optional lookup after closing the lookup phase.
+      throw new Error("OLLAMA_AGENT_RESPONSE_INVALID");
+    }
     if (toolCalls.length === 0) {
       const readiness = incompleteReadiness();
       if (readiness) {
