@@ -164,6 +164,9 @@ const environmentSchema = z.object({
   // candidate sort is unchanged. Replay-validated to flip the audited ch13
   // fragmentation. "0" restores the previous lexical-only recall for A/B.
   HISTORIAN_EXACT_DESIGNATION_LANE: z.enum(["0", "1"]).optional(),
+  // Match prior facts inside their eligible SQL rows before each 32-row
+  // window. "0" restores filtering after the chapter-ordered windows.
+  HISTORIAN_QUERY_BEFORE_LIMIT: z.enum(["0", "1"]).optional(),
   // Concept-continuation arm (active only within the guarded v2 arm, layered
   // exactly like RESOLVER_SAME_CHAPTER_GUARD): trusted claim-record salience
   // fields (claimCount/claimChapters, mechanical SQL counts) on prior

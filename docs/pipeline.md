@@ -278,6 +278,18 @@ The local server's schema request is not a grammar guarantee; typed parsing
 and the same bounded retry policy remain necessary.
 The scoped transport option is not enabled for the rollback or tool-committed
 reviewers, whose readiness may still require further tool actions.
+`HISTORIAN_QUERY_BEFORE_LIMIT` defaults on for `get_prior_entity_facts`.
+For nonempty query tokens, the historian searches published, active,
+chapter-visible facts for the exposed entity with PostgreSQL's ICU
+normalization and literal substring matching before taking the existing
+32-row window from each plain and structured fact lane. The final result
+keeps its current order and limit. Empty or punctuation-only queries use the
+former unfiltered windows; `HISTORIAN_QUERY_BEFORE_LIMIT=0` restores
+post-window query filtering. The database must provide the `und-x-icu`
+collation (verified on the configured PostgreSQL instance). The entity,
+book, publication, and chapter predicates remain scoped; no new index is
+assumed for the normalized substring. Crowding in other retrieval lanes is
+separate from this prior-facts lookup.
 An uncertain comparison can resolve later; an earlier explicit difference is
 not silently overridden. Published prior identities cannot be merged here.
 

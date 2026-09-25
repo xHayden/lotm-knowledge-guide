@@ -132,6 +132,25 @@ export function lexicalRecallTokens(
   };
 }
 
+export function priorFactQueryTokens(query: string | undefined) {
+  return query
+    ?.normalize("NFKC")
+    .toLocaleLowerCase()
+    .match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+export function priorFactQueryCondition(
+  readerText: AnyColumn,
+  queryTokens: readonly string[],
+) {
+  return or(...queryTokens.map((token) =>
+    // PostgreSQL's default C.UTF-8 lower differs from JavaScript's ICU lower
+    // for dotted I and contextual Greek sigma. Use its ICU collation so the
+    // bounded SQL window matches the existing JavaScript filter.
+    sql<boolean>`strpos(lower(normalize(${readerText}, NFKC) COLLATE "und-x-icu"), ${token}) > 0`
+  ));
+}
+
 export type HistorianInvocationOrigin = "model" | "orchestrator";
 
 export interface HistorianReadOnlyInvocation {
@@ -1141,6 +1160,10 @@ export class Historian {
         }
         const memberEntityIds =
           await this.identityMemberEntityIds(input.entityRef);
+        const queryTokens = priorFactQueryTokens(input.query);
+        const queryBeforeLimit =
+          this.config.HISTORIAN_QUERY_BEFORE_LIMIT !== "0" &&
+          queryTokens.length > 0;
         const [plainFacts, structuredFacts] = await Promise.all([
           this.db
             .select({
@@ -1157,6 +1180,9 @@ export class Historian {
                 eq(observations.publicationState, "published"),
                 lte(observations.visibleFromChapter, this.scope.chapter),
                 activeClaimSql("observation", observations.id),
+                queryBeforeLimit
+                  ? priorFactQueryCondition(observations.readerText, queryTokens)
+                  : undefined,
               ),
             )
             .orderBy(
@@ -1192,6 +1218,9 @@ export class Historian {
                   "structured_detail",
                   structuredObservations.id,
                 ),
+                queryBeforeLimit
+                  ? priorFactQueryCondition(structuredObservations.readerText, queryTokens)
+                  : undefined,
               ),
             )
             .orderBy(
@@ -1200,11 +1229,6 @@ export class Historian {
             )
             .limit(32),
         ]);
-        const queryTokens =
-          input.query
-            ?.normalize("NFKC")
-            .toLocaleLowerCase()
-            .match(/[\p{L}\p{N}]+/gu) ?? [];
         const matchesQuery = (text: string) => {
           if (queryTokens.length === 0) return true;
           const normalized = text.normalize("NFKC").toLocaleLowerCase();

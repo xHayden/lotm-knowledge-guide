@@ -518,6 +518,7 @@ export async function ensureProvenanceVersions(
     identityReviewCompactDifferences: config.IDENTITY_REVIEW_COMPACT_DIFFERENCES !== "0",
     identityReviewDesignationScope: config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0",
     contentFinalPhaseReserve: config.CONTENT_FINAL_PHASE_RESERVE !== "0",
+    historianQueryBeforeLimit: config.HISTORIAN_QUERY_BEFORE_LIMIT !== "0",
     identityReviewObjectNaming: identityObjectNamingEnabled(config),
     identityReviewNamingFingerprint: await moduleSourceFingerprint(new URL("./identity-review-naming.ts", import.meta.url).href),
     agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",

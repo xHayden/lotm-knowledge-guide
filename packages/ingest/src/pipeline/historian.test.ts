@@ -1,9 +1,14 @@
-import { describe, expect, it } from "vitest";
-import { historianToolNameValues } from "@lotm/db";
+import { describe, expect, it, vi } from "vitest";
+import { createReaderScope, historianToolNameValues, observations, structuredObservations, type Database } from "@lotm/db";
+import { sql } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import {
   historianToolArgumentSchemas,
   historianToolDefinitions,
+  Historian,
   lexicalRecallTokens,
+  priorFactQueryCondition,
+  priorFactQueryTokens,
   selectMatchedPriorDesignation,
 } from "./historian";
 
@@ -106,5 +111,77 @@ describe("historian tool registry", () => {
       exactMatch: true,
       matchedDesignation: "Zhou Mingrui",
     });
+  });
+
+  it("normalizes prior-fact query tokens before either bounded SQL lane", () => {
+    expect(priorFactQueryTokens("ＯＳ  İ  ΟΣ  Café %_"))
+      .toEqual(["os", "i", "ος", "café"]);
+    expect(priorFactQueryTokens("%_!?"))
+      .toEqual([]);
+    expect(priorFactQueryTokens(undefined))
+      .toEqual([]);
+    const dialect = new PgDialect();
+    const tokens = priorFactQueryTokens("İ %_ older");
+    for (const readerText of [observations.readerText, structuredObservations.readerText]) {
+      const query = dialect.sqlToQuery(sql`SELECT 1 WHERE ${priorFactQueryCondition(readerText, tokens)} LIMIT 32`);
+      expect(query.sql).toContain('normalize(');
+      expect(query.sql).toContain('COLLATE "und-x-icu"');
+      expect(query.sql).toContain('strpos(');
+      expect(query.sql).toContain(' LIMIT 32');
+      expect(query.params).toEqual(["i", "older"]);
+      expect(query.sql).not.toContain("LIKE");
+    }
+  });
+
+  it.each([
+    [undefined, "ΟΣ İ", true],
+    ["0", "ΟΣ İ", false],
+    [undefined, "%_!?", false],
+  ] as const)("routes prior-fact query inside both scoped SQL windows (%s, %s)", async (flag, query, beforeLimit) => {
+    const conditions: Array<{ sql: string; params: unknown[]; limit: number }> = [];
+    const dialect = new PgDialect();
+    const db = {
+      select: vi.fn((selection: Record<string, unknown>) => ({
+        from: () => ({
+          where: (condition: Parameters<PgDialect["sqlToQuery"]>[0]) => {
+            const rendered = dialect.sqlToQuery(condition);
+            return {
+              orderBy: () => ({
+                limit: async (limit: number) => {
+                  conditions.push({ sql: rendered.sql, params: rendered.params, limit });
+                  return Object.hasOwn(selection, "detailKind")
+                    ? [{ factRef: "a", chapter: 1, text: "İ witness", status: "observed", detailKind: "object" }]
+                    : [{ factRef: "b", chapter: 1, text: "ΟΣ witness", status: "observed" }];
+                },
+              }),
+            };
+          },
+        }),
+      })),
+    } as unknown as Database;
+    const entityRef = "11111111-1111-4111-8111-111111111111";
+    const bookId = "22222222-2222-4222-8222-222222222222";
+    const historian = new (Historian as unknown as new (...args: unknown[]) => Historian)(
+      db,
+      createReaderScope({ bookId, bookSlug: "test", requestedChapter: 50, publishedThroughChapter: 50 }),
+      { HISTORIAN_QUERY_BEFORE_LIMIT: flag }, bookId, null, null, 50,
+    );
+    const state = historian as unknown as {
+      exposedEntities: Map<string, unknown>;
+      identityMembers: Map<string, readonly string[]>;
+    };
+    state.exposedEntities.set(entityRef, {});
+    state.identityMembers.set(entityRef, [entityRef]);
+    const result = await historian.call("get_prior_entity_facts", { entityRef, query });
+    expect(result).toMatchObject({ status: "ok", facts: [{ factRef: "a" }, { factRef: "b" }] });
+    expect(conditions).toHaveLength(2);
+    for (const condition of conditions) {
+      expect(condition.limit).toBe(32);
+      expect(condition.sql).toContain("book_id");
+      expect(condition.sql).toContain("publication_state");
+      expect(condition.sql).toContain("visible_from_chapter");
+      expect(condition.sql.includes("strpos(lower(normalize(")).toBe(beforeLimit);
+      if (beforeLimit) expect(condition.params).toEqual(expect.arrayContaining(["ος", "i"]));
+    }
   });
 });

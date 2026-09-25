@@ -911,6 +911,7 @@ async function resolveWithModel(input: {
     key: {
       phase: "entity_resolution",
       agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
+      historianQueryBeforeLimit: input.config.HISTORIAN_QUERY_BEFORE_LIMIT !== "0",
       compilerFingerprint:
         await getIdentityResolutionPipelineFingerprint(),
       structuredOutputProtocolVersion,
