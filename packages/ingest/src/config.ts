@@ -74,6 +74,9 @@ const environmentSchema = z.object({
   // Require exact-word chapter candidates to be compared, never auto-joined.
   // "0" restores the old required-comparison set.
   IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: z.enum(["0", "1"]).optional(),
+  // Show earlier explicit distinctions as compact cN pairs; full rationales
+  // remain in the private audit. "0" restores the prior model packet.
+  IDENTITY_REVIEW_COMPACT_DIFFERENCES: z.enum(["0", "1"]).optional(),
   // Resolve contextual mentions without admitting them as reusable names.
   // "0" restores the comparison owner's former naming contract.
   IDENTITY_REVIEW_DESIGNATION_SCOPE: z.enum(["0", "1"]).optional(),

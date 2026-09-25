@@ -89,6 +89,7 @@ export async function reviewIdentityComparisons(input: {
   const { items, blocks } = input;
   const designationScope = input.config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0";
   const exactWordComparisons = input.config.IDENTITY_REVIEW_EXACT_WORD_COMPARISONS !== "0";
+  const compactDifferences = input.config.IDENTITY_REVIEW_COMPACT_DIFFERENCES !== "0";
   const draftByHandle = new Map(
     input.draftDecisions.map((d) => [d.referentHandle, d]),
   );
@@ -341,9 +342,12 @@ export async function reviewIdentityComparisons(input: {
       ...(earlierDifferences.length
         ? {
             earlierDifferentObjects: {
-              instruction:
-                "Earlier decisions by this identity owner separated these candidate objects. This is decision history, not extra source evidence. Compare the current referent with each separately; it cannot be same_object as both candidates in a pair.",
-              pairs: earlierDifferences,
+              instruction: compactDifferences
+                ? "Earlier decisions separated these candidate pairs. Each [leftCandidate, rightCandidate] uses this turn's cN handles. This is decision history, not source evidence. Compare the current referent with each separately; it cannot be same_object as both candidates in a pair."
+                : "Earlier decisions by this identity owner separated these candidate objects. This is decision history, not extra source evidence. Compare the current referent with each separately; it cannot be same_object as both candidates in a pair.",
+              pairs: compactDifferences
+                ? earlierDifferences.map(({ leftCandidate, rightCandidate }) => [leftCandidate, rightCandidate])
+                : earlierDifferences,
             },
           }
         : {}),
@@ -399,6 +403,11 @@ export async function reviewIdentityComparisons(input: {
         chapter: input.chapter,
         referentHandle: item.handle,
         candidateBindings,
+        // Retain the complete model-authored reasons privately before calling
+        // the model, including when the call fails or is interrupted.
+        ...(compactDifferences && earlierDifferences.length
+          ? { earlierDifferentObjectsFull: earlierDifferences }
+          : {}),
       },
       () =>
         retryTransientModelOperation(
@@ -650,6 +659,9 @@ export async function reviewIdentityComparisons(input: {
         origin: "model_final",
         ...packet,
         candidateBindings,
+        ...(compactDifferences && earlierDifferences.length
+          ? { earlierDifferentObjectsFull: earlierDifferences }
+          : {}),
       },
       result: { ...result, trace: reviewed.trace },
     });

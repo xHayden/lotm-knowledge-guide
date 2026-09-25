@@ -515,6 +515,7 @@ export async function ensureProvenanceVersions(
     identityReviewComparisons: identityComparisonReviewEnabled(config),
     identityReviewToolScopes: config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
     identityReviewExactWordComparisons: config.IDENTITY_REVIEW_EXACT_WORD_COMPARISONS !== "0",
+    identityReviewCompactDifferences: config.IDENTITY_REVIEW_COMPACT_DIFFERENCES !== "0",
     identityReviewDesignationScope: config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0",
     identityReviewObjectNaming: identityObjectNamingEnabled(config),
     identityReviewNamingFingerprint: await moduleSourceFingerprint(new URL("./identity-review-naming.ts", import.meta.url).href),

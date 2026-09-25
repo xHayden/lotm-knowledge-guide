@@ -59,7 +59,7 @@ const assignments = ["Nera", "The captain", "Nera's face"].map(
 );
 // Keep the original controller battery on its original wire contract. The
 // default-on contract has its own controls below, not upgraded legacy mocks.
-const config = { OLLAMA_EXTRACTION_MODEL: "fixture", IDENTITY_REVIEW_DESIGNATION_SCOPE: "0", IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: "0" } as IngestionConfig;
+const config = { OLLAMA_EXTRACTION_MODEL: "fixture", IDENTITY_REVIEW_DESIGNATION_SCOPE: "0", IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: "0", IDENTITY_REVIEW_COMPACT_DIFFERENCES: "0" } as IngestionConfig;
 const result = (
   comparisons: Array<{
     candidateHandle: string;
@@ -689,7 +689,7 @@ describe("comparison identity owner", () => {
     expect(structuredAgentChat).toHaveBeenCalledTimes(5);
   });
 
-  it("rejects a transitive join contradicting an explicit different-object judgment", async () => {
+  it.each(["0", "1"] as const)("rejects a transitive join contradicting an explicit different-object judgment with compact flag %s", async (flag) => {
     vi.mocked(structuredAgentChat).mockImplementation(
       async (_c, schema, messages, _t, _e, options = {}) => {
         const packet = JSON.parse(messages[1]!.content!);
@@ -706,9 +706,9 @@ describe("comparison identity owner", () => {
         );
         final(options, value);
         if (handle === "r2") {
-          expect(packet.earlierDifferentObjects.pairs).toEqual([{
-            leftCandidate: "c1", rightCandidate: "c0", rationale: "Fixture semantic judgment.",
-          }]);
+          expect(packet.earlierDifferentObjects.pairs).toEqual(flag === "0"
+            ? [{ leftCandidate: "c1", rightCandidate: "c0", rationale: "Fixture semantic judgment." }]
+            : [["c1", "c0"]]);
           receiveSource(options);
           final(options, value, 2);
           expect(options.finalReadiness?.()).toMatchObject({
@@ -725,8 +725,116 @@ describe("comparison identity owner", () => {
         return schema.parse(value);
       },
     );
-    await expect(run()).rejects.toThrow("IDENTITY_COMPARISONS_INCOMPLETE");
+    await expect(run(assignments, {} as Historian, { ...config, IDENTITY_REVIEW_COMPACT_DIFFERENCES: flag })).rejects.toThrow("IDENTITY_COMPARISONS_INCOMPLETE");
     expect(structuredAgentChat).toHaveBeenCalledTimes(6);
+  });
+
+  it("keeps every distinction and source binding while compacting only the model packet", async () => {
+    const packets: string[][] = [];
+    const traces: Array<Awaited<ReturnType<typeof run>>> = [];
+    for (const flag of ["0", undefined] as const) {
+      const seen: string[] = [];
+      vi.mocked(structuredAgentChat).mockImplementation(
+        async (_c, schema, messages, _tools, _execute, options = {}) => {
+          const raw = messages[1]!.content!;
+          seen.push(raw);
+          const packet = JSON.parse(raw);
+          const value = result(packet.candidates.map((candidate: { candidateHandle: string }) => ({
+            candidateHandle: candidate.candidateHandle,
+            relationship: "different_objects",
+          })));
+          final(options, value);
+          expect(options.finalReadiness?.()).toEqual({ ready: true });
+          return schema.parse(value);
+        },
+      );
+      traces.push(await run(assignments, {} as Historian, {
+        ...config,
+        IDENTITY_REVIEW_COMPACT_DIFFERENCES: flag,
+      }));
+      packets.push(seen);
+    }
+    const legacy = JSON.parse(packets[0]![2]!);
+    const compact = JSON.parse(packets[1]![2]!);
+    expect(legacy.earlierDifferentObjects.pairs).toEqual([{
+      leftCandidate: "c1", rightCandidate: "c0", rationale: "Fixture semantic judgment.",
+    }]);
+    expect(compact.earlierDifferentObjects.pairs).toEqual([["c1", "c0"]]);
+    expect(compact.earlierDifferentObjects.instruction).toContain("[leftCandidate, rightCandidate]");
+    expect(compact.earlierDifferentObjects).not.toHaveProperty("rationale");
+    const { earlierDifferentObjects: _legacyHistory, ...legacyOther } = legacy;
+    const { earlierDifferentObjects: _compactHistory, ...compactOther } = compact;
+    expect(compactOther).toEqual(legacyOther);
+    expect(packets[1]![0]).toBe(packets[0]![0]);
+    expect(packets[1]![1]).toBe(packets[0]![1]);
+    expect(traces[1]!.toolTrace[2]!.arguments).toMatchObject({
+      earlierDifferentObjectsFull: legacy.earlierDifferentObjects.pairs,
+    });
+    expect(traces[0]!.review.decisions).toEqual(traces[1]!.review.decisions);
+    const auditCalls = vi.mocked(auditOperation).mock.calls.filter(
+      ([name]) => name === "chapter_identity_comparison",
+    );
+    expect(auditCalls.at(-1)?.[1]).toMatchObject({
+      referentHandle: "r2",
+      earlierDifferentObjectsFull: legacy.earlierDifferentObjects.pairs,
+    });
+    expect(createHash("sha256").update(packets[0]![2]!).digest("hex")).toBe("7679cd5083c27946557dbaa03d5f9f63869493c0a96a6362728d1d132d865563");
+  });
+
+  it.each(["0", "1"] as const)("preserves a valid continuation beside an earlier distinction with compact flag %s", async (flag) => {
+    vi.mocked(structuredAgentChat).mockImplementation(
+      async (_c, schema, messages, _tools, execute, options = {}) => {
+        const packet = JSON.parse(messages[1]!.content!);
+        const handle = packet.currentReferent.referentHandle;
+        const comparisons = handle === "r0" ? [] : handle === "r1"
+          ? [{ candidateHandle: "c0", relationship: "different_objects" as const }]
+          : [
+              { candidateHandle: "c0", relationship: "same_object" as const },
+              { candidateHandle: "c1", relationship: "different_objects" as const },
+            ];
+        if (handle === "r2") await execute("inspect_candidate", { candidateHandle: "c0" });
+        const value = result(comparisons);
+        final(options, value);
+        expect(options.finalReadiness?.()).toEqual({ ready: true });
+        return schema.parse(value);
+      },
+    );
+    const reviewed = await run(assignments, {} as Historian, {
+      ...config, IDENTITY_REVIEW_COMPACT_DIFFERENCES: flag,
+    });
+    expect(reviewed.review.decisions).toMatchObject([
+      { referentHandle: "r0", decision: "new", targetHandle: null },
+      { referentHandle: "r1", decision: "new", targetHandle: null },
+      { referentHandle: "r2", decision: "existing", targetHandle: "r0" },
+    ]);
+  });
+
+  it("records full earlier rationale before a compact-packet model attempt fails", async () => {
+    vi.mocked(structuredAgentChat).mockImplementation(
+      async (_c, schema, messages, _tools, _execute, options = {}) => {
+        const packet = JSON.parse(messages[1]!.content!);
+        if (packet.currentReferent.referentHandle === "r2")
+          throw new Error("HISTORIAN_SOURCE_INVARIANT_FAILED");
+        const value = result(packet.candidates.map((candidate: { candidateHandle: string }) => ({
+          candidateHandle: candidate.candidateHandle,
+          relationship: "different_objects",
+        })));
+        final(options, value);
+        return schema.parse(value);
+      },
+    );
+    await expect(run(assignments, {} as Historian, {
+      ...config, IDENTITY_REVIEW_COMPACT_DIFFERENCES: "1",
+    })).rejects.toThrow("HISTORIAN_SOURCE_INVARIANT_FAILED");
+    const auditCalls = vi.mocked(auditOperation).mock.calls.filter(
+      ([name]) => name === "chapter_identity_comparison",
+    );
+    expect(auditCalls.at(-1)?.[1]).toMatchObject({
+      referentHandle: "r2",
+      earlierDifferentObjectsFull: [{
+        leftCandidate: "c1", rightCandidate: "c0", rationale: "Fixture semantic judgment.",
+      }],
+    });
   });
 
   it("lets a later designation bind an earlier new object through its own prior candidate set", async () => {

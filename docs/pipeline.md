@@ -174,6 +174,16 @@ Earlier explicit distinctions are shown before generation as labeled decision
 history in the same `cN` vocabulary, not as additional source evidence. They
 are projected from the model's own enum decisions; code does not infer them
 from names or rationale text.
+`IDENTITY_REVIEW_COMPACT_DIFFERENCES` defaults on: that history presents every
+distinct candidate pair as `[leftCandidate, rightCandidate]`, retaining the
+original pair order and handles while keeping model-authored rationales in the
+private pre-call audit and completed decision trace. Contradiction checks and
+their corrective feedback still use the full pairs and rationales.
+`IDENTITY_REVIEW_COMPACT_DIFFERENCES=0` restores the former model packet with
+object-shaped pairs and rationales. The flag is part of the identity cache key
+and publication provenance. This model-facing change requires the live joint
+failure/control replay before an ingestion run; see the
+[compact-history validation record](./identity-compact-history-validation-2026-09-24.md).
 
 The model describes the current referent and plausible candidates, then emits
 `same_object`, `different_objects`, or `uncertain` comparisons. Identity is
