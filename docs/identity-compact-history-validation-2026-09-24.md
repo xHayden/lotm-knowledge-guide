@@ -99,4 +99,21 @@ database migration, write, reader change, or extra model pass was made here
 validation). Accepted risks are the incomplete full-range cost/quality gate,
 the unmeasured full-corpus query cost and configured PostgreSQL `und-x-icu`
 collation dependency of historian pre-window search, and the contaminated
-archived prefix described above. Nothing in this record authorizes a restart.
+archived prefix described above. The bounded replay alone does not authorize
+a restart.
+
+## Fresh 0–20 experiment decision
+
+Hayden subsequently chose **“Start 0–20 with the known gate gap”** for one
+backed-up experimental run using the combined default-on flags and the existing
+Luna Gateway configuration. The standing legacy joint gate still includes a
+Chapter 206 case and missing historical tool continuations; the 72 target
+operations above are a distinct bounded controller battery, not a replacement
+or a passing verdict for that gate. This is an explicit exception for this one
+fresh 0–20 experiment, not a change to the normal validation policy or a claim
+of 1,000-chapter readiness. Preserve and restore-verify the current database,
+source, caches, logs, model trail, and private audit fixtures before any reset.
+Use `MODEL_AUDIT=1`, `READER_LOCAL_WRITER=0`, and the three new flags enabled;
+retain exact code/config, reset, and launch receipts. The reader pass and
+meaningful-range quality/cost assessment remain open. Authorization alone
+does not assert that a reset or launch has occurred.
