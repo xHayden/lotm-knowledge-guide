@@ -271,7 +271,9 @@ readiness check. It closes optional tools with four of the existing 16 turns
 remaining, leaving room for a complete decision, one schema repair, required
 source feedback, and a corrected decision. The readiness check still requires
 all comparisons and evidence; the controller cannot omit an unresolved item
-or invent a disposition. `CONTENT_FINAL_PHASE_RESERVE=0` restores optional
+or invent a disposition. A tool-call payload after lookup closure is a
+retryable invalid response and executes no tool.
+`CONTENT_FINAL_PHASE_RESERVE=0` restores optional
 lookups through the full turn budget for A/B. Tool-committed reviewers retain
 their action tools because their readiness checks may require more tool calls.
 The local server's schema request is not a grammar guarantee; typed parsing

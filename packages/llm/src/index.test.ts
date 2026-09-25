@@ -1191,12 +1191,12 @@ describe("structured agent tool calls", () => {
     }
   });
 
-  it("does not execute an unsolicited tool call after closing the content-final lookup phase", async () => {
+  it.each(["", '{"decision":"same"}'])("does not execute a tool call after closing the content-final lookup phase (%s)", async (content) => {
     const bodies: Array<Record<string, unknown>> = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
       bodies.push(JSON.parse(String(init.body)));
       return { ok: true, json: async () => ({ message: {
-        role: "assistant", content: "", tool_calls: [{ function: { name: "inspect", arguments: {} } }],
+        role: "assistant", content, tool_calls: [{ function: { name: "inspect", arguments: {} } }],
       } }) };
     }));
     const inspect = vi.fn(async () => ({ source: "Exact source." }));
@@ -1214,6 +1214,26 @@ describe("structured agent tool calls", () => {
     expect(bodies[0]).not.toHaveProperty("tools");
     expect(bodies[0]).toHaveProperty("format");
     expect(isRetryableModelFailure(new Error("OLLAMA_AGENT_RESPONSE_INVALID"))).toBe(true);
+  });
+
+  it("keeps tool handling unchanged when the content-final reserve is disabled", async () => {
+    const replies = [
+      { message: { role: "assistant", content: '{"decision":"same"}', tool_calls: [{ function: { name: "inspect", arguments: {} } }] } },
+      { message: { role: "assistant", content: '{"decision":"different"}' } },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => replies.shift() })));
+    const inspect = vi.fn(async () => ({ source: "Exact source." }));
+    await expect(structuredAgentChat(
+      { OLLAMA_BASE_URL: "http://ollama.invalid", OLLAMA_EXTRACTION_MODEL: "test-model",
+        OLLAMA_VISION_MODEL: "test-vision", OLLAMA_EMBEDDING_MODEL: "test-embedding", OLLAMA_EMBEDDING_DIMENSIONS: 8 },
+      z.object({ decision: z.enum(["same", "different"]) }),
+      [{ role: "user", content: "Decide every comparison." }],
+      [{ type: "function", function: { name: "inspect", parameters: { type: "object", properties: {} } } }],
+      inspect,
+      { contentFinal: true, contentFinalPhaseReserve: false, maxTurns: 4,
+        finalReadiness: () => ({ ready: true }) },
+    )).resolves.toEqual({ decision: "different" });
+    expect(inspect).toHaveBeenCalledOnce();
   });
 
   it("keeps revision tools available after readiness becomes true at the turn ceiling", async () => {
