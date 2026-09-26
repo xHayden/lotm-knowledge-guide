@@ -358,6 +358,14 @@ describe("terminal component review structure", () => {
           preferredName: "Oren",
           kind: "person",
           blockId: "chapter-1:block-1",
+          currentChapterReviewedIdentity: {
+            mentionCount: 1,
+            origin: { referentHandle: "r0", reviewedMeaning: "Mara's brother Oren.",
+              exactSource: "Oren", blockId: "chapter-1:block-1",
+              exactSourceHash: "source-hash" },
+            latest: null,
+            historyScope: "current_chapter_origin_and_latest_only",
+          },
         }],
       });
 
@@ -376,6 +384,14 @@ describe("terminal component review structure", () => {
       expect(continuedMessages.at(-1)?.content).toContain(
         "candidateIndexes [0, 1]",
       );
+      const firstMessages = requests[0]!.messages as Array<{ role: string; content?: string }>;
+      const firstPacket = JSON.parse(firstMessages.at(-1)!.content!);
+      expect(firstPacket.candidates[1].subject).toHaveProperty(
+        "currentChapterReviewedIdentity.origin.reviewedMeaning",
+        "Mara's brother Oren.",
+      );
+      const toolMessages = requests[2]!.messages as Array<{ role: string; content?: string }>;
+      expect(toolMessages.at(-1)?.content).toContain("Mara's brother Oren.");
     } finally {
       vi.unstubAllGlobals();
     }

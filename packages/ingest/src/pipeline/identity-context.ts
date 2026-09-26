@@ -1,4 +1,5 @@
 import type { SourceBlock } from "../epub/contracts";
+import { z } from "zod";
 import { sha256 } from "../lib/hash";
 import { locateExactEvidenceSpan } from "./evidence";
 import type {
@@ -10,28 +11,29 @@ import type {
  * A typed, accepted comparison from the identity owner. The producer must pass
  * this directly from the successful review, not reconstruct it from audit logs.
  */
-export interface AcceptedIdentityComparison {
-  referentHandle: string;
-  currentMeaning: string;
-  /** Complete Chapter N blocks in the initial packet, not clipped context. */
-  shownCompleteCurrentSourceBlockIds: readonly string[];
-  /** Complete Chapter N blocks returned by explicit source tools, if any. */
-  inspectedCompleteCurrentSourceBlockIds: readonly string[];
-  candidateBindings: readonly {
-    candidateHandle: string;
-    referentHandles: readonly string[];
-    priorTarget: {
-      candidateSetId: string;
-      candidateHandle: string;
-    } | null;
-  }[];
-  comparisons: readonly {
-    candidateHandle: string;
-    candidateMeaning: string;
-    rationale: string;
-    relationship: "same_object" | "different_objects" | "uncertain";
-  }[];
-}
+export const acceptedIdentityComparisonSchema = z.object({
+  referentHandle: z.string().min(1),
+  currentMeaning: z.string().min(1).refine((value) => value.trim().length > 0),
+  // Only COMPLETE current-chapter blocks belong here. The current sourceContext
+  // can be clipped; the exact evidence quote is retained separately below.
+  shownCompleteCurrentSourceBlockIds: z.array(z.string().min(1)),
+  inspectedCompleteCurrentSourceBlockIds: z.array(z.string().min(1)),
+  candidateBindings: z.array(z.object({
+    candidateHandle: z.string().min(1),
+    referentHandles: z.array(z.string().min(1)),
+    priorTarget: z.object({
+      candidateSetId: z.string().min(1),
+      candidateHandle: z.string().min(1),
+    }).nullable(),
+  })),
+  comparisons: z.array(z.object({
+    candidateHandle: z.string().min(1),
+    candidateMeaning: z.string().min(1).refine((value) => value.trim().length > 0),
+    rationale: z.string().min(1).refine((value) => value.trim().length > 0),
+    relationship: z.enum(["same_object", "different_objects", "uncertain"]),
+  })),
+});
+export type AcceptedIdentityComparison = z.infer<typeof acceptedIdentityComparisonSchema>;
 
 export interface BoundPriorIdentityCandidate {
   candidateSetId: string;
@@ -53,6 +55,7 @@ export interface ReviewedIdentityOccurrenceRecord {
   documentId: string;
   documentContentHash: string;
   modelVersionId: string;
+  /** Chapter review cache-context fingerprint, not an ordered model-wire hash. */
   reviewInputHash: string;
   referentHandle: string;
   candidateId: string;

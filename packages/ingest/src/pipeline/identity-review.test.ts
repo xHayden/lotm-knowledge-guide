@@ -187,7 +187,7 @@ describe("pre-claim chapter identity review", () => {
     }));
     try {
       const reviewed = await reviewChapterAssignments({
-        config: { ...parseIngestionConfig({ SUPABASE_SERVICE_ROLE_KEY: "test" }), OLLAMA_BASE_URL: "http://ollama.invalid", COMPONENT_KIND_REVIEW: "0" },
+        config: { ...parseIngestionConfig({ SUPABASE_SERVICE_ROLE_KEY: "test" }), OLLAMA_BASE_URL: "http://ollama.invalid", COMPONENT_KIND_REVIEW: "0", IDENTITY_REVIEW_PERSISTENT_CONTEXT: "0" },
         historian: {} as Historian, chapter: 1, blocks, priorReferenceOffset: 0,
         assignments: [
           assignment({ candidateId: "a", ref: "new:a", preferredName: "Zhou Mingrui", blockId: "b1", evidenceQuote: "Zhou Mingrui" }),

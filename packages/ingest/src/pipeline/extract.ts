@@ -42,6 +42,7 @@ import {
 } from "./contracts";
 import {
   Historian,
+  projectReviewedIdentityCardContext,
 } from "./historian";
 import {
   firstOccurrenceUniqueQuote,
@@ -72,6 +73,7 @@ import {
   type ResolutionReviewAssignment,
 } from "./identity-resolution";
 import { reviewChapterAssignments, type ReviewedMentionBinding } from "./identity-review";
+import { identityComparisonReviewEnabled } from "./identity-review-comparisons";
 import { identityOwnsMentions, reviewExtractionComponents } from "./component-review";
 
 const extractionContract = {
@@ -3175,10 +3177,120 @@ export async function extractChapter(input: {
     ],
     identityReview.mentionBindings,
   );
-  const chapterComponentRegistry = claimRegistry.map((entry) => ({
-    ...entry,
-    ref: claimReferenceMap.get(entry.ref) ?? entry.ref,
-  }));
+  const reviewedClaimContext = new Map<string, ReturnType<typeof projectReviewedIdentityCardContext>>();
+  const reviewedClaimDistinctions = new Map<string, Array<{
+    otherRef: string;
+    chapter: number;
+    recordId: string;
+    status: "historical_review_not_binding";
+  }>>();
+  const reviewedCurrentByRef = new Map<string, Array<{
+    referentHandle: string;
+    reviewedMeaning: string;
+    exactSource: string;
+    blockId: string;
+    exactSourceHash: string;
+  }>>();
+  const persistentReviewContext =
+    input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0" &&
+    identityComparisonReviewEnabled(input.config);
+  if (persistentReviewContext) {
+    const comparisonByHandle = new Map(identityReview.acceptedComparisons.map(
+      (comparison) => [comparison.referentHandle, comparison],
+    ));
+    for (const binding of identityReview.mentionBindings) {
+      const comparison = comparisonByHandle.get(binding.referentHandle);
+      if (!comparison) throw new Error("IDENTITY_CONTEXT_CURRENT_REVIEW_MISSING");
+      const values = reviewedCurrentByRef.get(binding.entityRef) ?? [];
+      values.push({
+        referentHandle: binding.referentHandle,
+        reviewedMeaning: comparison.currentMeaning,
+        exactSource: binding.evidenceQuote,
+        blockId: binding.blockId,
+        exactSourceHash: sha256(binding.evidenceQuote),
+      });
+      reviewedCurrentByRef.set(binding.entityRef, values);
+    }
+    const selected = [...new Map(priorReferences.map((reference) => [
+      reference.receiptId, reference,
+    ])).values()].flatMap((reference) => {
+      const entityId = input.historian.resolveReference(reference.receiptId);
+      return entityId ? [{ ...reference, entityId }] : [];
+    });
+    const ids = [...new Set(selected.map((reference) => reference.entityId))];
+    for (let start = 0; start < ids.length; start += 8) {
+      const context = await input.historian.loadReviewedIdentityContextForEntities(
+        ids.slice(start, start + 8),
+      );
+      for (const [id, entry] of context?.byEntityId ?? [])
+        reviewedClaimContext.set(id, projectReviewedIdentityCardContext(entry));
+    }
+    // Exact designation equality only ROUTES a small comparison context;
+    // neither matching words nor a historical distinction adjudicates identity.
+    const selectedByName = new Map<string, typeof selected>();
+    for (const reference of selected) {
+      const key = reference.knownName.normalize("NFKC").toLocaleLowerCase();
+      const group = selectedByName.get(key) ?? [];
+      if (!group.some((member) => member.entityId === reference.entityId))
+        group.push(reference);
+      selectedByName.set(key, group);
+    }
+    for (const group of selectedByName.values()) {
+      if (group.length < 2) continue;
+      for (const subject of group) {
+        const compared = [subject, ...group.filter((other) =>
+          other.entityId !== subject.entityId,
+        ).slice(0, 7)];
+        const context = await input.historian.loadReviewedIdentityContextForEntities(
+          compared.map((reference) => reference.entityId),
+        );
+        for (const record of context?.distinctions ?? []) {
+          if (record.leftCandidateId !== subject.entityId &&
+              record.rightCandidateId !== subject.entityId) continue;
+          const otherId = record.leftCandidateId === subject.entityId
+            ? record.rightCandidateId : record.leftCandidateId;
+          const otherRef = compared.find((reference) => reference.entityId === otherId)?.receiptId;
+          if (!otherRef) continue;
+          const links = reviewedClaimDistinctions.get(subject.receiptId) ?? [];
+          if (!links.some((link) => link.recordId === record.id))
+            links.push({
+              otherRef,
+              chapter: record.visibleFromChapter,
+              recordId: record.id,
+              status: "historical_review_not_binding",
+            });
+          reviewedClaimDistinctions.set(subject.receiptId, links);
+        }
+      }
+    }
+  }
+  const chapterComponentRegistry = claimRegistry.map((entry) => {
+    const resolvedRef = claimReferenceMap.get(entry.ref) ?? entry.ref;
+    const priorId = persistentReviewContext
+      ? input.historian.resolveReference(resolvedRef)
+      : undefined;
+    const priorContext = priorId ? reviewedClaimContext.get(priorId) : undefined;
+    const distinctions = persistentReviewContext
+      ? reviewedClaimDistinctions.get(resolvedRef)
+      : undefined;
+    const currentValues = persistentReviewContext
+      ? reviewedCurrentByRef.get(resolvedRef)
+      : undefined;
+    return {
+      ...entry,
+      ref: resolvedRef,
+      ...(priorContext ? { reviewedIdentityContext: priorContext } : {}),
+      ...(distinctions?.length
+        ? { reviewedIdentityDistinctions: distinctions }
+        : {}),
+      ...(currentValues?.length ? { currentChapterReviewedIdentity: {
+        mentionCount: currentValues.length,
+        origin: currentValues[0]!,
+        latest: currentValues.length > 1 ? currentValues.at(-1)! : null,
+        historyScope: "current_chapter_origin_and_latest_only" as const,
+      } } : {}),
+    };
+  });
   const claimHandleByResolvedRef = new Map(
     [...claimReferenceMap].map(([handle, resolvedRef]) => [
       resolvedRef,
@@ -3831,6 +3943,16 @@ export async function extractChapter(input: {
     coverage,
     componentRegistry: chapterComponentRegistry,
     mentionBindings: identityReview.mentionBindings,
+    reviewedIdentityContext:
+      input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0" &&
+      identityComparisonReviewEnabled(input.config) &&
+      input.config.IDENTITY_OWNS_MENTIONS !== "0"
+        ? {
+            finalDecisions: identityReview.review.decisions,
+            acceptedComparisons: identityReview.acceptedComparisons,
+            reviewInputHash: identityReview.reviewInputHash,
+          }
+        : null,
     // Evidence-backed reviewed kind changes for publication. A new-object
     // assignment requires its materialized entity. Identity-owned mentions
     // survive claim review by default; the legacy flag arm can still prune

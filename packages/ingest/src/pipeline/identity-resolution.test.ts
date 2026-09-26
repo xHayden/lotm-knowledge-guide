@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import {
   entityResolutionDemonstrations,
@@ -12,6 +13,7 @@ import {
 import type { ExtractionOutput } from "./contracts";
 import {
   currentCandidateSourceContext,
+  buildEntityResolutionModelInput,
   dedupeResolvedAliases,
   entityResolutionOutputSchema,
   entityResolutionOutputSchemaForHandles,
@@ -27,6 +29,55 @@ import {
   sourceContextForEntity,
   type CurrentResolutionEntry,
 } from "./identity-resolution";
+
+describe("persistent candidate context presentation", () => {
+  it("shows bounded prior history and pair links only in the new arm", () => {
+    const card = {
+      candidateHandle: "candidate:0", source: "prior_chapter" as const,
+      name: "the unnamed wraith", nameKind: "provisional" as const,
+      matchedDesignation: null, kind: "person", firstKnownChapter: 1,
+      exactMatch: false, lexicalMatch: true, nameContainment: false,
+      sameEvidence: false, semanticDistance: null, excerpt: "A wraith appeared.",
+      reviewedIdentityContext: {
+        availability: "recorded" as const, occurrenceCount: 3,
+        origin: { recordId: "origin", chapter: 1, occurrenceText: "a wraith",
+          reviewedMeaning: "An unnamed wraith by the gate.",
+          sourceBlockDatabaseId: "block-1", exactTextHash: "hash-1" },
+        latest: { recordId: "latest", chapter: 3, occurrenceText: "Elias",
+          reviewedMeaning: "The same wraith now named Elias.",
+          sourceBlockDatabaseId: "block-3", exactTextHash: "hash-3" },
+        historyScope: "origin_and_latest_only" as const,
+      },
+    };
+    const referent = {
+      entity: entity("Elias"), context: "The wraith said his name was Elias.",
+      cards: [card, { ...card, candidateHandle: "candidate:1",
+        name: "another wraith", reviewedIdentityContext: {
+          ...card.reviewedIdentityContext,
+          origin: { ...card.reviewedIdentityContext.origin,
+            recordId: "other-origin", reviewedMeaning: "A separate wraith by the river." },
+        } }],
+      reviewedDistinctions: [{ leftCandidateHandle: "candidate:0",
+        rightCandidateHandle: "candidate:1", chapter: 2, recordId: "difference",
+        status: "historical_review_not_binding" as const }],
+    };
+    const enabled = buildEntityResolutionModelInput({
+      config: { IDENTITY_REVIEW_PERSISTENT_CONTEXT: "1" } as IngestionConfig,
+      chapter: 4, referent,
+    }).request;
+    const disabled = buildEntityResolutionModelInput({
+      config: { IDENTITY_REVIEW_PERSISTENT_CONTEXT: "0" } as IngestionConfig,
+      chapter: 4, referent,
+    }).request;
+    expect(enabled.referent.candidates[0]).toHaveProperty(
+      "reviewedIdentityContext.origin.reviewedMeaning",
+      "An unnamed wraith by the gate.",
+    );
+    expect(enabled).toHaveProperty("priorReviewedDistinctions.0.recordId", "difference");
+    expect(disabled.referent.candidates[0]).not.toHaveProperty("reviewedIdentityContext");
+    expect(disabled).not.toHaveProperty("priorReviewedDistinctions");
+  });
+});
 
 function entity(
   preferredName: string,

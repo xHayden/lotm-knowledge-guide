@@ -39,6 +39,11 @@ import { z } from "zod";
 import type { IngestionConfig } from "../config";
 import { sha256 } from "../lib/hash";
 import { locateExactEvidenceSpan } from "./evidence";
+import {
+  loadReviewedIdentityContextForCandidates,
+  type ReviewedIdentityCandidateContext,
+  type ReviewedIdentityOccurrenceRow,
+} from "./identity-context-data";
 import { embedText } from "./ollama";
 
 interface InvocationProvenance {
@@ -67,11 +72,40 @@ export interface ResolutionCandidateCard {
   lexicalMatch: boolean;
   semanticDistance: number | null;
   excerpt: string;
+  /** Reviewed interpretation, not a fact or an identity constraint. Absent in
+   * the rollback arm; explicit legacy_unavailable is shown for old entities. */
+  reviewedIdentityContext?: ReviewedIdentityCardContext;
+}
+
+export interface ReviewedIdentityCardContext {
+  availability: "recorded" | "legacy_unavailable";
+  occurrenceCount: number;
+  origin: ReviewedIdentityOccurrenceSummary | null;
+  latest: ReviewedIdentityOccurrenceSummary | null;
+  historyScope: "origin_and_latest_only";
+}
+
+export interface ReviewedIdentityOccurrenceSummary {
+  recordId: string;
+  chapter: number;
+  occurrenceText: string;
+  reviewedMeaning: string;
+  sourceBlockDatabaseId: string;
+  exactTextHash: string;
+}
+
+export interface ReviewedIdentityDistinctionLink {
+  leftCandidateHandle: string;
+  rightCandidateHandle: string;
+  chapter: number;
+  recordId: string;
+  status: "historical_review_not_binding";
 }
 
 export interface ResolutionCandidateSet {
   candidateSetId: string;
   candidates: ResolutionCandidateCard[];
+  reviewedDistinctions?: ReviewedIdentityDistinctionLink[];
 }
 
 export function selectMatchedPriorDesignation(
@@ -255,11 +289,40 @@ function isDegradableEmbeddingFailure(code: string): boolean {
   );
 }
 
+export function projectReviewedIdentityCardContext(
+  entry: {
+    availability: "recorded" | "legacy_unavailable";
+    occurrenceCount: number;
+    origin: ReviewedIdentityOccurrenceRow | null;
+    latest: ReviewedIdentityOccurrenceRow | null;
+  } | undefined,
+): ReviewedIdentityCardContext {
+  const occurrence = (row: ReviewedIdentityOccurrenceRow) => ({
+    recordId: row.id,
+    chapter: row.visibleFromChapter,
+    occurrenceText: row.occurrenceText,
+    reviewedMeaning: row.reviewedMeaning,
+    sourceBlockDatabaseId: row.sourceBlockId,
+    exactTextHash: row.exactTextHash,
+  });
+  return {
+    availability: entry?.availability ?? "legacy_unavailable",
+    occurrenceCount: entry?.occurrenceCount ?? 0,
+    origin: entry?.origin ? occurrence(entry.origin) : null,
+    latest: entry?.latest ? occurrence(entry.latest) : null,
+    historyScope: "origin_and_latest_only",
+  };
+}
+
 export class Historian {
   private readonly exposedEntities = new Map<string, InvocationProvenance>();
   private readonly identityMembers = new Map<string, readonly string[]>();
   private readonly receiptEntities = new Map<string, string>();
   private readonly resultCache = new Map<string, unknown>();
+  private readonly reviewedIdentityContextCache = new Map<
+    string,
+    Promise<ReviewedIdentityCandidateContext>
+  >();
   private readonly resolutionCandidateSets = new Map<
     string,
     {
@@ -268,6 +331,7 @@ export class Historian {
         string,
         { entityId: string; name: string }
       >;
+      reviewedContext?: ReviewedIdentityCandidateContext;
     }
   >();
   private readOnlyInvocationSequence = 0;
@@ -596,6 +660,9 @@ export class Historian {
       ),
     }).parse(result);
     const candidateSetId = `resolution-set:${provenance.invocationId}`;
+    const reviewedContext = await this.loadReviewedIdentityContextForEntities(
+      parsed.candidates.map((candidate) => candidate.entityRef),
+    );
     const candidateMap = new Map<
       string,
       { entityId: string; name: string }
@@ -625,13 +692,91 @@ export class Historian {
         lexicalMatch: candidate.lexicalMatch,
         semanticDistance: candidate.semanticDistance,
         excerpt: candidate.excerpt,
+        ...(reviewedContext
+          ? { reviewedIdentityContext: projectReviewedIdentityCardContext(
+              reviewedContext.byEntityId.get(candidate.entityRef),
+            ) }
+          : {}),
       };
     });
     this.resolutionCandidateSets.set(candidateSetId, {
       provenance,
       candidates: candidateMap,
+      ...(reviewedContext ? { reviewedContext } : {}),
     });
-    return { candidateSetId, candidates };
+    const handlesById = new Map<string, string[]>();
+    for (const [handle, candidate] of candidateMap) {
+      const handles = handlesById.get(candidate.entityId) ?? [];
+      handles.push(handle);
+      handlesById.set(candidate.entityId, handles);
+    }
+    const reviewedDistinctions = reviewedContext?.distinctions.flatMap(
+      (record) => (handlesById.get(record.leftCandidateId) ?? []).flatMap(
+        (leftCandidateHandle) => (handlesById.get(record.rightCandidateId) ?? []).map(
+          (rightCandidateHandle) => ({
+            leftCandidateHandle,
+            rightCandidateHandle,
+            chapter: record.visibleFromChapter,
+            recordId: record.id,
+            status: "historical_review_not_binding" as const,
+          }),
+        ),
+      ),
+    );
+    return {
+      candidateSetId,
+      candidates,
+      ...(reviewedContext ? { reviewedDistinctions } : {}),
+    };
+  }
+
+  reviewedIdentityContextForCandidate(
+    candidateSetId: string,
+    candidateHandle: string,
+  ) {
+    const candidateSet = this.resolutionCandidateSets.get(candidateSetId);
+    const entityId = candidateSet?.candidates.get(candidateHandle)?.entityId;
+    if (!entityId) return null;
+    const reviewedContext = candidateSet.reviewedContext;
+    if (!reviewedContext) return null;
+    return {
+      entry: reviewedContext.byEntityId.get(entityId) ?? null,
+      distinctions: reviewedContext.distinctions.filter(
+        (record) => record.leftCandidateId === entityId || record.rightCandidateId === entityId,
+      ),
+      historyScope: "origin_and_latest_plus_latest_exposed_pairs" as const,
+      olderHistoryPageAvailable: false,
+    };
+  }
+
+  /** Bounded, memoized projection for already exposed or selected IDs. Caller
+   * owns handle binding; this read is never an identity adjudication. */
+  async loadReviewedIdentityContextForEntities(
+    entityIds: readonly string[],
+  ): Promise<ReviewedIdentityCandidateContext | undefined> {
+    if (this.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT === "0") return undefined;
+    const unique = [...new Set(entityIds)];
+    if (unique.length > 8) throw new Error("IDENTITY_CONTEXT_CANDIDATE_LIMIT");
+    const memberEntityIdsByCandidateId = new Map(await Promise.all(unique.map(
+      async (id) => [
+        id,
+        [...new Set(await this.identityMemberEntityIds(id))].sort(),
+      ] as const,
+    )));
+    const key = JSON.stringify([...memberEntityIdsByCandidateId].sort(
+      ([left], [right]) => left.localeCompare(right),
+    ));
+    let pending = this.reviewedIdentityContextCache.get(key);
+    if (!pending) {
+      pending = loadReviewedIdentityContextForCandidates(this.db, {
+        bookId: this.bookId,
+        boundaryChapter: this.boundaryChapter,
+        entityIds: unique,
+        memberEntityIdsByCandidateId,
+      });
+      this.reviewedIdentityContextCache.set(key, pending);
+    }
+    return pending;
   }
 
   resolutionCandidateEntityId(
@@ -641,6 +786,27 @@ export class Historian {
     return this.resolutionCandidateSets
       .get(candidateSetId)
       ?.candidates.get(candidateHandle)?.entityId;
+  }
+
+  /** The registered search exposure, including its exact chapter boundary.
+   * Publication cannot infer this binding from a matching entity ID alone. */
+  resolutionCandidateIdentityBinding(
+    candidateSetId: string,
+    candidateHandle: string,
+  ) {
+    const entityId = this.resolutionCandidateEntityId(
+      candidateSetId,
+      candidateHandle,
+    );
+    return entityId
+      ? {
+          candidateSetId,
+          candidateHandle,
+          entityId,
+          bookId: this.bookId,
+          boundaryChapter: this.boundaryChapter,
+        }
+      : null;
   }
 
   resolutionCandidateName(

@@ -3,6 +3,8 @@ import { auditOperation } from "@lotm/llm/audit";
 import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import type { Historian } from "./historian";
+import type { ReviewedIdentityOccurrenceRow } from "./identity-context-data";
+import type { AcceptedIdentityComparison } from "./identity-context";
 import type {
   ChapterAssignmentDecision,
   ChapterAssignmentReviewItem,
@@ -101,6 +103,7 @@ export async function reviewIdentityComparisons(input: {
   }
   let groups: ObjectGroup[] = [];
   const toolTrace: Trace[] = [];
+  const acceptedComparisons: AcceptedIdentityComparison[] = [];
   const distinct: Array<{ left: string; right: string; rationale: string }> =
     [];
   const nodes = (group: ObjectGroup) => [
@@ -155,10 +158,16 @@ export async function reviewIdentityComparisons(input: {
       const key = input.priorObjectHandle(target);
       const prior = { key, anchor: item, target };
       const existing = candidates.find((c) => c.prior?.key === key);
-      const { targetHandle: _targetHandle, ...card } =
+      const { targetHandle: _targetHandle, reviewedIdentityContext: storedContext, ...baseCard } =
         item.manifest.priorCorpusTargets.find(
           (c) => c.targetHandle === target.handle,
         )!;
+      const card = {
+        ...baseCard,
+        ...(input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0" && storedContext
+          ? { reviewedIdentityContext: storedContext }
+          : {}),
+      };
       if (existing) {
         existing.priorCard = prior;
         existing.card = {
@@ -200,6 +209,35 @@ export async function reviewIdentityComparisons(input: {
         }),
       ).values(),
     ];
+    const priorReviewedDistinctions =
+      input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0"
+        ? (item.assignment.reviewedDistinctions ?? []).flatMap((link) => {
+            const priorCandidate = (handle: string) =>
+              [...item.targets.values()].find((target) =>
+                target.kind === "prior_candidate" &&
+                target.candidateHandle === handle,
+              );
+            const left = priorCandidate(link.leftCandidateHandle);
+            const right = priorCandidate(link.rightCandidateHandle);
+            if (!left || !right || left.kind !== "prior_candidate" ||
+                right.kind !== "prior_candidate") return [];
+            const leftHandle = candidateForNode.get(
+              `prior:${input.priorObjectHandle(left)}`,
+            );
+            const rightHandle = candidateForNode.get(
+              `prior:${input.priorObjectHandle(right)}`,
+            );
+            return leftHandle && rightHandle && leftHandle !== rightHandle
+              ? [{
+                  leftCandidate: leftHandle,
+                  rightCandidate: rightHandle,
+                  chapter: link.chapter,
+                  recordId: link.recordId,
+                  status: link.status,
+                }]
+              : [];
+          })
+        : [];
     const draft = draftByHandle.get(item.handle);
     const draftTarget = draft?.targetHandle
       ? item.targets.get(draft.targetHandle)
@@ -339,6 +377,14 @@ export async function reviewIdentityComparisons(input: {
         candidateHandle: c.handle,
         ...(c.card as object),
       })),
+      ...(priorReviewedDistinctions.length
+        ? {
+            priorReviewedDistinctions: {
+              instruction: "These are earlier source-reviewed interpretations for the shown candidate pairs, not binding identity rules. Inspect prior evidence and current source before deciding; later source may revise them.",
+              pairs: priorReviewedDistinctions,
+            },
+          }
+        : {}),
       ...(earlierDifferences.length
         ? {
             earlierDifferentObjects: {
@@ -414,6 +460,7 @@ export async function reviewIdentityComparisons(input: {
           async (retryIndex) => {
             const trace: unknown[] = [];
             const inspected = new Set<string>();
+            const inspectedCompleteCurrentSourceBlockIds = new Set<string>();
             let pendingSourceDelivery: string[] = [];
             let proposal: z.infer<typeof schema> | null = null;
             const ready = () => {
@@ -435,6 +482,52 @@ export async function reviewIdentityComparisons(input: {
               const priorKeys = new Set(
                 positives.flatMap((c) => (c.prior ? [c.prior.key] : [])),
               );
+              const selectedPriorHandles = new Map((input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0"
+                ? positives : []).flatMap((candidate) => {
+                if (!candidate.prior) return [];
+                const id = input.historian.resolutionCandidateEntityId(
+                  candidate.prior.target.candidateSetId,
+                  candidate.prior.target.candidateHandle,
+                );
+                return id ? [[id, candidate.handle] as const] : [];
+              }));
+              const selectedPriorIds = new Set(selectedPriorHandles.keys());
+              const priorConflictEvidence =
+                input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0" &&
+                priorKeys.size > 1
+                  ? [...new Map(positives.flatMap((candidate) => {
+                      if (!candidate.prior) return [];
+                      const history = input.historian.reviewedIdentityContextForCandidate(
+                        candidate.prior.target.candidateSetId,
+                        candidate.prior.target.candidateHandle,
+                      );
+                      return (history?.distinctions ?? [])
+                        .filter((record) => selectedPriorIds.has(record.leftCandidateId) &&
+                          selectedPriorIds.has(record.rightCandidateId))
+                        .map((record) => {
+                          const subjectId = record.subjectEntityId === record.leftEntityId
+                            ? record.leftCandidateId : record.rightCandidateId;
+                          const candidateId = subjectId === record.leftCandidateId
+                            ? record.rightCandidateId : record.leftCandidateId;
+                          return [record.id, {
+                            recordId: record.id,
+                            chapter: record.visibleFromChapter,
+                            status: "historical_review_not_binding",
+                            recordedSubject: {
+                              candidateHandle: selectedPriorHandles.get(subjectId),
+                              reviewedMeaning: record.currentMeaning,
+                            },
+                            recordedCandidate: {
+                              candidateHandle: selectedPriorHandles.get(candidateId),
+                              reviewedMeaning: record.candidateMeaning,
+                            },
+                            rationale: record.rationale,
+                            exactSource: record.originExactText,
+                            exactSourceHash: record.originExactTextHash,
+                          }] as const;
+                        });
+                    })).values()]
+                  : [];
               const selectedHandles = new Set(positives.map((c) => c.handle));
               const contradictions = earlierDifferences.filter(
                 (pair) =>
@@ -465,7 +558,7 @@ export async function reviewIdentityComparisons(input: {
                 return { ready: true as const };
               return {
                 ready: false as const,
-                feedback: `Read the attached exact source for every newly selected candidate, then confirm or correct your comparisons. Complete missing required comparisons and fix duplicates. Multiple distinct stored prior objects cannot be merged by this operation. Do not join objects you have already explicitly judged different. ${designationScope ? "Designation kind and text must either both be null or both supplied. Preserve a real new object with an evidence-backed qualified provisional label when no proper name exists. " : ""}${contradictions.length ? "Each contradictory pair below uses this turn's candidate handles. Compare the current referent with each separately; it cannot be same_object as both members of a pair. " : ""}${JSON.stringify({ issues, candidateEvidence: missingSources.map((handle) => ({ candidateHandle: handle, ...source(byCandidate.get(handle)!.group!.members.map((m) => m.item)) })) })}`,
+                feedback: `Read the attached exact source for every newly selected candidate, then confirm or correct your comparisons. Complete missing required comparisons and fix duplicates. Multiple distinct stored prior objects cannot be merged by this operation. Do not join objects you have already explicitly judged different. ${designationScope ? "Designation kind and text must either both be null or both supplied. Preserve a real new object with an evidence-backed qualified provisional label when no proper name exists. " : ""}${contradictions.length ? "Each contradictory pair below uses this turn's candidate handles. Compare the current referent with each separately; it cannot be same_object as both members of a pair. " : ""}${JSON.stringify({ issues, candidateEvidence: missingSources.map((handle) => ({ candidateHandle: handle, ...source(byCandidate.get(handle)!.group!.members.map((m) => m.item)) })), ...(priorConflictEvidence.length ? { priorConflictEvidence } : {}) })}`,
                 progressKey: JSON.stringify(issues),
               };
             };
@@ -488,6 +581,8 @@ export async function reviewIdentityComparisons(input: {
                         text: blockById.get(id)!.text,
                       })),
                     };
+                    for (const id of parsed.blockIds)
+                      inspectedCompleteCurrentSourceBlockIds.add(id);
                   } else if (name === "inspect_candidate") {
                     const parsed = inspectSchema.parse(args),
                       candidate = byCandidate.get(parsed.candidateHandle)!;
@@ -500,10 +595,13 @@ export async function reviewIdentityComparisons(input: {
                             "Use a chapter-object candidate; prior-only candidates use inspect_prior_target.",
                         },
                       ]);
+                    const candidateSource = source(candidate.group.members.map((m) => m.item));
                     result = {
                       candidateHandle: candidate.handle,
-                      ...source(candidate.group.members.map((m) => m.item)),
+                      ...candidateSource,
                     };
+                    for (const block of candidateSource.sourceBlocks)
+                      inspectedCompleteCurrentSourceBlockIds.add(block.id);
                     inspected.add(candidate.handle);
                   } else if (name === "inspect_prior_target") {
                     const parsed = priorSchema.parse(args),
@@ -543,10 +641,101 @@ export async function reviewIdentityComparisons(input: {
                         "model",
                       ),
                     ]);
+                    const reviewed = input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0"
+                      ? input.historian.reviewedIdentityContextForCandidate(
+                          target.candidateSetId,
+                          target.candidateHandle,
+                        )
+                      : null;
+                    const inspectedOccurrence = (row: ReviewedIdentityOccurrenceRow | null) =>
+                      row ? {
+                        recordId: row.id,
+                        chapter: row.visibleFromChapter,
+                        occurrenceText: row.occurrenceText,
+                        reviewedMeaning: row.reviewedMeaning,
+                        source: {
+                          documentId: row.sourceDocumentId,
+                          sourceContentHash: row.sourceContentHash,
+                          blockDatabaseId: row.sourceBlockId,
+                          blockTextHash: row.sourceBlockTextHash,
+                          blockText: row.sourceBlockText,
+                          exactText: row.exactText,
+                          exactTextHash: row.exactTextHash,
+                          startCodePoint: row.startCodePoint,
+                          endCodePoint: row.endCodePoint,
+                        },
+                        shownCompleteCurrentSources: row.shownCompleteCurrentSources,
+                        inspectedCompleteCurrentSources: row.inspectedCompleteCurrentSources,
+                      } : null;
+                    const reviewedIdentityHistory = reviewed
+                      ? {
+                          availability: reviewed.entry?.availability ?? "legacy_unavailable",
+                          occurrenceCount: reviewed.entry?.occurrenceCount ?? 0,
+                          origin: inspectedOccurrence(reviewed.entry?.origin ?? null),
+                          latest: reviewed.entry?.latest?.id === reviewed.entry?.origin?.id
+                            ? null
+                            : inspectedOccurrence(reviewed.entry?.latest ?? null),
+                          latestIsOrigin: !!reviewed.entry?.latest &&
+                            reviewed.entry.latest.id === reviewed.entry.origin?.id,
+                          distinctions: reviewed.distinctions.map((record) => {
+                            const otherId = record.leftCandidateId === id
+                              ? record.rightCandidateId : record.leftCandidateId;
+                            const pairedWith = candidates.find((other) => {
+                              if (!other.prior) return false;
+                              return input.historian.resolutionCandidateEntityId(
+                                other.prior.target.candidateSetId,
+                                other.prior.target.candidateHandle,
+                              ) === otherId;
+                            })?.handle ?? null;
+                            const recordedSubjectId = record.subjectEntityId === record.leftEntityId
+                              ? record.leftCandidateId : record.rightCandidateId;
+                            const recordedCandidateId = recordedSubjectId === record.leftCandidateId
+                              ? record.rightCandidateId : record.leftCandidateId;
+                            const shownHandle = (candidateId: string) =>
+                              candidateId === id ? candidate.handle : pairedWith;
+                            return {
+                              recordId: record.id,
+                              chapter: record.visibleFromChapter,
+                              pairedWithCandidateHandle: pairedWith,
+                              status: "historical_review_not_binding" as const,
+                              recordedSubject: {
+                                candidateHandle: shownHandle(recordedSubjectId),
+                                reviewedMeaning: record.currentMeaning,
+                              },
+                              recordedCandidate: {
+                                candidateHandle: shownHandle(recordedCandidateId),
+                                reviewedMeaning: record.candidateMeaning,
+                              },
+                              rationale: record.rationale,
+                              source: {
+                                blockDatabaseId: record.originSourceBlockId,
+                                blockText: record.originSourceBlockText,
+                                exactText: record.originExactText,
+                                exactTextHash: record.originExactTextHash,
+                                startCodePoint: record.originStartCodePoint,
+                                endCodePoint: record.originEndCodePoint,
+                              },
+                            };
+                          }),
+                          historyScope: reviewed.historyScope,
+                          olderHistoryPageAvailable: reviewed.olderHistoryPageAvailable,
+                        }
+                      : null;
                     result = {
                       candidateHandle: candidate.handle,
                       facts,
                       neighbors,
+                      ...(input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0"
+                        ? { reviewedIdentityHistory: reviewedIdentityHistory ?? {
+                            availability: "legacy_unavailable",
+                            occurrenceCount: 0,
+                            origin: null,
+                            latest: null,
+                            distinctions: [],
+                            historyScope: "unavailable",
+                            olderHistoryPageAvailable: false,
+                          } }
+                        : {}),
                     };
                   } else throw new Error("IDENTITY_REVIEW_TOOL_UNKNOWN");
                   return result;
@@ -568,8 +757,13 @@ export async function reviewIdentityComparisons(input: {
                       // The shared agent now delivers this exact evidence as its next
                       // user message. Selection is mechanical; a later model answer
                       // still owns whether these objects are identical.
-                      for (const handle of pendingSourceDelivery)
+                      for (const handle of pendingSourceDelivery) {
                         inspected.add(handle);
+                        for (const block of source(
+                          byCandidate.get(handle)!.group!.members.map((m) => m.item),
+                        ).sourceBlocks)
+                          inspectedCompleteCurrentSourceBlockIds.add(block.id);
+                      }
                       pendingSourceDelivery = [];
                     }
                     if (
@@ -591,11 +785,21 @@ export async function reviewIdentityComparisons(input: {
                 },
               );
               proposal = result;
+              if (input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0" &&
+                (!result.currentMeaning.trim() || result.comparisons.some((comparison) =>
+                  !comparison.candidateMeaning.trim() || !comparison.rationale.trim())))
+                throw new Error("OLLAMA_STRUCTURED_SCHEMA_INVALID:IDENTITY_CONTEXT_TEXT_EMPTY");
               if (!ready().ready)
                 throw new Error(
                   "OLLAMA_STRUCTURED_SCHEMA_INVALID:IDENTITY_COMPARISONS_INCOMPLETE",
                 );
-              return { result, trace };
+              return {
+                result,
+                trace,
+                inspectedCompleteCurrentSourceBlockIds: [
+                  ...inspectedCompleteCurrentSourceBlockIds,
+                ],
+              };
             } catch (error) {
               process.stdout.write(
                 `${JSON.stringify({ stage: "chapter_identity_review_attempt_failed", chapter: input.chapter, referentHandle: item.handle, retryIndex, failureCode: error instanceof Error ? error.message : "UNKNOWN", agentTrace: trace })}\n`,
@@ -611,6 +815,24 @@ export async function reviewIdentityComparisons(input: {
         ),
     );
     const { result } = reviewed;
+    if (input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0")
+      acceptedComparisons.push({
+        referentHandle: item.handle,
+        currentMeaning: result.currentMeaning,
+        shownCompleteCurrentSourceBlockIds: packet.reviewedSourceBlocks.map((block) => block.id),
+        inspectedCompleteCurrentSourceBlockIds: reviewed.inspectedCompleteCurrentSourceBlockIds,
+        candidateBindings: candidateBindings.map((binding) => ({
+          candidateHandle: binding.candidateHandle,
+          referentHandles: binding.referentHandles,
+          priorTarget: binding.priorTarget
+            ? {
+                candidateSetId: binding.priorTarget.candidateSetId,
+                candidateHandle: binding.priorTarget.candidateHandle,
+              }
+            : null,
+        })),
+        comparisons: result.comparisons,
+      });
     const positive = result.comparisons
       .filter((c) => c.relationship === "same_object")
       .map((c) => byCandidate.get(c.candidateHandle)!);
@@ -696,5 +918,11 @@ export async function reviewIdentityComparisons(input: {
   decisions.sort(
     (a, b) => order.get(a.referentHandle)! - order.get(b.referentHandle)!,
   );
-  return { review: { decisions }, toolTrace };
+  return {
+    review: { decisions },
+    toolTrace,
+    ...(input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0"
+      ? { acceptedComparisons }
+      : {}),
+  };
 }

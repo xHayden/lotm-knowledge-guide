@@ -19,6 +19,8 @@ import {
 import {
   Historian,
   type ResolutionCandidateCard,
+  type ReviewedIdentityCardContext,
+  type ReviewedIdentityDistinctionLink,
   type ResolutionDecisionAuditInput,
 } from "./historian";
 import {
@@ -134,6 +136,7 @@ export interface ResolutionReviewAssignment {
   context: string;
   priorCandidateSetId: string;
   priorCandidates: ResolutionCandidateCard[];
+  reviewedDistinctions?: ReviewedIdentityDistinctionLink[];
   initialDecision: EntityResolutionDecision;
   initialTarget: {
     ref: string;
@@ -163,13 +166,15 @@ export interface ModelCandidateCard {
   semanticDistance: number | null;
   excerpt: string;
   knownDesignations?: string[];
+  reviewedIdentityContext?: ReviewedIdentityCardContext;
 }
 
-interface PreparedReferent {
+export interface PreparedReferent {
   entity: ExtractionOutput["entities"][number];
   context: string;
   priorCandidateSetId: string;
   priorCandidates: ResolutionCandidateCard[];
+  reviewedDistinctions?: ReviewedIdentityDistinctionLink[];
   currentCandidates: Map<string, CurrentResolutionEntry>;
   cards: ModelCandidateCard[];
 }
@@ -732,7 +737,7 @@ function protocolReferents(
 export function buildEntityResolutionModelInput(input: {
   config: IngestionConfig;
   chapter: number;
-  referent: Pick<PreparedReferent, "entity" | "context" | "cards">;
+  referent: Pick<PreparedReferent, "entity" | "context" | "cards" | "reviewedDistinctions">;
 }) {
   // Constrain the generated handle to this referent's exact candidate set so an
   // out-of-set handle cannot be produced; the membership check below remains as
@@ -844,6 +849,9 @@ export function buildEntityResolutionModelInput(input: {
         },
       }))
     : baseDemonstrations;
+  const visibleCards = input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT === "0"
+    ? input.referent.cards.map(({ reviewedIdentityContext: _context, ...card }) => card)
+    : input.referent.cards;
   const request = {
     currentChapter: input.chapter,
     sourceBlocks: [
@@ -860,11 +868,15 @@ export function buildEntityResolutionModelInput(input: {
       candidates: cardV2
         ? sameChapterGuard
           ? sortCurrentCardSegment(
-              input.referent.cards.map(toResolverCardV2),
+              visibleCards.map(toResolverCardV2),
             )
-          : input.referent.cards.map(toResolverCardV2)
-        : input.referent.cards,
+          : visibleCards.map(toResolverCardV2)
+        : visibleCards,
     },
+    ...(input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0" &&
+    input.referent.reviewedDistinctions?.length
+      ? { priorReviewedDistinctions: input.referent.reviewedDistinctions }
+      : {}),
   };
   const messages = [
     { role: "system" as const, content: systemPrompt },
@@ -886,7 +898,7 @@ export function buildEntityResolutionModelInput(input: {
   };
 }
 
-async function resolveWithModel(input: {
+export async function resolveWithModel(input: {
   config: IngestionConfig;
   historian: Historian;
   chapter: number;
@@ -1135,6 +1147,9 @@ export async function resolveInventoryEntities(input: {
       context,
       priorCandidateSetId: priorSet.candidateSetId,
       priorCandidates: priorSet.candidates,
+      ...(priorSet.reviewedDistinctions
+        ? { reviewedDistinctions: priorSet.reviewedDistinctions }
+        : {}),
       currentCandidates,
       cards: [
         ...priorSet.candidates.map((candidate) => ({
@@ -1346,6 +1361,9 @@ export async function resolveInventoryEntities(input: {
         context: referent.context,
         priorCandidateSetId: referent.priorCandidateSetId,
         priorCandidates: referent.priorCandidates,
+        ...(referent.reviewedDistinctions
+          ? { reviewedDistinctions: referent.reviewedDistinctions }
+          : {}),
         initialDecision: normalizedDecision,
         initialTarget,
         initialPriorReference,

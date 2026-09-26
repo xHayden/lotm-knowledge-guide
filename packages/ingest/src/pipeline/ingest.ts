@@ -22,6 +22,8 @@ import {
   mentionCoverageItems,
   readerEmbeddingContract,
   relationshipObservations,
+  reviewedIdentityDistinctions,
+  reviewedIdentityOccurrences,
   searchDocuments,
   selectReaderDesignation,
   reviewedDesignationSql,
@@ -65,6 +67,8 @@ import {
 import { Historian } from "./historian";
 import type { ReviewedEntityKindAssignment } from "./identity-review-kind";
 import type { ReviewedMentionBinding } from "./identity-review";
+import type { ChapterAssignmentDecision } from "./identity-review";
+import { buildReviewedIdentityContext, type AcceptedIdentityComparison } from "./identity-context";
 import { publishChapterImages } from "./images";
 import { modelUsageLedger } from "./model-usage";
 import {
@@ -516,6 +520,9 @@ export async function ensureProvenanceVersions(
     identityReviewToolScopes: config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
     identityReviewExactWordComparisons: config.IDENTITY_REVIEW_EXACT_WORD_COMPARISONS !== "0",
     identityReviewCompactDifferences: config.IDENTITY_REVIEW_COMPACT_DIFFERENCES !== "0",
+    identityReviewPersistentContext: config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0",
+    identityReviewContextFingerprint: await moduleSourceFingerprint(new URL("./identity-context.ts", import.meta.url).href),
+    identityReviewContextQueryFingerprint: await moduleSourceFingerprint(new URL("./identity-context-data.ts", import.meta.url).href),
     identityReviewDesignationScope: config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0",
     contentFinalPhaseReserve: config.CONTENT_FINAL_PHASE_RESERVE !== "0",
     historianQueryBeforeLimit: config.HISTORIAN_QUERY_BEFORE_LIMIT !== "0",
@@ -976,6 +983,11 @@ export async function publishChapter(input: {
   output: ExtractionOutput;
   kindAssignments: readonly ReviewedEntityKindAssignment[];
   mentionBindings: readonly ReviewedMentionBinding[];
+  reviewedIdentityContext: {
+    finalDecisions: readonly ChapterAssignmentDecision[];
+    acceptedComparisons: readonly AcceptedIdentityComparison[];
+    reviewInputHash: string;
+  } | null;
   claimGroundingAudits: readonly ClaimGroundingAudit[];
   historian: Historian;
 }) {
@@ -1010,6 +1022,44 @@ export async function publishChapter(input: {
     refToEntityId.set(entity.ref, id);
     namesByEntity.set(id, entity.preferredName);
   }
+
+  const identityContextActive =
+    input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0" &&
+    identityComparisonReviewEnabled(input.config) &&
+    input.config.IDENTITY_OWNS_MENTIONS !== "0";
+  if (identityContextActive && !input.reviewedIdentityContext)
+    throw new Error("INGEST_IDENTITY_CONTEXT_HANDOFF_MISSING");
+  if (!identityContextActive && input.reviewedIdentityContext)
+    throw new Error("INGEST_IDENTITY_CONTEXT_FLAG_MISMATCH");
+  const reviewedIdentityContext = input.reviewedIdentityContext
+    ? buildReviewedIdentityContext({
+        bookId: input.bookId,
+        chapter: input.chapter,
+        runId: input.runId,
+        documentId: input.documentId,
+        documentContentHash: input.documentContentHash,
+        modelVersionId: input.modelVersionId,
+        reviewInputHash: input.reviewedIdentityContext.reviewInputHash,
+        sourceBlocks: input.blocks,
+        finalDecisions: input.reviewedIdentityContext.finalDecisions,
+        mentionBindings: input.mentionBindings,
+        finalEntityIdByRef: refToEntityId,
+        acceptedComparisons: input.reviewedIdentityContext.acceptedComparisons,
+        priorCandidateBindings: [
+          ...new Map(input.reviewedIdentityContext.acceptedComparisons
+            .flatMap((review) => review.candidateBindings.flatMap((candidate) => {
+              const target = candidate.priorTarget;
+              if (!target) return [];
+              const binding = input.historian.resolutionCandidateIdentityBinding(
+                target.candidateSetId,
+                target.candidateHandle,
+              );
+              if (!binding) throw new Error("INGEST_IDENTITY_PRIOR_CANDIDATE_NOT_EXPOSED");
+              return [[`${target.candidateSetId}\0${target.candidateHandle}`, binding] as const];
+            }))).values(),
+        ],
+      })
+    : null;
 
   type PriorNameRow = {
     id: string;
@@ -1304,6 +1354,66 @@ export async function publishChapter(input: {
         claimId: claimId(entity.candidateId),
         ingestionRunId: input.runId,
       }));
+    }
+    if (reviewedIdentityContext) {
+      const occurrenceIds = new Map<string, string>();
+      if (reviewedIdentityContext.occurrences.length > 0) {
+        await transaction.insert(reviewedIdentityOccurrences).values(
+          reviewedIdentityContext.occurrences.map((record) => {
+            const id = randomUUID();
+            occurrenceIds.set(record.referentHandle, id);
+            return {
+              id,
+              bookId: record.bookId,
+              entityId: record.entityId,
+              ingestionRunId: record.runId,
+              sourceDocumentId: record.documentId,
+              sourceBlockId: record.sourceBlockDatabaseId,
+              modelVersionId: record.modelVersionId,
+              visibleFromChapter: record.chapter,
+              sourceContentHash: record.documentContentHash,
+              sourceBlockTextHash: record.sourceBlockTextHash,
+              reviewInputHash: record.reviewInputHash,
+              referentHandle: record.referentHandle,
+              candidateId: record.candidateId,
+              entityRef: record.entityRef,
+              occurrenceText: record.occurrenceText,
+              exactText: record.exactText,
+              exactTextHash: record.exactTextHash,
+              startCodePoint: record.startCodePoint,
+              endCodePoint: record.endCodePoint,
+              designation: record.designation,
+              reviewedMeaning: record.reviewedMeaning,
+              shownCompleteCurrentSources: [...record.shownCompleteCurrentSources],
+              inspectedCompleteCurrentSources: [...record.inspectedCompleteCurrentSources],
+            };
+          }),
+        );
+      }
+      if (reviewedIdentityContext.distinctions.length > 0)
+        await transaction.insert(reviewedIdentityDistinctions).values(
+          reviewedIdentityContext.distinctions.map((record) => {
+            const originOccurrenceId = occurrenceIds.get(record.referentHandle);
+            if (!originOccurrenceId) throw new Error("INGEST_IDENTITY_DISTINCTION_ORIGIN_MISSING");
+            return {
+              bookId: record.bookId,
+              ingestionRunId: record.runId,
+              originOccurrenceId,
+              subjectEntityId: record.subjectEntityId,
+              candidateEntityId: record.candidateEntityId,
+              leftEntityId: record.leftEntityId,
+              rightEntityId: record.rightEntityId,
+              visibleFromChapter: record.chapter,
+              referentHandle: record.referentHandle,
+              candidateHandle: record.candidateHandle,
+              comparisonIndex: record.comparisonIndex,
+              candidateBinding: record.candidateBinding,
+              priorCandidateProvenance: record.priorCandidateProvenance,
+              candidateMeaning: record.candidateMeaning,
+              rationale: record.rationale,
+            };
+          }),
+        );
     }
 
     // Reviewed kind assignments: assemble each as a private candidate with its
@@ -1807,6 +1917,7 @@ export async function ingestChapterRange(
             output: grounded.output,
             kindAssignments: extracted.kindAssignments,
             mentionBindings: extracted.mentionBindings,
+            reviewedIdentityContext: extracted.reviewedIdentityContext,
             claimGroundingAudits: grounded.audits,
             historian,
           }),

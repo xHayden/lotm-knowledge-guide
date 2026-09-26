@@ -7,7 +7,8 @@ import {
   extractionOutputSchema,
   type ExtractionOutput,
 } from "./contracts";
-import type { Historian } from "./historian";
+import type { Historian, ReviewedIdentityCardContext } from "./historian";
+import { acceptedIdentityComparisonSchema } from "./identity-context";
 import { identityComparisonReviewEnabled, reviewIdentityComparisons } from "./identity-review-comparisons";
 import { buildObjectNamingRequest, identityObjectNamingEnabled, materializeReviewedObjectNames, reviewObjectNaming, type ReviewedObjectNaming } from "./identity-review-naming";
 import {
@@ -131,6 +132,7 @@ interface PriorCandidateTarget {
   lexicalMatch: boolean;
   semanticDistance: number | null;
   excerpt: string;
+  reviewedIdentityContext?: ReviewedIdentityCardContext;
 }
 
 type AssignmentTarget = CurrentReferentTarget | PriorCandidateTarget;
@@ -158,6 +160,7 @@ export interface ChapterAssignmentReviewItem {
       lexicalMatch: boolean;
       semanticDistance: number | null;
       excerpt: string;
+      reviewedIdentityContext?: ReviewedIdentityCardContext;
     }>;
   };
 }
@@ -246,6 +249,9 @@ export function buildChapterAssignmentReviewItems(
         lexicalMatch: candidate.lexicalMatch,
         semanticDistance: candidate.semanticDistance,
         excerpt: candidate.excerpt,
+        ...(candidate.reviewedIdentityContext
+          ? { reviewedIdentityContext: candidate.reviewedIdentityContext }
+          : {}),
       };
       targets.set(target.handle, target);
     }
@@ -278,6 +284,9 @@ export function buildChapterAssignmentReviewItems(
             lexicalMatch: target.lexicalMatch,
             semanticDistance: target.semanticDistance,
             excerpt: target.excerpt,
+            ...(target.reviewedIdentityContext
+              ? { reviewedIdentityContext: target.reviewedIdentityContext }
+              : {}),
           })),
       },
     };
@@ -1226,6 +1235,8 @@ export async function reviewChapterAssignments(input: {
       priorReferences: [] as ResolvedPriorReference[],
       review: { decisions: [] as ChapterAssignmentDecision[] },
       toolTrace: [],
+      acceptedComparisons: [],
+      reviewInputHash: sha256("empty_identity_review"),
       cacheHit: false,
       referentCount: 0,
       referenceMap: new Map<string, string>(),
@@ -1588,13 +1599,16 @@ export async function reviewChapterAssignments(input: {
     task:
       "Inspect the complete chapter and review the controller-owned object partition. Revise only affected components when necessary, accept the correct working partition, then return only the completion status.",
   };
+  const persistentContextEnabled = comparisonReview && input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0";
   const cacheSchema = z.object({
     review: reviewOutputSchema,
     toolTrace: z.array(identityReviewTraceSchema),
+    acceptedComparisons: z.array(acceptedIdentityComparisonSchema).optional(),
+  }).superRefine((value, ctx) => {
+    if (persistentContextEnabled && !value.acceptedComparisons)
+      ctx.addIssue({ code: "custom", path: ["acceptedComparisons"], message: "IDENTITY_REVIEW_CONTEXT_CACHE_MISSING" });
   });
-  const cached = await cachedJsonArtifact({
-    directory: identityReviewCacheDirectory,
-    key: {
+  const cacheKey = {
       phase: "chapter_assignment_review",
       failClosed: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
       agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
@@ -1603,6 +1617,7 @@ export async function reviewChapterAssignments(input: {
         comparisonToolScopes: input.config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
         comparisonExactWordComparisons: input.config.IDENTITY_REVIEW_EXACT_WORD_COMPARISONS !== "0",
         comparisonCompactDifferences: input.config.IDENTITY_REVIEW_COMPACT_DIFFERENCES !== "0",
+        ...(persistentContextEnabled ? { persistentContext: true } : {}),
         designationScope: input.config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0",
         contentFinalPhaseReserve: input.config.CONTENT_FINAL_PHASE_RESERVE !== "0",
         historianQueryBeforeLimit: input.config.HISTORIAN_QUERY_BEFORE_LIMIT !== "0",
@@ -1646,7 +1661,10 @@ export async function reviewChapterAssignments(input: {
       })),
       draftDecisions,
       source: input.blocks,
-    },
+    };
+  const cached = await cachedJsonArtifact<z.infer<typeof cacheSchema>>({
+    directory: identityReviewCacheDirectory,
+    key: cacheKey,
     schema: cacheSchema,
     generate: async () => {
       if (comparisonReview) {
@@ -2654,6 +2672,8 @@ export async function reviewChapterAssignments(input: {
     priorReferences: materialized.priorReferences,
     review: cached.value.review,
     toolTrace: cached.value.toolTrace,
+    acceptedComparisons: cached.value.acceptedComparisons ?? [],
+    reviewInputHash: sha256(JSON.stringify(cacheKey)),
     cacheHit: cached.cacheHit && kindReviewCacheHit && namingCacheHit,
     referentCount: items.length,
     referenceMap: materialized.referenceMap,

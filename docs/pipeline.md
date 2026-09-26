@@ -116,6 +116,19 @@ evidence, bounded adjacent story context, plausible earlier Chapter N
 referents, and up to eight Chapter N−1 candidates returned by the Historian's
 lexical/vector lookup. It may inspect prior facts and neighbors.
 
+`IDENTITY_REVIEW_PERSISTENT_CONTEXT` defaults on. For each exposed prior
+candidate, the historian chapter-gates operational review history to the
+published N−1 boundary, then shows the originating and latest reviewed
+occurrence (or explicit `legacy_unavailable`) with source references and
+model-authored meanings. It also shows compact, handle-bound links to the
+latest recorded distinctions among exposed prior candidates. These are
+revisable interpretations, not facts or merge vetoes. The same candidate
+set and scalar decision schema remain; no extra model call is added. `0`
+removes these additions from resolver and downstream requests/tools for A/B.
+The compact `sourceBlockDatabaseId` is a provenance ID, not a Chapter N `bN`
+handle accepted by `inspect_chapter_source`; the prior inspector returns its
+exact stored source text.
+
 The wire request and response are scalar, not one-item batches. Candidate
 tools are bound to that sole referent, and trusted code attaches its opaque
 referent ID after generation. The model proposes:
@@ -167,14 +180,22 @@ candidate namespace avoids mixing current-referent and prior-target handles.
 Current-object cards carry every member's source wording, exact quote and block
 ID; deduplicated exact source blocks accompany them. With designation scope
 enabled, each member also carries its admitted designation or explicit null.
-Generated interpretations
-are retained in the audit result, not recycled as candidate evidence. The
+Current-chapter generated interpretations
+are retained in the audit result, not recycled into these chapter-object cards. The
 read-ahead catalog contains source locations, not selectable identity handles.
 Earlier explicit distinctions are shown before generation as labeled decision
 history in the same `cN` vocabulary, not as additional source evidence. They
 are projected from the model's own enum decisions; code does not infer them
 from names or rationale text.
-`IDENTITY_REVIEW_COMPACT_DIFFERENCES` defaults on: that history presents every
+With persistent context enabled, prior cards also carry the bounded reviewed
+origin/latest projection and compact earlier-corpus distinction links. The
+prior-target inspector supplies exact originating/latest source blocks and
+stored rationale for the inspected exposed pair. It labels the projection as
+partial: older history paging is not yet available, and a missing legacy row
+is unavailable rather than evidence of a new object. A later eligible source
+revelation may reconsider an old distinction; neither the packet nor code
+silently promotes historical model prose into an identity constraint.
+`IDENTITY_REVIEW_COMPACT_DIFFERENCES` defaults on: same-chapter decision history presents every
 distinct candidate pair as `[leftCandidate, rightCandidate]`, retaining the
 original pair order and handles while keeping model-authored rationales in the
 private pre-call audit and completed decision trace. Contradiction checks and
@@ -184,6 +205,16 @@ object-shaped pairs and rationales. The flag is part of the identity cache key
 and publication provenance. This model-facing change requires the live joint
 failure/control replay before an ingestion run; see the
 [compact-history validation record](./identity-compact-history-validation-2026-09-24.md).
+
+For the September 25 identity-lifecycle integration, structural verification
+passed 729 ingest unit tests, 25 private no-model controller checks, and 38
+focused resolver/binding checks. The invented Luna comparison controls passed
+48/48 across both arms, but the real Chapter 1–4 portion and rebuilt legacy
+semantic gate have not run. Hayden explicitly authorized one fresh experimental
+0–20 run with this known, unpassed standing-gate gap; it is not a passing gate
+or a reusable waiver. The derived fixture database and its constructed Hanged
+Man title state are offline-only, not production corpus changes. See the
+[lifecycle verification and exception record](./identity-lifecycle-plan-2026-09-25.md#september-25-verification-checkpoint).
 
 The model describes the current referent and plausible candidates, then emits
 `same_object`, `different_objects`, or `uncertain` comparisons. Identity is
@@ -558,6 +589,13 @@ aliases or names. The reviewer respects the frozen identity but still judges
 whether the actual claim belongs to those endpoints. Manifest, source payload,
 cache dependencies, and optional read-only Jev shadow share the same cards.
 `0` restores display-name-only cards and the prior source-tool payload.
+With persistent context enabled, the same frozen endpoint card additionally
+shows the accepted current-chapter origin/latest interpretation and any
+published prior origin/latest context for a selected prior identity. Bounded
+recorded distinction links among exact-designation namesakes are displayed as
+historical context, not a second owner choice; the existing prior-facts tool
+can reveal their stored source and rationale. Claim review still judges
+support and ownership, and cannot repartition the accepted identity.
 
 `COMPONENT_REVIEW_IDENTITY_ENDPOINTS` defaults on within the existing
 `COMPONENT_REVIEW_PERSONA_CONTRACT`. A naming utterance establishes a
@@ -656,6 +694,12 @@ the `orphan_prune` gate. Source inventory's pre-review cleanup is unchanged.
 One transaction resolves every private/prior ref and writes evidence,
 designations, facts, typed edges, search inputs, adjudication events, and the
 published cursor `C=N`. The chapter publishes completely or not at all.
+When persistent identity context is enabled, that same transaction also maps
+the identity owner's accepted occurrence meanings and explicit distinctions
+to final entity IDs and stores their exact source/provenance references before
+cursor advancement. It does not backfill legacy chapters, publish rejected or
+unresolved comparisons, or change an earlier binding. Operational records
+remain independent of optional model-audit files.
 
 With default `COMPONENT_REVIEW_OWNS_GROUNDING`, reviewed claims proceed to
 publication without another semantic judgment, wording rewrite, or confidence

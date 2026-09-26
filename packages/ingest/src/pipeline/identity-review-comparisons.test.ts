@@ -59,7 +59,7 @@ const assignments = ["Nera", "The captain", "Nera's face"].map(
 );
 // Keep the original controller battery on its original wire contract. The
 // default-on contract has its own controls below, not upgraded legacy mocks.
-const config = { OLLAMA_EXTRACTION_MODEL: "fixture", IDENTITY_REVIEW_DESIGNATION_SCOPE: "0", IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: "0", IDENTITY_REVIEW_COMPACT_DIFFERENCES: "0" } as IngestionConfig;
+const config = { OLLAMA_EXTRACTION_MODEL: "fixture", IDENTITY_REVIEW_DESIGNATION_SCOPE: "0", IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: "0", IDENTITY_REVIEW_COMPACT_DIFFERENCES: "0", IDENTITY_REVIEW_PERSISTENT_CONTEXT: "0" } as IngestionConfig;
 const result = (
   comparisons: Array<{
     candidateHandle: string;
@@ -116,6 +116,83 @@ function run(input = assignments, historian = {} as Historian, runtimeConfig = c
 beforeEach(() => vi.clearAllMocks());
 
 describe("comparison identity owner", () => {
+  it("retries whitespace-only operational meaning inside the owner, before publication", async () => {
+    let attempts = 0;
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, _messages, _tools, _execute, options = {}) => {
+      const value = { ...result(), currentMeaning: attempts++ === 0 ? "   " : "The reviewed source person." };
+      final(options, value);
+      return schema.parse(value);
+    });
+    const reviewed = await run(assignments.slice(0, 1), {} as Historian,
+      { ...config, IDENTITY_REVIEW_PERSISTENT_CONTEXT: "1" });
+    expect(attempts).toBe(2);
+    expect(reviewed.acceptedComparisons?.[0]?.currentMeaning).toBe("The reviewed source person.");
+  });
+
+  it("binds prior history to shown handles and keeps rollback tool bytes unchanged", async () => {
+    const reviewedIdentityContext = {
+      availability: "recorded" as const, occurrenceCount: 1,
+      origin: { recordId: "occurrence-1", chapter: 1,
+        occurrenceText: "an unnamed wraith", reviewedMeaning: "The wraith by the gate.",
+        sourceBlockDatabaseId: "source-1", exactTextHash: "hash-1" },
+      latest: { recordId: "occurrence-1", chapter: 1,
+        occurrenceText: "an unnamed wraith", reviewedMeaning: "The wraith by the gate.",
+        sourceBlockDatabaseId: "source-1", exactTextHash: "hash-1" },
+      historyScope: "origin_and_latest_only" as const,
+    };
+    const priorCandidates = ["gate wraith", "river wraith"].map((name, index) => ({
+      candidateHandle: `candidate:${index}`, name,
+      nameKind: "provisional" as const, matchedDesignation: null,
+      kind: "person", firstKnownChapter: 1, exactMatch: false,
+      lexicalMatch: true, semanticDistance: null, excerpt: name,
+      reviewedIdentityContext,
+    }));
+    const assignment: ResolutionReviewAssignment = {
+      ...assignments[0]!, priorCandidates,
+      reviewedDistinctions: [{ leftCandidateHandle: "candidate:0",
+        rightCandidateHandle: "candidate:1", chapter: 1, recordId: "difference-1",
+        status: "historical_review_not_binding" }],
+    };
+    const historian = {
+      resolutionCandidateEntityId: (_set: string, handle: string) => handle,
+      call: async () => ({ status: "ok" }),
+      reviewedIdentityContextForCandidate: () => ({
+        entry: { ...reviewedIdentityContext, origin: {
+          id: "occurrence-1", visibleFromChapter: 1,
+          occurrenceText: "an unnamed wraith", reviewedMeaning: "The wraith by the gate.",
+          sourceDocumentId: "document-1", sourceContentHash: "document-hash",
+          sourceBlockId: "source-1", sourceBlockTextHash: "block-hash",
+          sourceBlockText: "An unnamed wraith stood by the gate.",
+          exactText: "an unnamed wraith", exactTextHash: "hash-1",
+          startCodePoint: 0, endCodePoint: 17,
+          shownCompleteCurrentSources: [], inspectedCompleteCurrentSources: [],
+        }, latest: null }, distinctions: [],
+        historyScope: "origin_and_latest_plus_latest_exposed_pairs",
+        olderHistoryPageAvailable: false,
+      }),
+    } as unknown as Historian;
+    const inspectResults: unknown[] = [];
+    const packets: unknown[] = [];
+    vi.mocked(structuredAgentChat).mockImplementation(async (_c, schema, messages, _t, execute, options = {}) => {
+      packets.push(JSON.parse(messages[1]!.content!));
+      inspectResults.push(await execute("inspect_prior_target", {
+        candidateHandle: "c0", query: "wraith",
+      }));
+      const value = result();
+      final(options, value);
+      return schema.parse(value);
+    });
+    await run([assignment], historian, { ...config, IDENTITY_REVIEW_PERSISTENT_CONTEXT: "1" });
+    await run([assignment], historian, config);
+    expect(packets[0]).toHaveProperty("candidates.0.priorCorpusTarget.reviewedIdentityContext.origin.reviewedMeaning", "The wraith by the gate.");
+    expect(packets[0]).toHaveProperty("priorReviewedDistinctions.pairs.0.leftCandidate", "c0");
+    expect(packets[0]).toHaveProperty("priorReviewedDistinctions.pairs.0.rightCandidate", "c1");
+    expect(inspectResults[0]).toHaveProperty("reviewedIdentityHistory.origin.source.blockText", "An unnamed wraith stood by the gate.");
+    expect(inspectResults[0]).toHaveProperty("reviewedIdentityHistory.olderHistoryPageAvailable", false);
+    expect(packets[1]).not.toHaveProperty("priorReviewedDistinctions");
+    expect(packets[1]).not.toHaveProperty("candidates.0.priorCorpusTarget.reviewedIdentityContext");
+    expect(inspectResults[1]).not.toHaveProperty("reviewedIdentityHistory");
+  });
   it("preserves the verified legacy prompt and contract when naming scope is disabled", async () => {
     vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, execute, options = {}) => {
       // Verified against HEAD 8401502 and the exact 145-request Chapter 6
@@ -928,6 +1005,63 @@ describe("comparison identity owner", () => {
     );
     await expect(run(input)).rejects.toThrow("IDENTITY_COMPARISONS_INCOMPLETE");
     expect(structuredAgentChat).toHaveBeenCalledTimes(5);
+  });
+
+  it("returns source-backed historical contrast on multi-prior repair without making it a veto", async () => {
+    const input = assignments.slice(0, 2).map((assignment, index) => ({
+      ...assignment,
+      priorCandidates: [{
+        candidateHandle: `prior:${index}`, name: `wraith ${index}`,
+        nameKind: "provisional" as const, matchedDesignation: null,
+        kind: "person", firstKnownChapter: 1, exactMatch: false,
+        lexicalMatch: false, semanticDistance: null, excerpt: "Earlier source.",
+      }],
+    }));
+    const distinction = {
+      id: "review-difference", visibleFromChapter: 1,
+      leftCandidateId: "prior:0", rightCandidateId: "prior:1",
+      leftEntityId: "old-a", rightEntityId: "old-b",
+      subjectEntityId: "old-a", candidateEntityId: "old-b",
+      currentMeaning: "The wraith by the gate.",
+      candidateMeaning: "The separate wraith by the river.",
+      rationale: "The source places both wraiths in different locations at once.",
+      originExactText: "Two wraiths appeared, one at each bank.",
+      originExactTextHash: "source-hash",
+    };
+    const historian = {
+      resolutionCandidateEntityId: (_set: string, handle: string) => handle,
+      reviewedIdentityContextForCandidate: () => ({
+        entry: null, distinctions: [distinction],
+        historyScope: "origin_and_latest_plus_latest_exposed_pairs",
+        olderHistoryPageAvailable: false,
+      }),
+    } as unknown as Historian;
+    vi.mocked(structuredAgentChat).mockImplementation(async (_c, schema, messages, _t, _e, options = {}) => {
+      const packet = JSON.parse(messages[1]!.content!);
+      const allSame = result(packet.candidates.map((candidate: {candidateHandle: string}) => ({
+        candidateHandle: candidate.candidateHandle,
+        relationship: "same_object" as const,
+      })));
+      final(options, allSame);
+      if (packet.currentReferent.referentHandle === "r0") return schema.parse(allSame);
+      const feedback = receiveSource(options);
+      expect(feedback).toContain("The source places both wraiths in different locations at once.");
+      expect(feedback).toContain("Two wraiths appeared, one at each bank.");
+      const corrected = result(packet.candidates.map((candidate: {candidateHandle: string}, index: number) => ({
+        candidateHandle: candidate.candidateHandle,
+        relationship: index === 0 ? "same_object" as const : "different_objects" as const,
+      })));
+      final(options, corrected, 2);
+      return schema.parse(corrected);
+    });
+    const items = buildChapterAssignmentReviewItems(input, blocks);
+    const reviewed = await reviewIdentityComparisons({
+      config: { ...config, IDENTITY_REVIEW_PERSISTENT_CONTEXT: "1" },
+      chapter: 2, items, blocks,
+      draftDecisions: buildDraftChapterAssignmentDecisions(items),
+      historian, priorObjectHandle: (target) => target.candidateHandle,
+    });
+    expect(reviewed.review.decisions).toHaveLength(2);
   });
 
   it("allows later evidence to resolve a previously uncertain comparison", async () => {

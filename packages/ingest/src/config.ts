@@ -77,6 +77,10 @@ const environmentSchema = z.object({
   // Show earlier explicit distinctions as compact cN pairs; full rationales
   // remain in the private audit. "0" restores the prior model packet.
   IDENTITY_REVIEW_COMPACT_DIFFERENCES: z.enum(["0", "1"]).optional(),
+  // Persist source-bound final identity meanings and distinctions as
+  // operational Chapter N-1 context. "0" preserves the old request and
+  // publication behavior for A/B; MODEL_AUDIT does not control this ledger.
+  IDENTITY_REVIEW_PERSISTENT_CONTEXT: z.enum(["0", "1"]).optional(),
   // Resolve contextual mentions without admitting them as reusable names.
   // "0" restores the comparison owner's former naming contract.
   IDENTITY_REVIEW_DESIGNATION_SCOPE: z.enum(["0", "1"]).optional(),

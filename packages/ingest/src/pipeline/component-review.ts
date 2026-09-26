@@ -11,7 +11,8 @@ import {
 } from "./contracts";
 import { completedCoverageWorkItem } from "./coverage";
 import { locateExactEvidenceSpan } from "./evidence";
-import { type Historian } from "./historian";
+import { type Historian, type ReviewedIdentityCardContext } from "./historian";
+import type { ReviewedIdentityOccurrenceRow } from "./identity-context-data";
 import { runJevClaimShadow, type JevShadowClaim } from "./jev-claim-shadow";
 import {
   chatModelIdentity,
@@ -192,6 +193,31 @@ export interface ComponentReviewRegistryEntry {
   contextualMentions?: readonly { text: string; blockId: string; evidenceQuote: string }[];
   kind: string;
   blockId?: string;
+  reviewedIdentityContext?: ReviewedIdentityCardContext;
+  currentChapterReviewedIdentity?: {
+    mentionCount: number;
+    origin: {
+      referentHandle: string;
+      reviewedMeaning: string;
+      exactSource: string;
+      blockId: string;
+      exactSourceHash: string;
+    };
+    latest: {
+      referentHandle: string;
+      reviewedMeaning: string;
+      exactSource: string;
+      blockId: string;
+      exactSourceHash: string;
+    } | null;
+    historyScope: "current_chapter_origin_and_latest_only";
+  };
+  reviewedIdentityDistinctions?: readonly {
+    otherRef: string;
+    chapter: number;
+    recordId: string;
+    status: "historical_review_not_binding";
+  }[];
 }
 
 export function identityOwnsMentions(config: IngestionConfig) {
@@ -478,6 +504,7 @@ function endpointSummary(
   reference: string | null,
   registry: ReadonlyMap<string, ComponentReviewRegistryEntry>,
   identityContext = false,
+  persistentContext = false,
 ) {
   if (!reference) return null;
   const entry = registry.get(reference);
@@ -490,6 +517,24 @@ function endpointSummary(
           objectHandle: `object:${[...registry.keys()].indexOf(reference)}`,
           names: entry.names ?? [entry.preferredName],
           ...(entry.contextualMentions?.length ? { contextualMentions: entry.contextualMentions } : {}),
+          ...(persistentContext && entry.reviewedIdentityContext
+            ? { reviewedIdentityContext: entry.reviewedIdentityContext }
+            : {}),
+          ...(persistentContext && entry.currentChapterReviewedIdentity
+            ? { currentChapterReviewedIdentity: entry.currentChapterReviewedIdentity }
+            : {}),
+          ...(persistentContext && entry.reviewedIdentityDistinctions?.length
+            ? { reviewedIdentityDistinctions: entry.reviewedIdentityDistinctions.map((link) => {
+                const otherIndex = [...registry.keys()].indexOf(link.otherRef);
+                if (otherIndex < 0) throw new Error("COMPONENT_REVIEW_HISTORY_BINDING_MISSING");
+                return {
+                  otherObjectHandle: `object:${otherIndex}`,
+                  chapter: link.chapter,
+                  recordId: link.recordId,
+                  status: link.status,
+                };
+              }) }
+            : {}),
         } : {}),
       }
     : { status: "not_in_registry" as const };
@@ -500,9 +545,10 @@ function safeCandidateManifest(
   candidateIndex: number,
   registry: ReadonlyMap<string, ComponentReviewRegistryEntry>,
   identityContext: boolean,
+  persistentContext: boolean,
 ) {
-  const primary = endpointSummary(candidate.primaryRef, registry, identityContext);
-  const secondary = endpointSummary(candidate.secondaryRef, registry, identityContext);
+  const primary = endpointSummary(candidate.primaryRef, registry, identityContext, persistentContext);
+  const secondary = endpointSummary(candidate.secondaryRef, registry, identityContext, persistentContext);
   switch (candidate.candidateKind) {
     case "entity":
       return {
@@ -600,6 +646,7 @@ async function reviewOneComponent(input: {
   const keyedDecisions = input.config.COMPONENT_REVIEW_KEYED_DECISIONS !== "0" &&
     input.component.candidates.length > 1;
   const identityContext = input.config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0";
+  const persistentContext = input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0";
   const componentReviewSystemPrompt = componentReviewSystemPromptFor(
     input.config,
     input.component.candidates.length,
@@ -712,13 +759,13 @@ async function reviewOneComponent(input: {
           // Keep the existing page owner beside its evidence, not just in the
           // earlier manifest. These are registry values, not inferred subjects.
           ...(identityContext || (ownsGrounding && ["observation", "structured_detail"].includes(candidate.candidateKind))
-            ? { subject: endpointSummary(candidate.primaryRef, input.registry, identityContext) }
+            ? { subject: endpointSummary(candidate.primaryRef, input.registry, identityContext, persistentContext) }
             : {}),
           ...(identityContext && candidate.candidateKind === "relationship"
-            ? { object: endpointSummary(candidate.secondaryRef, input.registry, true) }
+            ? { object: endpointSummary(candidate.secondaryRef, input.registry, true, persistentContext) }
             : {}),
           ...(identityContext && candidate.candidateKind === "structured_detail"
-            ? { related: endpointSummary(candidate.secondaryRef, input.registry, true) }
+            ? { related: endpointSummary(candidate.secondaryRef, input.registry, true, persistentContext) }
             : {}),
         };
       }),
@@ -745,7 +792,7 @@ async function reviewOneComponent(input: {
     componentKind: input.component.componentKind,
     candidateCount: input.component.candidates.length,
     candidates: input.component.candidates.map((candidate, index) =>
-      safeCandidateManifest(candidate, index, input.registry, identityContext),
+      safeCandidateManifest(candidate, index, input.registry, identityContext, persistentContext),
     ),
     sourceBlockIds: relevantBlocks.map((block) => block!.id),
     instruction:
@@ -789,7 +836,7 @@ async function reviewOneComponent(input: {
             ...(candidate.secondaryRef ? [candidate.secondaryRef] : []),
           ]),
         ),
-      ].map((reference) => endpointSummary(reference, input.registry, identityContext)),
+      ].map((reference) => endpointSummary(reference, input.registry, identityContext, persistentContext)),
       source: relevantBlocks,
       ...(input.config.COMPONENT_REVIEW_CONTEXT_CACHE !== "0"
         ? { sourceContext: sourceForCandidates(input.component.candidates.map((_, index) => index)) }
@@ -889,7 +936,7 @@ async function reviewOneComponent(input: {
                   } else if (
                     name === "get_prior_component_facts"
                   ) {
-                    result = stripPersistentIds(
+                    const facts = stripPersistentIds(
                       await input.historian.call(
                         "get_prior_entity_facts",
                         {
@@ -900,6 +947,78 @@ async function reviewOneComponent(input: {
                         "model",
                       ),
                     );
+                    const links = reference
+                      ? input.registry.get(reference)?.reviewedIdentityDistinctions ?? []
+                      : [];
+                    const linkedIds = links.flatMap((link) => {
+                      const linkedId = input.historian.resolveReference(link.otherRef);
+                      return linkedId ? [linkedId] : [];
+                    });
+                    const reviewed = input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0"
+                      ? await input.historian.loadReviewedIdentityContextForEntities(
+                          [entityId, ...linkedIds].slice(0, 8),
+                        )
+                      : undefined;
+                    const occurrence = (row: ReviewedIdentityOccurrenceRow | null) =>
+                      row ? {
+                        chapter: row.visibleFromChapter,
+                        occurrenceText: row.occurrenceText,
+                        reviewedMeaning: row.reviewedMeaning,
+                        exactSource: row.exactText,
+                        sourceBlockText: row.sourceBlockText,
+                        exactTextHash: row.exactTextHash,
+                      } : null;
+                    const entry = reviewed?.byEntityId.get(entityId);
+                    result = reviewed
+                      ? {
+                          facts,
+                          reviewedIdentityHistory: {
+                            availability: entry?.availability ?? "legacy_unavailable",
+                            occurrenceCount: entry?.occurrenceCount ?? 0,
+                            origin: occurrence(entry?.origin ?? null),
+                            latest: entry?.latest?.id === entry?.origin?.id
+                              ? null : occurrence(entry?.latest ?? null),
+                            distinctions: reviewed.distinctions
+                              .filter((record) => record.leftCandidateId === entityId ||
+                                record.rightCandidateId === entityId)
+                              .map((record) => {
+                                const otherId = record.leftCandidateId === entityId
+                                  ? record.rightCandidateId : record.leftCandidateId;
+                                const otherRef = links.find((link) =>
+                                  input.historian.resolveReference(link.otherRef) === otherId,
+                                )?.otherRef;
+                                if (!otherRef) throw new Error("COMPONENT_REVIEW_HISTORY_BINDING_MISSING");
+                                const subjectHandle = `object:${[...input.registry.keys()].indexOf(reference!)}`;
+                                const otherHandle = `object:${[...input.registry.keys()].indexOf(otherRef)}`;
+                                const recordedSubjectId = record.subjectEntityId === record.leftEntityId
+                                  ? record.leftCandidateId : record.rightCandidateId;
+                                const recordedCandidateId = recordedSubjectId === record.leftCandidateId
+                                  ? record.rightCandidateId : record.leftCandidateId;
+                                return {
+                                  chapter: record.visibleFromChapter,
+                                  status: "historical_review_not_binding",
+                                  inspectedObjectHandle: subjectHandle,
+                                  otherObjectHandle: otherHandle,
+                                  recordedSubject: {
+                                    objectHandle: recordedSubjectId === entityId
+                                      ? subjectHandle : otherHandle,
+                                    reviewedMeaning: record.currentMeaning,
+                                  },
+                                  recordedCandidate: {
+                                    objectHandle: recordedCandidateId === entityId
+                                      ? subjectHandle : otherHandle,
+                                    reviewedMeaning: record.candidateMeaning,
+                                  },
+                                  rationale: record.rationale,
+                                  exactSource: record.originExactText,
+                                  exactTextHash: record.originExactTextHash,
+                                };
+                              }),
+                            historyScope: "origin_and_latest_plus_latest_bounded_namesake_pairs",
+                            olderHistoryPageAvailable: false,
+                          },
+                        }
+                      : facts;
                   } else if (
                     name === "get_prior_component_neighbors"
                   ) {
@@ -1323,7 +1442,8 @@ export async function reviewExtractionComponents(input: {
             candidateId: candidate.candidateId,
             componentHandle: component.handle,
             manifest: safeCandidateManifest(candidate, candidateIndex, registry,
-              input.config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0"),
+              input.config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0",
+              input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0"),
             evidenceQuote: candidate.evidenceQuote,
             sourceBlocks,
             priorContext,

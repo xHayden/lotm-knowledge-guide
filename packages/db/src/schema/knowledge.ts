@@ -606,6 +606,90 @@ export const entities = knowledgeSchema.table(
   ],
 );
 
+/** Published source occurrences as interpreted by the final identity owner. */
+export const reviewedIdentityOccurrences = knowledgeSchema.table(
+  "reviewed_identity_occurrences",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id").notNull().references(() => books.id, { onDelete: "cascade" }),
+    entityId: uuid("entity_id").notNull().references(() => entities.id, { onDelete: "cascade" }),
+    ingestionRunId: uuid("ingestion_run_id").notNull().references(() => ingestionRuns.id, { onDelete: "cascade" }),
+    sourceDocumentId: uuid("source_document_id").notNull().references(() => documents.id),
+    sourceBlockId: uuid("source_block_id").notNull().references(() => sourceBlocks.id),
+    modelVersionId: uuid("model_version_id").notNull().references(() => modelVersions.id),
+    visibleFromChapter: integer("visible_from_chapter").notNull(),
+    sourceContentHash: text("source_content_hash").notNull(),
+    sourceBlockTextHash: text("source_block_text_hash").notNull(),
+    // Chapter review cache-context fingerprint; exact ordered wires live only
+    // in the optional private model audit, not this operational ledger.
+    reviewInputHash: text("review_input_hash").notNull(),
+    referentHandle: text("referent_handle").notNull(),
+    candidateId: text("candidate_id").notNull(),
+    entityRef: text("entity_ref").notNull(),
+    occurrenceText: text("occurrence_text").notNull(),
+    exactText: text("exact_text").notNull(),
+    exactTextHash: text("exact_text_hash").notNull(),
+    startCodePoint: integer("start_code_point").notNull(),
+    endCodePoint: integer("end_code_point").notNull(),
+    designation: jsonb("designation").$type<{ text: string; kind: string } | null>(),
+    reviewedMeaning: text("reviewed_meaning").notNull(),
+    shownCompleteCurrentSources: jsonb("shown_complete_current_sources")
+      .$type<Array<{ sourceBlockId: string; sourceBlockDatabaseId: string; textHash: string }>>()
+      .notNull(),
+    inspectedCompleteCurrentSources: jsonb("inspected_complete_current_sources")
+      .$type<Array<{ sourceBlockId: string; sourceBlockDatabaseId: string; textHash: string }>>()
+      .notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("reviewed_identity_occurrences_run_referent_idx").on(table.ingestionRunId, table.referentHandle),
+    index("reviewed_identity_occurrences_entity_chapter_idx").on(table.bookId, table.entityId, table.visibleFromChapter.desc()),
+    check("reviewed_identity_occurrences_chapter_positive", sql`${table.visibleFromChapter} > 0`),
+    check("reviewed_identity_occurrences_offsets_valid", sql`${table.startCodePoint} >= 0 and ${table.endCodePoint} > ${table.startCodePoint}`),
+    check("reviewed_identity_occurrences_text_nonempty", sql`length(${table.exactText}) > 0 and length(trim(${table.reviewedMeaning})) > 0`),
+  ],
+);
+
+/** Historical explicit nonidentity judgments, not a merge veto or fact claim. */
+export const reviewedIdentityDistinctions = knowledgeSchema.table(
+  "reviewed_identity_distinctions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id").notNull().references(() => books.id, { onDelete: "cascade" }),
+    ingestionRunId: uuid("ingestion_run_id").notNull().references(() => ingestionRuns.id, { onDelete: "cascade" }),
+    originOccurrenceId: uuid("origin_occurrence_id").notNull().references(() => reviewedIdentityOccurrences.id, { onDelete: "cascade" }),
+    subjectEntityId: uuid("subject_entity_id").notNull().references(() => entities.id, { onDelete: "cascade" }),
+    candidateEntityId: uuid("candidate_entity_id").notNull().references(() => entities.id, { onDelete: "cascade" }),
+    leftEntityId: uuid("left_entity_id").notNull().references(() => entities.id, { onDelete: "cascade" }),
+    rightEntityId: uuid("right_entity_id").notNull().references(() => entities.id, { onDelete: "cascade" }),
+    visibleFromChapter: integer("visible_from_chapter").notNull(),
+    referentHandle: text("referent_handle").notNull(),
+    candidateHandle: text("candidate_handle").notNull(),
+    comparisonIndex: integer("comparison_index").notNull(),
+    candidateBinding: jsonb("candidate_binding").$type<{
+      candidateHandle: string;
+      referentHandles: string[];
+      priorTarget: { candidateSetId: string; candidateHandle: string } | null;
+    }>().notNull(),
+    priorCandidateProvenance: jsonb("prior_candidate_provenance").$type<{
+      candidateSetId: string;
+      candidateHandle: string;
+      entityId: string;
+      bookId: string;
+      boundaryChapter: number;
+    } | null>(),
+    candidateMeaning: text("candidate_meaning").notNull(),
+    rationale: text("rationale").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("reviewed_identity_distinctions_run_comparison_idx").on(table.ingestionRunId, table.referentHandle, table.comparisonIndex),
+    index("reviewed_identity_distinctions_pair_chapter_idx").on(table.bookId, table.leftEntityId, table.rightEntityId, table.visibleFromChapter.desc()),
+    check("reviewed_identity_distinctions_pair_valid", sql`${table.subjectEntityId} <> ${table.candidateEntityId} and ${table.leftEntityId} = least(${table.subjectEntityId}, ${table.candidateEntityId}) and ${table.rightEntityId} = greatest(${table.subjectEntityId}, ${table.candidateEntityId})`),
+    check("reviewed_identity_distinctions_chapter_positive", sql`${table.visibleFromChapter} > 0 and ${table.comparisonIndex} >= 0`),
+  ],
+);
+
 /**
  * Append-only, chapter-stamped object classifications.
  *

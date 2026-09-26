@@ -17,7 +17,7 @@ vi.mock("./ollama", async original => ({ ...await original<typeof import("./olla
 // transaction) roll back. No existing book, source, model, or run is modified.
 describe.skipIf(process.env.NAMING_DB_TEST !== "1")("reviewed naming SQL publication", () => {
   it.each(["1", "0"] as const)("preserves the reviewed contract and legacy rollback (flag %s)", async flag => {
-    const config = { ...getConfig(), IDENTITY_REVIEW_DESIGNATION_SCOPE: flag };
+    const config = { ...getConfig(), IDENTITY_REVIEW_DESIGNATION_SCOPE: flag, IDENTITY_REVIEW_PERSISTENT_CONTEXT: "0" as const };
     expect(["localhost", "127.0.0.1"]).toContain(new URL(config.DATABASE_URL).hostname);
     const { db, connection } = createDatabase(config.DATABASE_URL, { maxConnections: 1 });
     const bookId = randomUUID(), rollback = new Error("EXPECTED_NAMING_FIXTURE_ROLLBACK");
@@ -48,7 +48,8 @@ describe.skipIf(process.env.NAMING_DB_TEST !== "1")("reviewed naming SQL publica
         await publishChapter({ db: transaction as unknown as typeof db, config, bookId, documentId, chapter: 2, runId,
           modelVersionId: modelId, embeddingModelVersionId: embeddingId, documentContentHash: sha256(source),
           blocks: [{ databaseId: blockId, id: "b0", order: 0, kind: "paragraph", text: source, textHash: sha256(source), startCodePoint: 0, endCodePoint: source.length }],
-          output, kindAssignments: [], mentionBindings: [], claimGroundingAudits: [], historian: {} as Historian });
+          output, kindAssignments: [], mentionBindings: [], reviewedIdentityContext: null,
+          claimGroundingAudits: [], historian: {} as Historian });
         await transaction.execute(sql`set constraints all immediate`);
         const rows = await transaction.select({ name: entityNames.displayName, kind: entityNames.nameKind, entityId: entityNames.entityId, reviewed: reviewedDesignationSql(), quoteHash: evidenceSpans.exactTextHash })
           .from(entityNames).innerJoin(evidenceSpans, eq(evidenceSpans.id, entityNames.evidenceSpanId)).where(eq(entityNames.bookId, bookId));

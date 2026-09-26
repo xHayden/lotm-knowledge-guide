@@ -1,9 +1,100 @@
 # Identity lifecycle: implementation and validation plan
 
-Status: implementation plan, not current executable behavior. The pipeline is
-stopped after Chapter 4 failed; Chapters 1–3 are published. No restart, corpus
-correction, new model batch, or migration application is performed by this
-document. [Current pipeline](./pipeline.md) remains the executable state map.
+Status: the initial persistence/retrieval slice is implemented in the local
+worktree, with offline verification below; the remaining work packages are
+still a plan. The pipeline is stopped after Chapter 4 failed; Chapters 1–3 are
+published. No live migration, corpus correction, or restart has occurred.
+[Current pipeline](./pipeline.md) remains the executable state map.
+
+## September 25 verification checkpoint
+
+The initial slice passed the full ingest unit suite (729 passed, four opt-in
+tests skipped) and two separately enabled scratch-database tests. The latter
+exercise publication with optional audit capture disabled, contextual-only
+occurrences, final-ID mapping, post-insert rollback, and bounded historical
+queries. All fixture rows rolled back. DB/ingest typechecks, migration metadata
+validation, and diff whitespace checks passed. This is structural verification,
+not a passing production-model gate; the changes are not committed yet.
+
+Hayden approved one new Chapter 1–4 and synthetic-control Luna A/B batch,
+three repeats, capped at 1,200 Gateway requests including tools and retries.
+Its eight invented comparison-owner controls have completed: 48/48 strict
+entity-level passes (24/24 in each arm), using 141/1,200 Gateway requests.
+Both arms passed, so this is not measured evidence that persistent context
+improves decisions. The real Chapter 1–4 portion has not started. Hayden has
+now selected one reader entity for the continuing protagonist/Klein identity,
+while requiring inherited pre-continuation history to remain distinguishable
+in source-grounded knowledge and ownership. This resolves the product choice,
+not the source-level decision/claim review or a new global ontology rule.
+Synthetic requests had 141/141 raw Gateway
+cost receipts, totaling $0.011092435; this is comparison-only measured cost,
+not a full-run projection. The private frozen manifest, exact wires, strict
+scores and usage are under `.data/identity-lifecycle-20260925/`.
+The new arm used 140,978 prompt tokens versus 99,726 old (about 41% more)
+on these controls; fixed-order caching and this tiny synthetic state prevent
+extrapolating the token or dollar delta to the book.
+
+Hayden initially **held restart until the legacy gate is resolved**. Read-only
+inspection found all eight item
+fixture hashes in the September 19 backup. Across 12 actual project application
+archives checked, none of the nine August-era resolver decision IDs appeared
+in `entity_resolution_decisions`, and five literal historical entity IDs were
+absent from `entities` and `historian_tool_invocations`. The item traces retain
+hash-verifiable initial search/card components, but not a complete answer map
+for new model-tool queries; the old harness stops at its first tool call. This
+is partial recovery evidence, not proof that no other archive exists or a
+passing gate. Hayden has approved rebuilding the missing regression fixtures
+while retaining the incomplete originals. Replacement source and snapshot
+bindings still need independent review and an applicable integrated gate;
+this approval did not turn newer IDs into the missing August records.
+
+Hayden subsequently limited the legacy replacement work to **offline fixture
+rebuilding only**: no Luna/model calls for the nine replacement resolver cases
+or eight recovered item cases under the existing 1,200-request authorization.
+An isolated September 19 snapshot has been restored and its nine complete
+target paragraphs match the originals; six resolver cases have organic later-
+snapshot decisions, while Rochelle, Beyonder and Hanged Man require explicitly
+curated, source-backed replacement state. The private nine-case bundle,
+separately reviewed entity targets, eight self-contained item initial-packet
+records, 37-file integrity manifest, and full restorable snapshot are under
+`.data/identity-lifecycle-20260925/legacy-replacement/`. Offline builder and
+strict-scorer checks pass, but current flag-on Historian cannot read the
+untouched older schema, arbitrary-query tool continuation is not implemented,
+and no replacement received a live three-repeat verdict. These checks do not
+constitute a passing joint gate on their own.
+
+The subsequent offline follow-up used a separate derived September 19 database,
+with current migrations and a source-reviewed, fixture-only Hanged Man title
+overlay; neither the preserved snapshot nor the live corpus was changed. Nine
+replacement initial searches, complete current/adjacent source blocks, and
+mechanical candidate bindings are frozen privately. The production resolver and
+controller passed 25/25 scripted, no-model offline tests, including real
+chapter-gated facts/neighbors on the derived database; focused binding/resolver
+tests passed 38/38. These checks establish controller and fixture plumbing, not
+Luna semantic accuracy. The original August dependencies remain incomplete,
+the real Chapter 1–4 Luna portion has not run, and the rebuilt legacy cases
+have no three-repeat live model verdict.
+
+After reviewing those exact gaps, Hayden explicitly authorized **one fresh
+experimental 0–20 run despite the unpassed standing legacy gate**. This is a
+run-specific exception, not a claim that the gate passed or permission for a
+broader legacy replay, additional model validation, or an automatic future
+waiver. The run remains conditional on a recoverable code checkpoint, verified
+backup, scoped reset/migration checks, and explicit bounded Luna configuration
+(`openai/gpt-6-luna`, reasoning `none`). The experiment should be reported as
+such, with Chapter 1–4/legacy semantic uncertainty and subsequent reader review
+kept visible. At this documentation checkpoint no reset or launch has occurred.
+
+Advisory review: semantic ownership is unchanged; publication is atomic and
+history is private, chapter-gated, and nonbinding. Accepted limitations remain:
+typed exposure records do not yet cover clipped current-source fragments or
+prior-tool source exposure; older history paging is absent; claim contrast
+links route bounded exact-designation namesakes rather than every differently
+named pair. An isolated synthetic scratch profile observed four context reads
+in about 170 ms; it is not a corpus-shaped scalability or production cost
+measurement. Reader UI, live
+migration, backup/reset and rollout checks are N/A for this stopped-worktree
+checkpoint, not waived requirements for a future run.
 
 ## Outcome and boundaries
 
@@ -36,8 +127,12 @@ The current Chapter 4 r7 failure repeatedly selected two different stored prior
 IDs as the same object. Chapters 2 and 3 had explicitly distinguished original
 Klein from continuing Zhou. Their candidate headings were both Klein Moretti;
 the prior cards and inspector did not carry that reviewed distinction. Earlier
-facts also mix their histories. The earlier split is a decision to audit, not
-a gold label merely because it was recorded.
+facts also mix their histories. Under Hayden's settled one-reader-entity
+convention, source-reviewed Chapter 2 r3 is the earliest confirmed false
+split; Chapter 1 r17/r45 were valid continuations. The inherited earlier life
+remains distinct in source-grounded claim meaning and ownership, not a second
+reader person by default. This book-specific review is not a global ontology
+rule or a validated prompt remedy.
 
 Relevant implementation boundaries:
 
@@ -345,9 +440,10 @@ failed run and private fixtures before any reset. Apply migrations only after
 review and backup; verify a scratch restore before claiming recovery complete.
 
 A fresh 0–20 experiment is preferable to resuming Chapter 4 with an old prefix
-that lacks the new operational context and has known ownership concerns. It
-requires its own verified reset/launch conditions; do not automatically carry
-the previous one-run gate exception forward. Confirm active configuration and
+that lacks the new operational context and has known ownership concerns. Hayden
+has granted the specific one-run unpassed-gate exception recorded above; it
+does not carry forward to another run. Verify reset/launch conditions and
+confirm active configuration and
 first successful processing after launch, then let Hayden perform the reader
 pass. No perfect-corpus, zero-retry, full-book-cost or training-gold claim follows
 from passing a small battery.

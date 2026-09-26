@@ -239,6 +239,20 @@
       "when": 1787015049057,
       "tag": "20260818010409_handy_echo",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1790340246014,
+      "tag": "20260925124406_wide_tyrannus",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1790341477325,
+      "tag": "20260925130437_flat_vision",
+      "breakpoints": true
     }
   ]
 }
