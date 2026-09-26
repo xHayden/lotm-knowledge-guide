@@ -30,6 +30,7 @@ import {
   normalizeWireOutput,
   partitionExtractionRequestForSplit,
   promoteInventoryDesignationsToReferents,
+  prepareSelfRelationshipsForReview,
   pruneOrphanEntities,
   remapExtractionReferences,
   stripTerminalNamePunctuation,
@@ -1688,6 +1689,84 @@ describe("heading paratext guard", () => {
 });
 
 describe("resolved relationship identity", () => {
+  const selfRelationship: ExtractionOutput["relationships"][number] = {
+    candidateId: "relationship:self",
+    subjectRef: "new:captain",
+    predicate: "adopted_title",
+    objectRef: "new:captain",
+    readerText: "Mara adopted the title Captain.",
+    importance: "notable",
+    epistemicStatus: "claimed",
+    confidence: 0.7,
+    blockId: "b1",
+    evidenceQuote: "Mara adopted the title Captain.",
+  };
+  const proposals = (
+    relationships: ExtractionOutput["relationships"],
+  ): ExtractionOutput => ({ entities: [], aliases: [], observations: [], relationships, details: [] });
+
+  it("routes exact new and prior self refs without losing or accepting the fact", () => {
+    const prior = { ...selfRelationship, candidateId: "relationship:prior", subjectRef: "prior:0", objectRef: "prior:0" };
+    const output = proposals([selfRelationship, prior]);
+    const original = structuredClone(output);
+    const prepared = prepareSelfRelationshipsForReview(output, () => undefined);
+    const { subjectRef, objectRef: _objectRef, predicate: _predicate, ...annotation } = selfRelationship;
+
+    expect(prepared.relationships).toEqual([]);
+    expect(prepared.observations).toEqual([
+      { ...annotation, entityRef: subjectRef },
+      { ...annotation, candidateId: prior.candidateId, entityRef: prior.subjectRef },
+    ]);
+    expect(output).toEqual(original);
+  });
+
+  it("routes distinct prior receipts only when they resolve to the exact same ID", () => {
+    const same = { ...selfRelationship, subjectRef: "prior:0", objectRef: "prior:7" };
+    const distinct = { ...same, candidateId: "relationship:distinct", objectRef: "prior:8" };
+    const unknown = { ...same, candidateId: "relationship:unknown", objectRef: "prior:missing" };
+    const resolved = new Map([["prior:0", "entity-a"], ["prior:7", "entity-a"], ["prior:8", "entity-b"]]);
+    const prepared = prepareSelfRelationshipsForReview(proposals([same, distinct, unknown]), (ref) => resolved.get(ref));
+
+    expect(prepared.observations).toEqual([expect.objectContaining({ candidateId: same.candidateId, entityRef: same.subjectRef })]);
+    expect(prepared.relationships).toEqual([distinct, unknown]);
+  });
+
+  it("uses frozen alias bindings without inferring identity from names or prose", () => {
+    const aliasEdge = { ...selfRelationship, subjectRef: "claim:person", objectRef: "claim:title" };
+    const frozen = remapExtractionReferences(proposals([aliasEdge]), new Map([
+      ["claim:person", "new:captain"], ["claim:title", "new:captain"],
+    ]));
+    const prepared = prepareSelfRelationshipsForReview(frozen, () => undefined);
+    expect(prepared.observations).toEqual([expect.objectContaining({ candidateId: aliasEdge.candidateId, entityRef: "new:captain", readerText: aliasEdge.readerText })]);
+
+    // Even identical reader wording cannot route distinct frozen objects.
+    const distinct = { ...selfRelationship, objectRef: "new:other-captain" };
+    expect(prepareSelfRelationshipsForReview(proposals([distinct]), () => undefined)).toEqual(proposals([distinct]));
+  });
+
+  it("keeps the database's explicit self predicates on both new and prior objects", () => {
+    const relationships = ["same_as", "self_reference"].flatMap((predicate) => [
+      { ...selfRelationship, candidateId: `new:${predicate}`, predicate },
+      { ...selfRelationship, candidateId: `prior:${predicate}`, predicate, subjectRef: "prior:0", objectRef: "prior:7" },
+    ]);
+    const output = proposals(relationships);
+    expect(prepareSelfRelationshipsForReview(output, () => "entity-a")).toEqual(output);
+  });
+
+  it("preserves existing candidates and restores the exact legacy filter when disabled", () => {
+    const prior = { ...selfRelationship, candidateId: "relationship:prior", subjectRef: "prior:0", objectRef: "prior:7" };
+    const output: ExtractionOutput = {
+      ...proposals([selfRelationship, prior]),
+      observations: [{ candidateId: "observation:existing", entityRef: "new:captain", readerText: "Mara entered.", importance: "context", epistemicStatus: "observed", confidence: 1, ...evidence }],
+    };
+    const resolved = (ref: string) => ref.startsWith("prior:") ? "entity-a" : undefined;
+    const prepared = prepareSelfRelationshipsForReview(output, resolved);
+    expect(prepared.observations[0]).toEqual(output.observations[0]);
+    expect(prepared.observations.map((candidate) => candidate.candidateId)).toEqual(["observation:existing", selfRelationship.candidateId, prior.candidateId]);
+    expect(prepareSelfRelationshipsForReview(output, resolved, false)).toEqual(filterResolvedSelfRelationships(output, resolved));
+    expect(prepareSelfRelationshipsForReview(output, resolved, false).relationships).toEqual([selfRelationship]);
+  });
+
   it("drops a self-edge expressed through two historian receipts", () => {
     const output: ExtractionOutput = {
       entities: [],

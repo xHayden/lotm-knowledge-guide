@@ -515,6 +515,7 @@ export async function ensureProvenanceVersions(
     semanticReviewFailClosed: config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
     componentReviewContextCache: config.COMPONENT_REVIEW_CONTEXT_CACHE !== "0",
     identityOwnsMentions: config.IDENTITY_OWNS_MENTIONS !== "0",
+    selfRelationshipAsObservation: config.SELF_RELATIONSHIP_AS_OBSERVATION !== "0",
     identityReviewSharedPriorHandles: config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES !== "0",
     identityReviewComparisons: identityComparisonReviewEnabled(config),
     identityReviewToolScopes: config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",

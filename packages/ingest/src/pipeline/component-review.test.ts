@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { SourceBlock } from "../epub/contracts";
-import type { ExtractionOutput } from "./contracts";
+import { extractionOutputSchema, type ExtractionOutput } from "./contracts";
 import type { Historian } from "./historian";
 import {
   buildReviewComponents,
@@ -13,6 +13,7 @@ import {
   reviewExtractionComponents,
 } from "./component-review";
 import { parseStructuredContent } from "./ollama";
+import { prepareSelfRelationshipsForReview } from "./extract";
 
 vi.mock("../lib/cache", async (importOriginal) => {
   const actual =
@@ -168,6 +169,35 @@ describe("terminal component review structure", () => {
     expect(edge?.candidates[0]?.candidateId).toBe(
       "relationship:gave",
     );
+  });
+
+  it("keeps routed observations in their original singleton work slots without changing ordinary components", () => {
+    const annotation = output.observations[0]!;
+    const selfEdges = ["new:oren", "known:mara"].map((ref, index) => ({
+      candidateId: `edge:self:${index}`, subjectRef: ref, objectRef: ref, predicate: "adopted_title",
+      readerText: annotation.readerText, importance: annotation.importance,
+      epistemicStatus: annotation.epistemicStatus, confidence: annotation.confidence,
+      blockId: annotation.blockId, evidenceQuote: annotation.evidenceQuote,
+    }));
+    const original = extractionOutputSchema.parse({ ...output, relationships: [...output.relationships, ...selfEdges] });
+    const routedIds = new Set(selfEdges.map((candidate) => candidate.candidateId));
+    const before = buildReviewComponents(original, blocks);
+    const prepared = prepareSelfRelationshipsForReview(original, () => undefined);
+    const after = buildReviewComponents(prepared, blocks, routedIds);
+    const unchanged = (components: typeof before) => components.filter((component) =>
+      !component.candidates.some((candidate) => routedIds.has(candidate.candidateId)));
+
+    expect(JSON.stringify(unchanged(after))).toBe(JSON.stringify(unchanged(before)));
+    expect(after).toHaveLength(before.length);
+    for (const candidateId of routedIds) {
+      const previous = before.find((component) => component.candidates[0]!.candidateId === candidateId)!;
+      const current = after.find((component) => component.candidates[0]!.candidateId === candidateId)!;
+      expect(current.handle).toBe(previous.handle);
+      expect(current).toMatchObject({ componentKind: "entity", primaryRef: previous.primaryRef, secondaryRef: null });
+      expect(current.candidates).toHaveLength(1);
+      expect(current.candidates[0]).toMatchObject({ candidateId, candidateKind: "observation" });
+    }
+    expect(buildReviewComponents(prepared, blocks, new Set())).toEqual(buildReviewComponents(prepared, blocks));
   });
 
   it("keeps designation classification outside component decisions", () => {

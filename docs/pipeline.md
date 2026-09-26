@@ -549,6 +549,25 @@ Trusted checks enforce strict refs, exact evidence, unique candidate IDs,
 complete gap responses, and typed nullable fields. They do not judge semantic
 support or ownership.
 
+`SELF_RELATIONSHIP_AS_OBSERVATION` defaults on. Before component review and
+optional legacy current-entity cleanup, a relationship whose frozen endpoint
+refs are exactly equal, or whose prior receipts resolve to the same persistent
+ID, is routed to a standalone observation component on its subject. Each routed
+proposal uses its candidate-ID singleton work slot; it does not enter or
+enlarge the subject's existing observation/detail packet. Its candidate ID,
+reader text, evidence, importance, epistemic status and confidence are unchanged. The
+existing component owner still accepts, rejects or defers the fact; routing
+does not accept it or alter identity. The database's exact `same_as` and
+`self_reference` self-edge predicates retain their relationship shape. Private
+transformation records preserve both proposal shapes and the mechanically
+routed IDs. The existing owner/controller reviews each routed observation
+using its unchanged observation contract. Unaffected component manifests,
+candidate ordering, source tools and schemas remain byte-identical. Review
+caches key the routed manifest and source payload. The effective flag and extraction
+fingerprint are publication provenance. `0` restores the former order and
+resolved-prior self-edge filter, including its removal behavior. The database
+self-reference constraint is unchanged.
+
 ### 7. Tool-bound component review
 
 `IDENTITY_OWNS_MENTIONS` defaults on. Entities and designations come exclusively

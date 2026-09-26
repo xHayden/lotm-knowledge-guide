@@ -63,6 +63,9 @@ const environmentSchema = z.object({
   // Accepted identity mentions have one owner. "0" restores the downstream
   // entity/designation review and legacy mention/orphan cleanup for A/B.
   IDENTITY_OWNS_MENTIONS: z.enum(["0", "1"]).optional(),
+  // Route exact self-edge proposals into unchanged observations for the same
+  // component owner. "0" restores the former resolved-prior self-edge filter.
+  SELF_RELATIONSHIP_AS_OBSERVATION: z.enum(["0", "1"]).optional(),
   // One prior-object handle across the chapter review. "0" restores scoped
   // pN cards plus separate hashed prior roots, without changing candidate sets.
   IDENTITY_REVIEW_SHARED_PRIOR_HANDLES: z.enum(["0", "1"]).optional(),

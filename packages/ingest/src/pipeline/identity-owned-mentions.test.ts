@@ -4,7 +4,7 @@ import type { SourceBlock } from "../epub/contracts";
 import { extractionOutputSchema } from "./contracts";
 import type { Historian } from "./historian";
 import { identityOwnedCandidateIds, reviewExtractionComponents } from "./component-review";
-import { deduplicateValidatedClaims, pruneOrphanEntities } from "./extract";
+import { deduplicateValidatedClaims, prepareSelfRelationshipsForReview, pruneOrphanEntities } from "./extract";
 import { structuredAgentChat } from "./ollama";
 
 vi.mock("../lib/cache", () => ({ cachedJsonArtifact: async (input: { generate: () => Promise<unknown> }) => ({ value: await input.generate(), cacheHit: false }) }));
@@ -19,7 +19,8 @@ const output = extractionOutputSchema.parse({
   relationships: [], details: [],
 });
 const registry = [{ ref: "new:lamp", preferredName: "brass lantern", kind: "item" }];
-const review = (flags: Partial<IngestionConfig> = {}, proposal = output, reviewedIdentity = output) => reviewExtractionComponents({ config: { ...config, ...flags }, historian: {} as Historian, chapter: 1, blocks, output: proposal, reviewedIdentity, registry });
+const review = (flags: Partial<IngestionConfig> = {}, proposal = output, reviewedIdentity = output,
+  standaloneObservationCandidateIds?: ReadonlySet<string>) => reviewExtractionComponents({ config: { ...config, ...flags }, historian: {} as Historian, chapter: 1, blocks, output: proposal, reviewedIdentity, registry, standaloneObservationCandidateIds });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -35,6 +36,32 @@ beforeEach(() => {
 });
 
 describe("identity-owned mentions", () => {
+  it.each(["accept", "reject", "defer"] as const)(
+    "preserves frozen mentions and routes the whole annotation to its %s owner", async (disposition) => {
+      const { entityRef, ...annotation } = output.observations[0]!;
+      const proposal = { ...output, observations: [], relationships: [{
+        ...annotation, candidateId: "edge:self", confidence: 0.7,
+        subjectRef: entityRef, objectRef: entityRef, predicate: "glowed",
+      }] };
+      const prepared = prepareSelfRelationshipsForReview(proposal, () => undefined);
+      vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, _messages, _tools, execute) => {
+        await execute("get_component_source", { candidateIndexes: [0] });
+        return schema.parse({ decisions: [{ candidateIndex: 0, disposition, rationale: "Fixture model decision." }] });
+      });
+      const result = await review({}, prepared, output, new Set(["edge:self"]));
+      expect(result.output.entities).toEqual(output.entities);
+      expect(result.output.aliases).toEqual(output.aliases);
+      expect(result.identityOwnedCandidateIds).toEqual(["e1", "a1"]);
+      expect(result.reviews[0]?.candidateIds).toEqual(["edge:self"]);
+      expect(result.output.relationships).toEqual([]);
+      expect(result.output.observations).toEqual(disposition === "accept"
+        ? [{ ...annotation, candidateId: "edge:self", confidence: 0.7, entityRef }]
+        : []);
+      expect(pruneOrphanEntities(deduplicateValidatedClaims(result.output, () => undefined, true), true)).toEqual(result.output);
+      expect(structuredAgentChat).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("retains the identity owner's exact mentions when all facts are rejected", async () => {
     const before = structuredClone(output);
     const result = await review();

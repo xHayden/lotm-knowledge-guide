@@ -2144,6 +2144,38 @@ export function filterResolvedSelfRelationships(
   });
 }
 
+export function prepareSelfRelationshipsForReview(
+  output: ExtractionOutput,
+  resolvePriorReference: (reference: string) => string | undefined,
+  routeAsObservations = true,
+) {
+  if (!routeAsObservations) {
+    return filterResolvedSelfRelationships(output, resolvePriorReference);
+  }
+  const observations = [...output.observations];
+  const relationships = output.relationships.filter((relationship) => {
+    // These exact predicates are the database's explicitly allowed self edges.
+    if (["same_as", "self_reference"].includes(relationship.predicate)) {
+      return true;
+    }
+    const subjectId = resolvePriorReference(relationship.subjectRef);
+    const objectId = resolvePriorReference(relationship.objectRef);
+    if (
+      relationship.subjectRef !== relationship.objectRef &&
+      (!subjectId || !objectId || subjectId !== objectId)
+    ) {
+      return true;
+    }
+    // Identity is already frozen. Exact endpoint equality only routes the
+    // unsupported graph shape; the existing owner still judges this unchanged
+    // fact's support, ownership and epistemic status as an observation.
+    const { subjectRef, objectRef: _objectRef, predicate: _predicate, ...annotation } = relationship;
+    observations.push({ ...annotation, entityRef: subjectRef });
+    return false;
+  });
+  return extractionOutputSchema.parse({ ...output, observations, relationships });
+}
+
 export function chunkBlocks(
   blocks: SourceBlock[],
   headingContextOnly = false,
@@ -3770,16 +3802,51 @@ export async function extractChapter(input: {
     state: "running",
   });
   const preserveReviewedMentions = identityOwnsMentions(input.config);
+  const routeSelfRelationships = input.config.SELF_RELATIONSHIP_AS_OBSERVATION !== "0";
+  const canonicalizationInput = routeSelfRelationships
+    ? prepareSelfRelationshipsForReview(
+        accumulated,
+        (reference) => input.historian.resolveReference(reference),
+      )
+    : accumulated;
+  const standaloneObservationCandidateIds = new Set<string>();
+  if (routeSelfRelationships) {
+    auditRecord("extraction_transform", {
+      stage: "self_relationship_observation_route",
+      before: accumulated,
+      after: canonicalizationInput,
+    });
+    const retainedRelationshipIds = new Set(
+      canonicalizationInput.relationships.map((candidate) => candidate.candidateId),
+    );
+    const routedCandidateIds = accumulated.relationships
+      .filter((candidate) => !retainedRelationshipIds.has(candidate.candidateId))
+      .map((candidate) => candidate.candidateId);
+    for (const candidateId of routedCandidateIds) {
+      standaloneObservationCandidateIds.add(candidateId);
+    }
+    if (routedCandidateIds.length > 0) {
+      reportProgress({
+        chapter: input.chapter,
+        stage: "validate",
+        gate: "self_relationship_observation_route",
+        routedCandidateIds: JSON.stringify(routedCandidateIds),
+      });
+    }
+  }
   // Identity is frozen. Duplicate-emission cleanup belongs before that owner,
   // not after it; do not rename, regroup, or discard its accepted mentions.
   const canonicalized = preserveReviewedMentions
-    ? accumulated
-    : mergeExactCurrentChapterEntities(accumulated);
-  auditRecord("extraction_transform", { stage: "canonicalize", before: accumulated, after: canonicalized });
-  const resolvedSelfFiltered = filterResolvedSelfRelationships(
-    canonicalized,
-    (reference) => input.historian.resolveReference(reference),
-  );
+    ? canonicalizationInput
+    : mergeExactCurrentChapterEntities(canonicalizationInput);
+  auditRecord("extraction_transform", { stage: "canonicalize", before: canonicalizationInput, after: canonicalized });
+  const resolvedSelfFiltered = routeSelfRelationships
+    ? canonicalized
+    : prepareSelfRelationshipsForReview(
+        canonicalized,
+        (reference) => input.historian.resolveReference(reference),
+        false,
+      );
   const selfRelationshipRemovedIds = removedCandidateIds(
     canonicalized,
     resolvedSelfFiltered,
@@ -3798,7 +3865,11 @@ export async function extractChapter(input: {
     candidates(canonicalized).length -
     candidates(resolvedSelfFiltered).length;
   const allSurvivingCandidates = candidates(resolvedSelfFiltered);
-  auditRecord("component_review_input", { output: resolvedSelfFiltered, registry: chapterComponentRegistry });
+  auditRecord("component_review_input", {
+    output: resolvedSelfFiltered,
+    registry: chapterComponentRegistry,
+    standaloneObservationCandidateIds: [...standaloneObservationCandidateIds],
+  });
   const expectedIds = new Set(
     allSurvivingCandidates.map((candidate) => candidate.candidateId),
   );
@@ -3810,6 +3881,7 @@ export async function extractChapter(input: {
     output: resolvedSelfFiltered,
     registry: chapterComponentRegistry,
     reviewedIdentity: identityReview.output,
+    standaloneObservationCandidateIds,
   });
   const reviewed = componentReview.output;
   auditRecord("component_review_output", componentReview);

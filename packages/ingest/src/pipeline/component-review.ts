@@ -443,6 +443,7 @@ function reviewCandidates(output: ExtractionOutput) {
 export function buildReviewComponents(
   output: ExtractionOutput,
   blocks: readonly SourceBlock[],
+  standaloneObservationCandidateIds?: ReadonlySet<string>,
 ) {
   const blockOrder = new Map(
     blocks.map((block) => [block.id, block.order]),
@@ -451,10 +452,14 @@ export function buildReviewComponents(
     blocks.map((block) => [block.id, block.text]),
   );
   const entityCandidates = new Map<string, ReviewCandidate[]>();
-  const edgeCandidates: ReviewCandidate[][] = [];
+  const standaloneCandidates: ReviewCandidate[][] = [];
   for (const candidate of reviewCandidates(output)) {
-    if (candidate.candidateKind === "relationship") {
-      edgeCandidates.push([candidate]);
+    if (
+      candidate.candidateKind === "relationship" ||
+      (candidate.candidateKind === "observation" &&
+        standaloneObservationCandidateIds?.has(candidate.candidateId))
+    ) {
+      standaloneCandidates.push([candidate]);
       continue;
     }
     const values = entityCandidates.get(candidate.primaryRef) ?? [];
@@ -479,8 +484,10 @@ export function buildReviewComponents(
       secondaryRef: null,
       candidates: candidates.sort(compareCandidates),
     })),
-    ...edgeCandidates.map((candidates) => ({
-      componentKind: "edge" as const,
+    ...standaloneCandidates.map((candidates) => ({
+      componentKind: candidates[0]!.candidateKind === "relationship"
+        ? "edge" as const
+        : "entity" as const,
       primaryRef: candidates[0]!.primaryRef,
       secondaryRef: candidates[0]!.secondaryRef,
       candidates,
@@ -1378,6 +1385,7 @@ export async function reviewExtractionComponents(input: {
   output: ExtractionOutput;
   registry: readonly ComponentReviewRegistryEntry[];
   reviewedIdentity?: Pick<ExtractionOutput, "entities" | "aliases">;
+  standaloneObservationCandidateIds?: ReadonlySet<string>;
 }) {
   const identityCandidateIds = identityOwnsMentions(input.config)
     ? identityOwnedCandidateIds(input.output, input.reviewedIdentity, input.blocks)
@@ -1385,7 +1393,13 @@ export async function reviewExtractionComponents(input: {
   const componentInput = identityOwnsMentions(input.config)
     ? { ...input.output, entities: [], aliases: [] }
     : input.output;
-  const components = buildReviewComponents(componentInput, input.blocks);
+  const components = buildReviewComponents(
+    componentInput,
+    input.blocks,
+    input.config.SELF_RELATIONSHIP_AS_OBSERVATION !== "0"
+      ? input.standaloneObservationCandidateIds
+      : undefined,
+  );
   const registry = componentRegistry(input);
   const { reviews, acceptedCandidateIds, cacheHit: allCacheHits } =
     await reviewComponents({ ...input, components, registry });

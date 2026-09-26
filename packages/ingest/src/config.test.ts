@@ -6,6 +6,12 @@ const requiredEnvironment = {
 };
 
 describe("ingestion chat provider configuration", () => {
+  it("retains explicit rollback for self-relationship observation routing", () => {
+    expect(parseIngestionConfig(requiredEnvironment).SELF_RELATIONSHIP_AS_OBSERVATION).toBeUndefined();
+    expect(parseIngestionConfig({ ...requiredEnvironment, SELF_RELATIONSHIP_AS_OBSERVATION: "0" }).SELF_RELATIONSHIP_AS_OBSERVATION).toBe("0");
+    expect(() => parseIngestionConfig({ ...requiredEnvironment, SELF_RELATIONSHIP_AS_OBSERVATION: "drop" })).toThrow();
+  });
+
   it("keeps local Ollama as the keyless default", () => {
     const config = parseIngestionConfig(requiredEnvironment);
 
