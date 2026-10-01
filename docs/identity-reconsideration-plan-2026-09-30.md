@@ -1,7 +1,7 @@
 # Revisable identity decisions: bounded private reconsideration
 
 Status: the private implementation slice and structural checks are complete;
-live semantic replay and release gates remain pending.
+authoritative production-model replay and release gates remain pending.
 [Current pipeline](./pipeline.md#4-complete-pre-claim-assignment-review)
 is the executable state map. This supersedes the original September 30 proposal's
 ordinary-response `revisitCandidateHandles` field, revision schedule, endpoint
@@ -119,12 +119,24 @@ actions, 13 shown blocks and 24 original prior options. Its prompt, JSON
 packet, tools and schema totalled 66,958 UTF-8 component bytes. That is not
 the exact HTTP request, token usage or a live semantic result. Measure later
 conflict ranges; do not silently omit affected source or judgments to fit.
-The first actual local 31B teacher request on 2026-10-01 measured 72,748 HTTP
-body bytes and 19,997 input tokens. Read-only packet accounting found 12,361
+The first old-contract local 31B teacher request on 2026-10-01 measured 72,748
+HTTP body bytes and 19,997 input tokens. The subsequent three flat-contract
+operations each started with an identical 72,486-byte body and 19,963 input
+tokens; none completed successfully. Read-only packet accounting found 12,361
 byte-for-byte repeated `reviewedIdentityContext` bytes across the original
 prior cards; no compaction was implemented, and the packet is unchanged. See
 [offline replay evidence](./identity-reconsideration-offline-replay.md) for
 the diagnostic and its limits.
+
+Keeping the operation separate prevents naming, kind, claim support and
+article duties from accumulating in the ordinary identity comparison. It
+does not by itself solve historical context volume or the burden of jointly
+revising the partition and its 39 comparison rows. Those are separate design
+questions; these failures do not establish context size as their cause.
+Any later packet-normalization or focused-call experiment must preserve
+original endpoint evidence and every affected judgment, retain one identity
+owner and atomic application, and pass the actual failure/control replay
+before adoption. No compaction or extra semantic pass is adopted here.
 
 ## Published knowledge: follow-on work
 

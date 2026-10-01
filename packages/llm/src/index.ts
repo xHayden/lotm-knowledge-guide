@@ -1,7 +1,15 @@
 import { z } from "zod";
 import { jsonrepair } from "jsonrepair";
+import type { Agent as UndiciAgent } from "undici";
+// @ts-expect-error The exact-pinned Undici private subpath has no declaration.
+import AgentImplementation from "undici/lib/dispatcher/agent.js";
 import { auditOperation, auditRecord, auditedFetch, finishResponseAudit } from "./audit";
 export { auditScope, auditOperation, auditRecord, auditConfiguration } from "./audit";
+
+// The package root initializes a process-global dispatcher on import. Load
+// only its pinned Agent implementation so Gateway fetches stay untouched.
+const OllamaAgent = AgentImplementation as typeof UndiciAgent;
+const ollamaDispatcher = new OllamaAgent({ headersTimeout: 0, bodyTimeout: 0 });
 
 export type ChatModelProvider =
   | "ollama"
@@ -288,6 +296,12 @@ function abortSuffix(cause: unknown): "_TIMEOUT" | "_NETWORK_FAILURE" {
     : "_NETWORK_FAILURE";
 }
 
+function ollamaAbortSuffix(cause: unknown): "_TIMEOUT" | "_NETWORK_FAILURE" {
+  const nested = cause && typeof cause === "object" && "cause" in cause ? cause.cause : null;
+  return nested && typeof nested === "object" && "code" in nested &&
+    nested.code === "UND_ERR_HEADERS_TIMEOUT" ? "_TIMEOUT" : abortSuffix(cause);
+}
+
 /** Bucket a failure code so failed-attempt time can be attributed by cause. */
 export function classifyModelFailure(code: string): ModelFailureClass {
   if (/_TIMEOUT$/u.test(code)) return "timeout";
@@ -435,13 +449,15 @@ async function postOllamaJson<T>(
   errorNamespace: string,
   timeoutMs: number,
 ): Promise<T> {
-  const response = await auditedFetch(`${config.OLLAMA_BASE_URL}${path}`, {
+  const requestInit = {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
-  }).catch((cause) => {
-    throw new Error(`${errorNamespace}${abortSuffix(cause)}`, { cause });
+    dispatcher: ollamaDispatcher,
+  };
+  const response = await auditedFetch(`${config.OLLAMA_BASE_URL}${path}`, requestInit).catch((cause) => {
+    throw new Error(`${errorNamespace}${ollamaAbortSuffix(cause)}`, { cause });
   });
   if (!response.ok) {
     throw new Error(`${errorNamespace}_REQUEST_FAILED`, {

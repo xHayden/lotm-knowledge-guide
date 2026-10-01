@@ -1009,6 +1009,13 @@ failure is never converted to a semantic `defer` in an authoritative stage
 Transport errors keep bounded diagnostic codes and preserve the original
 network/timeout/JSON exception in the private cause chain. HTTP failures retain
 status metadata, not response bodies or request credentials, in that chain.
+Local non-streaming Ollama requests use a request-scoped dispatcher with no
+independent headers/body timer; the existing per-request `AbortSignal` deadline
+(15 minutes by default) remains the ceiling. A nested Undici headers timeout
+is classified as a timeout if encountered. Gateway requests do not use this
+dispatcher; model payloads, seeds, and retry implementation are unchanged.
+An error classified as a timeout uses its caller's existing timeout retry cap;
+authoritative identity review retains its three whole-operation retries.
 `SEMANTIC_REVIEW_FAIL_CLOSED` defaults on for identity, component, component-kind
 and grounding operations, including three
 whole-operation timeout retries. Cache identity and publication provenance

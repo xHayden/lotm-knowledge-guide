@@ -123,11 +123,108 @@ only recorded candidate bindings and prior-tool snapshots, marking any
 query-mismatched snapshot or unavailable lookup explicitly; it does not query a
 live historian or fabricate a missing answer.
 
-This single teacher attempt is consistent with a published-root duplicate
+This single old-contract teacher attempt is consistent with a published-root duplicate
 that the private-only stage cannot coherently rebind. It does not prove p46 and
-p47 are the same entity. No three-repeat battery was started on this
-potentially unrepresentable case. The hosted Luna semantic gate, feasible
-nearest controls, corrected-prefix counterfactual and reader run remain open.
+p47 are the same entity. No three-repeat **old-contract** battery was started
+on this potentially unrepresentable case. The hosted Luna semantic gate,
+corrected-prefix counterfactual and reader run remain open.
+
+## Flat-contract Chapter 19 local teacher diagnostic (not a production gate)
+
+Exactly three independent, **serial** full stage/controller invocations used
+the committed receipt-exact flat stage and the existing audit-only local
+teacher helper, with no source, prompt, schema, timeout or retry change between
+them. The private experiment manifest is
+`.data/identity-reconsideration-20260930/real-flat-teacher-v1/experiment-manifest.json`
+(SHA-256
+`74ebe030ad1a0e2b450bc96283acf8cfbae30200aa4dc7ab4767c567164304ef`).
+It pins commit `7f686fddefff00d0c1efdcee5d0d08a7e7476432`, stage source
+`31b731a916170288f133448920b11245ed73b5c5255c6ab2a261454644e8c40d`,
+teacher helper source
+`ed4d346898e9b44f768a02a2625d249ac7ffd5adea17f0a8fa0624bd05555f1e`,
+and frozen fixture
+`dbefa7b7a53ddf014cb0ad2b26332e2add2c0239c1da521d43fcae7c852d6035`.
+The prefix/archive helper and archive-manifest hashes are also pinned there;
+all six input hashes were checked before each dispatch. The installed local
+`gemma4:31b-mlx` digest remained
+`637cc0ff15709212de4aa694be67e3af5e80533ca538c86ad69c53c511e40840`.
+The helper reconstructed archived accepted r0–r31 plus the last **unaccepted**
+r32 proposal. Scope was r11/r29/r32, 39 revisable rows, 13 shown blocks and
+24 original prior options. The 25 unavailable future r33–r57 receipts remain
+explicit gaps, not invented bindings.
+
+Each repeat has `metadata.json`, `result.json` and complete private
+`model-audit/` under
+`.data/identity-reconsideration-20260930/real-flat-teacher-v1/repeat-0/`,
+`repeat-1/` and `repeat-2/`. All three exact first HTTP bodies are
+byte-identical: 72,486 UTF-8 bytes, SHA-256
+`bed4ca0756ee9267520d80c15725057ca4af2c9dc9f5e8b560977a0700c4dfe6`.
+The first packet has 62,137 bytes of user JSON, 3,623 bytes of system text
+including schema and 1,206 bytes of tool definitions. Within that user JSON,
+`revisableRows` values account for 31,082 bytes, `affectedReferents` 26,833,
+and `sourceBlocks` 3,579; the short endpoint instruction is 340 bytes. These
+are byte sizes, **not** provider token or cost estimates, and the historical
+row burden dominates this focused packet. No context compaction was applied.
+
+All three first responses proposed one r11/r29/r32 component bound to p46,
+but keyed the sole `meanings[]` entry by the component object ID instead of
+the three referent handles. The controller therefore issued
+`MEANING_COVERAGE` feedback each time. This first proposal is neither an
+applied partition nor a gold judgment about p46/p47. No source or prior tool
+was called in any repeat, and the frozen historian recorded zero invocations
+or runtime lookup gaps; its query-specific snapshot limitations still apply.
+
+| Independent operation | Exact later HTTP body bytes and SHA-256 | Complete / failed HTTP | Terminal outcome | Recorded usage |
+| --- | --- | --- | --- | --- |
+| `repeat-0` | 82,714 · `4305e3f8d533a49c33c22a4ef2ec938129da9dbb4c6a21637fa76158250bfa7b` | 1 / 1 | `OLLAMA_AGENT_NETWORK_FAILURE` after first `MEANING_COVERAGE`; second request failed before headers with `UND_ERR_HEADERS_TIMEOUT` | 19,963 input, 2,572 output tokens; 237,084 ms provider duration |
+| `repeat-1` | 82,174 · `4c21f88d8b3b8b3019b5f06fb242610939c714ff42d81bed094f6d9bd09e85a4`; 91,424 · `7bda6a844dba4def9d0dda4ef1c4158bb2fedbea0f736c6f32f221fb9bbf1d5e`; 100,571 · `d49b373acda6f8147d4dabb088d33781073b4e72be1b7a9644531631a1a5155b` | 4 / 0 | `OLLAMA_AGENT_REQUIRED_WORK_STALLED`; turn 2 corrected meaning handles, but turns 2–3 omitted old p47 endpoint rejudgment and turn 4 repeated the unresolved work | 93,334 input, 10,006 output tokens; 772,849 ms provider duration |
+| `repeat-2` | 82,160 · `1e5998d304597b3a2b175c8a3c6de3161a44a84d12806ed7c83fee2d9f8e97c7` | 1 / 1 | `OLLAMA_AGENT_NETWORK_FAILURE` after first `MEANING_COVERAGE`; second request failed before headers with `UND_ERR_HEADERS_TIMEOUT` | 19,963 input, 2,417 output tokens; 224,441 ms provider duration |
+
+The two failed second requests hit Undici's headers timeout after 301,246
+and 301,270 ms respectively, rather than the application's configured
+15-minute chat deadline. This transport boundary is distinct from the
+first-answer meaning-ID protocol error and from repeat-1's later old-root
+row-coverage stall. In total the three operations sent eight local HTTP
+requests, received six complete HTTP 200 responses and had two pre-response
+request failures; recorded usage was 133,260 input and 14,995 output tokens,
+with 1,234,374 ms summed provider duration. The timed-out requests returned no
+usage; their unreported computation is not included in those totals or assumed
+to be zero. HTTP turns are **not** independent repetitions, and no fourth
+operation or outer retry was run. No response became an applied partition;
+neither a semantic correction nor a p46/p47
+gold label was established. All traffic was loopback Ollama; there was no
+Gateway, live historian/database, corpus write, restart or publication.
+
+### Local transport boundary correction
+
+The observed competing headers deadline is corrected at the existing local
+transport owner; see the [timeout contract](./pipeline.md#retry-state).
+This is not a prompt, schema, model, source-packet or identity change.
+Independent review found no must-fix transport issue. The LLM suite passed
+99/99 tests, including an actual local HTTP fixture whose baseline headers
+timeout fails while `structuredAgentChat` survives it, and whose caller abort
+still stops the request. LLM, ingestion and database typechecks passed; the
+full ingestion suite passed 775 tests with 4 skipped. The SSR build and an
+actual compiled-chunk import passed without issuing a fetch or initializing
+or replacing the process-global dispatcher.
+
+The accepted maintenance risk is the exact-pinned Undici 7.29.0 private Agent
+subpath: importing its public package root would initialize a global
+dispatcher, while the static private import also remains visible to the SSR
+bundler. Dependency upgrades must retain the import/global-isolation checks.
+Database, publication, reader presentation and migration checklist items are
+not applicable to this transport-only correction. Original failure causes
+remain private, and failed requests' missing usage remains unknown.
+
+A no-generation builder/controller probe intercepted **every** fetch,
+mocked local model discovery and stopped before `/api/chat` reached the
+network. Its first HTTP body equals all three archived originals byte for
+byte: 72,486 bytes with the SHA-256 above. The supplied init has the scoped
+Agent and active caller `AbortSignal`. Private evidence is under
+`real-flat-teacher-v1/no-generation-wire-probe-post-timeout/`; the audit
+contains one captured request, its intentional failure, and no response or
+usage. It is not a fourth real teacher operation or semantic replay. No
+additional live local, Jev or Luna call was made to validate this fix.
 
 ## Independent Jev source-only probe (observational)
 
@@ -423,11 +520,13 @@ The following release evidence remains outstanding:
   earlier 17/17 result was on 26B. The nonblocking Chapter 26 diagnostic also
   remains a separate known failure. This work has not rerun or waived the gate.
 
-The fixture, byte replay and rollback tests made no model calls. The local
-teacher diagnostic made three recorded loopback Ollama calls, and the bounded
-old-contract s0 controls made 31; the pre-fix and corrected flat-contract
-batteries made 27 each. The
-two Jev probes made 42 recorded Gateway evaluation calls in total. A typed
+The fixture, byte replay and rollback tests made no model calls. The earlier
+old-contract teacher diagnostic made three recorded loopback Ollama calls;
+the three serial real flat-contract teacher operations sent eight local
+requests (six complete responses, two headers timeouts). The bounded
+old-contract s0 controls made 31; the pre-fix and corrected synthetic
+flat-contract batteries made 27 each. The two Jev probes made 42 recorded
+Gateway evaluation calls in total. A typed
 read-only local database snapshot attempt could not export Chapter 19 because
 the current reader boundary is earlier, so the source expansion used the
 previously retained typed export instead. None of this work made a hosted
