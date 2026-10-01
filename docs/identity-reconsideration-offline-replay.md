@@ -336,10 +336,10 @@ local; no new Jev/Gateway call, DB write, publication or ingestion restart
 occurred. Shared history remains an audit-only presentation, not an adopted
 recovery fix.
 
-The next protocol experiments are distinct from that result: an affected-ID
-enum and exact meaning count would clarify the existing occurrence contract;
-localized row-conflict coordinates would clarify existing repair feedback.
-Neither has been implemented or live-validated here. Any feedback experiment
+The subsequent [Gateway experiment](#gateway-luna-occurrence-contract-experiment-not-adopted)
+tested an affected-ID enum and exact meaning count and rejected production
+adoption after a legitimate control failed. Localized row-conflict coordinates
+remain an unimplemented repair-feedback hypothesis. Any feedback experiment
 must retain the bounded failure message and progress key, otherwise it also
 changes stall accounting. A meaning-contract change must use one schema for
 prompt, transport and trace parsing, and report its effect on the existing
@@ -660,7 +660,7 @@ ingestion restart was used.
 
 The following release evidence remains outstanding:
 
-- An authoritative Luna replay of the failure and nearest legitimate controls,
+- A passing authoritative Luna replay of the failure and nearest legitimate controls,
   at least three repetitions each, scored at entity level; a source-reviewed
   corrected-prefix counterfactual and meaningful reader run. This offline
   fixture and local synthetic battery do not assign gold to p46 or p47 or
@@ -671,7 +671,7 @@ The following release evidence remains outstanding:
   earlier 17/17 result was on 26B. The nonblocking Chapter 26 diagnostic also
   remains a separate known failure. This work has not rerun or waived the gate.
 
-The fixture, byte replay and rollback tests made no model calls. The earlier
+The preceding fixture, byte replay and rollback tests made no model calls. The earlier
 old-contract teacher diagnostic made three recorded loopback Ollama calls;
 the three serial real flat-contract teacher operations sent eight local
 requests (six complete responses, two headers timeouts). The bounded
@@ -680,6 +680,113 @@ flat-contract batteries made 27 each. The two Jev probes made 42 recorded
 Gateway evaluation calls in total. A typed
 read-only local database snapshot attempt could not export Chapter 19 because
 the current reader boundary is earlier, so the source expansion used the
-previously retained typed export instead. None of this work made a hosted
+previously retained typed export instead. None of these preceding experiments made a hosted
 generative call, live historian query, corpus write, ingestion restart, reset
 or publication.
+
+## Gateway Luna occurrence-contract experiment (not adopted)
+
+Following Hayden's request to test with hosted Luna while a local benchmark
+was running, one read-only batch used `openai/gpt-6-luna`, reasoning `none`,
+temperature 0 and nonstreaming Gateway chat. It made no local model call,
+database historian query, corpus write or ingestion restart. Requests retained
+the existing prompt-training opt-out; this does not assert zero retention.
+
+The production focused owner was invoked with the full frozen Chapter 19
+accepted prefix and unaccepted r32 trigger, plus the three source-backed
+synthetic controls with their Chapter 5 history overlay. Both arms used inline
+history, original source/candidate receipts and production tools. The candidate
+changed only `meanings[]`: an enum of affected occurrence handles and an exact
+array length, shared by generation and trace parsing. It did not prescribe
+meaning prose or identity. The previous per-handle coverage and evidence checks
+remained. Each case/arm ran three full stage invocations, without an outer
+whole-operation retry or any auxiliary model call.
+
+The private frozen preparation is
+`.data/identity-reconsideration-20260930/gateway-replay/meaning-contract-v1/manifest.json`,
+SHA-256 `594e39425a23d9a71d6fc2324dd8e9721cef941706457509f972bb62dfbcb609`.
+All four old model-visible messages and tool definitions matched the previous
+frozen inline local requests byte-for-byte; Gateway transport fields differ
+deliberately. Old/new first Gateway bodies differed only in the system schema.
+The real first bodies were 72,548 and 72,597 bytes, with SHA-256
+`5fc017e555ab7a647c8e1e2d68cdac0116b7aa70eca8a06356f105d861928f4a`
+and `e391f9ddcd5869999eb04ef942b40e9c8a82664ffab6004e8a6d955a970dde61`.
+These initial tool-enabled turns have no native `response_format`; the schema
+is visible in the system contract. Existing content/schema repair closes tools
+and supplies the structured transport format.
+
+Results, failed traces, exact wire archives and receipts are under
+`meaning-contract-v1/runs/46a863c4-6099-49f1-b50f-5aaa830d5d5e/`.
+The original candidate's tracked diff against Git commit `2c39269` and exact
+Gateway harness source are preserved in
+`meaning-contract-v1/candidate-source-before-rejection/`. The archived harness
+SHA matches the manifest; the tracked diff passed a reverse check before the
+production proposal was removed. Preserve these private artifacts alongside
+the original corpus backup; they are not training gold.
+
+| Case | Old arm | Bounded arm |
+| --- | --- | --- |
+| s0: distinct Archive/Society continuations | 3/3 correct partition and required relationships | 3/3 |
+| s1: existing Eastport Council and new Westport namesake | 3/3 correct partition and required relationships | 3/3 |
+| s2: legitimate Society reanchor and occurrence continuity | 3/3 correct partition and required relationships | 2/3; one stalled false unresolved split |
+| Real Chapter 19 r32 | 2/3 controller completion | 3/3 controller completion; not semantic gold |
+
+The bounded s2 failure repeatedly left r0 unresolved while binding r1 to p1,
+despite its own `same_object` rows identifying the occurrences. The existing
+controller correctly rejected the contradiction and stopped. This fails the
+required unanimous legitimate-control gate; it does not prove the schema
+caused the split. Other bounded first proposals included a duplicate prior
+root that required repair. Independent review also found a reversed seal
+relationship in one accepted occurrence meaning. No prose parser, forced
+partition repair or deterministic semantic veto was added.
+
+All six real first content finals already supplied r11/r29/r32 meanings in
+both arms. Hosted Luna therefore did not reproduce the local 31B meaning-ID
+failure. All five completed real responses left r11/r29 on p47 and r32 on
+p46, replacing the triggering join with `uncertain`; none repaired the earlier
+Church assignments. Some accepted relationship rationales were inconsistent
+with their enum labels. Every real invocation used three to five explicitly
+marked query-mismatched historian snapshots. These are coverage gaps, not clean
+prior retrieval. Neither completion nor uncertainty establishes global p46/p47
+identity or nonidentity.
+
+The batch made 24 stage invocations and 116 HTTP requests, below its hard
+192-request cap; 22 invocations completed. All responses had usage receipts:
+1,215,929 prompt tokens, including 903,576 cached tokens, 39,537 completion
+tokens and zero reported reasoning tokens. Gateway `usage.cost` totalled
+**$0.067839685**. This is the cached diagnostic batch's recorded cost, not a
+full-run forecast. Raw first JSON parsed in 20/24 cases; the production parser
+recovered the four malformed first responses. Raw syntax, parser compatibility,
+controller completion and semantic approval remain different measures.
+
+The bounded schema is retained only as an explicit audit argument, analogous
+to the existing shared-history presentation experiment. Normal production
+reconsideration keeps the prior open contract; no new environment flag, cache
+arm or publication-provenance setting is adopted. The current Gateway helper
+requires fresh no-send preparation after a source change; the original paid
+manifest remains immutable and is not silently reusable. Preparation alone
+never grants permission for another paid batch.
+
+Post-rejection no-send verification, using the archived local transport
+configuration, reproduced the default stage's original 72,486-byte HTTP body
+exactly: SHA-256
+`bed4ca0756ee9267520d80c15725057ca4af2c9dc9f5e8b560977a0700c4dfe6`.
+The private capture is `meaning-contract-v1/production-open-verification`;
+zero endpoint requests and zero historian calls were dispatched. The stage
+module's source fingerprint naturally changes when retaining audit helpers,
+but its default request and controller behavior do not.
+
+Structural checks before the live batch passed ingestion typecheck and the full
+suite (796 passed, four skipped). Independent Astra review verified transport
+guards, source/receipt fidelity, accepted control partitions and the failed
+arm. After rejecting production adoption, typecheck and the final full suite
+passed (795 tests, four skipped; two workers and a 15-second test-runner ceiling
+for the archival replay). This changes no model request deadline or retry.
+Database migrations, reader UI changes and corpus writes were N/A to this
+advisory review; incomplete historical retrieval and semantic calibration remain
+accepted diagnostic limits, not waived release gates.
+The standing joint gate, local 31B replay, historical identity correction
+and meaningful reader run remain unresolved. A bounded next diagnosis is the
+earliest observed Chapter 15 identity creation with its exact prior source,
+including the recorded Chapter 13 b3-to-b4 bridge neighborhood. That is an
+input-exposure hypothesis to replay, not a proven cause or an adopted fix.

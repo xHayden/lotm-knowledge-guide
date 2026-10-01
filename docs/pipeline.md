@@ -349,6 +349,14 @@ source and candidate provenance, and that no two published prior IDs merge.
 The response uses one `objects[]` list with a model-emitted `assignment` of
 `new`, `prior` or `unresolved`; `priorKey` and `anchorReferentHandle` are
 non-null only for a prior-bound object and null otherwise.
+Production keeps the open-handle, unbounded `meanings[]` response schema and
+checks duplicate handles, full occurrence coverage and source provenance in
+the controller. An explicit audit-only `bounded` meaning contract can instead
+use an affected-handle enum and exact array length with the same schema for
+generation and trace parsing. It was not adopted for production: a live Luna
+control split explicitly same-object Society occurrences and stalled, while
+the existing contract passed that control. See the
+[offline replay](./identity-reconsideration-offline-replay.md).
 For each affected comparison row, the owner explicitly retains its judgment
 and binding or replaces it with one or more fresh judgments, including
 `uncertain` where evidence is insufficient. No row can be deleted by a bare

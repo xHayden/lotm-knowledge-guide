@@ -60,7 +60,7 @@ type Evidence = {
   reviewedIdentityHistory: any;
 };
 
-function archivedPriorEvidence(archive: Awaited<ReturnType<typeof loadIdentityReconsiderationArchive>>) {
+export function archivedPriorEvidence(archive: Awaited<ReturnType<typeof loadIdentityReconsiderationArchive>>) {
   const byReceipt = new Map<string, Evidence[]>();
   const turnsByOperation = new Map(archive.turns.map((turn) => [turn.operationId, turn]));
   const operationOf = (start: string | null) => {
@@ -104,7 +104,7 @@ function archivedPriorEvidence(archive: Awaited<ReturnType<typeof loadIdentityRe
   return byReceipt;
 }
 
-function frozenHistorian(byReceipt: Map<string, Evidence[]>) {
+export function frozenHistorian(byReceipt: Map<string, Evidence[]>) {
   const byEntity = new Map<string, Evidence[]>();
   for (const rows of byReceipt.values()) for (const row of rows)
     if (!byEntity.get(row.entityRef)?.some((existing) => existing.recordId === row.recordId))

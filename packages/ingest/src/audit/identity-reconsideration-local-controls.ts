@@ -47,14 +47,14 @@ type Case = { id: string; chapter: number; blocks: Array<{ id: string; text: str
   priorCorpus: Prior[]; referents: Ref[];
   oldComponent: { members: string[]; priorKey: string; anchorReferentHandle: string };
   selectedPriorKeys: string[]; comparisonHistory: History[] };
-type CasesFile = { version: 1; cases: Case[] };
-type ExpectedFile = { version: 1; responses: Record<string, ReconsiderationResponse> };
+export type CasesFile = { version: 1; cases: Case[] };
+export type ExpectedFile = { version: 1; responses: Record<string, ReconsiderationResponse> };
 type PriorOccurrence = { recordId: string; entityRef: string; chapter: number;
   occurrenceText: string; reviewedMeaning: string; sourceDocumentId: string;
   sourceBlockId: string; sourceBlockDatabaseId: string; sourceBlockText: string;
   sourceBlockTextHash: string; sourceDocumentContentHash: string;
   exactText: string; exactTextHash: string };
-type HistoryOverlay = { version: 1; baseCasesHash: string;
+export type HistoryOverlay = { version: 1; baseCasesHash: string;
   authority: "synthetic_chapter_5_prior_occurrences_only";
   histories: Record<string, Record<string, PriorOccurrence>> };
 
@@ -62,7 +62,7 @@ function assert(condition: unknown, code: string): asserts condition {
   if (!condition) throw new Error(code);
 }
 
-function validateHistoryOverlay(cases: CasesFile, casesHash: string, overlay: HistoryOverlay) {
+export function validateHistoryOverlay(cases: CasesFile, casesHash: string, overlay: HistoryOverlay) {
   assert(overlay.version === 1 && overlay.baseCasesHash === casesHash &&
     overlay.authority === "synthetic_chapter_5_prior_occurrences_only",
   "LOCAL_CONTROL_HISTORY_OVERLAY_VERSION_INVALID");
@@ -105,7 +105,7 @@ function sourceOccurrence(row: PriorOccurrence): ReviewedIdentityOccurrenceRow {
   } as ReviewedIdentityOccurrenceRow;
 }
 
-function buildInput(spec: Case, histories?: Record<string, PriorOccurrence>) {
+export function buildInput(spec: Case, histories?: Record<string, PriorOccurrence>) {
   assert(spec.referents.length === 2 && spec.referents.every((ref, i) => ref.handle === `r${i}`),
     "LOCAL_CONTROL_REFERENT_ORDER_INVALID");
   const priorByKey = new Map(spec.priorCorpus.map((prior) => [prior.key, prior]));
@@ -273,13 +273,13 @@ function buildInput(spec: Case, histories?: Record<string, PriorOccurrence>) {
   return { input, scope: buildReconsiderationScope(input), invocations };
 }
 
-const canonicalGroups = (groups: readonly ObjectGroup[]) => groups.map((group) => ({
+export const canonicalGroups = (groups: readonly ObjectGroup[]) => groups.map((group) => ({
   priorKey: group.prior?.key ?? null, createNew: group.createNew,
   members: group.members.map((member) => member.item.handle).sort(),
 })).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 
 /** Score semantic relationship pairs by resolved entity, never cN/row handle. */
-function canonicalRowPairs(input: ReconsiderationInput, groups: readonly ObjectGroup[],
+export function canonicalRowPairs(input: ReconsiderationInput, groups: readonly ObjectGroup[],
   comparisons: readonly AcceptedIdentityComparison[]) {
   const groupKey = (group: ObjectGroup) => group.prior ? `prior:${group.prior.key}` :
     `${group.createNew ? "new" : "unresolved"}:${group.members.map((member) =>

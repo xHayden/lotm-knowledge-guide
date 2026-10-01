@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { IngestionConfig } from "../config";
+import { parseIngestionConfig, type IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import type { Historian } from "./historian";
 import type { ResolutionReviewAssignment } from "./identity-resolution";
@@ -12,6 +12,8 @@ import {
   applyReconsideration,
   buildReconsiderationScope,
   reconsiderIdentityComponents,
+  reconsiderationResponseSchema,
+  reconsiderationResponseSchemaForAffectedHandles,
   shareReconsiderationHistory,
   type ReconsiderationInput,
   type ReconsiderationResponse,
@@ -72,6 +74,95 @@ const row = (referentHandle: string, currentMeaning: string,
   inspectedCompleteCurrentSourceBlockIds: [],
   candidateBindings: bindings, comparisons: judgments,
 });
+
+describe("reconsideration response wire", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(structuredAgentChat).mockReset();
+  });
+
+  it.each([
+    ["foreign handle", (answer: ReconsiderationResponse) => {
+      answer.meanings[0]!.referentHandle = "r999";
+    }],
+    ["missing meaning", (answer: ReconsiderationResponse) => {
+      answer.meanings.pop();
+    }],
+  ] as const)("repairs a %s through the bounded schema with the same trace parser", async (_name, alter) => {
+    const { structuredAgentChat: transport } = await vi.importActual<typeof import("./ollama")>("./ollama");
+    vi.mocked(structuredAgentChat).mockImplementation(transport);
+    const invalid = replacement();
+    alter(invalid);
+    const valid = replacement();
+    valid.meanings.reverse();
+    const answers = [invalid, valid];
+    const requests: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => ({ message: { role: "assistant", content: JSON.stringify(answers.shift()) } }) };
+    }));
+    const state = input();
+    state.config = parseIngestionConfig({ SUPABASE_SERVICE_ROLE_KEY: "test", OLLAMA_BASE_URL: "http://ollama.invalid" });
+    const result = await reconsiderIdentityComponents(state, "inline", "bounded");
+    expect(result.response.meanings).toEqual(valid.meanings);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]).toHaveProperty("tools");
+    expect(requests[0]).not.toHaveProperty("format");
+    expect(requests[1]).not.toHaveProperty("tools");
+    expect(requests[1]).toHaveProperty("format");
+    expect(JSON.stringify(requests[1]!.format)).toContain('"enum":["r0","r1"]');
+    expect((requests[1]!.messages as Array<{ content: string }>).at(-1)!.content)
+      .toContain("Validation error: OLLAMA_STRUCTURED_SCHEMA_INVALID");
+    expect(result.trace).toContainEqual(expect.objectContaining({ phase: "final_parse_error" }));
+  });
+
+  it.each(["open", "bounded"] as const)("keeps duplicate in-scope handles on the controller feedback path with %s contract", async (meaningContract) => {
+    const { structuredAgentChat: transport } = await vi.importActual<typeof import("./ollama")>("./ollama");
+    vi.mocked(structuredAgentChat).mockImplementation(transport);
+    const duplicate = replacement();
+    duplicate.meanings[1]!.referentHandle = "r0";
+    const answers = [duplicate, replacement()];
+    const requests: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => ({ message: { role: "assistant", content: JSON.stringify(answers.shift()) } }) };
+    }));
+    const state = input();
+    state.config = parseIngestionConfig({ SUPABASE_SERVICE_ROLE_KEY: "test", OLLAMA_BASE_URL: "http://ollama.invalid" });
+    const result = await reconsiderIdentityComponents(state, "inline", meaningContract);
+    expect(result.response).toEqual(replacement());
+    expect(requests).toHaveLength(2);
+    expect((requests[1]!.messages as Array<{ content: string }>).at(-1)!.content)
+      .toContain("IDENTITY_RECONSIDERATION_MEANING_COVERAGE");
+    expect(result.trace).toContainEqual(expect.objectContaining({ phase: "control", action: "continue_required_work",
+      reason: "application_incomplete", progressKey: expect.stringContaining("MEANING_COVERAGE") }));
+    expect(result.trace).not.toContainEqual(expect.objectContaining({ phase: "final_parse_error" }));
+  });
+
+  it("keeps the old open-handle schema and controller feedback as the production default", async () => {
+    const { structuredAgentChat: transport } = await vi.importActual<typeof import("./ollama")>("./ollama");
+    vi.mocked(structuredAgentChat).mockImplementation(transport);
+    const foreign = replacement();
+    foreign.meanings[0]!.referentHandle = "r999";
+    const answers = [foreign, replacement()];
+    const requests: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => ({ message: { role: "assistant", content: JSON.stringify(answers.shift()) } }) };
+    }));
+    const state = input();
+    state.config = parseIngestionConfig({ SUPABASE_SERVICE_ROLE_KEY: "test", OLLAMA_BASE_URL: "http://ollama.invalid" });
+    const result = await reconsiderIdentityComponents(state);
+    expect(requests).toHaveLength(2);
+    const initialMessages = requests[0]!.messages as Array<{ content: string }>;
+    expect(initialMessages[0]!.content).toContain(JSON.stringify(z.toJSONSchema(reconsiderationResponseSchema)));
+    expect(JSON.parse(initialMessages.at(-1)!.content).affectedReferents.map((item: { referentHandle: string }) => item.referentHandle))
+      .toEqual(["r0", "r1"]);
+    expect((requests[1]!.messages as Array<{ content: string }>).at(-1)!.content)
+      .toContain("IDENTITY_RECONSIDERATION_MEANING_COVERAGE");
+    expect(result.trace).not.toContainEqual(expect.objectContaining({ phase: "final_parse_error" }));
+  });
+});
 const judgment = (candidateHandle: string, relationship: "same_object" | "different_objects" | "uncertain") => ({
   candidateHandle, relationship, candidateMeaning: "The candidate object.", rationale: "Source-backed fixture judgment.",
 });
@@ -118,6 +209,29 @@ const replacement = (): ReconsiderationResponse => ({
 });
 
 describe("focused private identity reconsideration", () => {
+  it("bounds occurrence meanings without prescribing their order or shared group meaning", () => {
+    const handles = buildReconsiderationScope(input()).affected.map((item) => item.handle);
+    const schema = reconsiderationResponseSchemaForAffectedHandles(handles);
+    const valid = replacement();
+    valid.meanings.reverse();
+    valid.meanings[0]!.currentMeaning = "The named occurrence of the church.";
+    valid.meanings[1]!.currentMeaning = "The earlier occurrence of the church.";
+    expect(schema.parse(valid).meanings).toEqual(valid.meanings);
+    expect(z.toJSONSchema(schema).properties?.meanings).toMatchObject({ minItems: 2, maxItems: 2 });
+    expect(z.toJSONSchema(schema).properties?.meanings).toHaveProperty("items.properties.referentHandle.enum", handles);
+    expect(schema.safeParse({ ...valid, meanings: valid.meanings.slice(0, 1) }).success).toBe(false);
+    expect(schema.safeParse({ ...valid, meanings: valid.meanings.concat(valid.meanings[0]!) }).success).toBe(false);
+    expect(schema.safeParse({ ...valid, meanings: valid.meanings.map((meaning, index) =>
+      index ? { ...meaning, referentHandle: "r999" } : meaning) }).success).toBe(false);
+    const unresolved = replacement();
+    unresolved.objects[0] = { ...unresolved.objects[0]!, assignment: "unresolved",
+      priorKey: null, anchorReferentHandle: null };
+    expect(schema.safeParse(unresolved).success).toBe(true);
+    const duplicated = { ...valid, meanings: valid.meanings.map((meaning) => ({ ...meaning, referentHandle: "r0" })) };
+    expect(schema.safeParse(duplicated).success).toBe(true);
+    expect(() => applyReconsideration(input(), buildReconsiderationScope(input()), duplicated, []))
+      .toThrow("MEANING_COVERAGE");
+  });
   it("shares only byte-identical whole historical contexts and reverses to the exact inline packet", () => {
     const sharedContext = { availability: "reviewed", origin: { chapter: 3, labels: ["first", "second"] },
       distinctions: [{ candidateHandle: "c0", relationship: "different_objects" }] };
@@ -171,7 +285,7 @@ describe("focused private identity reconsideration", () => {
     expect(JSON.stringify(expanded)).toBe(originalBytes);
   });
 
-  it("leaves default model arguments byte-identical to explicit inline and retains the same owner trace", async () => {
+  it("leaves default model arguments byte-identical to explicit open/inline and retains the same owner trace", async () => {
     const calls: Array<{ schema: unknown; messages: unknown; tools: unknown }> = [];
     vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, tools, _execute, options = {}) => {
       calls.push({ schema: z.toJSONSchema(schema), messages, tools });
@@ -186,12 +300,15 @@ describe("focused private identity reconsideration", () => {
     const originalRows = state.comparisons.slice();
     const defaultResult = await reconsiderIdentityComponents(state);
     const inlineResult = await reconsiderIdentityComponents(state, "inline");
+    const explicitOpenResult = await reconsiderIdentityComponents(state, "inline", "open");
     const sharedResult = await reconsiderIdentityComponents(state, "shared_history");
     expect(calls[0]).toEqual(calls[1]);
-    expect(calls[2]!.schema).toEqual(calls[0]!.schema);
-    expect(calls[2]!.tools).toEqual(calls[0]!.tools);
+    expect(calls[0]).toEqual(calls[2]);
+    expect(calls[0]!.schema).toEqual(z.toJSONSchema(reconsiderationResponseSchema));
+    expect(calls[3]!.schema).toEqual(calls[0]!.schema);
+    expect(calls[3]!.tools).toEqual(calls[0]!.tools);
     const inlineMessages = calls[0]!.messages as Array<{ role: string; content: string }>;
-    const sharedMessages = calls[2]!.messages as Array<{ role: string; content: string }>;
+    const sharedMessages = calls[3]!.messages as Array<{ role: string; content: string }>;
     expect(sharedMessages[0]).toEqual(inlineMessages[0]);
     const inlinePacket = JSON.parse(inlineMessages[1]!.content);
     const sharedPacket = JSON.parse(sharedMessages[1]!.content);
@@ -202,6 +319,7 @@ describe("focused private identity reconsideration", () => {
     expect(sharedPacket.sourceBlocks).toEqual(inlinePacket.sourceBlocks);
     expect(defaultResult.trace).toHaveLength(1);
     expect(inlineResult.trace).toEqual(defaultResult.trace);
+    expect(explicitOpenResult.trace).toEqual(defaultResult.trace);
     expect(sharedResult.trace).toEqual(defaultResult.trace);
     expect(state.groups).toEqual(originalGroups);
     expect(state.comparisons).toEqual(originalRows);
