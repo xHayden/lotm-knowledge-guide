@@ -6,6 +6,13 @@ const requiredEnvironment = {
 };
 
 describe("ingestion chat provider configuration", () => {
+  it("accepts the identity reconsideration rollback flag only as 0 or 1", () => {
+    expect(parseIngestionConfig(requiredEnvironment).IDENTITY_REVIEW_RECONSIDERATION).toBeUndefined();
+    expect(parseIngestionConfig({ ...requiredEnvironment, IDENTITY_REVIEW_RECONSIDERATION: "0" }).IDENTITY_REVIEW_RECONSIDERATION).toBe("0");
+    expect(parseIngestionConfig({ ...requiredEnvironment, IDENTITY_REVIEW_RECONSIDERATION: "1" }).IDENTITY_REVIEW_RECONSIDERATION).toBe("1");
+    expect(() => parseIngestionConfig({ ...requiredEnvironment, IDENTITY_REVIEW_RECONSIDERATION: "disabled" })).toThrow();
+  });
+
   it("retains explicit rollback for self-relationship observation routing", () => {
     expect(parseIngestionConfig(requiredEnvironment).SELF_RELATIONSHIP_AS_OBSERVATION).toBeUndefined();
     expect(parseIngestionConfig({ ...requiredEnvironment, SELF_RELATIONSHIP_AS_OBSERVATION: "0" }).SELF_RELATIONSHIP_AS_OBSERVATION).toBe("0");

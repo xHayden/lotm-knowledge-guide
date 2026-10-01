@@ -282,17 +282,24 @@ export function projectComponentKindReviewPartition(input: {
   draftDecisions: readonly ChapterAssignmentDecision[];
   blocks: readonly SourceBlock[];
   priorObjectHandle: (target: KindReviewPriorTarget) => string;
+  revisionRoutedReferentHandles?: readonly string[];
 }): AcceptedComponentKindReviewPartition {
   const partitionHash = sha256(
     JSON.stringify({
       contract: "accepted-identity-partition-for-kind-review-v1",
       decisions: input.decisions,
       source: input.blocks,
+      ...(input.revisionRoutedReferentHandles?.length
+        ? { revisionRoutedReferentHandles: [...new Set(input.revisionRoutedReferentHandles)].sort() }
+        : {}),
     }),
   );
   const itemByHandle = new Map(
     input.items.map((item) => [item.handle, item] as const),
   );
+  if (input.revisionRoutedReferentHandles?.some((handle) => !itemByHandle.has(handle))) {
+    throw new Error("IDENTITY_REVIEW_KIND_REVISION_HANDLE_NOT_EXPOSED");
+  }
   const sourceOrderByHandle = new Map(
     input.items.map((item, index) => [item.handle, index] as const),
   );
@@ -303,10 +310,13 @@ export function projectComponentKindReviewPartition(input: {
     input.items,
     input.decisions,
     input.priorObjectHandle,
-    identityRevisionRoutedReferentHandles(
-      input.draftDecisions,
-      input.decisions,
-    ),
+    new Set([
+      ...identityRevisionRoutedReferentHandles(
+        input.draftDecisions,
+        input.decisions,
+      ),
+      ...(input.revisionRoutedReferentHandles ?? []),
+    ]),
   );
 
   return {

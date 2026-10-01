@@ -113,6 +113,7 @@ describe("reviewed identity context mapping", () => {
     });
     expect([output.distinctions[0]!.leftEntityId, output.distinctions[0]!.rightEntityId])
       .toEqual([continuingId, originalId].sort());
+    expect(output.distinctions[0]!.candidateBinding.judgmentContext).toBeUndefined();
   });
 
   it("keeps an alternate candidate handle bound to the same final prior ID", () => {
@@ -182,6 +183,96 @@ describe("reviewed identity context mapping", () => {
     });
     expect(output.distinctions[0]).toMatchObject({
       shownCompleteCurrentSources: [], inspectedCompleteCurrentSources: [],
+    });
+  });
+
+  it("keeps retained row provenance while publishing a revised meaning and a fresh row", () => {
+    const input = fixture();
+    input.acceptedComparisons = [input.acceptedComparisons[0]!, {
+      ...input.acceptedComparisons[1]!,
+      currentMeaning: "The original person understood in later source.",
+      meaningShownCompleteCurrentSourceBlockIds: ["b2"],
+      meaningInspectedCompleteCurrentSourceBlockIds: ["b2"],
+      rowSubjectMeanings: { c0: "The original person with the university history." },
+      candidateBindings: [...input.acceptedComparisons[1]!.candidateBindings,
+        { candidateHandle: "revision:r1:0", referentHandles: ["r0"], priorTarget: null }],
+      comparisons: [...input.acceptedComparisons[1]!.comparisons,
+        { candidateHandle: "revision:r1:0", candidateMeaning: "The continuing actor.",
+          rationale: "Later source explicitly separates the histories.", relationship: "different_objects",
+          shownCompleteCurrentSourceBlockIds: ["b2"], inspectedCompleteCurrentSourceBlockIds: ["b2"] }],
+    }, ...input.acceptedComparisons.slice(2)];
+    const output = buildReviewedIdentityContext(input);
+    expect(output.occurrences[1]).toMatchObject({
+      reviewedMeaning: "The original person understood in later source.",
+      shownCompleteCurrentSources: [{ sourceBlockId: "b2" }],
+      inspectedCompleteCurrentSources: [{ sourceBlockId: "b2" }],
+    });
+    expect(output.distinctions).toHaveLength(2);
+    expect(output.distinctions[0]).toMatchObject({
+      currentMeaning: "The original person with the university history.",
+      shownCompleteCurrentSources: [{ sourceBlockId: "b0" }, { sourceBlockId: "b1" }],
+      inspectedCompleteCurrentSources: [{ sourceBlockId: "b1" }],
+    });
+    expect(output.distinctions[0]!.candidateBinding.judgmentContext).toMatchObject({
+      currentMeaning: "The original person with the university history.",
+      shownCompleteCurrentSources: [{ sourceBlockId: "b0" }, { sourceBlockId: "b1" }],
+      inspectedCompleteCurrentSources: [{ sourceBlockId: "b1" }],
+    });
+    expect(output.distinctions[1]).toMatchObject({
+      currentMeaning: "The original person understood in later source.",
+      shownCompleteCurrentSources: [{ sourceBlockId: "b2" }],
+      inspectedCompleteCurrentSources: [{ sourceBlockId: "b2" }],
+    });
+    expect(output.distinctions[1]!.candidateBinding.judgmentContext).toMatchObject({
+      currentMeaning: "The original person understood in later source.",
+      shownCompleteCurrentSources: [{ sourceBlockId: "b2" }],
+      inspectedCompleteCurrentSources: [{ sourceBlockId: "b2" }],
+    });
+  });
+
+  it("projects replacement handles' preserved subject meaning into durable row context", () => {
+    const input = fixture();
+    const original = input.acceptedComparisons[1]!;
+    const replacementHandles = ["revision:r2:r1:0:0", "revision:r2:r1:0:1"];
+    input.acceptedComparisons = [input.acceptedComparisons[0]!, {
+      ...original,
+      currentMeaning: "Aggregate subject meaning.",
+      rowSubjectMeanings: {
+        c0: "Unrelated retained row meaning.",
+        [replacementHandles[0]!]: "Specific old row subject meaning.",
+        [replacementHandles[1]!]: "Specific old row subject meaning.",
+      },
+      candidateBindings: [...original.candidateBindings,
+        ...replacementHandles.map((candidateHandle) => ({ candidateHandle, referentHandles: ["r0"], priorTarget: null }))],
+      comparisons: [...original.comparisons,
+        ...replacementHandles.map((candidateHandle) => ({ candidateHandle,
+          candidateMeaning: "The continuing actor.", rationale: "Fresh source-backed difference.",
+          relationship: "different_objects" as const,
+          shownCompleteCurrentSourceBlockIds: ["b1"], inspectedCompleteCurrentSourceBlockIds: [] }))],
+    }, ...input.acceptedComparisons.slice(2)];
+    const output = buildReviewedIdentityContext(input);
+    expect(output.distinctions.map((row) => row.candidateHandle))
+      .toEqual(["c0", ...replacementHandles]);
+    expect(output.distinctions.map((row) => row.currentMeaning))
+      .toEqual(["Unrelated retained row meaning.", "Specific old row subject meaning.", "Specific old row subject meaning."]);
+    expect(output.distinctions.map((row) => row.candidateBinding.judgmentContext?.currentMeaning))
+      .toEqual(["Unrelated retained row meaning.", "Specific old row subject meaning.", "Specific old row subject meaning."]);
+  });
+
+  it("persists retained row exposure when reconsideration keeps the same wording", () => {
+    const input = fixture();
+    input.acceptedComparisons = [input.acceptedComparisons[0]!, {
+      ...input.acceptedComparisons[1]!,
+      meaningShownCompleteCurrentSourceBlockIds: ["b0", "b1", "b2"],
+      meaningInspectedCompleteCurrentSourceBlockIds: ["b1", "b2"],
+    }, ...input.acceptedComparisons.slice(2)];
+    const output = buildReviewedIdentityContext(input);
+    expect(output.occurrences[1]!.shownCompleteCurrentSources.map((source) => source.sourceBlockId))
+      .toEqual(["b0", "b1", "b2"]);
+    expect(output.distinctions[0]!.candidateBinding.judgmentContext).toMatchObject({
+      currentMeaning: input.acceptedComparisons[1]!.currentMeaning,
+      shownCompleteCurrentSources: [{ sourceBlockId: "b0" }, { sourceBlockId: "b1" }],
+      inspectedCompleteCurrentSources: [{ sourceBlockId: "b1" }],
     });
   });
 

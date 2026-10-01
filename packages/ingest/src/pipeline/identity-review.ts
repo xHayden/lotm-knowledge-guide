@@ -1600,13 +1600,17 @@ export async function reviewChapterAssignments(input: {
       "Inspect the complete chapter and review the controller-owned object partition. Revise only affected components when necessary, accept the correct working partition, then return only the completion status.",
   };
   const persistentContextEnabled = comparisonReview && input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0";
+  const reconsiderationEnabled = comparisonReview && input.config.IDENTITY_REVIEW_RECONSIDERATION !== "0";
   const cacheSchema = z.object({
     review: reviewOutputSchema,
     toolTrace: z.array(identityReviewTraceSchema),
     acceptedComparisons: z.array(acceptedIdentityComparisonSchema).optional(),
+    revisionRoutedReferentHandles: z.array(z.string().min(1)).optional(),
   }).superRefine((value, ctx) => {
     if (persistentContextEnabled && !value.acceptedComparisons)
       ctx.addIssue({ code: "custom", path: ["acceptedComparisons"], message: "IDENTITY_REVIEW_CONTEXT_CACHE_MISSING" });
+    if (value.revisionRoutedReferentHandles?.some((handle) => !itemByHandle.has(handle)))
+      ctx.addIssue({ code: "custom", path: ["revisionRoutedReferentHandles"], message: "IDENTITY_REVIEW_REVISION_HANDLE_NOT_EXPOSED" });
   });
   const cacheKey = {
       phase: "chapter_assignment_review",
@@ -1617,6 +1621,12 @@ export async function reviewChapterAssignments(input: {
         comparisonToolScopes: input.config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
         comparisonExactWordComparisons: input.config.IDENTITY_REVIEW_EXACT_WORD_COMPARISONS !== "0",
         comparisonCompactDifferences: input.config.IDENTITY_REVIEW_COMPACT_DIFFERENCES !== "0",
+        ...(reconsiderationEnabled ? {
+          comparisonReconsideration: true,
+          comparisonReconsiderationFingerprint: await moduleSourceFingerprint(
+            new URL("./identity-review-reconsideration.ts", import.meta.url).href,
+          ),
+        } : {}),
         ...(persistentContextEnabled ? { persistentContext: true } : {}),
         designationScope: input.config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0",
         contentFinalPhaseReserve: input.config.CONTENT_FINAL_PHASE_RESERVE !== "0",
@@ -2561,6 +2571,7 @@ export async function reviewChapterAssignments(input: {
       draftDecisions,
       blocks: input.blocks,
       priorObjectHandle: priorObjectReviewHandle,
+      revisionRoutedReferentHandles: cached.value.revisionRoutedReferentHandles,
     });
     eligibleKindComponentCount =
       kindPartition.requiredComponents.length;

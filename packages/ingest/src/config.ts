@@ -72,6 +72,10 @@ const environmentSchema = z.object({
   // Review one referent through explicit same-object comparisons. "0" restores
   // the whole-chapter mutable-partition review and its original model requests.
   IDENTITY_REVIEW_COMPARISONS: z.enum(["0", "1"]).optional(),
+  // A typed conflict in the focused comparison owner may open one separate,
+  // bounded same-turn reconsideration of affected private components. "0"
+  // restores the previous comparison requests, schema and controller path.
+  IDENTITY_REVIEW_RECONSIDERATION: z.enum(["0", "1"]).optional(),
   // Advertise each identity lookup's actual candidate scope, not all candidates.
   IDENTITY_REVIEW_TOOL_SCOPES: z.enum(["0", "1"]).optional(),
   // Require exact-word chapter candidates to be compared, never auto-joined.

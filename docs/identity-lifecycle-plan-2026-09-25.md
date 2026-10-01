@@ -307,6 +307,13 @@ reader, search, graph and direct routes at pre/post-collision chapter boundaries
 
 ### 5. Reconsideration and repair are different operations
 
+The [September 30 reconsideration plan](./identity-reconsideration-plan-2026-09-30.md)
+develops this work package against the subsequently recorded Chapter 19 stall.
+Its focused private-stage slice is implemented, but its live release gates
+remain pending. [Current pipeline](./pipeline.md) alone describes executable
+stage ownership and flag behavior; published historical correction remains a
+separate follow-on.
+
 | Situation | Owner and action |
 | --- | --- |
 | New name for the same private/current object | Normal identity continuation and naming; no repair |

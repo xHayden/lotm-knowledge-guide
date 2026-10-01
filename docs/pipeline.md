@@ -326,6 +326,57 @@ separate from this prior-facts lookup.
 An uncertain comparison can resolve later; an earlier explicit difference is
 not silently overridden. Published prior identities cannot be merged here.
 
+`IDENTITY_REVIEW_RECONSIDERATION` defaults on inside the comparison owner. A
+typed proposal that selects incompatible published priors, or repeats a join
+across an explicit private `different_objects` judgment after corrective
+feedback, can route the affected private components to a separate focused
+reconsideration operation. Required comparisons, duplicate checks and complete
+selected-source delivery still apply before routing. Ordinary comparison
+requests, schemas, tools and call counts are unchanged on a healthy turn; the
+model does not request a reconsideration field in that response. `0` restores
+the previous feedback/controller path for these conflicts.
+
+The reconsideration packet binds the triggering referent and complete selected
+components to their original source and candidate-set evidence. The affected
+set also includes holders of prior destinations in those original candidate
+sets. Candidate alternatives of those newly included holders stay available
+for historical row inspection, but cannot expand the set or become replacement
+destinations. Earlier decisions are revisable history, not new source facts. A
+dedicated model prompt and chapter-gated source/prior tools
+let the same identity owner propose a complete replacement at this turn. It
+may split, join, re-anchor or leave referents unresolved; code checks coverage,
+source and candidate provenance, and that no two published prior IDs merge.
+The response uses one `objects[]` list with a model-emitted `assignment` of
+`new`, `prior` or `unresolved`; `priorKey` and `anchorReferentHandle` are
+non-null only for a prior-bound object and null otherwise.
+For each affected comparison row, the owner explicitly retains its judgment
+and binding or replaces it with one or more fresh judgments, including
+`uncertain` where evidence is insufficient. No row can be deleted by a bare
+supersede action. Unrelated rows remain active. The accepted partition
+and active rows replace the affected private state atomically, then the
+controller advances to the next referent. There is no suffix rewind or routine
+second pass. Invalid generated protocol stays inside the same turn's
+initial-plus-three whole-operation retry envelope; deterministic provenance
+failures stop. Complete failed and superseded decisions remain in the private
+decision trail. The existing operational identity context receives only the
+coherent final assignments and active rows. A fresh revised meaning records
+only source blocks shown or inspected in that reconsideration invocation;
+retained judgments preserve their own earlier row-level exposure. Revised
+distinction rows retain their judgment-local meaning and validated source
+exposure in an optional typed `candidate_binding.judgmentContext` snapshot;
+next-chapter history reads prefer that snapshot and use the linked occurrence
+for legacy rows. The snapshot preserves provenance and supplies no new
+semantic judgment. This
+private route does not alter already published identities or claims;
+historical correction is follow-on
+work. See the [reconsideration plan](./identity-reconsideration-plan-2026-09-30.md)
+for the recorded failure and validation status.
+
+The one-hop closure bounds which components enter the packet, not its token
+size. A large component can still bring enough source or row actions to exceed
+the model context or output ceiling; this remains a measured-run risk, with no
+source or judgment silently trimmed to fit.
+
 A later designation can join an earlier group and bind it through its own
 prior candidate set. Receipt issuance retains that original anchor and candidate
 set. Every original referent survives in the complete reviewed assignment set,
@@ -340,8 +391,9 @@ Private per-referent audit spans record candidate-to-referent/prior bindings
 before generation, including interrupted or failed chapters. Successful review
 traces retain packets, bindings, model meanings, and complete tool/control
 payloads. Comparison-owner and shared-transport source fingerprints, tool-scope,
-exact-word-comparison, and batch-repair flags are cache/publication
-provenance. `IDENTITY_REVIEW_COMPARISONS=0` restores the original request and
+exact-word-comparison, reconsideration, and batch-repair flags and module
+fingerprints are cache/publication provenance.
+`IDENTITY_REVIEW_COMPARISONS=0` restores the original request and
 working-partition controller below; it does not change corpus records.
 The existing global `SEMANTIC_REVIEW_FAIL_CLOSED=0` rollback also selects that
 original controller, preserving its resolver-draft degradation behavior.
@@ -478,8 +530,10 @@ After the accepted partition and before materialization, a focused
 constrained-format model call (never a tool turn) reviews the object kind of
 each eligible component: every new root, plus prior roots whose stored kind is
 generic (`unknown`/`other`), conflicts with a member candidate kind, or whose
-component was revision-routed. The deterministic member-kind collapse above is
-the review baseline for new roots, so a keep decision preserves today's
+component was revision-routed, including a private reconsideration that
+revises comparison evidence without changing its final assignment. The
+deterministic member-kind collapse above is the review baseline for new roots,
+so a keep decision preserves today's
 extractor-derived kind; only a decision citing exact supplied-source evidence
 (one primary plus at most eight supporting spans from the ±3-block window
 around each member's evidence) can change it. An evidence-backed change

@@ -1,5 +1,36 @@
 import { books, documents, entities, ingestionRuns, reviewedIdentityDistinctions, reviewedIdentityOccurrences, sourceBlocks, type Database } from "@lotm/db";
 import { and, eq, getTableColumns, inArray, lte, or, sql } from "drizzle-orm";
+import { z } from "zod";
+
+const distinctionJudgmentSourceSchema = z.object({
+  sourceBlockId: z.string().min(1),
+  sourceBlockDatabaseId: z.string().min(1),
+  textHash: z.string().min(1),
+}).strict();
+const distinctionJudgmentContextSchema = z.object({
+  currentMeaning: z.string().trim().min(1),
+  shownCompleteCurrentSources: z.array(distinctionJudgmentSourceSchema),
+  inspectedCompleteCurrentSources: z.array(distinctionJudgmentSourceSchema),
+}).strict();
+
+/** Legacy rows use their linked occurrence; revised rows preserve judgment-local context. */
+export function preferredDistinctionJudgmentContext<Row extends {
+  candidateBinding: { candidateHandle: string; judgmentContext?: unknown };
+  currentMeaning: string;
+  shownCompleteCurrentSources: unknown;
+  inspectedCompleteCurrentSources: unknown;
+}>(row: Row) {
+  const candidate = row.candidateBinding.judgmentContext;
+  if (candidate === undefined) return row;
+  const parsed = distinctionJudgmentContextSchema.safeParse(candidate);
+  if (!parsed.success) throw new Error("IDENTITY_CONTEXT_JUDGMENT_CONTEXT_INVALID", { cause: parsed.error });
+  return {
+    ...row,
+    currentMeaning: parsed.data.currentMeaning,
+    shownCompleteCurrentSources: parsed.data.shownCompleteCurrentSources,
+    inspectedCompleteCurrentSources: parsed.data.inspectedCompleteCurrentSources,
+  };
+}
 
 type Input = {
   bookId: string;
@@ -167,7 +198,8 @@ async function loadLatestDistinctions(db: Database, input: Input, memberIds: rea
       eq(sourceBlocks.documentId, occurrence.sourceDocumentId),
       eq(sourceBlocks.textHash, occurrence.sourceBlockTextHash)))
     .as("ranked_identity_distinctions");
-  return db.select().from(ranked).where(eq(ranked.rawPairRank, 1));
+  const rows = await db.select().from(ranked).where(eq(ranked.rawPairRank, 1));
+  return rows.map(preferredDistinctionJudgmentContext);
 }
 
 type DistinctionWithCandidates = Omit<Awaited<ReturnType<typeof loadLatestDistinctions>>[number], "rawPairRank" | "sourceBlockOrder"> & {

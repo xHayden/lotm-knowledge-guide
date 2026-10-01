@@ -18,6 +18,11 @@ export const acceptedIdentityComparisonSchema = z.object({
   // can be clipped; the exact evidence quote is retained separately below.
   shownCompleteCurrentSourceBlockIds: z.array(z.string().min(1)),
   inspectedCompleteCurrentSourceBlockIds: z.array(z.string().min(1)),
+  // Focused identity reconsideration can revise the occurrence meaning while
+  // retaining older comparison rows and their exact original exposure.
+  meaningShownCompleteCurrentSourceBlockIds: z.array(z.string().min(1)).optional(),
+  meaningInspectedCompleteCurrentSourceBlockIds: z.array(z.string().min(1)).optional(),
+  rowSubjectMeanings: z.record(z.string(), z.string().trim().min(1)).optional(),
   candidateBindings: z.array(z.object({
     candidateHandle: z.string().min(1),
     referentHandles: z.array(z.string().min(1)),
@@ -31,6 +36,10 @@ export const acceptedIdentityComparisonSchema = z.object({
     candidateMeaning: z.string().min(1).refine((value) => value.trim().length > 0),
     rationale: z.string().min(1).refine((value) => value.trim().length > 0),
     relationship: z.enum(["same_object", "different_objects", "uncertain"]),
+    // A focused private revision can inspect new source for one row without
+    // rewriting the exposure recorded for unrelated earlier judgments.
+    shownCompleteCurrentSourceBlockIds: z.array(z.string().min(1)).optional(),
+    inspectedCompleteCurrentSourceBlockIds: z.array(z.string().min(1)).optional(),
   })),
 });
 export type AcceptedIdentityComparison = z.infer<typeof acceptedIdentityComparisonSchema>;
@@ -88,7 +97,14 @@ export interface ReviewedIdentityDistinctionRecord {
   reviewInputHash: string;
   referentHandle: string;
   candidateHandle: string;
-  candidateBinding: AcceptedIdentityComparison["candidateBindings"][number];
+  candidateBinding: AcceptedIdentityComparison["candidateBindings"][number] & {
+    /** Private row context when reconsideration changed the occurrence context. */
+    judgmentContext?: {
+      currentMeaning: string;
+      shownCompleteCurrentSources: ReviewedIdentityOccurrenceRecord["shownCompleteCurrentSources"];
+      inspectedCompleteCurrentSources: ReviewedIdentityOccurrenceRecord["inspectedCompleteCurrentSources"];
+    };
+  };
   /** Candidate-set exposure, not a fabricated occurrence-resolution receipt. */
   priorCandidateProvenance: BoundPriorIdentityCandidate | null;
   comparisonIndex: number;
@@ -248,8 +264,10 @@ export function buildReviewedIdentityContext(input: ReviewedIdentityContextInput
     // no complete-block exposure can be inferred from the target block ID.
     // Partial excerpts need typed refs from a future producer contract.
     sourcesByHandle.set(handle, {
-      shown: sourceRefs(comparison.shownCompleteCurrentSourceBlockIds, "SHOWN"),
-      inspected: sourceRefs(comparison.inspectedCompleteCurrentSourceBlockIds, "INSPECTED"),
+      shown: sourceRefs(comparison.meaningShownCompleteCurrentSourceBlockIds ??
+        comparison.shownCompleteCurrentSourceBlockIds, "SHOWN"),
+      inspected: sourceRefs(comparison.meaningInspectedCompleteCurrentSourceBlockIds ??
+        comparison.inspectedCompleteCurrentSourceBlockIds, "INSPECTED"),
     });
   }
 
@@ -288,6 +306,20 @@ export function buildReviewedIdentityContext(input: ReviewedIdentityContextInput
 
   const distinctions: ReviewedIdentityDistinctionRecord[] = [];
   const withoutPublishedPair: IdentityComparisonWithoutPublishedPair[] = [];
+  const sourceRefsForRow = (ids: readonly string[], label: string) => {
+    const seen = new Set<string>();
+    return ids.map((id) => {
+      if (seen.has(id)) throw new Error(`IDENTITY_CONTEXT_${label}_SOURCE_DUPLICATE`);
+      seen.add(id);
+      const block = blocks.get(id);
+      if (!block) throw new Error(`IDENTITY_CONTEXT_${label}_SOURCE_MISSING`);
+      return {
+        sourceBlockId: id,
+        sourceBlockDatabaseId: block.databaseId,
+        textHash: block.textHash,
+      };
+    });
+  };
   for (const comparison of input.acceptedComparisons) {
     const subjectId = finalIdForHandle(comparison.referentHandle);
     const bindingByHandle = new Map<string, AcceptedIdentityComparison["candidateBindings"][number]>();
@@ -339,6 +371,18 @@ export function buildReviewedIdentityContext(input: ReviewedIdentityContextInput
         throw new Error("IDENTITY_CONTEXT_DIFFERENT_OBJECTS_FINAL_ID_CONFLICT");
       if (decision.relationship !== "different_objects") continue;
       const [leftEntityId, rightEntityId] = [subjectId, candidateId].sort();
+      const rowCurrentMeaning = comparison.rowSubjectMeanings?.[decision.candidateHandle] ?? comparison.currentMeaning;
+      const rowShown = decision.shownCompleteCurrentSourceBlockIds
+        ? sourceRefsForRow(decision.shownCompleteCurrentSourceBlockIds, "SHOWN")
+        : sourceRefsForRow(comparison.shownCompleteCurrentSourceBlockIds, "SHOWN");
+      const rowInspected = decision.inspectedCompleteCurrentSourceBlockIds
+        ? sourceRefsForRow(decision.inspectedCompleteCurrentSourceBlockIds, "INSPECTED")
+        : sourceRefsForRow(comparison.inspectedCompleteCurrentSourceBlockIds, "INSPECTED");
+      const revisedRowContext = rowCurrentMeaning !== comparison.currentMeaning ||
+        comparison.meaningShownCompleteCurrentSourceBlockIds !== undefined ||
+        comparison.meaningInspectedCompleteCurrentSourceBlockIds !== undefined ||
+        decision.shownCompleteCurrentSourceBlockIds !== undefined ||
+        decision.inspectedCompleteCurrentSourceBlockIds !== undefined;
       distinctions.push({
         bookId: input.bookId,
         chapter: input.chapter,
@@ -348,19 +392,26 @@ export function buildReviewedIdentityContext(input: ReviewedIdentityContextInput
         reviewInputHash: input.reviewInputHash,
         referentHandle: comparison.referentHandle,
         candidateHandle: decision.candidateHandle,
-        candidateBinding: candidate,
+        candidateBinding: revisedRowContext ? {
+          ...candidate,
+          judgmentContext: {
+            currentMeaning: rowCurrentMeaning,
+            shownCompleteCurrentSources: rowShown,
+            inspectedCompleteCurrentSources: rowInspected,
+          },
+        } : candidate,
         priorCandidateProvenance,
         comparisonIndex,
         subjectEntityId: subjectId,
         candidateEntityId: candidateId,
         leftEntityId: leftEntityId!,
         rightEntityId: rightEntityId!,
-        currentMeaning: comparison.currentMeaning,
+        currentMeaning: rowCurrentMeaning,
         candidateMeaning: decision.candidateMeaning,
         rationale: decision.rationale,
         sourceOccurrenceCandidateId: bindings.get(comparison.referentHandle)!.candidateId,
-        shownCompleteCurrentSources: sourcesByHandle.get(comparison.referentHandle)!.shown,
-        inspectedCompleteCurrentSources: sourcesByHandle.get(comparison.referentHandle)!.inspected,
+        shownCompleteCurrentSources: rowShown,
+        inspectedCompleteCurrentSources: rowInspected,
       });
     }
   }

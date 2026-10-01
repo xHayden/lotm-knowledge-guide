@@ -303,6 +303,49 @@ describe("kind review eligibility and packet projection", () => {
     ]);
   });
 
+  it("routes a reconsidered settled prior even when its final assignment matches the draft", () => {
+    const assignments = [assignment({
+      candidateId: "c:army",
+      ref: "new:army",
+      preferredName: "Imperial Army",
+      blockId: "b2",
+      evidenceQuote: "Imperial Army",
+      kind: "organization",
+      initialDecision: {
+        referentId: "c:army",
+        decision: "existing",
+        candidateHandle: "prior:army",
+        designationKind: "name",
+      },
+      priorCandidates: [priorCandidate({
+        candidateHandle: "prior:army",
+        name: "Imperial Army",
+        kind: "organization",
+      })],
+    })];
+    const items = buildChapterAssignmentReviewItems(assignments, blocks);
+    const decisions = buildDraftChapterAssignmentDecisions(items);
+    const baseline = projectComponentKindReviewPartition({
+      items, decisions, draftDecisions: decisions, blocks,
+      priorObjectHandle: (target) => `prior-object:${target.candidateHandle}`,
+    });
+    expect(baseline.requiredComponents).toHaveLength(0);
+
+    const revised = projectComponentKindReviewPartition({
+      items, decisions, draftDecisions: decisions, blocks,
+      priorObjectHandle: (target) => `prior-object:${target.candidateHandle}`,
+      revisionRoutedReferentHandles: [items[0]!.handle],
+    });
+    expect(revised.partitionHash).not.toBe(baseline.partitionHash);
+    expect(revised.requiredComponents).toHaveLength(1);
+    expect(revised.requiredComponents[0]!.identityRoot.source).toBe("prior");
+    expect(() => projectComponentKindReviewPartition({
+      items, decisions, draftDecisions: decisions, blocks,
+      priorObjectHandle: (target) => `prior-object:${target.candidateHandle}`,
+      revisionRoutedReferentHandles: ["r999"],
+    })).toThrow("IDENTITY_REVIEW_KIND_REVISION_HANDLE_NOT_EXPOSED");
+  });
+
   it("holds the cross-component boundary invariants on a full projection", () => {
     // Production reviews one component per island call, so the donor's
     // cross-component arms (duplicate component/root/referent/evidence

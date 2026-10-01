@@ -518,6 +518,8 @@ export async function ensureProvenanceVersions(
     selfRelationshipAsObservation: config.SELF_RELATIONSHIP_AS_OBSERVATION !== "0",
     identityReviewSharedPriorHandles: config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES !== "0",
     identityReviewComparisons: identityComparisonReviewEnabled(config),
+    identityReviewReconsideration: identityComparisonReviewEnabled(config) &&
+      config.IDENTITY_REVIEW_RECONSIDERATION !== "0",
     identityReviewToolScopes: config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
     identityReviewExactWordComparisons: config.IDENTITY_REVIEW_EXACT_WORD_COMPARISONS !== "0",
     identityReviewCompactDifferences: config.IDENTITY_REVIEW_COMPACT_DIFFERENCES !== "0",
@@ -537,6 +539,11 @@ export async function ensureProvenanceVersions(
       identityReviewComparisonTransportFingerprint: await moduleSourceFingerprint(
         import.meta.resolve("@lotm/llm"),
       ),
+      ...(config.IDENTITY_REVIEW_RECONSIDERATION !== "0" ? {
+        identityReviewReconsiderationFingerprint: await moduleSourceFingerprint(
+          new URL("./identity-review-reconsideration.ts", import.meta.url),
+        ),
+      } : {}),
     } : {}),
     claimGroundingFingerprint: await claimGroundingModuleFingerprint(),
     // Deterministic safety-net flags recorded on the same precedent as

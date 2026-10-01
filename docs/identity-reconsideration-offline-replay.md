@@ -1,0 +1,435 @@
+# Private identity reconsideration: offline replay evidence
+
+The Chapter 19 archive was frozen before this implementation from decision-trail
+session `cb68fa15-933e-40b3-a48d-d21895d9c709`. The ignored private bundle is
+`.data/identity-reconsideration-20260930/ch19-archived-trail`; the derived
+fixture is `.data/identity-reconsideration-20260930/ch19-fixture-v3`. Preserve
+both with the database and original model audit backup. They contain source
+and complete private model/tool traces and must not enter Git or the reader.
+
+From the repository root, the existing typed exporter and verifier are:
+
+```sh
+pnpm audit:trail -- --chapter 19 --session cb68fa15-933e-40b3-a48d-d21895d9c709 --out .data/identity-reconsideration-20260930/ch19-archived-trail
+pnpm audit:trail -- --verify .data/identity-reconsideration-20260930/ch19-archived-trail
+```
+
+The export destination must be new. Verification reports `integrity=verified`,
+`coverage=recorded`, zero gaps, 1,937 records and 318 exact recorded requests.
+The bundle contains process-start code and raw ordered HTTP request/response
+bytes, not just reconstructed JSON objects. The parent identity cache record is
+`200d8bc9-9230-49c9-baa7-b54ea69cd1af`; its input contains 58 ordered
+referents, their original candidate cards, 62 source blocks and the production
+configuration. The accepted prefix has one completed comparison operation for
+each `r0` through `r31`, with normalized output and full tool trace. `r32`
+failed after four attempts. One later archived r32 request
+`029b7bc1-b40f-4295-ade1-b61e7b3a8329` is 154,082 UTF-8 bytes with SHA-256
+`ec8c32562e115bd2915f035f1652b27ac32fa531319e2b97c356924b1fbf1c65`.
+The first r32 request is 38,628 bytes with SHA-256
+`d31059a2fa7e5c37d511faf9912a1d1add46120295209c91ef766cf76bb69d7d`.
+The archived transport used `openai/gpt-6-luna`, temperature 0 and no HTTP
+`seed` field. The archive tool verifies this for all 51 r11/r29/r32 requests.
+This does not pin provider weights or make temp-0 output deterministic.
+
+From `packages/ingest`, the new read-only fixture inspection is:
+
+```sh
+node --import tsx src/audit/identity-reconsideration-archive.ts --bundle .data/identity-reconsideration-20260930/ch19-archived-trail
+IDENTITY_RECONSIDERATION_PACKET_METRICS=1 pnpm exec vitest run src/audit/identity-reconsideration-archive.test.ts src/audit/identity-reconsideration-prefix.test.ts
+IDENTITY_RECONSIDERATION_WIRE_METRICS=1 pnpm exec vitest run src/audit/identity-reconsideration-rollback.test.ts
+```
+
+`reconstructAcceptedPrefix` rebuilds the 32 accepted private groups using each
+turn's controller input and accepted result, then checks them against the
+recorded r32 candidate bindings. Original prior receipts come from each
+member's `priorCardSource`, not the selected group's anchor receipt: r29's
+original p47 candidate set differs from r11's. Complete source exposure comes
+from each turn's exact initial request (8 blocks for r11, 17 for r29, 18 for
+r32). The fixture retains all 58 chapter-catalog entries; original receipt
+handles for the unexecuted r33–r57 turns are explicitly unavailable. No later
+comparison output is invented.
+
+The focused production packet probe uses r32's last archived **unaccepted**
+two-prior proposal (`70310b91-4c26-4874-ab4a-653114ee1b5d`) as the trigger
+record. It selects exactly r11/r29/r32, with 39 revisable comparison rows, 13
+shown source blocks and 24 original prior options. Its prompt is 1,367 bytes,
+packet JSON 61,903 bytes, tool definitions 1,206 bytes and response schema
+2,482 bytes. Their 66,958-byte sum is a component measurement, not a complete
+HTTP request, a token estimate or a cost receipt. The test intercepts the
+production reconsideration packet builder before any transport call. No model,
+database or corpus write is involved. Earlier 27-row measurements omitted the
+r32 trigger row and are superseded.
+
+The flag-0 rollback test drives the current production comparison builder
+through all 32 archived accepted turns. On r0–r32, each first request's system
+text with exact schema, user packet string, and tool definitions match the
+archive byte-for-byte. The test invokes the actual structured-agent transport
+at r32 with `fetch` intercepted before network; its serialized first HTTP body
+matches the archived 38,628-byte request exactly. It then returns all 38
+archived raw HTTP responses across four r32 attempts. All 38 outgoing HTTP
+bodies, 26 tool names/arguments and the terminal
+`OLLAMA_AGENT_REQUIRED_WORK_STALLED` outcome match the archive. Source and
+candidate tool results are mechanically recomputed from frozen source and
+checked against the recorded results. The earlier-corpus tool returns its
+archived result; that result is not independently revalidated against a
+database. Complete failed-agent traces are suppressed from test
+stdout because they contain private source. This replay establishes failure
+fidelity of the current rollback controller, not semantic correctness or a
+new-arm recovery. Separate comparison tests cover byte and call-count equality
+for healthy ordinary flag arms under synthetic controls.
+
+## Local 31B teacher diagnostic (not a production gate)
+
+An audit-only executable calls the actual `reconsiderIdentityComponents` owner
+with the frozen r0–r31 prefix and the last **unaccepted** r32 proposal. It
+explicitly pins loopback Ollama, `gemma4:31b-mlx` and installed digest
+`637cc0ff15709212de4aa694be67e3af5e80533ca538c86ad69c53c511e40840`;
+it cannot fall back to Gateway. From `packages/ingest`, run one diagnostic with:
+
+```sh
+node --import tsx src/audit/identity-reconsideration-local-teacher.ts
+```
+
+The single 2026-10-01 execution is privately retained at
+`.data/identity-reconsideration-20260930/local-teacher/c7fc6b0e-9afc-4fe0-971e-d93d69a395b2/`.
+`metadata.json` records fixture and all 62 source-block hashes, model/runtime
+identity and the source/provenance limitations. `model-audit/` retains three
+exact ordered request bodies, complete raw responses, usage, controller events
+and the terminal failure. `result.json` retains the private attempt output and
+trace. All three HTTP responses were 200 and audit-complete. The requests were
+72,748, 83,263 and 92,543 UTF-8 bytes; Ollama reported 19,997, 22,048 and
+24,714 input tokens, 2,600, 2,614 and 2,614 output tokens, and 229,666,
+296,476 and 110,980 ms respectively. This totals 66,759 input and 7,828
+output tokens and 637,122 ms of reported provider duration, not a future
+production cost. The first request SHA-256 is
+`acad5581fd3bc1ae52a3aa602ff4b51b1db6017951f200e67b4511d835590298`.
+Those complete HTTP and provider-token receipts supersede the packet-component
+size as a measurement of this local request; they are not directly comparable
+to the older ordinary comparison operation's 154,082-byte later request.
+
+The teacher called neither source nor prior tools. Its first three proposals
+put r11/r29/r32 together under p46 and kept the old p47 relationships as
+`same_object`, rather than inventing a `different_objects` or `uncertain`
+split. Each proposal also duplicated one object ID across `newObjects` and
+`priorObjects`; the production controller gave two
+`IDENTITY_RECONSIDERATION_OBJECT_ID_DUPLICATE` repair prompts, then stopped
+with `OLLAMA_AGENT_REQUIRED_WORK_STALLED` on the unchanged progress key.
+A read-only mechanical clone of the first response, with only the duplicate
+new-object entry removed and object-endpoint anchors set to null, reaches
+`OLD_ENDPOINT_NOT_REJUDGED:r11:2:p:p47`. That clone is **not** a model
+correction, semantic gold or accepted response. The teacher never exercised
+the frozen historian. If a later local diagnostic does, the harness can serve
+only recorded candidate bindings and prior-tool snapshots, marking any
+query-mismatched snapshot or unavailable lookup explicitly; it does not query a
+live historian or fabricate a missing answer.
+
+This single teacher attempt is consistent with a published-root duplicate
+that the private-only stage cannot coherently rebind. It does not prove p46 and
+p47 are the same entity. No three-repeat battery was started on this
+potentially unrepresentable case. The hosted Luna semantic gate, feasible
+nearest controls, corrected-prefix counterfactual and reader run remain open.
+
+## Independent Jev source-only probe (observational)
+
+A separate read-only `typesafe-ai/jev` evaluation used the private case and
+provenance files in `.data/jev-audit/identity-reconsideration-pairs-20261001/`.
+Its exact packets, requests, results and provider metadata are retained in
+`.data/jev-audit/identity-reconsideration-pairs-20261001-live/`. Seven packets
+ran three times each: all 21 calls succeeded. The six synthetic controls were
+3/3 on their source-explicit expected choices. The three real questions in the
+seventh packet had no expected/gold labels in their state or manifest; Jev
+chose `insufficient_context` on all three repeats of each. Its `same_entity`
+probabilities were 0.26–0.33 for q0, 0.32–0.35 for q1 and 0.13–0.15 for q2.
+Summing the recorded Gateway metadata gives 35,067 input and 1,251 output
+tokens and $0.001472814 cost across the 21 calls. These are measured audit
+costs, not a production-run budget estimate. Jev's abstentions neither
+confirm nor refute a p47/p46 duplicate, and its choices cannot repair or
+authorize the identity stage. This is not the authoritative Luna
+failure/control gate; the source-expanded follow-up is recorded below.
+
+The separate expanded arm is retained at
+`.data/jev-audit/identity-reconsideration-pairs-20261001-expanded-live/`,
+with its case file and source-hash lineage at
+`.data/jev-audit/identity-reconsideration-pairs-20261001/expanded-cases.json`
+and `expanded-provenance.json`. It preserved the same three source-occurrence
+pairs, choice criteria and six controls, and added the previously omitted
+Chapter 13 Dunn/Nighthawk–Evernight bridge, Chapter 15 salary/Nighthawk
+context, Chapter 16 team context, and Chapter 17 contract context. Its 76
+source blocks include all 62 frozen Chapter 19 blocks. Across distinct source
+exports, all 62 Chapter 19 block text hashes and the four original older block
+texts match; database row IDs are not claimed equal. The funding question's
+block identifier changed from a private alias to canonical Chapter 15 `b49`;
+the endpoint text and question template did not change.
+
+All 21 expanded-arm calls succeeded. The same six synthetic controls were
+unanimous on their expected choices, but all three real questions again chose
+`insufficient_context` on all three repeats; the real packet still has no
+expected/gold labels. Its `same_entity` probabilities were 0.33–0.39 (q0),
+0.38–0.48 (q1) and 0.35–0.36 (q2). Recorded Gateway usage totals 36,903 input
+and 1,251 output tokens, costing $0.001549926 across the 21 audit calls.
+The added bridge raised some same-entity probabilities but did not change any
+choice. Neither arm proves or disproves a published duplicate, and neither is
+a production-model replay or permission to repair corpus state.
+
+## Chapter 15 final-review input audit (read-only)
+
+The private Chapter 15 trail from the same recorded session is at
+`.data/identity-reconsideration-20260930/ch15-archived-trail/` (verified
+integrity, recorded coverage, zero gaps, 5,066 records). A narrow private
+report with ordered card excerpts, complete prior-tool results, first exact
+request IDs and accepted outputs is
+`.data/identity-reconsideration-20260930/ch15-final-review-evidence.json`.
+The actual final
+comparison owner considered the earlier Church of Evernight object as `p18`
+(the Chapter 15 handle for the object later labeled `p46` in Chapter 19), not
+just in an initial resolver lookup. The first exact Luna requests for the
+Chapter 15 `r3` Judiciary-context Church and `r35` funding-context Church
+included its Chapter 3 origin and Chapter 13 latest reviewed-identity
+summaries; the exact first requests are
+`7584ca68-7cb7-4691-8d63-df0f28a39e4a` and
+`f28ca702-4664-4797-aacf-954a8b1fc9dc`, whose body hashes start
+`b6733f7a` and `54e316a7`. The complete prior-inspection events are
+`1dde065a-f734-4564-9a48-fa50560bbd2a` and
+`2916f47b-c543-4936-8073-0c5ea91f6ef1`.
+Although its ordinary candidate excerpt and facts were empty, both turns
+called `inspect_prior_target` and received the complete exact Chapter 3
+origin and Chapter 13 latest source blocks. The latest block explicitly
+connects the Nighthawk designation to the Church of Evernight. Empty
+excerpt/facts therefore did **not** mean this prior source was absent from
+final review.
+
+Both final comparisons nevertheless returned `uncertain` against that prior.
+The later funding mention was accepted as `same_object` with the earlier
+Chapter 15 Church mention, yielding final assignments `r3=new` and
+`r35=existing→r3`. The prior inspection exposed Chapter 13 `b4`, but not
+adjacent `b3`, which explicitly identifies Dunn Smith as a Nighthawk; Chapter
+15's full local-Nighthawk `b51` was inspected. This is a concrete
+bridge-neighborhood exposure gap, not evidence that the omission caused the
+model's uncertainty or that the two published roots are duplicates. Chapter
+15 is the earliest **observed** new-with-uncertainty decision in these
+inspected traces; whether it is a semantic false-new or the first cause is
+not proven. Retain the exact private
+request/tool trace for any proposed model-facing replay.
+
+## Frozen local controller controls and bounded old-contract run
+
+Three source-explicit synthetic controls are frozen privately in
+`.data/identity-reconsideration-20260930/local-controls-v1/`. `cases.json`
+contains only the model-visible source, original candidate receipts, prior
+facts and dependent comparison history. `expected-valid-responses.json` is
+separate and never enters the model packet. In s0, the current occurrence was
+incorrectly anchored to the Northgate Archive although the source explicitly
+distinguishes the Northgate Society; a valid replacement reanchors it to its
+own Society prior. In s1, two unrelated organizations share the generic
+designation “the Council”; the second is a new, separate object. Neither
+control has two published roots that the source says are identical. In s2,
+later source identifies an earlier generic “Society” as the same
+petition-signing Northgate Society, not the distinct Archive to which that
+earlier private occurrence had been attached. A valid response reanchors the
+earlier accepted occurrence and rejudges its old Archive endpoint. In s0 and
+s2, the triggering rows genuinely select both the old group and a different
+prior root; this is checked mechanically before packet capture.
+
+The preparation mode of
+`node --import tsx src/audit/identity-reconsideration-local-controls.ts`
+uses the production stage and validator with `fetch` intercepted before any
+network call. All three separately held expected responses pass
+`applyReconsideration`. Exact first local 31B request bodies and hashes are in
+`local-controls-v1/prepared-v4/`: s0 is 10,083 bytes, s1 is 8,277 bytes and
+s2 is 10,131 bytes. Earlier prepared directories are superseded and are not
+used by the guarded execution path.
+The case-file SHA-256 is
+`e7d32d7ba0e6ebc0347bf7956a7416a4cc68256f20cd3b5c88c26cdbd9225617`.
+The guarded execution path requires this reviewed hash and rechecks all three
+exact prepared first requests. It reports partition match separately from
+entity-level relationship-pair match against held-out synthetic expectations;
+neither check alone certifies semantic correctness.
+
+The approved old-contract run is retained at
+`.data/identity-reconsideration-20260930/local-controls-v1/runs/913b67c6-dbb2-40b7-b633-d5fc97cf200b/`.
+Only s0 ran three full independent controller attempts; each ended
+`OLLAMA_AGENT_REQUIRED_WORK_STALLED` with no applied state to score. They made
+9, 11 and 11 local Ollama requests, with 44,559/7,052, 64,457/8,741 and
+64,457/8,741 input/output tokens respectively. The provider-reported
+durations were 253,570, 350,766 and 351,800 ms; summed usage is 173,473
+input and 24,534 output tokens over 31 requests and 956,136 ms. Each attempt
+inspected chapter source once, never called the prior tool, and repeatedly
+received structural feedback including duplicate object IDs or incoherent
+membership/rows. This is a protocol/controller failure on a source-explicit
+*representable* control, not evidence of a wrong semantic choice. The runner
+was stopped after the third completed s0 result to avoid six more calls of the
+same old response shape. An s1 audit session was initialized at the boundary
+but has zero records and sent no HTTP request; s1 and s2 have no model results.
+The three frozen old-contract requests and expectations remain unchanged for
+comparison with a separately reviewed flat-response contract.
+
+## Flat-contract local controller battery (synthetic, not a Luna gate)
+
+The separate ignored fixture
+`.data/identity-reconsideration-20260930/local-controls-flat-v1/` retains the
+same model-visible cases byte-for-byte (SHA-256
+`e7d32d7ba0e6ebc0347bf7956a7416a4cc68256f20cd3b5c88c26cdbd9225617`).
+Only the held-out expected response encoding changed to the exclusive
+`objects[].assignment` contract (expected-file SHA-256
+`e3bcea6ee1e10d0634314a002deca4286546922ef1a2a28ba1b2274870460c5e`);
+its meanings and row actions did not change. The actual production
+`reconsiderIdentityComponents` builder generated the intercepted first HTTP
+bodies in `prepared-v2/`: s0 9,697 bytes, s1 7,891 bytes and s2 9,745 bytes.
+Their reviewed manifest SHA-256 is
+`d7f385ae233ba3e892e27fb90c74fb54eae095c2c7da01c8b8eef6f0c41b505c`.
+The manifest snapshots the uncommitted production stage source (SHA-256
+`a516f1014afc18344dbd3257382d3776bccfe689f37b2a44c0f60275d83a8124`)
+and audit harness source (SHA-256
+`6d696f29c6cf6f290c0f6083653c3416defed6756523f10846babca40013f11c`);
+execution checked both hashes and every prepared first wire before dispatch.
+Compared with old `prepared-v4`, the user packet is byte-identical except for
+`endpointInstructions`; tool definitions, transport options and system
+preamble are byte-identical. The complete HTTP bodies differ because the
+response schema changed. All three held-out flat responses pass the
+production validator and `applyReconsideration` before model execution.
+After this frozen battery, a read-only packet review found an exposure error
+in s0 and s2: old row `r1:1` advertised `r0` as its `originalAnchor`, because that
+descriptor was matched by logical prior key instead of the row's own original
+candidate receipt. `prepared-v2/` and the nine results below are **pre-fix**
+evidence and remain unchanged. The production descriptor lookup now matches
+the row's original candidate-set ID and candidate handle; its captured-request
+regression passed, and the mechanical selection was independently reviewed
+(post-fix stage-source SHA-256
+`31b731a916170288f133448920b11245ed73b5c5255c6ab2a261454644e8c40d`).
+The corrected capture and local controller battery below preserve these
+pre-fix artifacts. The pre-fix results alone do not establish whether this
+exposure error affected the answers.
+
+The reviewed, loopback-only `gemma4:31b-mlx` battery (installed digest
+`637cc0ff15709212de4aa694be67e3af5e80533ca538c86ad69c53c511e40840`)
+is at
+`.data/identity-reconsideration-20260930/local-controls-flat-v1/runs/892ce7e7-c52c-45fe-b864-9339c37f4ca1/`.
+Its `summary.json`, nine per-repeat result files and private `model-audit/`
+retain exact requests, raw responses, tool/controller events, usage, source
+hashes, model digest and failures. No Gateway, database historian or corpus
+writer was called. Each independent controller invocation inspected its two
+synthetic chapter-source blocks once and made no prior-history tool call.
+There was no outer retry beyond the stage's own controller feedback loop.
+
+| Control | Full-controller outcome | First post-source answer versus accepted answer | Final entity partition | Exact entity-level row-pair set |
+| --- | --- | --- | --- | --- |
+| s0, current wrong Archive anchor | 3/3 completed | Accepted on assistant turn 2 in all three repeats | 3/3 match | 3/3 match |
+| s1, generic-name namesake | 3/3 completed | Two `DIFFERENT_OBJECTS_FINAL_CONFLICT` feedback turns; accepted on turn 4 | 3/3 match | 0/3 exact match |
+| s2, earlier-private wrong Archive anchor | 3/3 completed | One `OLD_ENDPOINT_NOT_REJUDGED` feedback turn; accepted on turn 3 | 3/3 match | 3/3 match |
+
+The first proposed partition was already correct in all nine repeats; s1's
+initial errors concerned conflicting endpoint row actions, while s2 initially
+omitted rejudgment of an old endpoint. Final completion therefore should not
+be read as first-answer protocol compliance.
+
+For s1, all final outputs kept the Westport namesake new and separate from
+the Eastport prior, but each added an extra reflexive
+`new:r1 → new:r1 same_object` row. That is why exact row-pair scoring is
+false; it is not a false identity join, and the extra row has not been silently
+removed from the audit. s1 is a direct-stage negative control, **not** a
+production-trigger-qualified case with a second selected root or an explicit
+prior-difference trigger. s0 and s2 do exercise that trigger shape. The
+source-explicit synthetic expectations were reviewed separately from the
+model packet; these controls are not Chapter 19 gold labels.
+
+The nine invocations made 27 local HTTP requests: 2 per s0 repeat, 4 per s1
+repeat and 3 per s2 repeat. Exact outgoing HTTP body bytes totaled 293,052;
+Ollama reported 55,617 input tokens, 12,531 output tokens and 430,515 ms
+provider duration. Per repeat, s0 used 20,018 request-body bytes and
+3,950/661 input/output tokens (27,901, 14,445, 14,482 ms); s1 used 42,199
+bytes and 7,799 input tokens (1,710, 1,710, 1,698 output tokens; 62,425,
+41,301, 52,934 ms); s2 used 35,467 bytes and 6,790/1,810 tokens (107,129,
+55,856, 54,042 ms). These are provider receipts for the local synthetic
+battery, not Luna cost or a full-run projection. Final partition agreement
+after controller repair does not imply first-answer protocol compliance,
+source-grounded correctness on the real Chapter 19 ambiguity, or readiness
+to publish.
+
+### Receipt-exact corrected packet and local rerun
+
+The audit harness gained only a single-child `--prepared-dir` selector
+(defaulting to the old `prepared-v2`); preparation still intercepts `fetch`
+before any network request. From `packages/ingest`, these were the commands
+used for the reviewed v1 capture and separately authorized execution:
+
+```sh
+node --import tsx src/audit/identity-reconsideration-local-controls.ts --prepared-dir prepared-receipt-v1
+node --import tsx src/audit/identity-reconsideration-local-controls.ts --execute --prepared-dir prepared-receipt-v1 --reviewed-cases-hash e7d32d7ba0e6ebc0347bf7956a7416a4cc68256f20cd3b5c88c26cdbd9225617
+```
+
+The preparation command now refuses to overwrite its existing v1 artifacts.
+For another offline capture, choose a **new** private child name with
+`--prepared-dir`, review its manifest and first wires, and obtain separate
+authorization before executing; the old `prepared-v2/` and corrected
+`prepared-receipt-v1/` files are immutable evidence. The new private
+`prepared-receipt-v1/` manifest
+has SHA-256
+`b31f0ff24df416705307ab89dd64c4e83640c2f8df67afd48f74d1d8e09c1a67`,
+with the unchanged case and expected-response hashes above, the post-fix
+stage source hash above, and audit-harness source hash
+`f8abe76db75218a070f5c13d5f779396b148742299e9b76e634c51cec053cada`.
+The guarded execution checked both source snapshots and all three exact first
+wires. s0 is 9,697 bytes (SHA-256
+`3f423203375373b0b7942ee3a9f2aae806657b130b93d7992be7d446a6e070c1`),
+s1 is unchanged at 7,891 bytes (SHA-256
+`a173c6192e55d8686c0106df7aa89d7688040a5a3c94b53bed3cc1d47bb2d648`),
+and s2 is 9,757 bytes (SHA-256
+`dfe1ee446cbfe77aaebda6214baf208bde2aff1a59bb94fa07309f434466fe02`).
+An exact raw-HTTP reconstruction confirmed that the **only** changed wire
+fields are `revisableRows[3].candidateEndpoint.prior.originalAnchor`'s
+referent, designation, block and quote on row `r1:1` in s0 and s2, now
+describing r1's own receipt rather than r0's. System text, response schema,
+tools, transport options and every other user-packet field are byte-identical.
+
+The corrected, loopback-only 31B results are retained at
+`.data/identity-reconsideration-20260930/local-controls-flat-v1/runs/132f0538-1c81-4ed8-8ae5-11f1376f37c2/`.
+All nine independent full-controller invocations completed. First proposed
+partitions matched the held-out synthetic groups in 9/9; final partitions
+also matched 9/9. s0 was accepted on its first post-source answer in 3/3,
+with exact final row-pair matches 3/3. s1 needed two
+`DIFFERENT_OBJECTS_FINAL_CONFLICT` repair turns in every repeat; it kept the
+namesake separate, but exact row-pair matches remain 0/3 because of the same
+extra true reflexive new-object row. s2 needed one
+`OLD_ENDPOINT_NOT_REJUDGED` repair turn in every repeat; exact final row-pair
+matches were 3/3. Each run inspected chapter source once, made no prior
+historian call, and had no outer retry. These are controller outcomes, not
+first-answer protocol passes for s1/s2. The corrected synthetic pattern does
+not prove that the receipt fix caused, or did not cause, a semantic change in
+the real Chapter 19 ambiguity.
+
+The corrected nine runs made 27 local HTTP requests: 2/4/3 per s0/s1/s2
+repeat. Exact outgoing request-body bytes totaled 293,129. Ollama metadata
+reported 55,625 input tokens, 12,173 output tokens and 455,207 ms provider
+duration; raw response bytes totaled 56,343. Per-repeat request-body bytes
+were s0 20,018 each, s1 42,199/42,199/42,168, and s2 35,503 each.
+Per-repeat input/output tokens were s0 3,950/547 each, s1
+7,799/1,703, 7,799/1,710, 7,789/1,690, and s2 6,796/1,813,
+6,796/1,808, 6,796/1,808. Provider durations were s0
+25,016/12,014/12,084 ms, s1 60,772/42,118/80,276 ms, and s2
+110,723/56,585/55,619 ms. These are local synthetic receipts, not a Luna
+or full-run cost estimate. No Gateway, database historian, corpus writer or
+ingestion restart was used.
+
+The following release evidence remains outstanding:
+
+- An authoritative Luna replay of the failure and nearest legitimate controls,
+  at least three repetitions each, scored at entity level; a source-reviewed
+  corrected-prefix counterfactual and meaningful reader run. This offline
+  fixture and local synthetic battery do not assign gold to p46 or p47 or
+  prove a correction. The real historical published-root ambiguity may be
+  outside the private-only stage's coherent correction scope.
+- The standing joint gate's incomplete 31B coverage. Its recorded first-response
+  result is 16/17 blocking cases, with the frozen b84 case unconverged; the
+  earlier 17/17 result was on 26B. The nonblocking Chapter 26 diagnostic also
+  remains a separate known failure. This work has not rerun or waived the gate.
+
+The fixture, byte replay and rollback tests made no model calls. The local
+teacher diagnostic made three recorded loopback Ollama calls, and the bounded
+old-contract s0 controls made 31; the pre-fix and corrected flat-contract
+batteries made 27 each. The
+two Jev probes made 42 recorded Gateway evaluation calls in total. A typed
+read-only local database snapshot attempt could not export Chapter 19 because
+the current reader boundary is earlier, so the source expansion used the
+previously retained typed export instead. None of this work made a hosted
+generative call, live historian query, corpus write, ingestion restart, reset
+or publication.

@@ -670,6 +670,20 @@ export const reviewedIdentityDistinctions = knowledgeSchema.table(
       candidateHandle: string;
       referentHandles: string[];
       priorTarget: { candidateSetId: string; candidateHandle: string } | null;
+      /** Original model judgment context for a revised comparison row. */
+      judgmentContext?: {
+        currentMeaning: string;
+        shownCompleteCurrentSources: ReadonlyArray<{
+          sourceBlockId: string;
+          sourceBlockDatabaseId: string;
+          textHash: string;
+        }>;
+        inspectedCompleteCurrentSources: ReadonlyArray<{
+          sourceBlockId: string;
+          sourceBlockDatabaseId: string;
+          textHash: string;
+        }>;
+      };
     }>().notNull(),
     priorCandidateProvenance: jsonb("prior_candidate_provenance").$type<{
       candidateSetId: string;

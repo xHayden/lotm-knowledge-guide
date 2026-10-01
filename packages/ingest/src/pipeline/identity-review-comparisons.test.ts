@@ -59,7 +59,7 @@ const assignments = ["Nera", "The captain", "Nera's face"].map(
 );
 // Keep the original controller battery on its original wire contract. The
 // default-on contract has its own controls below, not upgraded legacy mocks.
-const config = { OLLAMA_EXTRACTION_MODEL: "fixture", IDENTITY_REVIEW_DESIGNATION_SCOPE: "0", IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: "0", IDENTITY_REVIEW_COMPACT_DIFFERENCES: "0", IDENTITY_REVIEW_PERSISTENT_CONTEXT: "0" } as IngestionConfig;
+const config = { OLLAMA_EXTRACTION_MODEL: "fixture", IDENTITY_REVIEW_RECONSIDERATION: "0", IDENTITY_REVIEW_DESIGNATION_SCOPE: "0", IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: "0", IDENTITY_REVIEW_COMPACT_DIFFERENCES: "0", IDENTITY_REVIEW_PERSISTENT_CONTEXT: "0" } as IngestionConfig;
 const result = (
   comparisons: Array<{
     candidateHandle: string;
@@ -101,21 +101,349 @@ function receiveSource(options: Options) {
   });
   return readiness.feedback;
 }
-function run(input = assignments, historian = {} as Historian, runtimeConfig = config) {
-  const items = buildChapterAssignmentReviewItems(input, blocks);
+function run(input = assignments, historian = {} as Historian, runtimeConfig = config,
+  sourceBlocks: readonly SourceBlock[] = blocks) {
+  const items = buildChapterAssignmentReviewItems(input, sourceBlocks);
   return reviewIdentityComparisons({
     config: runtimeConfig,
     chapter: 2,
     items,
-    blocks,
+    blocks: sourceBlocks,
     draftDecisions: buildDraftChapterAssignmentDecisions(items),
     historian,
     priorObjectHandle: (target) => target.candidateHandle,
   });
 }
+function focusedConflictFixture() {
+  const priorCandidates = ["p46", "p47"].map((candidateHandle) => ({
+    candidateHandle, name: candidateHandle, nameKind: "name" as const,
+    matchedDesignation: null, kind: "organization", firstKnownChapter: 1,
+    exactMatch: false, lexicalMatch: true, semanticDistance: null, excerpt: candidateHandle,
+  }));
+  const chapter = assignments.slice(0, 2).map((assignment, index) => ({
+    ...assignment, priorCandidates: index === 0 ? priorCandidates : priorCandidates.slice(0, 1),
+  }));
+  const sourceBlocks = blocks.concat([
+    { ...blocks[2]!, id: "b3", order: 3, text: "An unrelated interval.",
+      startCodePoint: 150, endCodePoint: 150 + "An unrelated interval.".length },
+    { ...blocks[2]!, id: "b4", order: 4, text: "A remote witness appeared.",
+      startCodePoint: 200, endCodePoint: 200 + "A remote witness appeared.".length },
+  ]);
+  const accepted = {
+    objects: [{ objectId: "church", members: ["r0", "r1"], assignment: "prior",
+      priorKey: "p46", anchorReferentHandle: "r0" }],
+    meanings: [
+      { referentHandle: "r0", currentMeaning: "Nera in the source.", evidenceBlockId: "b0", evidenceQuote: "Nera" },
+      { referentHandle: "r1", currentMeaning: "The captain in the source.", evidenceBlockId: "b1", evidenceQuote: "The captain" },
+    ],
+    rowActions: [
+      { rowId: "r0:0", action: "replace", replacements: [{
+        endpoint: { kind: "prior", id: "p47", anchorReferentHandle: "r0" },
+        relationship: "different_objects", candidateMeaning: "The other prior.",
+        rationale: "The source distinguishes it.", evidenceBlockIds: ["b0"],
+      }] },
+      { rowId: "r1:0", action: "replace", replacements: [
+        { endpoint: { kind: "object", id: "church", anchorReferentHandle: null },
+          relationship: "same_object", candidateMeaning: "The current object.",
+          rationale: "The source joins it.", evidenceBlockIds: ["b1"] },
+        { endpoint: { kind: "prior", id: "p47", anchorReferentHandle: "r0" },
+          relationship: "different_objects", candidateMeaning: "The other prior.",
+          rationale: "The source distinguishes it.", evidenceBlockIds: ["b1"] },
+      ] },
+      { rowId: "r1:1", action: "retain", replacements: [] },
+    ],
+  };
+  return { chapter, sourceBlocks, accepted };
+}
 beforeEach(() => vi.clearAllMocks());
 
 describe("comparison identity owner", () => {
+  it.each([
+    { name: "legacy flags", base: config, assignmentCount: 1, expectedCalls: 1 },
+    { name: "combined default-on flags", base: { OLLAMA_EXTRACTION_MODEL: "fixture" } as IngestionConfig, assignmentCount: 2, expectedCalls: 2 },
+  ])("keeps healthy $name comparison wires and call counts identical across reconsideration arms", async ({ base, assignmentCount, expectedCalls }) => {
+    const continuationText = "Nera, the captain, smiled.";
+    const controlBlocks = assignmentCount === 2
+      ? [blocks[0]!, { ...blocks[1]!, text: continuationText,
+          endCodePoint: blocks[1]!.startCodePoint + [...continuationText].length }, ...blocks.slice(2)]
+      : blocks;
+    const controlAssignments = assignmentCount === 2
+      ? [assignments[0]!, { ...assignments[1]!, entity: {
+          ...assignments[1]!.entity, preferredName: "the captain", evidenceQuote: "the captain",
+        }, context: continuationText }]
+      : assignments.slice(0, 1);
+    const wires: string[][] = [[], []];
+    let arm = 0;
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, tools, _execute, options = {}) => {
+      wires[arm]!.push(JSON.stringify({ schema: z.toJSONSchema(schema), messages, tools }));
+      const packet = JSON.parse(messages[1]!.content!);
+      const first = packet.currentReferent.referentHandle === "r0";
+      const value = base.IDENTITY_REVIEW_DESIGNATION_SCOPE === "0"
+        ? result()
+        : {
+            ...result(first ? [] : [{ candidateHandle: "c0", relationship: "same_object" }]),
+            designationKind: first ? "name" : null,
+            designationText: first ? "Nera" : null,
+          };
+      final(options, value);
+      if (!first) {
+        const feedback = receiveSource(options);
+        expect(feedback).toContain("inspectCandidates");
+        final(options, value, 2);
+        expect(options.finalReadiness?.()).toEqual({ ready: true });
+      }
+      return schema.parse(value);
+    });
+    for (const flag of ["0", "1"] as const) {
+      await run(controlAssignments, {} as Historian, {
+        ...base, IDENTITY_REVIEW_RECONSIDERATION: flag,
+      }, controlBlocks);
+      arm++;
+    }
+    expect(wires[0]).toHaveLength(expectedCalls);
+    expect(wires[1]).toHaveLength(expectedCalls);
+    expect(wires[1]).toEqual(wires[0]);
+  });
+  it("routes a ready typed prior conflict to one focused owner call and then advances", async () => {
+    const previous = ["p46", "p47"].map((candidateHandle) => ({
+      candidateHandle, name: candidateHandle, nameKind: "name" as const,
+      matchedDesignation: null, kind: "organization", firstKnownChapter: 1,
+      exactMatch: false, lexicalMatch: true, semanticDistance: null, excerpt: candidateHandle,
+    }));
+    const chapter = assignments.slice(0, 2).map((assignment, index) => ({
+      ...assignment,
+      priorCandidates: index === 0 ? previous : [{ ...previous[0]!, name: "p46 via r1", excerpt: "r1-specific p46 excerpt" }],
+    }));
+    const calls: Array<{ schema: unknown; messages: unknown; tools: unknown }> = [];
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, tools, _execute, options = {}) => {
+      calls.push({ schema: z.toJSONSchema(schema), messages, tools });
+      const packet = JSON.parse(messages[1]!.content!);
+      if (messages[0]!.content!.includes("one focused reconsideration")) {
+        expect(packet.triggeringReferentHandle).toBe("r1");
+        expect(packet.revisableRows.map((row: { rowId: string }) => row.rowId))
+          .toEqual(["r0:0", "r1:0", "r1:1"]);
+        expect(packet.revisableRows.find((row: { rowId: string }) => row.rowId === "r1:1")
+          .candidateEndpoint.prior).toMatchObject({
+            priorKey: "p46", designation: "p46 via r1", originalAnchor: { referentHandle: "r1" },
+          });
+        const response = {
+          objects: [{ objectId: "church", members: ["r1", "r0"], assignment: "prior",
+            priorKey: "p46", anchorReferentHandle: "r0" }],
+          meanings: [
+            { referentHandle: "r0", currentMeaning: "The person Nera.", evidenceBlockId: "b0", evidenceQuote: "Nera" },
+            { referentHandle: "r1", currentMeaning: "The captain.", evidenceBlockId: "b1", evidenceQuote: "The captain" },
+          ],
+          rowActions: [
+            { rowId: "r0:0", action: "replace", replacements: [{ endpoint: { kind: "prior", id: "p47", anchorReferentHandle: "r0" }, relationship: "different_objects", candidateMeaning: "The old candidate.", rationale: "Source distinguishes this candidate.", evidenceBlockIds: ["b0"] }] },
+            { rowId: "r1:0", action: "replace", replacements: [
+              { endpoint: { kind: "object", id: "church", anchorReferentHandle: null }, relationship: "same_object", candidateMeaning: "The current object.", rationale: "Source identifies the object.", evidenceBlockIds: ["b1"] },
+              { endpoint: { kind: "prior", id: "p47", anchorReferentHandle: "r0" }, relationship: "different_objects", candidateMeaning: "The other prior.", rationale: "Source separates the prior.", evidenceBlockIds: ["b1"] },
+            ] },
+            { rowId: "r1:1", action: "retain", replacements: [] },
+          ],
+        };
+        final(options, response);
+        expect(options.finalReadiness?.()).toEqual({ ready: true });
+        return schema.parse(response);
+      }
+      const first = packet.currentReferent.referentHandle === "r0";
+      const value = result(first
+        ? [{ candidateHandle: "c1", relationship: "same_object" }]
+        : [{ candidateHandle: "c0", relationship: "same_object" }, { candidateHandle: "c1", relationship: "same_object" }]);
+      final(options, value);
+      if (!first) {
+        receiveSource(options);
+        final(options, value, 2);
+      }
+      return schema.parse(value);
+    });
+    const reviewed = await run(chapter, {} as Historian, {
+      ...config, IDENTITY_REVIEW_RECONSIDERATION: "1",
+    });
+    expect(calls).toHaveLength(3);
+    expect(reviewed.revisionRoutedReferentHandles).toEqual(["r0", "r1"]);
+    expect(reviewed.review.decisions).toMatchObject([
+      { referentHandle: "r0", decision: "existing", targetHandle: "p0" },
+      { referentHandle: "r1", decision: "existing", targetHandle: "r0" },
+    ]);
+    expect(reviewed.acceptedComparisons).toBeUndefined();
+    expect(reviewed.toolTrace.at(-1)?.toolName).toBe("identity_reconsideration_decision");
+    expect(reviewed.toolTrace.at(-1)?.arguments).toMatchObject({
+      trigger: "incompatible_priors", referentHandle: "r1", originalComparisonCount: 2,
+    });
+  });
+  it("gives an earlier-difference crossing ordinary feedback before routing its repeated proposal", async () => {
+    let focused = 0;
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, tools, _execute, options = {}) => {
+      const packet = JSON.parse(messages[1]!.content!);
+      if (messages[0]!.content!.includes("one focused reconsideration")) {
+        focused++;
+        expect((tools as Array<{ function: { name: string } }>).map((tool) => tool.function.name)).toEqual(["inspect_chapter_source"]);
+        const response = {
+          objects: [
+            { objectId: "one", members: ["r0", "r2"], assignment: "new", priorKey: null, anchorReferentHandle: null },
+            { objectId: "two", members: ["r1"], assignment: "new", priorKey: null, anchorReferentHandle: null },
+          ],
+          meanings: [
+            { referentHandle: "r0", currentMeaning: "Nera.", evidenceBlockId: "b0", evidenceQuote: "Nera" },
+            { referentHandle: "r1", currentMeaning: "The captain.", evidenceBlockId: "b1", evidenceQuote: "The captain" },
+            { referentHandle: "r2", currentMeaning: "Nera's face.", evidenceBlockId: "b2", evidenceQuote: "Nera's face" },
+          ],
+          rowActions: [
+            { rowId: "r1:0", action: "retain", replacements: [] },
+            { rowId: "r2:0", action: "retain", replacements: [] },
+            { rowId: "r2:1", action: "replace", replacements: [{
+              endpoint: { kind: "object", id: "two", anchorReferentHandle: null },
+              relationship: "different_objects", candidateMeaning: "The other object.",
+              rationale: "The source keeps them apart.", evidenceBlockIds: ["b2"],
+            }] },
+          ],
+        };
+        final(options, response);
+        expect(options.finalReadiness?.()).toEqual({ ready: true });
+        return schema.parse(response);
+      }
+      const handle = packet.currentReferent.referentHandle;
+      const value = result(handle === "r0" ? [] : handle === "r1"
+        ? [{ candidateHandle: "c0", relationship: "different_objects" }]
+        : [{ candidateHandle: "c0", relationship: "same_object" }, { candidateHandle: "c1", relationship: "same_object" }]);
+      final(options, value);
+      if (handle === "r2") {
+        const sourceFeedback = receiveSource(options);
+        expect(sourceFeedback).toContain("inspectCandidates");
+        final(options, value, 2);
+        const differenceFeedback = receiveSource(options);
+        expect(differenceFeedback).toContain("contradictoryEarlierComparisons");
+        final(options, value, 3);
+        expect(options.finalReadiness?.()).toEqual({ ready: true });
+      }
+      return schema.parse(value);
+    });
+    const reviewed = await run(assignments, {} as Historian, {
+      ...config, IDENTITY_REVIEW_RECONSIDERATION: "1",
+    });
+    expect(focused).toBe(1);
+    expect(reviewed.review.decisions).toMatchObject([
+      { referentHandle: "r0", decision: "new" },
+      { referentHandle: "r1", decision: "new" },
+      { referentHandle: "r2", decision: "existing", targetHandle: "r0" },
+    ]);
+  });
+  it("retries an invalid focused replacement within the same whole-turn envelope", async () => {
+    const priorCandidates = ["p46", "p47"].map((candidateHandle) => ({
+      candidateHandle, name: candidateHandle, nameKind: "name" as const,
+      matchedDesignation: null, kind: "organization", firstKnownChapter: 1,
+      exactMatch: false, lexicalMatch: true, semanticDistance: null, excerpt: candidateHandle,
+    }));
+    const chapter = assignments.slice(0, 2).map((assignment, index) => ({
+      ...assignment, priorCandidates: index === 0 ? priorCandidates : priorCandidates.slice(0, 1),
+    }));
+    let comparisonCalls = 0, focusedCalls = 0;
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, execute, options = {}) => {
+      if (messages[0]!.content!.includes("one focused reconsideration")) {
+        focusedCalls++;
+        return schema.parse({ objects: [], meanings: [], rowActions: [] });
+      }
+      comparisonCalls++;
+      const first = JSON.parse(messages[1]!.content!).currentReferent.referentHandle === "r0";
+      if (!first) await execute("inspect_candidate", { candidateHandle: "c0" });
+      const value = result(first
+        ? [{ candidateHandle: "c1", relationship: "same_object" }]
+        : [{ candidateHandle: "c0", relationship: "same_object" }, { candidateHandle: "c1", relationship: "same_object" }]);
+      final(options, value);
+      return schema.parse(value);
+    });
+    await expect(run(chapter, {} as Historian, { ...config, IDENTITY_REVIEW_RECONSIDERATION: "1" }))
+      .rejects.toThrow("OLLAMA_STRUCTURED_SCHEMA_INVALID:IDENTITY_RECONSIDERATION_MEMBER_COVERAGE");
+    expect(comparisonCalls).toBe(5);
+    expect(focusedCalls).toBe(4);
+  });
+  it("retries a failed focused call with fresh proposal, exposure, trace, and original rows", async () => {
+    const { chapter, sourceBlocks, accepted } = focusedConflictFixture();
+    const tentative = { ...accepted, meanings: [
+      { referentHandle: "r0", currentMeaning: "The remote witness.", evidenceBlockId: "b4", evidenceQuote: "A remote witness" },
+      accepted.meanings[1]!,
+    ] };
+    const packets: string[] = [];
+    let focusedCalls = 0;
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, execute, options = {}) => {
+      const packet = JSON.parse(messages[1]!.content!);
+      if (messages[0]!.content!.includes("one focused reconsideration")) {
+        packets.push(messages[1]!.content!);
+        expect(packet.revisableRows.map((row: { rowId: string }) => row.rowId))
+          .toEqual(["r0:0", "r1:0", "r1:1"]);
+        expect(packet.oldComponents).toMatchObject([{ members: ["r0"], priorKey: "p47" }]);
+        expect(packet.sourceBlocks.map((block: { id: string }) => block.id)).not.toContain("b4");
+        if (focusedCalls++ === 0) {
+          expect(options.seed).toBe(42);
+          await execute("inspect_chapter_source", { blockIds: ["b4"] });
+          final(options, tentative);
+          expect(options.finalReadiness?.()).toEqual({ ready: true });
+          throw new Error("OLLAMA_TIMEOUT");
+        }
+        expect(options.seed).toBe(43);
+        expect(options.finalReadiness?.()).toEqual({ ready: true });
+        final(options, tentative);
+        expect(options.finalReadiness?.()).toMatchObject({
+          ready: false, feedback: expect.stringContaining("MEANING_SOURCE_INVALID:r0:b4"),
+        });
+        final(options, accepted, 2);
+        expect(options.finalReadiness?.()).toEqual({ ready: true });
+        return schema.parse(accepted);
+      }
+      const first = packet.currentReferent.referentHandle === "r0";
+      if (!first) await execute("inspect_candidate", { candidateHandle: "c0" });
+      const value = result(first
+        ? [{ candidateHandle: "c1", relationship: "same_object" }]
+        : [{ candidateHandle: "c0", relationship: "same_object" }, { candidateHandle: "c1", relationship: "same_object" }]);
+      final(options, value);
+      return schema.parse(value);
+    });
+    const reviewed = await run(chapter, {} as Historian,
+      { ...config, IDENTITY_REVIEW_RECONSIDERATION: "1" }, sourceBlocks);
+    expect(focusedCalls).toBe(2);
+    expect(packets[1]).toBe(packets[0]);
+    expect(reviewed.review.decisions).toMatchObject([
+      { referentHandle: "r0", decision: "existing", targetHandle: "p0" },
+      { referentHandle: "r1", decision: "existing", targetHandle: "r0" },
+    ]);
+    expect(reviewed.toolTrace.at(-1)?.result).toMatchObject({ inspectedBlockIds: [],
+      trace: [{ phase: "assistant", turn: 1 }, { phase: "assistant", turn: 2 }] });
+  });
+  it("propagates focused-call cancellation without retrying or advancing to another referent", async () => {
+    const { chapter, sourceBlocks, accepted } = focusedConflictFixture();
+    const input = [...chapter, assignments[2]!];
+    const originalInput = JSON.stringify(input);
+    const abort = new DOMException("Operation cancelled", "AbortError");
+    const visited: string[] = [];
+    let focusedCalls = 0;
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, execute, options = {}) => {
+      const packet = JSON.parse(messages[1]!.content!);
+      if (messages[0]!.content!.includes("one focused reconsideration")) {
+        focusedCalls++;
+        expect(packet.revisableRows.map((row: { rowId: string }) => row.rowId))
+          .toEqual(["r0:0", "r1:0", "r1:1"]);
+        expect(packet.oldComponents).toMatchObject([{ members: ["r0"], priorKey: "p47" }]);
+        await execute("inspect_chapter_source", { blockIds: ["b4"] });
+        final(options, accepted);
+        expect(options.finalReadiness?.()).toEqual({ ready: true });
+        throw abort;
+      }
+      const handle = packet.currentReferent.referentHandle;
+      visited.push(handle);
+      if (handle === "r1") await execute("inspect_candidate", { candidateHandle: "c0" });
+      const value = result(handle === "r0"
+        ? [{ candidateHandle: "c1", relationship: "same_object" }]
+        : [{ candidateHandle: "c0", relationship: "same_object" }, { candidateHandle: "c1", relationship: "same_object" }]);
+      final(options, value);
+      return schema.parse(value);
+    });
+    await expect(run(input, {} as Historian,
+      { ...config, IDENTITY_REVIEW_RECONSIDERATION: "1" }, sourceBlocks)).rejects.toBe(abort);
+    expect(focusedCalls).toBe(1);
+    expect(visited).toEqual(["r0", "r1"]);
+    expect(JSON.stringify(input)).toBe(originalInput);
+  });
   it("retries whitespace-only operational meaning inside the owner, before publication", async () => {
     let attempts = 0;
     vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, _messages, _tools, _execute, options = {}) => {

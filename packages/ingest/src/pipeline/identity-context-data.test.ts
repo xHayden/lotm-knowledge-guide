@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { getConfig } from "../config";
 import { sha256 } from "../lib/hash";
-import { loadReviewedIdentityContextForCandidates } from "./identity-context-data";
+import { loadReviewedIdentityContextForCandidates, preferredDistinctionJudgmentContext } from "./identity-context-data";
 import { publishChapter } from "./ingest";
 import type { ExtractionOutput } from "./contracts";
 import type { Historian } from "./historian";
@@ -15,6 +15,36 @@ vi.mock("./ollama", async original => ({ ...await original<typeof import("./olla
 }));
 
 const scratch = "lotm_identity_context_scratch_20260925_sol1";
+
+describe("stored distinction judgment context", () => {
+  const occurrence = {
+    candidateBinding: { candidateHandle: "c0", referentHandles: ["r1"], priorTarget: null },
+    currentMeaning: "Occurrence's later meaning.",
+    shownCompleteCurrentSources: [],
+    inspectedCompleteCurrentSources: [],
+  };
+  it("prefers a typed revised-row snapshot and preserves legacy fallback", () => {
+    expect(preferredDistinctionJudgmentContext(occurrence)).toBe(occurrence);
+    const source = { sourceBlockId: "b0", sourceBlockDatabaseId: "block-id", textHash: "hash" };
+    const revised = preferredDistinctionJudgmentContext({
+      ...occurrence,
+      candidateBinding: { ...occurrence.candidateBinding, judgmentContext: {
+        currentMeaning: "The retained row's original meaning.",
+        shownCompleteCurrentSources: [source],
+        inspectedCompleteCurrentSources: [source],
+      } },
+    });
+    expect(revised).toMatchObject({
+      currentMeaning: "The retained row's original meaning.",
+      shownCompleteCurrentSources: [source],
+      inspectedCompleteCurrentSources: [source],
+    });
+    expect(() => preferredDistinctionJudgmentContext({
+      ...occurrence,
+      candidateBinding: { ...occurrence.candidateBinding, judgmentContext: { currentMeaning: "" } },
+    })).toThrow("IDENTITY_CONTEXT_JUDGMENT_CONTEXT_INVALID");
+  });
+});
 
 // Opt-in only. Every fixture row rolls back in the unique, explicitly named
 // scratch database; this test refuses the production `postgres` database.
@@ -201,6 +231,21 @@ describe.skipIf(process.env.IDENTITY_CONTEXT_DB_TEST !== "1")("reviewed identity
         const [latestOccurrence] = await tx.select({ id: reviewedIdentityOccurrences.id })
           .from(reviewedIdentityOccurrences).where(eq(reviewedIdentityOccurrences.candidateId, "later-a-again"));
         const [leftEntityId, rightEntityId] = [ids.laterA, ids.b].sort();
+        const [earlyLeft, earlyRight] = [ids.a, ids.b].sort();
+        const retainedShown = { sourceBlockId: "b0", sourceBlockDatabaseId: ids.blockA,
+          textHash: sha256("A walked.") };
+        const retainedInspected = { sourceBlockId: "b1", sourceBlockDatabaseId: ids.blockB,
+          textHash: sha256("B waited.") };
+        await tx.insert(reviewedIdentityDistinctions).values({ bookId: ids.book, ingestionRunId: ids.run1,
+          originOccurrenceId: occA.id, subjectEntityId: ids.a, candidateEntityId: ids.b,
+          leftEntityId: earlyLeft!, rightEntityId: earlyRight!, visibleFromChapter: 1,
+          referentHandle: "r0", candidateHandle: "c0", comparisonIndex: 0,
+          candidateBinding: { candidateHandle: "c0", referentHandles: ["r1"], priorTarget: null,
+            judgmentContext: { currentMeaning: "Retained row's earlier meaning.",
+              shownCompleteCurrentSources: [retainedShown],
+              inspectedCompleteCurrentSources: [retainedInspected] } },
+          priorCandidateProvenance: null, candidateMeaning: "B in the first chapter.",
+          rationale: "The original source distinguishes A and B." });
         await tx.insert(reviewedIdentityDistinctions).values({ bookId: ids.book, ingestionRunId: ids.run2,
           originOccurrenceId: laterOccurrence!.id, subjectEntityId: ids.laterA, candidateEntityId: ids.b,
           leftEntityId: leftEntityId!, rightEntityId: rightEntityId!, visibleFromChapter: 2,
@@ -209,21 +254,32 @@ describe.skipIf(process.env.IDENTITY_CONTEXT_DB_TEST !== "1")("reviewed identity
           priorCandidateProvenance: { candidateSetId: "set", candidateHandle: "prior", entityId: ids.b,
             bookId: ids.book, boundaryChapter: 1 }, candidateMeaning: "B remains distinct.",
           rationale: "The accepted source comparison distinguishes A from B." });
-        await tx.insert(reviewedIdentityDistinctions).values({ bookId: ids.book, ingestionRunId: ids.run2,
+        const freshShown = { sourceBlockId: "b0", sourceBlockDatabaseId: ids.blockLater,
+          textHash: sha256(laterText) };
+        const [freshDistinction] = await tx.insert(reviewedIdentityDistinctions).values({ bookId: ids.book, ingestionRunId: ids.run2,
           originOccurrenceId: latestOccurrence!.id, subjectEntityId: ids.laterA, candidateEntityId: ids.b,
           leftEntityId: leftEntityId!, rightEntityId: rightEntityId!, visibleFromChapter: 2,
           referentHandle: "r1", candidateHandle: "c0", comparisonIndex: 0,
-          candidateBinding: { candidateHandle: "c0", referentHandles: [], priorTarget: { candidateSetId: "set", candidateHandle: "prior" } },
+          candidateBinding: { candidateHandle: "c0", referentHandles: [], priorTarget: { candidateSetId: "set", candidateHandle: "prior" },
+            judgmentContext: { currentMeaning: "Fresh revised row meaning.",
+              shownCompleteCurrentSources: [freshShown],
+              inspectedCompleteCurrentSources: [freshShown] } },
           priorCandidateProvenance: { candidateSetId: "set", candidateHandle: "prior", entityId: ids.b,
             bookId: ids.book, boundaryChapter: 1 }, candidateMeaning: "B remains distinct.",
-          rationale: "Later same-block source comparison distinguishes A from B." });
+          rationale: "Later same-block source comparison distinguishes A from B." })
+          .returning({ id: reviewedIdentityDistinctions.id });
 
         const query = (entityIds: string[], boundaryChapter: number, members: Map<string, string[]>, bookId = ids.book) =>
           loadReviewedIdentityContextForCandidates(tx as unknown as typeof db,
             { bookId, boundaryChapter, entityIds, memberEntityIdsByCandidateId: members });
         const atOne = await query([ids.a, ids.b], 1, new Map([[ids.a, [ids.a]], [ids.b, [ids.b]]]));
         expect(atOne.byEntityId.get(ids.a)?.origin?.entityId).toBe(ids.a);
-        expect(atOne.distinctions).toHaveLength(0);
+        expect(atOne.distinctions).toHaveLength(1);
+        expect(atOne.distinctions[0]).toMatchObject({
+          currentMeaning: "Retained row's earlier meaning.",
+          shownCompleteCurrentSources: [retainedShown],
+          inspectedCompleteCurrentSources: [retainedInspected],
+        });
         const atTwo = await query([ids.a, ids.laterA, ids.b, ids.legacy], 2,
           new Map([[ids.a, [ids.a, ids.laterA]], [ids.laterA, [ids.a, ids.laterA]],
             [ids.b, [ids.b]], [ids.legacy, [ids.legacy]]]));
@@ -235,8 +291,26 @@ describe.skipIf(process.env.IDENTITY_CONTEXT_DB_TEST !== "1")("reviewed identity
         expect(atTwo.distinctions).toHaveLength(2);
         expect(atTwo.distinctions.every((d) => d.originStartCodePoint === 12 &&
           d.rationale === "Later same-block source comparison distinguishes A from B.")).toBe(true);
+        expect(atTwo.distinctions.every((d) => d.currentMeaning === "Fresh revised row meaning." &&
+          d.shownCompleteCurrentSources.length === 1 &&
+          d.inspectedCompleteCurrentSources.length === 1)).toBe(true);
+        expect(atTwo.distinctions[0]).toMatchObject({
+          shownCompleteCurrentSources: [freshShown],
+          inspectedCompleteCurrentSources: [freshShown],
+        });
         expect(atTwo.distinctions.map((d) => [d.leftCandidateId, d.rightCandidateId].sort().join(":")))
           .toEqual([`${ids.a}:${ids.b}`, `${ids.laterA}:${ids.b}`].map((s) => s.split(":").sort().join(":")));
+        await tx.update(reviewedIdentityDistinctions).set({
+          candidateBinding: { candidateHandle: "c0", referentHandles: [],
+            priorTarget: { candidateSetId: "set", candidateHandle: "prior" } },
+        }).where(eq(reviewedIdentityDistinctions.id, freshDistinction!.id));
+        const legacyAtTwo = await query([ids.a, ids.laterA, ids.b, ids.legacy], 2,
+          new Map([[ids.a, [ids.a, ids.laterA]], [ids.laterA, [ids.a, ids.laterA]],
+            [ids.b, [ids.b]], [ids.legacy, [ids.legacy]]]));
+        expect(legacyAtTwo.distinctions.every((d) =>
+          d.currentMeaning === "Later in the same block, A spoke." &&
+          d.shownCompleteCurrentSources.length === 0 &&
+          d.inspectedCompleteCurrentSources.length === 0)).toBe(true);
         await expect(query([ids.a], 1, new Map([[ids.a, [ids.a, ids.laterA]]])))
           .rejects.toThrow("IDENTITY_CONTEXT_COMPONENT_ENTITY_INVALID");
         await expect(query([ids.a], 2, new Map([[ids.a, [ids.a]]]), randomUUID()))

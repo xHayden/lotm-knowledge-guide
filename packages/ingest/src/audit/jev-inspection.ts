@@ -44,6 +44,15 @@ export function buildJevTracePackets(corpus: JevCorpus, trace: Awaited<ReturnTyp
         compared.includes(binding.candidateHandle) && Array.isArray(binding.referentHandles)
           && binding.referentHandles.some((handle) => handles.includes(handle)));
     });
+    // A later focused review can revise an earlier referent. Join only by the
+    // owner's explicit affected handles, never by a shared designation/name.
+    const reconsiderationEvents = events.flatMap((event, eventIndex) => {
+      const routedHandles = object(event.result).revisionRoutedReferentHandles;
+      return event.toolName === "identity_reconsideration_decision"
+        && Array.isArray(routedHandles)
+        && routedHandles.some((handle: unknown) => handles.includes(handle))
+        ? [{ eventIndex, ...event }] : [];
+    });
     const finalDecisions = array(review.decisions).filter((d) => handles.includes(d.referentHandle));
     const mentionBindings = array(review.mentionBindings).filter((binding) => handles.includes(binding.referentHandle));
     const componentStates = events.flatMap((event, eventIndex) => array(object(event.result).components)
@@ -60,7 +69,8 @@ export function buildJevTracePackets(corpus: JevCorpus, trace: Awaited<ReturnTyp
     const entityId = r.selectedEntityId!;
     return {
       id: `trace-ch${trace.chapter}-${r.id}`, mode: "trace", chapter: trace.chapter, entityIds: [entityId],
-      focus: "Find the earliest actually inspected decision that introduced or preserved a semantic error. Compare the resolver PROPOSAL, the final accepted partition, and published records separately. Joining a disguise's scene-local mention can be legitimate while claims about its distinct original bearer are not. Stored historical names are fallible context, not proof of identity.",
+      focus: "Find the earliest actually inspected decision that introduced or preserved a semantic error. Compare the resolver PROPOSAL, the final accepted partition, and published records separately. Joining a disguise's scene-local mention can be legitimate while claims about its distinct original bearer are not. Stored historical names are fallible context, not proof of identity."
+        + (reconsiderationEvents.length ? " A comparison before identity reconsideration is provisional; inspect the separate reconsideration response and complete tool trace, then the final accepted assignment. Do not treat either proposal as the final partition." : ""),
       records: [{ id: r.id, type: "resolver_proposal", chapter: trace.chapter, entityIds: [entityId], text: `${r.proposedName}: ${r.decision} -> ${selectedCard.name ?? r.selectedEntityId}`, runId: r.ingestionRunId, data: { resolution: { ...r, candidateSet: undefined }, selectedCandidateCard: selectedCard } },
         ...finalDecisions.map((decision, i) => ({ id: `${reviewWork?.id}:decision:${i}`, type: "identity_review", chapter: trace.chapter, entityIds: [entityId], text: `${r.proposedName}: final identity assignment`, runId: r.ingestionRunId, data: { decision, componentStates } }))],
       context: { sourceBlocks: corpus.blocks.filter((b) => b.chapter === trace.chapter).map((b) => ({ id: b.id, blockId: b.blockId, text: b.text })),
@@ -68,11 +78,13 @@ export function buildJevTracePackets(corpus: JevCorpus, trace: Awaited<ReturnTyp
         ...(mentionBindings.length ? { mentionBindings } : {}),
         acceptanceEvents: events.filter((e) => e.toolName === "accept_identity_partition"),
         comparisonEvents: relatedComparisons,
+        ...(reconsiderationEvents.length ? { reconsiderationEvents } : {}),
         candidateLookup: trace.tools.find((t) => t.id === r.candidateToolInvocationId),
         receipts: trace.receipts.filter((receipt) => receipt.entityId === entityId),
         publishedRecords: corpus.records.filter((p) => p.runId === r.ingestionRunId && p.entityIds.includes(entityId)),
       },
-      limitations: [`Selected trace projection: the chosen card and prior lookup are included, not all ${r.candidateSet.length} current/prior candidate cards. Complete chapter payloads are in the adjacent trace file. Not a byte-exact replay of the original local-model request. Other tools are not claimed to have been inspected by Jev. IDs identify persistent entities; candidate handles alone are not identity.`],
+      limitations: [`Selected trace projection: the chosen card and prior lookup are included, not all ${r.candidateSet.length} current/prior candidate cards. Complete chapter payloads are in the adjacent trace file. Not a byte-exact replay of the original local-model request. Other tools are not claimed to have been inspected by Jev. IDs identify persistent entities; candidate handles alone are not identity.`,
+        ...(reconsiderationEvents.length ? ["Reconsideration events are attached only by explicit affected referent handles at this source occurrence. Their complete recorded response and tool trace are included, but the dedicated prompt/packet is not; use audit:trail for exact request reconstruction. They are model proposals/evidence, not an independent correction or publication authority; use the final identity-review decision to see what was accepted."] : [])],
     };
   });
 }

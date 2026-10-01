@@ -5,6 +5,7 @@ import type { SourceBlock } from "../epub/contracts";
 import type { Historian } from "./historian";
 import type { ReviewedIdentityOccurrenceRow } from "./identity-context-data";
 import type { AcceptedIdentityComparison } from "./identity-context";
+import { reconsiderIdentityComponents } from "./identity-review-reconsideration";
 import type {
   ChapterAssignmentDecision,
   ChapterAssignmentReviewItem,
@@ -20,23 +21,23 @@ import {
   structuredAgentChat,
 } from "./ollama";
 
-type PriorTarget = Extract<
+export type PriorTarget = Extract<
   ChapterAssignmentReviewItem["targets"] extends Map<string, infer T>
     ? T
     : never,
   { kind: "prior_candidate" }
 >;
-type Member = {
+export type Member = {
   item: ChapterAssignmentReviewItem;
   kind: ResolvedDesignationKind | null;
   designationText?: string | null;
 };
-type Prior = {
+export type Prior = {
   key: string;
   anchor: ChapterAssignmentReviewItem;
   target: PriorTarget;
 };
-type ObjectGroup = { members: Member[]; prior?: Prior; createNew: boolean };
+export type ObjectGroup = { members: Member[]; prior?: Prior; createNew: boolean };
 type Candidate = {
   handle: string;
   group?: ObjectGroup;
@@ -104,6 +105,7 @@ export async function reviewIdentityComparisons(input: {
   let groups: ObjectGroup[] = [];
   const toolTrace: Trace[] = [];
   const acceptedComparisons: AcceptedIdentityComparison[] = [];
+  const revisionRoutedReferentHandles = new Set<string>();
   const distinct: Array<{ left: string; right: string; rationale: string }> =
     [];
   const nodes = (group: ObjectGroup) => [
@@ -463,6 +465,9 @@ export async function reviewIdentityComparisons(input: {
             const inspectedCompleteCurrentSourceBlockIds = new Set<string>();
             let pendingSourceDelivery: string[] = [];
             let proposal: z.infer<typeof schema> | null = null;
+            let repeatedCrossingKey: string | null = null;
+            let pendingCrossingKey: string | null = null;
+            let reconsiderationTrigger: "incompatible_priors" | "repeated_difference" | null = null;
             const ready = () => {
               if (!proposal) return { ready: true as const };
               const handles = proposal.comparisons.map(
@@ -546,6 +551,17 @@ export async function reviewIdentityComparisons(input: {
                     proposal.ifNoPriorMatch === "new" && proposal.designationKind === null,
                 } : {}),
               };
+              const otherIssue = missing.length || duplicates.length || missingSources.length ||
+                issues.inconsistentDesignation || issues.newObjectNeedsLabel;
+              const crossingKey = contradictions.length
+                ? JSON.stringify(contradictions.map(({ leftCandidate, rightCandidate }) => [leftCandidate, rightCandidate]))
+                : null;
+              if (input.config.IDENTITY_REVIEW_RECONSIDERATION !== "0" && !otherIssue &&
+                (priorKeys.size > 1 || (crossingKey && crossingKey === repeatedCrossingKey))) {
+                reconsiderationTrigger = priorKeys.size > 1 ? "incompatible_priors" : "repeated_difference";
+                return { ready: true as const };
+              }
+              reconsiderationTrigger = null;
               if (
                 !missing.length &&
                 !duplicates.length &&
@@ -556,6 +572,7 @@ export async function reviewIdentityComparisons(input: {
                 !issues.newObjectNeedsLabel
               )
                 return { ready: true as const };
+              pendingCrossingKey = !otherIssue ? crossingKey : null;
               return {
                 ready: false as const,
                 feedback: `Read the attached exact source for every newly selected candidate, then confirm or correct your comparisons. Complete missing required comparisons and fix duplicates. Multiple distinct stored prior objects cannot be merged by this operation. Do not join objects you have already explicitly judged different. ${designationScope ? "Designation kind and text must either both be null or both supplied. Preserve a real new object with an evidence-backed qualified provisional label when no proper name exists. " : ""}${contradictions.length ? "Each contradictory pair below uses this turn's candidate handles. Compare the current referent with each separately; it cannot be same_object as both members of a pair. " : ""}${JSON.stringify({ issues, candidateEvidence: missingSources.map((handle) => ({ candidateHandle: handle, ...source(byCandidate.get(handle)!.group!.members.map((m) => m.item)) })), ...(priorConflictEvidence.length ? { priorConflictEvidence } : {}) })}`,
@@ -754,6 +771,7 @@ export async function reviewIdentityComparisons(input: {
                       event.phase === "control" &&
                       event.action === "continue_required_work"
                     ) {
+                      if (pendingCrossingKey) repeatedCrossingKey = pendingCrossingKey;
                       // The shared agent now delivers this exact evidence as its next
                       // user message. Selection is mechanical; a later model answer
                       // still owns whether these objects are identical.
@@ -793,12 +811,54 @@ export async function reviewIdentityComparisons(input: {
                 throw new Error(
                   "OLLAMA_STRUCTURED_SCHEMA_INVALID:IDENTITY_COMPARISONS_INCOMPLETE",
                 );
+              const triggerRecord: AcceptedIdentityComparison = {
+                referentHandle: item.handle,
+                currentMeaning: result.currentMeaning,
+                shownCompleteCurrentSourceBlockIds: packet.reviewedSourceBlocks.map((block) => block.id),
+                inspectedCompleteCurrentSourceBlockIds: [...inspectedCompleteCurrentSourceBlockIds],
+                candidateBindings: candidateBindings.map((binding) => ({
+                  candidateHandle: binding.candidateHandle,
+                  referentHandles: binding.referentHandles,
+                  priorTarget: binding.priorTarget
+                    ? { candidateSetId: binding.priorTarget.candidateSetId, candidateHandle: binding.priorTarget.candidateHandle }
+                    : null,
+                })),
+                comparisons: result.comparisons,
+              };
+              const positives = result.comparisons
+                .filter((comparison) => comparison.relationship === "same_object")
+                .map((comparison) => byCandidate.get(comparison.candidateHandle)!);
+              const selectedGroups = new Set(positives.flatMap((candidate) => candidate.group ? [candidate.group] : []));
+              const selectedPriorKeys = new Set(positives.flatMap((candidate) => candidate.prior ? [candidate.prior.key] : []));
+              const reconsidered = reconsiderationTrigger
+                ? await reconsiderIdentityComponents({
+                    config: input.config,
+                    chapter: input.chapter,
+                    current: item,
+                    currentMember: {
+                      item,
+                      kind: result.designationKind,
+                      ...(designationScope ? { designationText: designationTextSchema.parse(result.designationText) } : {}),
+                    },
+                    blocks,
+                    groups,
+                    selectedGroups,
+                    selectedPriorKeys,
+                    comparisons: [...acceptedComparisons, triggerRecord],
+                    historian: input.historian,
+                    priorObjectHandle: input.priorObjectHandle,
+                    retryIndex,
+                  })
+                : null;
               return {
                 result,
                 trace,
                 inspectedCompleteCurrentSourceBlockIds: [
                   ...inspectedCompleteCurrentSourceBlockIds,
                 ],
+                triggerRecord,
+                reconsiderationTrigger,
+                reconsidered,
               };
             } catch (error) {
               process.stdout.write(
@@ -815,24 +875,37 @@ export async function reviewIdentityComparisons(input: {
         ),
     );
     const { result } = reviewed;
-    if (input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0")
-      acceptedComparisons.push({
-        referentHandle: item.handle,
-        currentMeaning: result.currentMeaning,
-        shownCompleteCurrentSourceBlockIds: packet.reviewedSourceBlocks.map((block) => block.id),
-        inspectedCompleteCurrentSourceBlockIds: reviewed.inspectedCompleteCurrentSourceBlockIds,
-        candidateBindings: candidateBindings.map((binding) => ({
-          candidateHandle: binding.candidateHandle,
-          referentHandles: binding.referentHandles,
-          priorTarget: binding.priorTarget
-            ? {
-                candidateSetId: binding.priorTarget.candidateSetId,
-                candidateHandle: binding.priorTarget.candidateHandle,
-              }
-            : null,
-        })),
-        comparisons: result.comparisons,
+    if (reviewed.reconsidered) {
+      const originalComparisonCount = acceptedComparisons.length + 1; // accepted prefix plus this turn's proposal
+      groups = reviewed.reconsidered.groups.sort((a, b) =>
+        order.get(a.members[0]!.item.handle)! - order.get(b.members[0]!.item.handle)!);
+      acceptedComparisons.splice(0, acceptedComparisons.length, ...reviewed.reconsidered.comparisons);
+      for (const handle of reviewed.reconsidered.revisionRoutedReferentHandles)
+        revisionRoutedReferentHandles.add(handle);
+      distinct.splice(0, distinct.length, ...reviewed.reconsidered.distinct);
+      toolTrace.push({
+        toolName: "identity_comparison_decision",
+        arguments: { origin: "model_final_before_reconsideration", ...packet, candidateBindings },
+        result: { ...result, trace: reviewed.trace },
       });
+      toolTrace.push({
+        toolName: "identity_reconsideration_decision",
+        arguments: {
+          trigger: reviewed.reconsiderationTrigger,
+          referentHandle: item.handle,
+          originalComparisonCount,
+        },
+        result: {
+          response: reviewed.reconsidered.response,
+          trace: reviewed.reconsidered.trace,
+          revisionRoutedReferentHandles: reviewed.reconsidered.revisionRoutedReferentHandles,
+          shownBlockIds: reviewed.reconsidered.shownBlockIds,
+          inspectedBlockIds: reviewed.reconsidered.inspectedBlockIds,
+        },
+      });
+      continue;
+    }
+    acceptedComparisons.push(reviewed.triggerRecord);
     const positive = result.comparisons
       .filter((c) => c.relationship === "same_object")
       .map((c) => byCandidate.get(c.candidateHandle)!);
@@ -921,6 +994,9 @@ export async function reviewIdentityComparisons(input: {
   return {
     review: { decisions },
     toolTrace,
+    ...(revisionRoutedReferentHandles.size
+      ? { revisionRoutedReferentHandles: [...revisionRoutedReferentHandles] }
+      : {}),
     ...(input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0"
       ? { acceptedComparisons }
       : {}),

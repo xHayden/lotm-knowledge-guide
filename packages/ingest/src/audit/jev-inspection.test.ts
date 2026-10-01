@@ -27,6 +27,21 @@ function comparison(handle: string, compared: boolean) {
       trace: [{ phase: "tool_result", result: { sourceBlocks: [{ id: "b3", text: "The captain smiled." }] } }] },
   };
 }
+function reconsideration(handles: string[], trigger = "r1") {
+  return {
+    toolName: "identity_reconsideration_decision",
+    arguments: { trigger: "incompatible_priors", referentHandle: trigger, originalComparisonCount: 2 },
+    result: {
+      response: { rowActions: [{ rowId: "r0:0", action: "replace", replacements: [{ relationship: "different_objects" }] }] },
+      trace: [
+        { phase: "tool_call", arguments: { blockIds: ["b3"] } },
+        { phase: "tool_result", result: { sourceBlocks: [{ id: "b3", text: "The captain smiled." }] } },
+      ],
+      revisionRoutedReferentHandles: handles,
+      shownBlockIds: ["b3"], inspectedBlockIds: ["b3"],
+    },
+  };
+}
 
 describe("Jev identity trace projection", () => {
   it("keeps occurrence-only ownership separate from reusable names in the audit packet", () => {
@@ -72,5 +87,44 @@ describe("Jev identity trace projection", () => {
     expect(packet!.context.inspectedReferents).toEqual([]);
     expect(packet!.context.comparisonEvents).toEqual([]);
     expect(buildJevTracePackets(corpus, trace([event]), ["other-entity"])).toEqual([]);
+  });
+
+  it("includes a later reconsideration for an earlier affected referent with its full response and tool trace", () => {
+    const revised = reconsideration(["r0", "r1"]);
+    const unrelated = reconsideration(["r8"], "r0"); // Trigger alone never overrides the explicit affected list.
+    const [packet] = buildJevTracePackets(corpus, trace([
+      comparison("r0", false), comparison("r1", true), revised, unrelated,
+    ]), ["entity"]);
+    expect(packet!.context.reconsiderationEvents).toEqual([{ eventIndex: 2, ...revised }]);
+    expect(packet!.context.reconsiderationEvents).toMatchObject([{ result: {
+      response: revised.result.response, trace: revised.result.trace,
+    } }]);
+    expect(packet!.focus).toContain("comparison before identity reconsideration is provisional");
+    expect(packet!.limitations.at(-1)).toContain("final identity-review decision");
+    expect(packet!.limitations.at(-1)).toContain("audit:trail for exact request reconstruction");
+    expect(packet!.records[1]!.data.decision).toEqual(decision);
+  });
+
+  it("scopes reconsideration by the exact source occurrence, not matching text", () => {
+    const otherOccurrence = { referentHandle: "r9", text: "The captain", exactEvidence: { blockId: "b99", evidenceQuote: "the captain" } };
+    const revised = reconsideration(["r9"], "r9");
+    const events = [
+      comparison("r0", false),
+      { toolName: "inspect_chapter_referents", result: { referents: [otherOccurrence] } },
+      revised,
+    ];
+    const [focused] = buildJevTracePackets(corpus, trace(events), ["entity"]);
+    expect(focused!.context.reconsiderationEvents).toBeUndefined();
+    const otherTrace = trace(events);
+    otherTrace.resolutions[0]!.blockId = "b99";
+    const [other] = buildJevTracePackets(corpus, otherTrace, ["entity"]);
+    expect(other!.context.reconsiderationEvents).toEqual([{ eventIndex: 2, ...revised }]);
+  });
+
+  it("preserves the legacy packet shape when no reconsideration event exists", () => {
+    const [packet] = buildJevTracePackets(corpus, trace([comparison("r0", false)]), ["entity"]);
+    expect(packet!.context).not.toHaveProperty("reconsiderationEvents");
+    expect(packet!.focus).not.toContain("provisional");
+    expect(packet!.limitations).toHaveLength(1);
   });
 });
