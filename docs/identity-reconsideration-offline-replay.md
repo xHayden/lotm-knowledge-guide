@@ -354,6 +354,29 @@ presentation slice. Model comprehension and the unresolved historical roots
 remain accepted experimental limits, not waived production gates. Preserve the
 private source-bearing experiment and decision trails alongside backups.
 
+### Typed history inspection (read-only)
+
+The existing selected-entity database audit now exposes the stored occurrence
+and nonidentity ledger without guessing ownership or changing corpus state;
+see the [audit contract](./pipeline.md#audit-route). The reader's slug query
+is shared without changing its selection/order or normal query count.
+Independent source review found no remaining must-fix; focused audit tests
+passed 7/7, reader repository tests 8/8, full ingestion tests 781 with 4
+skipped, and database tests 189/189. Both package typechecks and diff check
+passed.
+
+Two live, typed `audit:db -- --chapter 18 --entity SLUG --details` reads
+executed the actual query path: `church` showed 2 occurrences and 18
+distinctions; `church-of-evernight` showed 6 and 93. Each reported no display
+truncation or source/receipt integrity gap, while correctly reporting
+occurrence-to-claim lineage as unrecorded. The source and canonical IDs happen
+to agree for these pages; they do not validate redirected-root behavior on
+a live fixture or prove the roots' semantic relationship. Adversarial source
+and projection cases are unit tests, not live database mutations. No model,
+corpus write, migration or reader UI change was needed. Full-corpus cost of
+incoming-distinction queries remains unmeasured; no speculative index was
+added. This improves evidence inspection, not release or correction authority.
+
 ## Independent Jev source-only probe (observational)
 
 A separate read-only `typesafe-ai/jev` evaluation used the private case and

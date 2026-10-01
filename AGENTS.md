@@ -88,6 +88,10 @@ decisions, candidate sets, and complete historian tool arguments/results, and
 `pnpm audit:db -- --chapter N --entity <slug> --details` for the corresponding
 reader projection. With `--details`, the chapter report also includes the
 latest stored private chapter referent assignments and complete tool trace.
+Selected-entity details also expose the original stored identity's occurrence
+and nonidentity history, separately from the reader's canonical page ID.
+Follow its coverage/provenance gaps and the [audit route](./docs/pipeline.md#audit-route);
+this is not a complete claim-remapping inventory or semantic certificate.
 The resolution command's `--tools` output also includes `claimRevisionReviews`
 for the selected run, including blocked chapters: original/proposed wording,
 the frozen registry, reviewer dispositions, and complete source/prior tools.

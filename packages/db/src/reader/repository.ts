@@ -485,20 +485,12 @@ export async function getAllReaderTopics(
     );
 }
 
-export async function getEntityPage(
+/** The exact visible name row selected by a reader slug, before identity presentation. */
+export async function resolveReaderPageSourceName(
   db: Database,
   scope: ReaderScope,
   slug: string,
-  options?: {
-    /**
-     * Legacy rollback option, ignored while READER_LEDGER_IDENTITY_ONLY is on
-     * (the default). With that gate set to 0, this option or READER_NAME_UNION
-     * controls the old name-based union. Editorial projection and audits
-     * mirroring it pin false, including during rollback.
-     */
-    nameUnion?: boolean;
-  },
-): Promise<ReaderEntityPage | null> {
+) {
   const [resolved] = await db
     .select({
       entityId: entityNames.entityId,
@@ -513,25 +505,37 @@ export async function getEntityPage(
     .where(
       and(
         eq(entityNames.bookId, scope.bookId),
-        // Either name for the same designation. The public URL is what the
-        // guide links today; the internal slug is what older links, bookmarks,
-        // and already-published answers still carry, and it costs one `or` to
-        // keep them all resolving instead of stranding them.
+        // Public artifact URLs and older internal name slugs both resolve.
         or(eq(artifactSlugs.slug, slug), eq(entityNames.slug, slug)),
         eq(entityNames.publicationState, PUBLISHED),
         lte(entityNames.visibleFromChapter, scope.chapter),
         activeClaimSql("entity_name", entityNames.id),
       ),
     )
-    // Both halves of the `or` can match different rows, and `limit(1)` would
-    // then pick between them arbitrarily. The public URL is the one the guide
-    // publishes, so it wins; the internal slug is the compatibility path.
+    // If the two slug paths match different rows, the published URL wins.
     .orderBy(
       sql`case when ${artifactSlugs.slug} = ${slug} then 0 else 1 end`,
       asc(entityNames.id),
     )
     .limit(1);
+  return resolved ?? null;
+}
 
+export async function getEntityPage(
+  db: Database,
+  scope: ReaderScope,
+  slug: string,
+  options?: {
+    /**
+     * Legacy rollback option, ignored while READER_LEDGER_IDENTITY_ONLY is on
+     * (the default). With that gate set to 0, this option or READER_NAME_UNION
+     * controls the old name-based union. Editorial projection and audits
+     * mirroring it pin false, including during rollback.
+     */
+    nameUnion?: boolean;
+  },
+): Promise<ReaderEntityPage | null> {
+  const resolved = await resolveReaderPageSourceName(db, scope, slug);
   // A future slug and an unknown slug intentionally share this path.
   if (!resolved) return null;
 

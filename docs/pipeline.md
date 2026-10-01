@@ -1234,6 +1234,23 @@ claim links. These are the existing reader projection, not a second claim
 selector or the complete private source archive; use the decision trail for
 the latter. Without `--details`, the entity report stays compact.
 
+Selected-entity details also expose `reviewedIdentityHistory` for the exact
+stored entity selected by the visible slug, before reader identity
+canonicalization. Its `rawEntityId` can differ from the page's topic ID; they
+must not be substituted for each other. History is gated to the resolved
+reader boundary and book. It preserves stored occurrence IDs, run/source
+hashes, meanings, exposure references, and explicit nonidentity rows with
+their original bindings and prior receipts. Each list displays at most 100
+rows in deterministic chronological order; coverage reports truncation,
+unavailable legacy history and source/receipt gaps. Invalid source links keep
+their diagnostic IDs but withhold source-bearing prose. These checks are
+mechanical provenance checks, not semantic support or identity verdicts.
+Same-object and uncertain comparisons are not stored in the distinction
+ledger; use `audit:resolutions --tools` and the private trail for those and
+exact ordered requests. Occurrence-to-claim lineage is explicitly unrecorded:
+even clean, untruncated history is not a correction-ready impact inventory.
+This view has no model call, publication, repair or reader authority.
+
 `pnpm audit:jev` adds an independent, read-only TypeSafe Jev classifier through
 AI Gateway. It observes chronological ledger/source packets, selected recorded
 identity traces, and stored-versus-rendered prose; it has no pipeline or repair

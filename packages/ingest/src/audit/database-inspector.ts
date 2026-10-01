@@ -1,6 +1,7 @@
 import {
   books,
   createDatabase,
+  documents,
   extractionWorkItems,
   getAllReaderTopics,
   getEntityPage,
@@ -9,15 +10,26 @@ import {
   ingestionRuns,
   loadVisibleReaderTopics,
   normalizeReaderTopicKey,
+  resolveReaderPageSourceName,
   resolveReaderScope,
+  reviewedIdentityDistinctions,
+  reviewedIdentityOccurrences,
+  sourceBlocks,
+  type Database,
   type ReaderEntityPage,
+  type ReaderScope,
 } from "@lotm/db";
 import {
   and,
+  asc,
   desc,
   eq,
+  inArray,
+  lte,
+  or,
 } from "drizzle-orm";
 import type { IngestionConfig } from "../config";
+import { sha256 } from "../lib/hash";
 import { auditEntityResolution } from "./entity-resolution";
 
 function edgeKey(
@@ -34,6 +46,155 @@ function objectRecord(value: unknown) {
     !Array.isArray(value)
     ? value as Record<string, unknown>
     : null;
+}
+
+const identityHistoryDisplayLimit = 100;
+type IdentityOccurrence = typeof reviewedIdentityOccurrences.$inferSelect;
+type IdentityDistinction = typeof reviewedIdentityDistinctions.$inferSelect;
+type SourceIntegrity = { valid: boolean; gaps: string[] };
+
+export function reviewedIdentitySourceIntegrity(input: {
+  occurrence: IdentityOccurrence;
+  boundaryChapter: number;
+  document?: { canonicalChapter: number | null; contentHash: string };
+  block?: { documentId: string; textHash: string; exactText: string };
+  run?: { chapter: number | null; state: string };
+}): SourceIntegrity {
+  const { occurrence: row, boundaryChapter, document, block, run } = input;
+  const gaps = [
+    ...(!document || document.canonicalChapter === null || row.visibleFromChapter > boundaryChapter ||
+      document.canonicalChapter > boundaryChapter ||
+      document.canonicalChapter !== row.visibleFromChapter ||
+      document.contentHash !== row.sourceContentHash ? ["document_boundary_or_hash_mismatch"] : []),
+    ...(!block || block.documentId !== row.sourceDocumentId ||
+      block.textHash !== row.sourceBlockTextHash ||
+      sha256(row.exactText) !== row.exactTextHash ||
+      !block.exactText.includes(row.exactText)
+      ? ["source_block_binding_or_hash_mismatch"] : []),
+    ...(!run || run.chapter === null || run.chapter > boundaryChapter ||
+      run.chapter !== row.visibleFromChapter ||
+      run.state !== "succeeded" ? ["ingestion_run_boundary_or_state_mismatch"] : []),
+  ];
+  return { valid: gaps.length === 0, gaps };
+}
+
+/** Stored source text is shown only when its chapter, book, run and hashes agree. */
+export function projectReviewedIdentityHistory(input: {
+  rawEntityId: string;
+  boundaryChapter: number;
+  occurrences: readonly IdentityOccurrence[];
+  originOccurrences: readonly IdentityOccurrence[];
+  distinctions: readonly IdentityDistinction[];
+  sourceIntegrityByOccurrenceId: ReadonlyMap<string, SourceIntegrity>;
+}) {
+  const occurrenceRows = input.occurrences.slice(0, identityHistoryDisplayLimit);
+  const distinctionRows = input.distinctions.slice(0, identityHistoryDisplayLimit);
+  const occurrenceById = new Map(input.occurrences.concat(input.originOccurrences)
+    .map((row) => [row.id, row]));
+  const integrity = (id: string) => input.sourceIntegrityByOccurrenceId.get(id) ??
+    { valid: false, gaps: ["origin_occurrence_unavailable_at_boundary"] };
+  const distinctionIntegrity = (row: IdentityDistinction) => {
+    const origin = occurrenceById.get(row.originOccurrenceId);
+    const originIntegrity = integrity(row.originOccurrenceId);
+    const gaps = [...originIntegrity.gaps,
+      ...(!origin || origin.bookId !== row.bookId ||
+        origin.ingestionRunId !== row.ingestionRunId ||
+        origin.visibleFromChapter !== row.visibleFromChapter ||
+        origin.entityId !== row.subjectEntityId
+        ? ["distinction_origin_binding_mismatch"] : [])];
+    return { valid: gaps.length === 0, gaps };
+  };
+  const displayTruncated = input.occurrences.length > identityHistoryDisplayLimit ||
+    input.distinctions.length > identityHistoryDisplayLimit;
+  const sourceOrReceiptGaps = occurrenceRows.some((row) => !integrity(row.id).valid) ||
+    distinctionRows.some((row) => !distinctionIntegrity(row).valid ||
+      (row.candidateBinding.priorTarget !== null && row.priorCandidateProvenance === null));
+  return {
+    rawEntityId: input.rawEntityId,
+    boundaryChapter: input.boundaryChapter,
+    coverage: {
+      occurrenceCountShown: occurrenceRows.length,
+      distinctionCountShown: distinctionRows.length,
+      occurrencesTruncated: input.occurrences.length > identityHistoryDisplayLimit,
+      distinctionsTruncated: input.distinctions.length > identityHistoryDisplayLimit,
+      displayTruncated,
+      sourceOrReceiptGaps,
+      incomplete: displayTruncated || sourceOrReceiptGaps || occurrenceRows.length === 0,
+      emptyOccurrenceHistory: occurrenceRows.length === 0 ? "legacy_or_unrecorded_unknown" : null,
+      comparisons: "stored_different_objects_only",
+      occurrenceToClaimLineage: "not_recorded",
+    },
+    occurrences: occurrenceRows.map((row) => {
+      const status = integrity(row.id);
+      return { ...row, sourceIntegrity: status,
+        ...(!status.valid ? { occurrenceText: null, exactText: null, designation: null,
+          reviewedMeaning: null } : {}) };
+    }),
+    distinctions: distinctionRows.map((row) => {
+      const origin = occurrenceById.get(row.originOccurrenceId);
+      const status = distinctionIntegrity(row);
+      return { ...row, sourceIntegrity: status,
+        originOccurrenceVisibleFromChapter: origin?.visibleFromChapter ?? null,
+        priorCandidateProvenanceCoverage: row.candidateBinding.priorTarget === null
+          ? "not_applicable" : row.priorCandidateProvenance === null
+            ? "legacy_or_unrecorded" : "recorded",
+        ...(!status.valid ? { candidateMeaning: null, rationale: null,
+          candidateBinding: { ...row.candidateBinding, judgmentContext: undefined } } : {}) };
+    }),
+  };
+}
+
+async function loadReviewedIdentityHistory(db: Database, scope: ReaderScope, rawEntityId: string) {
+  const [occurrences, distinctions] = await Promise.all([
+    db.select().from(reviewedIdentityOccurrences).where(and(
+      eq(reviewedIdentityOccurrences.bookId, scope.bookId),
+      eq(reviewedIdentityOccurrences.entityId, rawEntityId),
+      lte(reviewedIdentityOccurrences.visibleFromChapter, scope.chapter),
+    )).orderBy(asc(reviewedIdentityOccurrences.visibleFromChapter),
+      asc(reviewedIdentityOccurrences.startCodePoint), asc(reviewedIdentityOccurrences.id))
+      .limit(identityHistoryDisplayLimit + 1),
+    db.select().from(reviewedIdentityDistinctions).where(and(
+      eq(reviewedIdentityDistinctions.bookId, scope.bookId),
+      lte(reviewedIdentityDistinctions.visibleFromChapter, scope.chapter),
+      or(eq(reviewedIdentityDistinctions.leftEntityId, rawEntityId),
+        eq(reviewedIdentityDistinctions.rightEntityId, rawEntityId)),
+    )).orderBy(asc(reviewedIdentityDistinctions.visibleFromChapter),
+      asc(reviewedIdentityDistinctions.comparisonIndex), asc(reviewedIdentityDistinctions.id))
+      .limit(identityHistoryDisplayLimit + 1),
+  ]);
+  const originIds = distinctions.slice(0, identityHistoryDisplayLimit).map((row) => row.originOccurrenceId);
+  const missingOriginIds = originIds.filter((id) => !occurrences.some((row) => row.id === id));
+  const origins = missingOriginIds.length ? await db.select().from(reviewedIdentityOccurrences).where(and(
+    eq(reviewedIdentityOccurrences.bookId, scope.bookId),
+    lte(reviewedIdentityOccurrences.visibleFromChapter, scope.chapter),
+    inArray(reviewedIdentityOccurrences.id, missingOriginIds),
+  )) : [];
+  const allOccurrences = [...occurrences, ...origins];
+  const documentIds = [...new Set(allOccurrences.map((row) => row.sourceDocumentId))];
+  const blockIds = [...new Set(allOccurrences.map((row) => row.sourceBlockId))];
+  const runIds = [...new Set(allOccurrences.map((row) => row.ingestionRunId))];
+  const [documentRows, blockRows, runRows] = await Promise.all([
+    documentIds.length ? db.select({ id: documents.id, canonicalChapter: documents.canonicalChapter,
+      contentHash: documents.contentHash }).from(documents).where(and(eq(documents.bookId, scope.bookId),
+      lte(documents.canonicalChapter, scope.chapter), inArray(documents.id, documentIds))) : [],
+    blockIds.length ? db.select({ id: sourceBlocks.id, documentId: sourceBlocks.documentId,
+      textHash: sourceBlocks.textHash, exactText: sourceBlocks.exactText }).from(sourceBlocks)
+      .innerJoin(documents, eq(documents.id, sourceBlocks.documentId)).where(and(
+        eq(documents.bookId, scope.bookId), lte(documents.canonicalChapter, scope.chapter),
+        inArray(sourceBlocks.id, blockIds))) : [],
+    runIds.length ? db.select({ id: ingestionRuns.id, chapter: ingestionRuns.chapter,
+      state: ingestionRuns.state }).from(ingestionRuns).where(and(eq(ingestionRuns.bookId, scope.bookId),
+      lte(ingestionRuns.chapter, scope.chapter), inArray(ingestionRuns.id, runIds))) : [],
+  ]);
+  const documentById = new Map(documentRows.map((row) => [row.id, row]));
+  const blockById = new Map(blockRows.map((row) => [row.id, row]));
+  const runById = new Map(runRows.map((row) => [row.id, row]));
+  const sourceIntegrityByOccurrenceId = new Map(allOccurrences.map((row): [string, SourceIntegrity] =>
+    [row.id, reviewedIdentitySourceIntegrity({ occurrence: row, boundaryChapter: scope.chapter,
+      document: documentById.get(row.sourceDocumentId), block: blockById.get(row.sourceBlockId),
+      run: runById.get(row.ingestionRunId) })]));
+  return projectReviewedIdentityHistory({ rawEntityId, boundaryChapter: scope.chapter,
+    occurrences, originOccurrences: origins, distinctions, sourceIntegrityByOccurrenceId });
 }
 
 /** Project the already chapter-gated reader page; never re-judge its claims. */
@@ -224,6 +385,14 @@ export async function inspectCorpusDatabase(
     const entityPage = options.entitySlug
       ? await getEntityPage(db, scope, options.entitySlug)
       : undefined;
+    const sourceName = options.includeDetails && options.entitySlug && entityPage
+      ? await resolveReaderPageSourceName(db, scope, options.entitySlug)
+      : null;
+    if (options.includeDetails && options.entitySlug && entityPage && !sourceName)
+      throw new Error("DATABASE_AUDIT_SELECTED_SOURCE_NAME_UNAVAILABLE");
+    const reviewedIdentityHistory = sourceName
+      ? await loadReviewedIdentityHistory(db, scope, sourceName.entityId)
+      : null;
 
     return {
       chapter: scope.chapter,
@@ -257,6 +426,7 @@ export async function inspectCorpusDatabase(
           ? newWithCurrentCandidate
           : undefined,
       entity: projectEntityPageAudit(entityPage, options.includeDetails),
+      ...(reviewedIdentityHistory ? { reviewedIdentityHistory } : {}),
       chapterIdentityReview:
         options.includeDetails && identityReviewRow
           ? {

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { ReaderEntityPage } from "@lotm/db";
-import { projectEntityPageAudit } from "./database-inspector";
+import { reviewedIdentityDistinctions, reviewedIdentityOccurrences, type ReaderEntityPage } from "@lotm/db";
+import { sha256 } from "../lib/hash";
+import { projectEntityPageAudit, projectReviewedIdentityHistory,
+  reviewedIdentitySourceIntegrity } from "./database-inspector";
 
 const page: ReaderEntityPage = {
   topic: { entityId: "item-1", slug: "lantern", name: "Lantern", firstKnownChapter: 1, kind: "item" },
@@ -51,5 +53,126 @@ describe("read-only entity audit projection", () => {
       expect(projectEntityPageAudit(undefined, details)).toBeUndefined();
       expect(projectEntityPageAudit(null, details)).toBeNull();
     }
+  });
+});
+
+type Occurrence = typeof reviewedIdentityOccurrences.$inferSelect;
+type Distinction = typeof reviewedIdentityDistinctions.$inferSelect;
+const occurrence = (overrides: Partial<Occurrence> = {}): Occurrence => ({
+  id: "occ-1", bookId: "book-1", entityId: "raw-entity", ingestionRunId: "run-1",
+  sourceDocumentId: "doc-1", sourceBlockId: "block-1", modelVersionId: "model-1",
+  visibleFromChapter: 3, sourceContentHash: "document-hash",
+  sourceBlockTextHash: sha256("A church stood here."), reviewInputHash: "review-hash",
+  referentHandle: "r1", candidateId: "e1", entityRef: "prior:p1",
+  occurrenceText: "A church", exactText: "A church", exactTextHash: sha256("A church"),
+  startCodePoint: 0, endCodePoint: 8, designation: { text: "A church", kind: "name" },
+  reviewedMeaning: "The original church occurrence.",
+  shownCompleteCurrentSources: [{ sourceBlockId: "b1", sourceBlockDatabaseId: "block-1",
+    textHash: sha256("A church stood here.") }], inspectedCompleteCurrentSources: [],
+  createdAt: new Date("2026-01-01T00:00:00Z"), ...overrides,
+});
+const distinction = (overrides: Partial<Distinction> = {}): Distinction => ({
+  id: "difference-1", bookId: "book-1", ingestionRunId: "run-1",
+  originOccurrenceId: "occ-1", subjectEntityId: "raw-entity", candidateEntityId: "other-entity",
+  leftEntityId: "other-entity", rightEntityId: "raw-entity", visibleFromChapter: 3,
+  referentHandle: "r1", candidateHandle: "c0", comparisonIndex: 0,
+  candidateBinding: { candidateHandle: "c0", referentHandles: ["r0"], priorTarget: null },
+  priorCandidateProvenance: null, candidateMeaning: "The other church.",
+  rationale: "The source separates them.", createdAt: new Date("2026-01-01T00:00:00Z"),
+  ...overrides,
+});
+const validIntegrity = { valid: true, gaps: [] as string[] };
+
+describe("stored identity history audit projection", () => {
+  it("uses exact raw IDs and distinguishes valid null prior provenance from missing prior receipts", () => {
+    const original = occurrence();
+    const currentOnly = distinction();
+    const revised = distinction({ id: "difference-revised", candidateBinding: {
+      candidateHandle: "revision:r1:r1:0:0", referentHandles: ["r0"], priorTarget: null,
+      judgmentContext: { currentMeaning: "The exact revised row interpretation.",
+        shownCompleteCurrentSources: original.shownCompleteCurrentSources,
+        inspectedCompleteCurrentSources: [] },
+    } });
+    const priorBound = distinction({ id: "difference-2", candidateBinding: {
+      candidateHandle: "c1", referentHandles: [],
+      priorTarget: { candidateSetId: "set-1", candidateHandle: "p1" },
+    } });
+    const result = projectReviewedIdentityHistory({
+      rawEntityId: "raw-entity", boundaryChapter: 3, occurrences: [original],
+      originOccurrences: [], distinctions: [currentOnly, revised, priorBound],
+      sourceIntegrityByOccurrenceId: new Map([[original.id, validIntegrity]]),
+    });
+    expect(result.rawEntityId).toBe("raw-entity");
+    expect(result.occurrences[0]).toMatchObject({ id: "occ-1", candidateId: "e1",
+      sourceContentHash: "document-hash", reviewedMeaning: original.reviewedMeaning,
+      shownCompleteCurrentSources: original.shownCompleteCurrentSources });
+    expect(result.distinctions.map((row) => row.priorCandidateProvenanceCoverage))
+      .toEqual(["not_applicable", "not_applicable", "legacy_or_unrecorded"]);
+    expect(result.distinctions[1]).toMatchObject({ id: "difference-revised",
+      candidateBinding: revised.candidateBinding });
+    expect(result.distinctions[2]).toMatchObject({ id: "difference-2", candidateBinding: priorBound.candidateBinding });
+    expect(result.coverage).toMatchObject({ incomplete: true, sourceOrReceiptGaps: true,
+      occurrenceToClaimLineage: "not_recorded", comparisons: "stored_different_objects_only" });
+  });
+
+  it("withholds source prose for a future or stale source and a mismatched distinction origin", () => {
+    const original = occurrence();
+    expect(reviewedIdentitySourceIntegrity({ occurrence: original, boundaryChapter: 3,
+      document: { canonicalChapter: 3, contentHash: original.sourceContentHash },
+      block: { documentId: original.sourceDocumentId, textHash: original.sourceBlockTextHash,
+        exactText: "A church stood here." }, run: { chapter: 3, state: "succeeded" } }))
+      .toEqual(validIntegrity);
+    const future = reviewedIdentitySourceIntegrity({ occurrence: original, boundaryChapter: 3,
+      document: { canonicalChapter: 4, contentHash: original.sourceContentHash },
+      block: { documentId: original.sourceDocumentId, textHash: original.sourceBlockTextHash,
+        exactText: "A church stood here." }, run: { chapter: 3, state: "succeeded" } });
+    expect(future).toMatchObject({ valid: false, gaps: ["document_boundary_or_hash_mismatch"] });
+    const wrongRun = distinction({ ingestionRunId: "wrong-run", candidateBinding: {
+      candidateHandle: "c0", referentHandles: ["r0"], priorTarget: null,
+      judgmentContext: { currentMeaning: "Untrusted later interpretation.",
+        shownCompleteCurrentSources: [], inspectedCompleteCurrentSources: [] },
+    } });
+    const result = projectReviewedIdentityHistory({ rawEntityId: "raw-entity", boundaryChapter: 3,
+      occurrences: [original], originOccurrences: [], distinctions: [wrongRun],
+      sourceIntegrityByOccurrenceId: new Map([[original.id, future]]),
+    });
+    expect(result.occurrences[0]).toMatchObject({ id: "occ-1", exactText: null,
+      occurrenceText: null, designation: null, reviewedMeaning: null, sourceIntegrity: future });
+    expect(result.distinctions[0]).toMatchObject({ id: "difference-1", candidateMeaning: null,
+      rationale: null, candidateBinding: { priorTarget: null }, sourceIntegrity: {
+        valid: false, gaps: ["document_boundary_or_hash_mismatch", "distinction_origin_binding_mismatch"],
+      } });
+    expect(result.distinctions[0]!.candidateBinding.judgmentContext).toBeUndefined();
+  });
+
+  it("never reports a capped or legacy-empty history as complete", () => {
+    const rows = Array.from({ length: 101 }, (_, index) => occurrence({ id: `occ-${index}` }));
+    const statuses = new Map(rows.map((row) => [row.id, validIntegrity] as const));
+    const capped = projectReviewedIdentityHistory({ rawEntityId: "raw-entity", boundaryChapter: 3,
+      occurrences: rows, originOccurrences: [], distinctions: [], sourceIntegrityByOccurrenceId: statuses });
+    expect(capped.occurrences).toHaveLength(100);
+    expect(capped.coverage).toMatchObject({ occurrencesTruncated: true, displayTruncated: true,
+      incomplete: true, occurrenceCountShown: 100 });
+    const empty = projectReviewedIdentityHistory({ rawEntityId: "raw-entity", boundaryChapter: 3,
+      occurrences: [], originOccurrences: [occurrence({ entityId: "other-entity" })],
+      distinctions: [], sourceIntegrityByOccurrenceId: statuses });
+    expect(empty.occurrences).toEqual([]);
+    expect(empty.coverage).toMatchObject({ emptyOccurrenceHistory: "legacy_or_unrecorded_unknown",
+      incomplete: true, occurrenceToClaimLineage: "not_recorded" });
+  });
+
+  it("keeps an incoming distinction linked to its other subject without treating it as this entity's occurrence", () => {
+    const otherOrigin = occurrence({ id: "other-origin", entityId: "other-entity" });
+    const incoming = distinction({ id: "incoming", originOccurrenceId: otherOrigin.id,
+      subjectEntityId: "other-entity", candidateEntityId: "raw-entity" });
+    const result = projectReviewedIdentityHistory({ rawEntityId: "raw-entity", boundaryChapter: 3,
+      occurrences: [], originOccurrences: [otherOrigin], distinctions: [incoming],
+      sourceIntegrityByOccurrenceId: new Map([[otherOrigin.id, validIntegrity]]),
+    });
+    expect(result.occurrences).toEqual([]);
+    expect(result.distinctions[0]).toMatchObject({ id: "incoming", originOccurrenceId: "other-origin",
+      sourceIntegrity: validIntegrity, candidateMeaning: "The other church." });
+    expect(result.coverage).toMatchObject({ emptyOccurrenceHistory: "legacy_or_unrecorded_unknown",
+      incomplete: true });
   });
 });
