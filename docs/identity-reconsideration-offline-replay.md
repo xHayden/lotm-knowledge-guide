@@ -226,6 +226,134 @@ contains one captured request, its intentional failure, and no response or
 usage. It is not a fourth real teacher operation or semantic replay. No
 additional live local, Jev or Luna call was made to validate this fix.
 
+## Shared historical context: offline presentation experiment
+
+An audit-only `shared_history` argument to the existing focused owner shares
+only byte-identical whole prior-card `reviewedIdentityContext` values. The
+normal production caller remains inline. A first-seen `ctx:N` table preserves
+every original value; the cards retain their own prior key, name and excerpt,
+and all comparison rows, receipt anchors, source, prompt, tools and response
+schema remain unchanged. Context references do not decide identity. See the
+[pipeline boundary](./pipeline.md#4-complete-pre-claim-assignment-review).
+
+Applying the implemented helper offline to the frozen flat-contract Chapter
+19 packet measured 24 card histories sharing 11 exact contexts: 62,137 to
+50,122 packet bytes and 72,486 to 59,789 serialized HTTP-body bytes (19.3%
+and 17.5% smaller respectively). These are byte measurements, not actual
+provider token, latency, cost or semantic gains. Roundtrip/order, null versus
+legacy, differing receipts and retained-row/source checks passed; the full
+ingestion suite passed 777 tests with 4 skipped. Changing the module also
+changes its existing source fingerprint, despite identical default model
+requests; cache/provenance identity is not claimed unchanged.
+
+The original synthetic controls had no non-null historical context, so their
+earlier passes could not validate reference comprehension. The new private
+`local-controls-history-v1/history-overlay.json` supplies five synthetic
+Chapter 5 prior occurrences using the controls' existing exact prior facts;
+it invents no book-history rows or later resolution answers. Source quotes,
+hashes, chapter boundaries and receipt bindings were checked before dispatch.
+The finite experiment is frozen in
+`.data/identity-reconsideration-20260930/context-sharing-experiment-v1/manifest.json`.
+All six prepared control requests preserve schema, prompt, tools and sampling;
+expanding the shared table reproduces each inline ordered HTTP body exactly.
+The real Chapter 19 no-send captures under `context-sharing-real-prepared-v1/`
+also roundtrip exactly, and its inline body matches the three older real
+requests. Preparation dispatched no model requests.
+
+Eighteen local control operations ran serially, three repeats per case per arm,
+with no outer retry. The arms are retained under `local-controls-flat-v1/runs/`
+as `5e6c035b-29f8-4da8-8db0-f9c6260122b0` (inline) and
+`fc36a426-6918-4696-8ae2-0f5c8583fbd2` (shared). All first proposed entity
+partitions were correct, but not all first responses satisfied the row protocol.
+
+| Arm | Completed operations | Local HTTP requests / responses | Reported input / output tokens |
+| --- | --- | --- | --- |
+| Inline | 8/9 | 27 / 27 | 75,004 / 11,932 |
+| Shared history | 9/9 | 24 / 24 | 59,489 / 11,589 |
+
+Independent source review confirmed the groups, fresh meanings and required
+relationships in every completed operation. The same-name council control's
+one inline operation stalled on a contradictory self-comparison row, not a
+wrong entity partition. Completed council answers in both arms retained benign
+extra reflexive/duplicate comparisons, so exact row-set scoring was not a
+semantic failure. Shared council cases still required two bookkeeping
+corrections each; Society reanchoring still required one. Its three fewer HTTP
+turns came from avoiding source-tool lookups in the council control, not from
+eliminating repairs. No prior-history tool was called in either arm. The council
+case is a direct-stage control, not a production-trigger-qualified fixture.
+
+Reported full-operation input was 20.7% lower in the shared arm. First-request
+input tokens were also consistently lower: 2,855 to 2,417, 1,995 to 1,790 and
+2,862 to 2,430 across the three cases. Batch order, warm cache, source-tool use
+and corrections prevent a controlled latency or throughput claim. These
+results justified only the conditional three-operation local real-packet
+diagnostic, not production adoption or a release gate.
+
+### Frozen Chapter 19 result: smaller input, no recovery
+
+The three authorized full local shared-history operations completed under
+`context-sharing-real-v1/repeat-0/`, `repeat-1/` and `repeat-2/`. The stage,
+teacher, fixture and model digest remained pinned throughout. Every first
+ordered HTTP body equals the prepared shared body: 59,789 bytes, SHA-256
+`60ac075104da78b7b7836dae5ba4d060daeccd02542ce5cd55fee50dbdeaf9f3`.
+Its 15,032 reported input tokens are 24.7% below the older inline first
+request's 19,963. Those older operations are an immutable historical baseline,
+not a contemporaneous cold-cache or latency arm.
+
+| Independent operation | Local HTTP requests / responses | Reported input / output tokens | Terminal stage outcome |
+| --- | --- | --- | --- |
+| `repeat-0` | 4 / 4 | 73,427 / 9,900 | `OLLAMA_AGENT_REQUIRED_WORK_STALLED` |
+| `repeat-1` | 4 / 4 | 73,433 / 9,904 | `OLLAMA_AGENT_REQUIRED_WORK_STALLED` |
+| `repeat-2` | 4 / 4 | 73,433 / 9,904 | `OLLAMA_AGENT_REQUIRED_WORK_STALLED` |
+
+All three first answers keyed one meaning by the object ID rather than
+supplying the three occurrence handles. Each second answer fixed meaning
+coverage and then failed `OLD_ENDPOINT_NOT_REJUDGED:r11:2:p:p47`; later
+answers left the same work unresolved. All 39 row IDs were present, and the
+corrected occurrence quotes match shown blocks exactly. This is not proof
+that their identity interpretations are entailed. No source or prior tool
+was used, no response became an applied partition, and no p46/p47 gold label
+was established. Zero runtime historian gaps means no unavailable lookup was
+attempted, not that the frozen historian's limitations disappeared.
+
+Independent inspection confirms p47 is supplied in the cards, shared history,
+old component and original row anchor. The pure-p47 old endpoint is replaced
+only with the proposed p46-bound current object; that is not a judgment of
+p47. Six retained outsider bindings also combine reassigned current members
+with unchanged p47. Repairing the first reported row alone would therefore
+not certify complete recovery. If the published roots really co-refer, this
+private operation still cannot merge them; source-reviewed published
+correction remains separate work.
+
+The real arm sent 12 requests and received 12 complete responses, reporting
+220,293 input and 29,708 output tokens and 2,858,302 ms summed provider
+duration. Alongside the controls, the finite experiment sent 63 actual chat
+requests, below its 96-dispatch ceiling; there was no outer retry or fourth
+real operation. Batch order and warm state confound timing, and the older
+transport failures lack native usage. These totals do not establish a speedup,
+training approval, full-run cost or production readiness. All traffic was
+local; no new Jev/Gateway call, DB write, publication or ingestion restart
+occurred. Shared history remains an audit-only presentation, not an adopted
+recovery fix.
+
+The next protocol experiments are distinct from that result: an affected-ID
+enum and exact meaning count would clarify the existing occurrence contract;
+localized row-conflict coordinates would clarify existing repair feedback.
+Neither has been implemented or live-validated here. Any feedback experiment
+must retain the bounded failure message and progress key, otherwise it also
+changes stall accounting. A meaning-contract change must use one schema for
+prompt, transport and trace parsing, and report its effect on the existing
+schema-repair path. Neither experiment can authorize a published-root merge.
+
+Post-change advisory review covered ownership, exact serialization/order,
+receipt identity, source privacy, bounded dispatch, restoration of fetch/stdout,
+provenance and failure-adjacent controls. Ingestion typecheck and diff check
+passed; the full ingestion suite passed 777 tests with 4 skipped. Database
+writes, migrations, publication and reader UI changes are N/A for this
+presentation slice. Model comprehension and the unresolved historical roots
+remain accepted experimental limits, not waived production gates. Preserve the
+private source-bearing experiment and decision trails alongside backups.
+
 ## Independent Jev source-only probe (observational)
 
 A separate read-only `typesafe-ai/jev` evaluation used the private case and

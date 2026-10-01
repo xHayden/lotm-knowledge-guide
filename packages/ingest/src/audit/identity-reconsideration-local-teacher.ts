@@ -7,7 +7,8 @@ import { parseArgs } from "node:util";
 import { auditRecord, auditScope } from "@lotm/llm/audit";
 import { getConfig } from "../config";
 import type { Historian } from "../pipeline/historian";
-import { buildReconsiderationScope, reconsiderIdentityComponents, type ReconsiderationInput } from "../pipeline/identity-review-reconsideration";
+import { buildReconsiderationScope, reconsiderIdentityComponents, type ReconsiderationInput,
+  type ReconsiderationPresentation } from "../pipeline/identity-review-reconsideration";
 import { loadIdentityReconsiderationArchive, privateIdentityArchivePath } from "./identity-reconsideration-archive";
 import { reconstructAcceptedPrefix, type FrozenIdentityFixture } from "./identity-reconsideration-prefix";
 
@@ -18,6 +19,35 @@ const digest = "637cc0ff15709212de4aa694be67e3af5e80533ca538c86ad69c53c511e40840
 const frozenBundle = ".data/identity-reconsideration-20260930/ch19-archived-trail";
 const frozenFixture = ".data/identity-reconsideration-20260930/ch19-fixture-v3/fixture.json";
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const prepareStop = "LOCAL_TEACHER_PREPARED_FIRST_CHAT_NO_SEND";
+const chatCapStop = "LOCAL_TEACHER_CHAT_REQUEST_CAP_EXHAUSTED";
+function hasErrorCause(error: unknown, message: string) {
+  for (let current = error, depth = 0; current instanceof Error && depth < 8;
+    current = current.cause, depth++)
+    if (current.message === message) return true;
+  return false;
+}
+
+function captureLocalChat(maxChatRequests: number, prepare: boolean) {
+  const originalFetch = globalThis.fetch;
+  let intercepted = 0;
+  let dispatched = 0;
+  let firstBody: string | null = null;
+  globalThis.fetch = (async (resource: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(resource instanceof Request ? resource.url : String(resource));
+    if (url.href !== `${baseUrl}/api/chat`) throw new Error("LOCAL_TEACHER_CHAT_TARGET_FORBIDDEN");
+    if (intercepted >= maxChatRequests) throw new Error(chatCapStop);
+    intercepted++;
+    if (firstBody === null && typeof init?.body === "string") firstBody = init.body;
+    if (prepare) throw new Error(prepareStop);
+    dispatched++;
+    return originalFetch(resource, init);
+  }) as typeof fetch;
+  return {
+    restore: () => { globalThis.fetch = originalFetch; },
+    summary: () => ({ intercepted, dispatched, firstBody }),
+  };
+}
 
 type Evidence = {
   recordId: string;
@@ -166,7 +196,18 @@ async function localModelStatus() {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { out: { type: "string" } } });
+  const { values } = parseArgs({ options: {
+    out: { type: "string" }, presentation: { type: "string" },
+    "max-chat-requests": { type: "string" }, prepare: { type: "boolean" },
+  } });
+  const requestedPresentation = values.presentation ?? "inline";
+  if (requestedPresentation !== "inline" && requestedPresentation !== "shared_history")
+    throw new Error("LOCAL_TEACHER_PRESENTATION_INVALID");
+  const presentation: ReconsiderationPresentation = requestedPresentation;
+  const maxChatRequests = Number(values["max-chat-requests"] ?? "8");
+  if (!Number.isInteger(maxChatRequests) || maxChatRequests < 1 || maxChatRequests > 8)
+    throw new Error("LOCAL_TEACHER_CHAT_REQUEST_CAP_INVALID");
+  const prepare = values.prepare ?? false;
   const out = await privateIdentityArchivePath(values.out ??
     `.data/identity-reconsideration-20260930/local-teacher/${randomUUID()}`);
   await mkdir(out, { recursive: true, mode: 0o700 });
@@ -208,10 +249,15 @@ async function main() {
     priorObjectHandle: (target) => target.handle,
   };
   const scope = buildReconsiderationScope(input);
-  const modelStatus = await localModelStatus();
+  const modelStatus = prepare ? { preflight: "skipped_no_send_prepare" } : await localModelStatus();
+  const teacherSourceHash = sha((await readFile(fileURLToPath(import.meta.url))).toString("utf8"));
+  const stageSourceHash = sha((await readFile(fileURLToPath(new URL(
+    "../pipeline/identity-review-reconsideration.ts", import.meta.url)))).toString("utf8"));
   const metadata = {
     purpose: "local_teacher_diagnostic_not_production_gate",
-    provider: "ollama", baseUrl, model, modelStatus, chapter: 19,
+    provider: "ollama", baseUrl, model, modelDigest: digest, modelStatus, chapter: 19,
+    presentation, maxChatRequests, prepare,
+    teacherSourceHash, stageSourceHash,
     fixtureHash: sha(fixtureBytes.toString("utf8")),
     archiveIntegrity: archive.verification.integrity,
     archiveCoverage: archive.verification.coverage,
@@ -228,7 +274,7 @@ async function main() {
   };
   await writeFile(resolve(out, "metadata.json"), JSON.stringify(metadata), { flag: "wx", mode: 0o600 });
   const sessionId = randomUUID();
-  let outcome: "succeeded" | "failed" = "succeeded";
+  let outcome: "succeeded" | "failed" | "prepared" = "succeeded";
   let failureCode: string | null = null;
   let result: Awaited<ReturnType<typeof reconsiderIdentityComponents>> | null = null;
   const originalWrite = process.stdout.write.bind(process.stdout);
@@ -238,18 +284,34 @@ async function main() {
     logs.push(String(chunk));
     return true;
   }) as typeof process.stdout.write;
+  const chat = captureLocalChat(maxChatRequests, prepare);
   try {
     result = await auditScope({ enabled: true, directory: resolve(out, "model-audit"),
       sessionId, context: { book: "LOTM", chapter: 19,
         command: "identity-reconsideration-local-teacher" } }, async () => {
       auditRecord("local_teacher_run_metadata", metadata);
-      return reconsiderIdentityComponents(input);
+      return reconsiderIdentityComponents(input, presentation);
     });
   } catch (error) {
-    outcome = "failed";
-    failureCode = error instanceof Error ? error.message : String(error);
-  } finally { process.stdout.write = originalWrite; }
+    const code = error instanceof Error ? error.message : String(error);
+    if (prepare && hasErrorCause(error, prepareStop) && chat.summary().firstBody !== null)
+      outcome = "prepared";
+    else { outcome = "failed"; failureCode = hasErrorCause(error, chatCapStop) ? chatCapStop : code; }
+  } finally {
+    chat.restore();
+    process.stdout.write = originalWrite;
+  }
+  const chatSummary = chat.summary();
+  if (prepare && chatSummary.firstBody !== null)
+    await writeFile(resolve(out, "prepared-first-wire.json"), JSON.stringify({
+      presentation, body: chatSummary.firstBody, bodyHash: sha(chatSummary.firstBody),
+      bodyBytes: Buffer.byteLength(chatSummary.firstBody), dispatched: chatSummary.dispatched,
+    }), { flag: "wx", mode: 0o600 });
   const report = { outcome, failureCode, sessionId,
+    presentation, maxChatRequests, chatRequestsIntercepted: chatSummary.intercepted,
+    chatRequestsDispatched: chatSummary.dispatched,
+    firstChatBodyHash: chatSummary.firstBody === null ? null : sha(chatSummary.firstBody),
+    firstChatBodyBytes: chatSummary.firstBody === null ? null : Buffer.byteLength(chatSummary.firstBody),
     response: result?.response ?? null, trace: result?.trace ?? null,
     applied: result ? { groups: result.groups, comparisons: result.comparisons,
       distinct: result.distinct, revisionRoutedReferentHandles: result.revisionRoutedReferentHandles,
@@ -258,7 +320,10 @@ async function main() {
     privateStdout: logs };
   await writeFile(resolve(out, "result.json"), JSON.stringify(report), { flag: "wx", mode: 0o600 });
   process.stdout.write(`${JSON.stringify({ out, outcome, failureCode, sessionId,
-    model, digest, affectedReferents: scope.affected.length,
+    model, digest, presentation, maxChatRequests,
+    chatRequestsDispatched: chatSummary.dispatched,
+    firstChatBodyHash: report.firstChatBodyHash,
+    affectedReferents: scope.affected.length,
     rows: scope.rows.length, sourceBlocks: scope.shownBlocks.length,
     historianInvocations: prior.invocations.length, historianGaps: prior.gaps.length,
     traceEvents: result?.trace.length ?? null })}\n`);

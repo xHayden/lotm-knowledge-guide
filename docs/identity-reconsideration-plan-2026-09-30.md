@@ -124,7 +124,8 @@ HTTP body bytes and 19,997 input tokens. The subsequent three flat-contract
 operations each started with an identical 72,486-byte body and 19,963 input
 tokens; none completed successfully. Read-only packet accounting found 12,361
 byte-for-byte repeated `reviewedIdentityContext` bytes across the original
-prior cards; no compaction was implemented, and the packet is unchanged. See
+prior cards. The subsequent audit-only shared-context experiment leaves
+normal production requests inline; no compaction is adopted in production. See
 [offline replay evidence](./identity-reconsideration-offline-replay.md) for
 the diagnostic and its limits.
 

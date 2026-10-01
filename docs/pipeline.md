@@ -377,6 +377,15 @@ size. A large component can still bring enough source or row actions to exceed
 the model context or output ceiling; this remains a measured-run risk, with no
 source or judgment silently trimmed to fit.
 
+An offline-only presentation experiment can share byte-identical, whole
+`reviewedIdentityContext` values once in a `reviewedIdentityContexts` table and
+put a `ctx:N` reference on each original prior-candidate receipt. Receipt-specific
+prior keys and designations, row endpoints, source, prompt, tools and response
+schema stay unchanged. `ctx:N` is historical context, not an identity or
+selectable prior root. The production caller still uses the inline packet by
+default. This presentation has no environment flag or publication authority
+and needs replay validation before adoption.
+
 A later designation can join an earlier group and bind it through its own
 prior candidate set. Receipt issuance retains that original anchor and candidate
 set. Every original referent survives in the complete reviewed assignment set,

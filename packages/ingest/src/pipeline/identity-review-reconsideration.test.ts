@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import type { Historian } from "./historian";
@@ -6,12 +7,20 @@ import type { ResolutionReviewAssignment } from "./identity-resolution";
 import { buildChapterAssignmentReviewItems } from "./identity-review";
 import type { AcceptedIdentityComparison } from "./identity-context";
 import type { ObjectGroup } from "./identity-review-comparisons";
+import { structuredAgentChat } from "./ollama";
 import {
   applyReconsideration,
   buildReconsiderationScope,
+  reconsiderIdentityComponents,
+  shareReconsiderationHistory,
   type ReconsiderationInput,
   type ReconsiderationResponse,
 } from "./identity-review-reconsideration";
+
+vi.mock("./ollama", async (original) => ({
+  ...(await original<typeof import("./ollama")>()),
+  structuredAgentChat: vi.fn(),
+}));
 
 const blocks: SourceBlock[] = [
   "The Church spoke.", "The Church of Night answered.",
@@ -109,6 +118,95 @@ const replacement = (): ReconsiderationResponse => ({
 });
 
 describe("focused private identity reconsideration", () => {
+  it("shares only byte-identical whole historical contexts and reverses to the exact inline packet", () => {
+    const sharedContext = { availability: "reviewed", origin: { chapter: 3, labels: ["first", "second"] },
+      distinctions: [{ candidateHandle: "c0", relationship: "different_objects" }] };
+    const differentContext = { availability: "reviewed", origin: { labels: ["first", "second"], chapter: 3 },
+      distinctions: [{ candidateHandle: "c0", relationship: "different_objects" }] };
+    const legacyContext = { availability: "legacy_unavailable", origin: null, latest: null };
+    const packet = {
+      chapter: 19, triggeringReferentHandle: "r1",
+      affectedReferents: [
+        { referentHandle: "r0", originalPriorCandidates: [
+          { priorKey: "p0", name: "first receipt", reviewedIdentityContext: sharedContext },
+          { priorKey: "p1", name: "another root", reviewedIdentityContext: sharedContext },
+          { priorKey: "p0", name: "different history", reviewedIdentityContext: differentContext },
+          { priorKey: "p2", name: "no history", reviewedIdentityContext: null },
+          { priorKey: "p3", name: "legacy history", reviewedIdentityContext: legacyContext },
+        ] },
+        { referentHandle: "r1", originalPriorCandidates: [
+          { priorKey: "p4", name: "third root", reviewedIdentityContext: sharedContext },
+        ] },
+      ],
+      oldComponents: [{ oldComponentId: "old:0", members: ["r0"] }],
+      revisableRows: [{ rowId: "r0:0", subjectMeaning: "Exact old interpretation." }],
+      sourceBlocks: [{ id: "b0", text: "Exact source." }],
+    };
+    const originalBytes = JSON.stringify(packet);
+    const normalized = shareReconsiderationHistory(packet);
+    expect(JSON.stringify(packet)).toBe(originalBytes);
+    expect(normalized.reviewedIdentityContexts).toEqual({
+      "ctx:0": sharedContext, "ctx:1": differentContext, "ctx:2": legacyContext,
+    });
+    expect(normalized.affectedReferents.flatMap((referent) => referent.originalPriorCandidates)
+      .map((candidate) => candidate.reviewedIdentityContextId))
+      .toEqual(["ctx:0", "ctx:0", "ctx:1", null, "ctx:2", "ctx:0"]);
+    expect(normalized.affectedReferents[0]!.originalPriorCandidates[0])
+      .toEqual({ priorKey: "p0", name: "first receipt", reviewedIdentityContextId: "ctx:0" });
+    expect(normalized.revisableRows).toBe(packet.revisableRows);
+    expect(normalized.sourceBlocks).toBe(packet.sourceBlocks);
+
+    const { reviewedIdentityContexts, ...withoutTable } = normalized;
+    const expanded = {
+      ...withoutTable,
+      affectedReferents: normalized.affectedReferents.map((referent) => ({
+        ...referent,
+        originalPriorCandidates: referent.originalPriorCandidates.map((candidate) => {
+          const { reviewedIdentityContextId, ...receipt } = candidate;
+          return { ...receipt, reviewedIdentityContext: reviewedIdentityContextId === null
+            ? null : reviewedIdentityContexts[reviewedIdentityContextId] };
+        }),
+      })),
+    };
+    expect(JSON.stringify(expanded)).toBe(originalBytes);
+  });
+
+  it("leaves default model arguments byte-identical to explicit inline and retains the same owner trace", async () => {
+    const calls: Array<{ schema: unknown; messages: unknown; tools: unknown }> = [];
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, tools, _execute, options = {}) => {
+      calls.push({ schema: z.toJSONSchema(schema), messages, tools });
+      const answer = replacement();
+      options.onTrace?.({ phase: "assistant", turn: 1, content: JSON.stringify(answer),
+        doneReason: "stop", toolCalls: [], toolsEnabled: true });
+      expect(options.finalReadiness?.()).toEqual({ ready: true });
+      return schema.parse(answer);
+    });
+    const state = input();
+    const originalGroups = state.groups.slice();
+    const originalRows = state.comparisons.slice();
+    const defaultResult = await reconsiderIdentityComponents(state);
+    const inlineResult = await reconsiderIdentityComponents(state, "inline");
+    const sharedResult = await reconsiderIdentityComponents(state, "shared_history");
+    expect(calls[0]).toEqual(calls[1]);
+    expect(calls[2]!.schema).toEqual(calls[0]!.schema);
+    expect(calls[2]!.tools).toEqual(calls[0]!.tools);
+    const inlineMessages = calls[0]!.messages as Array<{ role: string; content: string }>;
+    const sharedMessages = calls[2]!.messages as Array<{ role: string; content: string }>;
+    expect(sharedMessages[0]).toEqual(inlineMessages[0]);
+    const inlinePacket = JSON.parse(inlineMessages[1]!.content);
+    const sharedPacket = JSON.parse(sharedMessages[1]!.content);
+    expect(sharedPacket.reviewedIdentityContexts).toEqual({});
+    expect(sharedPacket.affectedReferents[0].originalPriorCandidates[0])
+      .toHaveProperty("reviewedIdentityContextId", null);
+    expect(sharedPacket.revisableRows).toEqual(inlinePacket.revisableRows);
+    expect(sharedPacket.sourceBlocks).toEqual(inlinePacket.sourceBlocks);
+    expect(defaultResult.trace).toHaveLength(1);
+    expect(inlineResult.trace).toEqual(defaultResult.trace);
+    expect(sharedResult.trace).toEqual(defaultResult.trace);
+    expect(state.groups).toEqual(originalGroups);
+    expect(state.comparisons).toEqual(originalRows);
+  });
+
   it("rebinds only selected components and requires explicit judgments for the old composite endpoint", () => {
     const state = input();
     const scope = buildReconsiderationScope(state);
