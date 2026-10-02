@@ -4,6 +4,7 @@ import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { sha256 } from "../lib/hash";
 import {
+  acceptedIdentityComponentKindFingerprint,
   ComponentKindBoundaryConflictError,
   ComponentKindDecisionValidationError,
   reviewAcceptedIdentityComponentKinds,
@@ -12,6 +13,7 @@ import {
   type ReviewedComponentKindDecision,
 } from "./component-kind-review";
 import { locateExactEvidenceSpan } from "./evidence";
+import type { AcceptedIdentityComparison } from "./identity-context";
 import type {
   ChapterAssignmentDecision,
   ChapterAssignmentReviewItem,
@@ -283,6 +285,8 @@ export function projectComponentKindReviewPartition(input: {
   blocks: readonly SourceBlock[];
   priorObjectHandle: (target: KindReviewPriorTarget) => string;
   revisionRoutedReferentHandles?: readonly string[];
+  acceptedComparisons?: readonly AcceptedIdentityComparison[];
+  acceptedMeaningEnabled?: boolean;
 }): AcceptedComponentKindReviewPartition {
   const partitionHash = sha256(
     JSON.stringify({
@@ -305,6 +309,14 @@ export function projectComponentKindReviewPartition(input: {
   );
   const blockIndexById = new Map(
     input.blocks.map((block, index) => [block.id, index] as const),
+  );
+  // The final accepted record wins after reconsideration; row-local historical
+  // meanings belong to their original judgments, not this member card.
+  const currentMeaningByHandle = new Map(
+    input.acceptedComparisons?.map((record) => [
+      record.referentHandle,
+      record.currentMeaning,
+    ]) ?? [],
   );
   const components = kindReviewPartitionComponents(
     input.items,
@@ -389,6 +401,10 @@ export function projectComponentKindReviewPartition(input: {
               candidateKind: member.objectKind,
               targetBlockId: member.exactEvidence.blockId,
               designationEvidenceQuote: member.exactEvidence.evidenceQuote,
+              ...(input.acceptedMeaningEnabled !== false &&
+              currentMeaningByHandle.has(member.referentHandle)
+                ? { currentMeaning: currentMeaningByHandle.get(member.referentHandle)! }
+                : {}),
               sourceBlocks: normalizedSourceBlocks,
             };
           }),
@@ -417,66 +433,48 @@ export function reviewedKindDecisionsFromComponentResult(
   }));
 }
 
-function reviewedKindDispositionEvidenceIsValid(input: {
-  disposition: ReviewedEntityKindDecision;
-  priorOrInitialKind: ReviewedEntityKindDecision["kind"];
-  componentMembers: readonly {
-    referentHandle: string;
-    exactEvidence: { blockId: string };
-  }[];
-  blocks: readonly SourceBlock[];
-  blockIndexById: ReadonlyMap<string, number>;
-  blockById: ReadonlyMap<string, SourceBlock>;
-}) {
-  const changed = input.disposition.kind !== input.priorOrInitialKind;
+function reviewedKindDispositionEvidenceIsValid(
+  disposition: ReviewedComponentKindDecision,
+  component: AcceptedComponentKindReviewPartition["requiredComponents"][number],
+) {
+  const changed = disposition.kind !== component.priorOrInitialKind;
+  if (disposition.disposition !== (changed ? "set" : "keep")) return false;
   if (!changed) {
     return (
-      input.disposition.evidenceReferentHandle === null &&
-      input.disposition.evidenceBlockId === null &&
-      input.disposition.evidenceQuote === null &&
-      input.disposition.supportingEvidence.length === 0
+      disposition.evidenceReferentHandle === null &&
+      disposition.evidenceCandidateId === null &&
+      disposition.evidenceBlockId === null &&
+      disposition.evidenceQuote === null &&
+      disposition.supportingEvidence.length === 0
     );
   }
-  if (input.disposition.kind === "unknown") return false;
+  if (disposition.kind === "unknown") return false;
   if (
-    input.disposition.evidenceReferentHandle === null ||
-    input.disposition.evidenceBlockId === null ||
-    input.disposition.evidenceQuote === null
+    disposition.evidenceReferentHandle === null ||
+    disposition.evidenceCandidateId === null ||
+    disposition.evidenceBlockId === null ||
+    disposition.evidenceQuote === null
   ) {
     return false;
   }
-
   const memberByHandle = new Map(
-    input.componentMembers.map((member) => [member.referentHandle, member]),
+    component.members.map((member) => [member.referentHandle, member]),
   );
   const spans = [
     {
-      referentHandle: input.disposition.evidenceReferentHandle,
-      blockId: input.disposition.evidenceBlockId,
-      exactQuote: input.disposition.evidenceQuote,
+      referentHandle: disposition.evidenceReferentHandle,
+      evidenceCandidateId: disposition.evidenceCandidateId,
+      blockId: disposition.evidenceBlockId,
+      exactQuote: disposition.evidenceQuote,
     },
-    ...input.disposition.supportingEvidence,
+    ...disposition.supportingEvidence,
   ];
   const seenLocations = new Set<string>();
   for (const span of spans) {
     const member = memberByHandle.get(span.referentHandle);
-    const allowedBlocks = member
-      ? kindReviewSourceBlocks(
-          input.blocks,
-          input.blockIndexById,
-          member.exactEvidence.blockId,
-        )
-      : null;
-    const block = input.blockById.get(span.blockId);
-    const location = block
-      ? locateExactEvidenceSpan(block, span.exactQuote)
-      : null;
-    if (
-      !allowedBlocks?.some((candidate) => candidate.id === span.blockId) ||
-      !location
-    ) {
-      return false;
-    }
+    const block = member?.sourceBlocks.find((source) => source.blockId === span.blockId);
+    const location = block && locateExactEvidenceSpan(block, span.exactQuote);
+    if (!member || span.evidenceCandidateId !== member.evidenceCandidateId || !location) return false;
     const locationKey =
       `${span.blockId}\0${location.startCodePoint}` +
       `\0${location.endCodePoint}`;
@@ -492,17 +490,14 @@ function reviewedKindDispositionEvidenceIsValid(input: {
  * the keep-prior fallback, and nothing may reference them.
  */
 export function assertReviewedEntityKindDecisionSet(input: {
-  items: readonly ChapterAssignmentReviewItem[];
-  decisions: readonly ChapterAssignmentDecision[];
-  draftDecisions: readonly ChapterAssignmentDecision[];
-  kindDecisions: readonly ReviewedEntityKindDecision[];
+  partition: AcceptedComponentKindReviewPartition | null;
+  kindDecisions: readonly ReviewedComponentKindDecision[];
   degradedComponentHandles: ReadonlySet<string>;
-  blocks: readonly SourceBlock[];
-  priorObjectHandle: (target: KindReviewPriorTarget) => string;
   componentKindReviewEnabled: boolean;
 }) {
   if (!input.componentKindReviewEnabled) {
     if (
+      input.partition !== null ||
       input.kindDecisions.length > 0 ||
       input.degradedComponentHandles.size > 0
     ) {
@@ -510,42 +505,22 @@ export function assertReviewedEntityKindDecisionSet(input: {
     }
     return;
   }
-  const components = kindReviewPartitionComponents(
-    input.items,
-    input.decisions,
-    input.priorObjectHandle,
-    identityRevisionRoutedReferentHandles(
-      input.draftDecisions,
-      input.decisions,
-    ),
+  if (!input.partition) throw new Error("IDENTITY_REVIEW_KIND_PARTITION_MISSING");
+  const componentByHandle = new Map(
+    input.partition.requiredComponents.map((component) => [component.componentHandle, component]),
   );
-  const eligible = components.filter(
-    (component) => component.kindState.reviewEligible,
-  );
-  const eligibleHandles = new Set(
-    eligible.map((component) => component.componentHandle),
-  );
-  const componentByMember = new Map(
-    components.flatMap((component) =>
-      component.members.map(
-        (member) => [member.referentHandle, component] as const,
-      ),
-    ),
-  );
-  const blockIndexById = new Map(
-    input.blocks.map((block, index) => [block.id, index] as const),
-  );
-  const blockById = new Map(
-    input.blocks.map((block) => [block.id, block] as const),
-  );
+  for (const handle of input.degradedComponentHandles) {
+    if (!componentByHandle.has(handle)) throw new Error("IDENTITY_REVIEW_KIND_DEGRADED_SCOPE_INVALID");
+  }
   const reviewedComponents = new Set<string>();
 
   for (const disposition of input.kindDecisions) {
-    const component = componentByMember.get(disposition.referentHandle);
+    const component = componentByHandle.get(disposition.componentHandle);
     if (
       !component ||
-      !eligibleHandles.has(component.componentHandle) ||
-      disposition.referentHandle !== component.kindReviewHandle ||
+      disposition.partitionHash !== input.partition.partitionHash ||
+      disposition.componentFingerprint !== acceptedIdentityComponentKindFingerprint(component) ||
+      disposition.kindReviewHandle !== component.kindReviewHandle ||
       input.degradedComponentHandles.has(component.componentHandle)
     ) {
       throw new Error("IDENTITY_REVIEW_KIND_OUTPUT_SCOPE_INVALID");
@@ -556,21 +531,14 @@ export function assertReviewedEntityKindDecisionSet(input: {
     reviewedComponents.add(component.componentHandle);
 
     if (
-      !reviewedKindDispositionEvidenceIsValid({
-        disposition,
-        priorOrInitialKind: component.kindState.priorOrInitialKind,
-        componentMembers: component.members,
-        blocks: input.blocks,
-        blockIndexById,
-        blockById,
-      })
+      !reviewedKindDispositionEvidenceIsValid(disposition, component)
     ) {
       throw new Error("IDENTITY_REVIEW_KIND_OUTPUT_EVIDENCE_INVALID");
     }
   }
 
   if (
-    eligible.some(
+    input.partition.requiredComponents.some(
       (component) =>
         !reviewedComponents.has(component.componentHandle) &&
         !input.degradedComponentHandles.has(component.componentHandle),

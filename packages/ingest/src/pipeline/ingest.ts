@@ -518,6 +518,8 @@ export async function ensureProvenanceVersions(
     selfRelationshipAsObservation: config.SELF_RELATIONSHIP_AS_OBSERVATION !== "0",
     identityReviewSharedPriorHandles: config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES !== "0",
     identityReviewComparisons: identityComparisonReviewEnabled(config),
+    identityReviewReferentScope: identityComparisonReviewEnabled(config) &&
+      config.IDENTITY_REVIEW_REFERENT_SCOPE !== "0",
     identityReviewReconsideration: identityComparisonReviewEnabled(config) &&
       config.IDENTITY_REVIEW_RECONSIDERATION !== "0",
     identityReviewToolScopes: config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
@@ -531,6 +533,8 @@ export async function ensureProvenanceVersions(
     historianQueryBeforeLimit: config.HISTORIAN_QUERY_BEFORE_LIMIT !== "0",
     identityReviewObjectNaming: identityObjectNamingEnabled(config),
     identityReviewNamingFingerprint: await moduleSourceFingerprint(new URL("./identity-review-naming.ts", import.meta.url).href),
+    componentKindAcceptedMeaning: config.COMPONENT_KIND_REVIEW !== "0" &&
+      config.COMPONENT_KIND_ACCEPTED_MEANING !== "0",
     agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
     ...(identityComparisonReviewEnabled(config) ? {
       identityReviewComparisonsFingerprint: await moduleSourceFingerprint(

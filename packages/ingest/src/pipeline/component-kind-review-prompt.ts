@@ -57,20 +57,28 @@ own established category (a branch of a language is a language).
 
 const potionScopeInstruction =
   "A reference to the formula for an established potion does not establish a change of that potion into a Sequence rank or recipe. Keep the accepted object at its own referent scope: sequence requires supplied source establishing the rank, not an inference from a potion name or later-story knowledge. If this is only a formula-for association, preserve priorOrInitialKind.\n";
+const acceptedMeaningOpening =
+  "Review only the object kind of this accepted identity component. The accepted partition already establishes that its listed members denote one object. Do not re-review their co-reference. Determine that object's kind from the supplied source blocks for any accepted member. Its member designations and root are immutable.";
+const legacyOpening =
+  "Review only the object kind of this accepted identity component. Its identity,\nmember designations, and root are immutable.";
 
 export function selectComponentKindReviewPrompt(
-  config: Pick<IngestionConfig, "COMPONENT_KIND_POTION_SCOPE">,
+  config: Pick<IngestionConfig, "COMPONENT_KIND_POTION_SCOPE" | "COMPONENT_KIND_ACCEPTED_MEANING">,
   priorOrInitialKind: EntityKind,
+  hasAcceptedMeaning = false,
 ) {
   // Select relevant context using the existing schema enum, not source words.
   // The model may still reclassify a potion when source establishes the rank
-  // or recipe. Other kinds retain the exact previous prompt: broad insertion
-  // regressed a legitimate person control in the recorded replay battery.
-  return config.COMPONENT_KIND_POTION_SCOPE !== "0" &&
+  // or recipe. The potion-scope selection leaves other kinds unchanged;
+  // accepted meanings may separately change the opening for any kind.
+  const base = config.COMPONENT_KIND_POTION_SCOPE !== "0" &&
     priorOrInitialKind === "potion"
     ? componentKindReviewSystemPrompt.replace(
         "An accepted specific priorOrInitialKind stays",
         `${potionScopeInstruction}An accepted specific priorOrInitialKind stays`,
       )
     : componentKindReviewSystemPrompt;
+  return hasAcceptedMeaning && config.COMPONENT_KIND_ACCEPTED_MEANING !== "0"
+    ? base.replace(legacyOpening, acceptedMeaningOpening)
+    : base;
 }

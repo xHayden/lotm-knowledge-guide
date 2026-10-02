@@ -223,6 +223,23 @@ collection or system, while another name for the same object can continue it.
 The prompt distinguishes a mention's referent from its wording: a code name
 can name its bearer, and a named substance inside a recipe phrase need not
 denote the recipe itself.
+`IDENTITY_REVIEW_REFERENT_SCOPE` defaults on and adds one rank-holder contrast
+to that existing scope paragraph: the exact supplied rank mention denotes the
+rank, even when a containing title phrase identifies its holder. `0` restores
+the previous comparison prompt byte-for-byte; schema, packet, tools, controller,
+and semantic authority are unchanged. A bounded Chapter 21 terminal-request
+A/B observed the three completed scope-on r71 trajectories identify a new
+Sequence 8; seven other historical/control trajectories ended with unserved
+tool dependencies. This is not a whole-controller replay or joint release
+gate. Synthetic owner controls passed separately and do not close that gap.
+On October 2, after those limits were reported, Hayden explicitly requested
+resuming toward Chapter 25. This authorizes only that bounded experimental
+continuation from the reader's Chapter 20 boundary; it does not make the
+historical tool-dependent replays or standing joint gate pass, and is not a
+reusable release exception. Chapters 1–20 and the failed Chapter 21 traces
+are preserved; the normal production retry and publication boundaries remain.
+Extraction model provenance records the effective flag as false when comparison
+review is disabled.
 It must address its resolver's proposed target when available, and chapter
 candidates with a member in the current source-context neighborhood (the same
 three preceding/following blocks used by `sourceContextForEntity`). Block
@@ -582,13 +599,45 @@ no new kind-assignment claim. Changed kinds still require evidence. This does
 not change the model prompt, schema, or input. `0` restores the previous
 unchanged-kind evidence rejection; the acceptance-policy cache keys differ.
 
+`COMPONENT_KIND_ACCEPTED_MEANING` defaults on. Each kind-review member card
+includes the identity owner's final accepted `currentMeaning` verbatim for that
+referent when the accepted comparison record has one. A reconsideration's final
+record takes precedence over earlier row-local meanings. Legacy members with
+no accepted meaning omit the field; the exact source blocks remain the only
+citable kind evidence. `0` restores the former member cards and model request.
+The member meaning participates in the component fingerprint and cache key
+when present; absent or disabled meanings preserve the former semantic packet.
+Extraction model provenance records the effective flag as false when
+component-kind review is disabled.
+When this flag is enabled and at least one member has an accepted meaning, the
+kind prompt's opening clarifies that the accepted members already denote one
+object; the kind owner judges that object's category from supplied source, not
+co-reference again. With the flag off or no accepted member meaning, the old
+prompt is byte-identical. In the approved fixed-meaning opening A/B, both
+openings passed all 36 kind outcomes; the earlier meaning-field-only arm had
+passed 35 of 36. Thus the new opening passed its measured controls but did not
+demonstrate an improvement over the old opening. One normal citation repair
+occurred. The change adds no authority or call.
+A separate synthetic combined handoff used actual accepted comparison-owner
+outputs for direct-title and two adopted-code-name person controls, including
+a rank-like code name. The first occurrence was a disclosed local fixture;
+each control's three accepted owner results per arm supplied 18 fixed kind
+packets in total, each run three times with fresh application caches (provider
+prefix caching remained active). All 54 kind-owner outcomes were person (27 per arm;
+54 HTTP requests). This checks those invented identity-to-kind inputs, not a
+recorded Chapter 21 integrated partition or the standing joint release gate.
+
 After the accepted partition and before materialization, a focused
 constrained-format model call (never a tool turn) reviews the object kind of
 each eligible component: every new root, plus prior roots whose stored kind is
 generic (`unknown`/`other`), conflicts with a member candidate kind, or whose
 component was revision-routed, including a private reconsideration that
 revises comparison evidence without changing its final assignment. The
-deterministic member-kind collapse above is the review baseline for new roots,
+accepted partition is also the downstream validation scope: decision handles,
+fingerprints, coverage, degraded components, and exact citations are checked
+against its required components, without rebuilding revision eligibility or
+source windows from draft/final decisions. The deterministic member-kind
+collapse above is the review baseline for new roots,
 so a keep decision preserves today's
 extractor-derived kind; only a decision citing exact supplied-source evidence
 (one primary plus at most eight supporting spans from the ±3-block window

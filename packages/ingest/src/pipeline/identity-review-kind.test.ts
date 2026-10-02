@@ -10,14 +10,18 @@ import {
   reviewChapterAssignments,
 } from "./identity-review";
 import {
+  assertReviewedEntityKindDecisionSet,
   kindReviewPartitionComponents,
   projectComponentKindReviewPartition,
   reviewComponentKindsWithDegrade,
 } from "./identity-review-kind";
 import {
+  acceptedIdentityComponentKindFingerprint,
   acceptedComponentKindReviewPartitionSchema,
   type AcceptedComponentKindReviewPartition,
+  type ReviewedComponentKindDecision,
 } from "./component-kind-review";
+import type { AcceptedIdentityComparison } from "./identity-context";
 import { assertAcceptedComponentKindBoundary } from "./component-kind-review-boundary";
 import {
   entityKindEvidenceCitations,
@@ -129,6 +133,57 @@ const historian = {
 } as unknown as Historian;
 
 const priorObjectHandle = () => "prior-object:fixture";
+
+function keptKindDecision(
+  component: AcceptedComponentKindReviewPartition["requiredComponents"][number],
+): ReviewedComponentKindDecision {
+  return {
+    partitionHash: component.partitionHash,
+    componentFingerprint: acceptedIdentityComponentKindFingerprint(component),
+    componentHandle: component.componentHandle,
+    kindReviewHandle: component.kindReviewHandle,
+    sourceOrder: Math.min(...component.members.map((member) => member.sourceOrder)),
+    disposition: "keep",
+    kind: component.priorOrInitialKind,
+    evidenceReferentHandle: null,
+    evidenceCandidateId: null,
+    evidenceBlockId: null,
+    evidenceQuote: null,
+    supportingEvidence: [],
+    rationale: "The accepted kind remains supported.",
+    cacheHit: false,
+  };
+}
+
+function assertKindOutput(input: {
+  partition: AcceptedComponentKindReviewPartition | null;
+  decisions: ReviewedComponentKindDecision[];
+  degraded?: Set<string>;
+  enabled?: boolean;
+}) {
+  assertReviewedEntityKindDecisionSet({
+    partition: input.partition,
+    kindDecisions: input.decisions,
+    degradedComponentHandles: input.degraded ?? new Set(),
+    componentKindReviewEnabled: input.enabled ?? true,
+  });
+}
+
+function acceptedMeaning(
+  referentHandle: string,
+  currentMeaning: string,
+  rowSubjectMeanings?: Record<string, string>,
+): AcceptedIdentityComparison {
+  return {
+    referentHandle,
+    currentMeaning,
+    shownCompleteCurrentSourceBlockIds: [],
+    inspectedCompleteCurrentSourceBlockIds: [],
+    ...(rowSubjectMeanings ? { rowSubjectMeanings } : {}),
+    candidateBindings: [],
+    comparisons: [],
+  };
+}
 
 describe("kind review eligibility and packet projection", () => {
   it("routes new roots, generic priors, and kind conflicts; skips settled priors", () => {
@@ -339,11 +394,134 @@ describe("kind review eligibility and packet projection", () => {
     expect(revised.partitionHash).not.toBe(baseline.partitionHash);
     expect(revised.requiredComponents).toHaveLength(1);
     expect(revised.requiredComponents[0]!.identityRoot.source).toBe("prior");
+    assertKindOutput({
+      partition: revised,
+      decisions: [keptKindDecision(revised.requiredComponents[0]!)],
+    });
+    expect(() => assertKindOutput({
+      partition: baseline,
+      decisions: [{
+        ...keptKindDecision(revised.requiredComponents[0]!),
+        partitionHash: baseline.partitionHash,
+      }],
+    })).toThrow("IDENTITY_REVIEW_KIND_OUTPUT_SCOPE_INVALID");
     expect(() => projectComponentKindReviewPartition({
       items, decisions, draftDecisions: decisions, blocks,
       priorObjectHandle: (target) => `prior-object:${target.candidateHandle}`,
       revisionRoutedReferentHandles: ["r999"],
     })).toThrow("IDENTITY_REVIEW_KIND_REVISION_HANDLE_NOT_EXPOSED");
+  });
+
+  it("includes only final accepted meanings and keeps legacy and rollback packets unchanged", () => {
+    const assignments = [
+      assignment({ candidateId: "c:daly", ref: "new:daly", preferredName: "Daly Simone", blockId: "b1", evidenceQuote: "Daly Simone" }),
+      assignment({ candidateId: "c:army", ref: "new:army", preferredName: "Imperial Army", blockId: "b2", evidenceQuote: "Imperial Army" }),
+    ];
+    const items = buildChapterAssignmentReviewItems(assignments, blocks);
+    const decisions = buildDraftChapterAssignmentDecisions(items);
+    const base = { items, decisions, draftDecisions: decisions, blocks, priorObjectHandle };
+    const legacy = projectComponentKindReviewPartition(base);
+    const acceptedComparisons = [
+      acceptedMeaning(items[0]!.handle, "Earlier meaning."),
+      acceptedMeaning(items[0]!.handle, "Final reviewed meaning.", { c0: "Historical row meaning." }),
+    ];
+    const enriched = projectComponentKindReviewPartition({ ...base, acceptedComparisons });
+    const rolledBack = projectComponentKindReviewPartition({
+      ...base, acceptedComparisons, acceptedMeaningEnabled: false,
+    });
+    expect(rolledBack).toEqual(legacy);
+    expect(JSON.stringify(rolledBack)).toBe(JSON.stringify(legacy));
+    expect(enriched.partitionHash).toBe(legacy.partitionHash);
+    expect(enriched.requiredComponents[0]!.members[0]!.currentMeaning).toBe("Final reviewed meaning.");
+    expect(enriched.requiredComponents[1]!.members[0]).not.toHaveProperty("currentMeaning");
+    expect(acceptedIdentityComponentKindFingerprint(enriched.requiredComponents[0]!))
+      .not.toBe(acceptedIdentityComponentKindFingerprint(legacy.requiredComponents[0]!));
+    expect(acceptedIdentityComponentKindFingerprint(enriched.requiredComponents[1]!))
+      .toBe(acceptedIdentityComponentKindFingerprint(legacy.requiredComponents[1]!));
+  });
+
+  it.each([
+    { label: "new", priorKind: null, candidateKind: "person", routed: false },
+    { label: "generic prior", priorKind: "unknown", candidateKind: "person", routed: false },
+    { label: "conflicting prior", priorKind: "organization", candidateKind: "person", routed: false },
+    { label: "revised prior", priorKind: "person", candidateKind: "person", routed: true },
+  ] as const)("accepts the reviewed $label partition", ({ priorKind, candidateKind, routed }) => {
+    const assignments = [assignment({
+      candidateId: "c:daly", ref: "new:daly", preferredName: "Daly Simone",
+      blockId: "b1", evidenceQuote: "Daly Simone", kind: candidateKind,
+      ...(priorKind === null ? {} : {
+        initialDecision: {
+          referentId: "c:daly" as const,
+          decision: "existing" as const,
+          candidateHandle: "prior:daly",
+          designationKind: "name" as const,
+        },
+        priorCandidates: [priorCandidate({
+          candidateHandle: "prior:daly", name: "Daly Simone", kind: priorKind,
+        })],
+      }),
+    })];
+    const items = buildChapterAssignmentReviewItems(assignments, blocks);
+    const decisions = buildDraftChapterAssignmentDecisions(items);
+    const partition = projectComponentKindReviewPartition({
+      items, decisions, draftDecisions: decisions, blocks,
+      priorObjectHandle,
+      ...(routed ? { revisionRoutedReferentHandles: [items[0]!.handle] } : {}),
+    });
+    expect(partition.requiredComponents).toHaveLength(1);
+    assertKindOutput({ partition, decisions: [keptKindDecision(partition.requiredComponents[0]!)] });
+  });
+
+  it("rejects foreign, duplicate, missing, degraded, and malformed evidence decisions", () => {
+    const assignments = [assignment({
+      candidateId: "c:daly", ref: "new:daly", preferredName: "Daly Simone",
+      blockId: "b1", evidenceQuote: "Daly Simone", kind: "person",
+    })];
+    const items = buildChapterAssignmentReviewItems(assignments, blocks);
+    const decisions = buildDraftChapterAssignmentDecisions(items);
+    const partition = projectComponentKindReviewPartition({
+      items, decisions, draftDecisions: decisions, blocks, priorObjectHandle,
+      acceptedComparisons: [acceptedMeaning(items[0]!.handle, "A corpse was investigated in another chapter.")],
+    });
+    const packet = partition.requiredComponents[0]!;
+    const keep = keptKindDecision(packet);
+    const set: ReviewedComponentKindDecision = {
+      ...keep, disposition: "set", kind: "organization",
+      evidenceReferentHandle: packet.kindReviewHandle,
+      evidenceCandidateId: packet.members[0]!.evidenceCandidateId,
+      evidenceBlockId: "b1", evidenceQuote: "Daly Simone",
+    };
+    assertKindOutput({ partition, decisions: [set] });
+    expect(() => assertKindOutput({ partition, decisions: [] }))
+      .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_MISSING");
+    expect(() => assertKindOutput({ partition, decisions: [keep, keep] }))
+      .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_DUPLICATE");
+    expect(() => assertKindOutput({ partition, decisions: [{ ...keep, componentHandle: "foreign" }] }))
+      .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_SCOPE_INVALID");
+    expect(() => assertKindOutput({ partition, decisions: [{ ...keep, componentFingerprint: "stale" }] }))
+      .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_SCOPE_INVALID");
+    expect(() => assertKindOutput({ partition, decisions: [keep], degraded: new Set([packet.componentHandle]) }))
+      .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_SCOPE_INVALID");
+    expect(() => assertKindOutput({ partition, decisions: [], degraded: new Set(["foreign"]) }))
+      .toThrow("IDENTITY_REVIEW_KIND_DEGRADED_SCOPE_INVALID");
+    assertKindOutput({ partition, decisions: [], degraded: new Set([packet.componentHandle]) });
+    expect(() => assertKindOutput({ partition: null, decisions: [keep], enabled: false }))
+      .toThrow("IDENTITY_REVIEW_KIND_DISABLED_OUTPUT");
+    expect(() => assertKindOutput({ partition, decisions: [{ ...set, evidenceCandidateId: "foreign" }] }))
+      .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_EVIDENCE_INVALID");
+    expect(() => assertKindOutput({ partition, decisions: [{ ...set, evidenceQuote: "A corpse was investigated in another chapter." }] }))
+      .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_EVIDENCE_INVALID");
+    expect(() => assertKindOutput({ partition, decisions: [{ ...set, evidenceBlockId: "outside" }] }))
+      .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_EVIDENCE_INVALID");
+    expect(() => assertKindOutput({ partition, decisions: [{
+      ...set,
+      supportingEvidence: [{
+        referentHandle: set.evidenceReferentHandle!,
+        evidenceCandidateId: set.evidenceCandidateId!,
+        blockId: set.evidenceBlockId!,
+        exactQuote: set.evidenceQuote!,
+      }],
+    }] })).toThrow("IDENTITY_REVIEW_KIND_OUTPUT_EVIDENCE_INVALID");
   });
 
   it("holds the cross-component boundary invariants on a full projection", () => {

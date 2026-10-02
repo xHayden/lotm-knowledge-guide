@@ -59,7 +59,7 @@ const assignments = ["Nera", "The captain", "Nera's face"].map(
 );
 // Keep the original controller battery on its original wire contract. The
 // default-on contract has its own controls below, not upgraded legacy mocks.
-const config = { OLLAMA_EXTRACTION_MODEL: "fixture", IDENTITY_REVIEW_RECONSIDERATION: "0", IDENTITY_REVIEW_DESIGNATION_SCOPE: "0", IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: "0", IDENTITY_REVIEW_COMPACT_DIFFERENCES: "0", IDENTITY_REVIEW_PERSISTENT_CONTEXT: "0" } as IngestionConfig;
+const config = { OLLAMA_EXTRACTION_MODEL: "fixture", IDENTITY_REVIEW_RECONSIDERATION: "0", IDENTITY_REVIEW_REFERENT_SCOPE: "0", IDENTITY_REVIEW_DESIGNATION_SCOPE: "0", IDENTITY_REVIEW_EXACT_WORD_COMPARISONS: "0", IDENTITY_REVIEW_COMPACT_DIFFERENCES: "0", IDENTITY_REVIEW_PERSISTENT_CONTEXT: "0" } as IngestionConfig;
 const result = (
   comparisons: Array<{
     candidateHandle: string;
@@ -158,6 +158,26 @@ function focusedConflictFixture() {
 beforeEach(() => vi.clearAllMocks());
 
 describe("comparison identity owner", () => {
+  it("changes only the scope contrast in the default-on comparison request", async () => {
+    const contrast = ' In "I am Mara, a Level 4 healer", the supplied mention "Level 4" denotes the level, not Mara. A title or description used to address or identify Mara can still denote Mara; a rank or class mentioned within that description does not become her identity merely because she holds it.';
+    const wires: string[] = [];
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, tools, _execute, options = {}) => {
+      wires.push(JSON.stringify({ schema: z.toJSONSchema(schema), messages, tools }));
+      const value = result();
+      final(options, value);
+      return schema.parse(value);
+    });
+    for (const flag of ["0", undefined, "1"] as const)
+      await run(assignments.slice(0, 1), {} as Historian,
+        { ...config, IDENTITY_REVIEW_REFERENT_SCOPE: flag });
+    const encodedContrast = JSON.stringify(contrast).slice(1, -1);
+    expect(wires).toHaveLength(3);
+    expect(wires[0]).not.toContain(encodedContrast);
+    expect(wires[1]).toContain(encodedContrast);
+    expect(wires[1]!.replace(encodedContrast, "")).toBe(wires[0]);
+    expect(wires[2]).toBe(wires[1]);
+  });
+
   it.each([
     { name: "legacy flags", base: config, assignmentCount: 1, expectedCalls: 1 },
     { name: "combined default-on flags", base: { OLLAMA_EXTRACTION_MODEL: "fixture" } as IngestionConfig, assignmentCount: 2, expectedCalls: 2 },

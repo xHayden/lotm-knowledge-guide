@@ -72,6 +72,9 @@ const environmentSchema = z.object({
   // Review one referent through explicit same-object comparisons. "0" restores
   // the whole-chapter mutable-partition review and its original model requests.
   IDENTITY_REVIEW_COMPARISONS: z.enum(["0", "1"]).optional(),
+  // Contrast the exact supplied mention with a rank held by a person. "0"
+  // restores the previous comparison system prompt byte-for-byte for A/B.
+  IDENTITY_REVIEW_REFERENT_SCOPE: z.enum(["0", "1"]).optional(),
   // A typed conflict in the focused comparison owner may open one separate,
   // bounded same-turn reconsideration of affected private components. "0"
   // restores the previous comparison requests, schema and controller path.
@@ -393,6 +396,9 @@ const environmentSchema = z.object({
   // Scope clarification for an already-classified potion; the model still
   // owns any kind change. "0" restores the previous prompt byte-for-byte.
   COMPONENT_KIND_POTION_SCOPE: z.enum(["0", "1"]).optional(),
+  // Include the identity owner's final accepted occurrence meaning on the
+  // kind-review member card when available. "0" restores the former wire.
+  COMPONENT_KIND_ACCEPTED_MEANING: z.enum(["0", "1"]).optional(),
   // Zero-published-snapshot recovery: an entity whose snapshot publication
   // failed at an earlier boundary re-enters the projection population at every
   // later boundary until a snapshot publishes (closes the 7/308 black hole

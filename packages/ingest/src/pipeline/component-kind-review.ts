@@ -306,7 +306,7 @@ function decisionIsValid(
   }
 }
 
-function modelRequest(
+function componentKindReviewModelRequest(
   component: AcceptedIdentityComponentKindPacket,
   evidenceSources: readonly [FocusedEvidenceSource, ...FocusedEvidenceSource[]],
 ) {
@@ -330,6 +330,9 @@ function modelRequest(
       candidateKindHint: member.candidateKind,
       targetBlockId: member.targetBlockId,
       designationEvidenceQuote: member.designationEvidenceQuote,
+      ...(member.currentMeaning === undefined
+        ? {}
+        : { currentMeaning: member.currentMeaning }),
       sourceBlocks: member.sourceBlocks.map((block) => ({
         citationRef: focusedEvidenceSourceRef(
           evidenceSources,
@@ -344,6 +347,20 @@ function modelRequest(
   };
 }
 
+/** Build the ordered production request and its citation namespace together. */
+export function prepareComponentKindReviewRequest(
+  component: AcceptedIdentityComponentKindPacket,
+) {
+  const canonical = canonicalComponent(component);
+  const evidenceSources = focusedEvidenceSources(
+    focusedEvidenceScopes(canonical.members),
+  );
+  return {
+    evidenceSources,
+    request: componentKindReviewModelRequest(canonical, evidenceSources),
+  };
+}
+
 async function reviewOneComponent(input: {
   config: IngestionConfig;
   component: AcceptedIdentityComponentKindPacket;
@@ -351,13 +368,12 @@ async function reviewOneComponent(input: {
   compilerFingerprint: string;
   onInvalidOutput?: ComponentKindInvalidOutputObserver;
 }) {
-  const evidenceScopes = focusedEvidenceScopes(input.component.members);
-  const evidenceSources = focusedEvidenceSources(evidenceScopes);
+  const { evidenceSources, request } = prepareComponentKindReviewRequest(input.component);
   const schema = scopedWireDecisionSchema(evidenceSources);
-  const request = modelRequest(input.component, evidenceSources);
   const systemPrompt = selectComponentKindReviewPrompt(
     input.config,
     input.component.priorOrInitialKind,
+    input.component.members.some((member) => member.currentMeaning !== undefined),
   );
   const allowUnchangedEvidence =
     input.config.COMPONENT_KIND_KEEP_EVIDENCE !== "0";

@@ -59,6 +59,41 @@ beforeEach(() => {
 });
 
 describe("component kind evidence validation and cache", () => {
+  it("never accepts a quote present only in the identity meaning, live or cached", async () => {
+    const base = component({
+      handle: "component:meaning-only", referentHandle: "r-meaning-only",
+      name: "Hound Pub", sourceOrder: 1,
+      targetText: "They met at Hound Pub.", candidateKind: "place",
+    });
+    const packet = {
+      ...base,
+      members: [{ ...base.members[0]!, currentMeaning: "A private academy was involved." }],
+    };
+    const invalid = {
+      kind: "place", rationale: "The meaning says it is a place.",
+      evidence: [{ role: "primary", citationRef: "e0", exactQuote: "private academy" }],
+    };
+    const valid = {
+      kind: "place", rationale: "The source names a place.",
+      evidence: [{ role: "primary", citationRef: "e0", exactQuote: "Hound Pub" }],
+    };
+    vi.mocked(structuredChat).mockResolvedValue(invalid);
+    await expect(reviewAcceptedIdentityComponentKinds({
+      config, partition: partition([packet]),
+    })).rejects.toMatchObject({ code: "EVIDENCE_NOT_EXACT" });
+    expect(cacheState.values.size).toBe(0);
+    vi.mocked(structuredChat).mockResolvedValue(valid);
+    await reviewAcceptedIdentityComponentKinds({ config, partition: partition([packet]) });
+    const [cacheKey] = cacheState.values.keys();
+    cacheState.values.set(cacheKey!, invalid);
+    const regenerated = await reviewAcceptedIdentityComponentKinds({
+      config, partition: partition([packet]),
+    });
+    expect(regenerated.decisions[0]?.cacheHit).toBe(false);
+    expect(regenerated.decisions[0]?.evidenceQuote).toBe("Hound Pub");
+    expect(structuredChat).toHaveBeenCalledTimes(modelOperationMaxRetries + 3);
+  });
+
   it("rejects inexact evidence before caching it", async () => {
     const spectator = component({
       handle: "component:spectator",

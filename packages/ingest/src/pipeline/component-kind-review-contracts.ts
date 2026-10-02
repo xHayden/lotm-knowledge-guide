@@ -46,6 +46,8 @@ export const acceptedIdentityComponentKindPacketSchema = z
             candidateKind: z.enum(entityKindValues),
             targetBlockId: z.string().min(1),
             designationEvidenceQuote: focusedEvidenceExactQuoteSchema,
+            // Identity-owner context only; citations still resolve to sourceBlocks.
+            currentMeaning: z.string().min(1).optional(),
             sourceBlocks: z.array(componentKindSourceBlockSchema).min(1),
           })
           .strict(),

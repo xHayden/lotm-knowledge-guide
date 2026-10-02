@@ -6,6 +6,20 @@ const requiredEnvironment = {
 };
 
 describe("ingestion chat provider configuration", () => {
+  it("accepts the identity referent-scope prompt rollback flag only as 0 or 1", () => {
+    expect(parseIngestionConfig(requiredEnvironment).IDENTITY_REVIEW_REFERENT_SCOPE).toBeUndefined();
+    expect(parseIngestionConfig({ ...requiredEnvironment, IDENTITY_REVIEW_REFERENT_SCOPE: "0" }).IDENTITY_REVIEW_REFERENT_SCOPE).toBe("0");
+    expect(parseIngestionConfig({ ...requiredEnvironment, IDENTITY_REVIEW_REFERENT_SCOPE: "1" }).IDENTITY_REVIEW_REFERENT_SCOPE).toBe("1");
+    expect(() => parseIngestionConfig({ ...requiredEnvironment, IDENTITY_REVIEW_REFERENT_SCOPE: "disabled" })).toThrow();
+  });
+
+  it("accepts the optional kind-review meaning rollback flag only as 0 or 1", () => {
+    expect(parseIngestionConfig(requiredEnvironment).COMPONENT_KIND_ACCEPTED_MEANING).toBeUndefined();
+    expect(parseIngestionConfig({ ...requiredEnvironment, COMPONENT_KIND_ACCEPTED_MEANING: "0" }).COMPONENT_KIND_ACCEPTED_MEANING).toBe("0");
+    expect(parseIngestionConfig({ ...requiredEnvironment, COMPONENT_KIND_ACCEPTED_MEANING: "1" }).COMPONENT_KIND_ACCEPTED_MEANING).toBe("1");
+    expect(() => parseIngestionConfig({ ...requiredEnvironment, COMPONENT_KIND_ACCEPTED_MEANING: "disabled" })).toThrow();
+  });
+
   it("accepts the identity reconsideration rollback flag only as 0 or 1", () => {
     expect(parseIngestionConfig(requiredEnvironment).IDENTITY_REVIEW_RECONSIDERATION).toBeUndefined();
     expect(parseIngestionConfig({ ...requiredEnvironment, IDENTITY_REVIEW_RECONSIDERATION: "0" }).IDENTITY_REVIEW_RECONSIDERATION).toBe("0");

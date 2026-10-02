@@ -25,6 +25,7 @@ import {
   type ReviewedEntityKindAssignment,
   type ReviewedEntityKindDecision,
 } from "./identity-review-kind";
+import type { AcceptedComponentKindReviewPartition, ReviewedComponentKindDecision } from "./component-kind-review";
 import {
   chatModelIdentity,
   isRetryableModelFailure,
@@ -1621,6 +1622,7 @@ export async function reviewChapterAssignments(input: {
         comparisonToolScopes: input.config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
         comparisonExactWordComparisons: input.config.IDENTITY_REVIEW_EXACT_WORD_COMPARISONS !== "0",
         comparisonCompactDifferences: input.config.IDENTITY_REVIEW_COMPACT_DIFFERENCES !== "0",
+        comparisonReferentScope: input.config.IDENTITY_REVIEW_REFERENT_SCOPE !== "0",
         ...(reconsiderationEnabled ? {
           comparisonReconsideration: true,
           comparisonReconsiderationFingerprint: await moduleSourceFingerprint(
@@ -2561,17 +2563,21 @@ export async function reviewChapterAssignments(input: {
   const componentKindReviewEnabled =
     input.config.COMPONENT_KIND_REVIEW !== "0";
   let kindDecisions: ReviewedEntityKindDecision[] = [];
+  let kindPartition: AcceptedComponentKindReviewPartition | null = null;
+  let reviewedKindDecisions: ReviewedComponentKindDecision[] = [];
   let degradedComponentHandles = new Set<string>();
   let kindReviewCacheHit = true;
   let eligibleKindComponentCount = 0;
   if (componentKindReviewEnabled) {
-    const kindPartition = projectComponentKindReviewPartition({
+    kindPartition = projectComponentKindReviewPartition({
       items,
       decisions: cached.value.review.decisions,
       draftDecisions,
       blocks: input.blocks,
       priorObjectHandle: priorObjectReviewHandle,
       revisionRoutedReferentHandles: cached.value.revisionRoutedReferentHandles,
+      acceptedComparisons: cached.value.acceptedComparisons,
+      acceptedMeaningEnabled: input.config.COMPONENT_KIND_ACCEPTED_MEANING !== "0",
     });
     eligibleKindComponentCount =
       kindPartition.requiredComponents.length;
@@ -2599,28 +2605,27 @@ export async function reviewChapterAssignments(input: {
     });
     degradedComponentHandles = kindReview.degradedComponentHandles;
     kindReviewCacheHit = kindReview.cacheHit;
+    reviewedKindDecisions = kindReview.decisions;
+  }
+  assertReviewedEntityKindDecisionSet({
+    partition: kindPartition,
+    kindDecisions: reviewedKindDecisions,
+    degradedComponentHandles,
+    componentKindReviewEnabled,
+  });
+  if (kindPartition) {
     kindDecisions = reviewedKindDecisionsFromComponentResult({
       partitionHash: kindPartition.partitionHash,
       decisionSetHash: sha256(
         JSON.stringify(
-          kindReview.decisions.map(
+          reviewedKindDecisions.map(
             ({ cacheHit: _cacheHit, ...decision }) => decision,
           ),
         ),
       ),
-      decisions: kindReview.decisions,
+      decisions: reviewedKindDecisions,
     });
   }
-  assertReviewedEntityKindDecisionSet({
-    items,
-    decisions: cached.value.review.decisions,
-    draftDecisions,
-    kindDecisions,
-    degradedComponentHandles,
-    blocks: input.blocks,
-    priorObjectHandle: priorObjectReviewHandle,
-    componentKindReviewEnabled,
-  });
   const namingDecisions: ReviewedObjectNaming[] = [];
   let namingCacheHit = true;
   const namingComponents = identityObjectNamingEnabled(input.config)

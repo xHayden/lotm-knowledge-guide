@@ -42,6 +42,7 @@ vi.mock("./ollama", async (importOriginal) => {
 });
 
 import {
+  prepareComponentKindReviewRequest,
   ComponentKindBoundaryConflictError,
   reviewAcceptedIdentityComponentKinds,
   type AcceptedComponentKindReviewPartition,
@@ -61,6 +62,33 @@ beforeEach(() => {
 });
 
 describe("isolated accepted-component kind review", () => {
+  it("includes an accepted meaning only when supplied and keys the changed member card", async () => {
+    const legacy = component({
+      handle: "component:meaning", referentHandle: "r0", name: "Hound Pub",
+      sourceOrder: 1, targetText: "They met at Hound Pub.",
+      priorOrInitialKind: "place",
+    });
+    const enriched = {
+      ...legacy,
+      members: [{ ...legacy.members[0]!, currentMeaning: "The place discussed by the identity owner." }],
+    };
+    const oldRequest = prepareComponentKindReviewRequest(legacy).request;
+    const newRequest = prepareComponentKindReviewRequest(enriched).request;
+    expect(oldRequest.members[0]).not.toHaveProperty("currentMeaning");
+    expect(newRequest.members[0]).toHaveProperty("currentMeaning", "The place discussed by the identity owner.");
+    expect(newRequest.componentFingerprint).not.toBe(oldRequest.componentFingerprint);
+    const { currentMeaning: _meaning, ...memberWithoutMeaning } = newRequest.members[0]!;
+    expect({ ...newRequest, componentFingerprint: oldRequest.componentFingerprint,
+      members: [memberWithoutMeaning] }).toEqual(oldRequest);
+    expect(JSON.stringify({ ...newRequest, componentFingerprint: oldRequest.componentFingerprint,
+      members: [memberWithoutMeaning] })).toBe(JSON.stringify(oldRequest));
+    vi.mocked(structuredChat).mockResolvedValue({ kind: "place", rationale: "The place kind remains." });
+    await reviewAcceptedIdentityComponentKinds({ config, partition: partition([legacy]) });
+    await reviewAcceptedIdentityComponentKinds({ config, partition: partition([enriched]) });
+    await reviewAcceptedIdentityComponentKinds({ config, partition: partition([legacy]) });
+    expect(structuredChat).toHaveBeenCalledTimes(2);
+  });
+
   it("keys potion-scope guidance with its prompt without changing the packet or schema", async () => {
     const packet = component({
       handle: "component:known-potion",

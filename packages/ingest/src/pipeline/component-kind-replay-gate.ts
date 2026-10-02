@@ -46,10 +46,7 @@ async function runComponentKindReplayAttempt(
   try {
     issues = await withColdKindReviewCache(async (cacheRoot) => {
       const result = await reviewAcceptedIdentityComponentKinds({
-        config: {
-          ...getConfig(),
-          LLM_CHAT_PROVIDER: "ollama",
-        },
+        config: getConfig(),
         partition: replay.partition,
         cacheDirectory: new URL("kind/", cacheRoot),
         onInvalidOutput: (event) =>
