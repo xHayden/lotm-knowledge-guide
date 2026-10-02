@@ -451,8 +451,14 @@ unchanged. A separate hard-no-send probe successfully reproduced four complete
 archived request/response/tool steps and captured the new support feedback.
 It preserves historical gaps and proves no live semantic correction. See the
 [continuation evidence](./identity-reconsideration-offline-replay.md#mechanical-row-feedback-and-exact-no-send-continuation).
-Live coordinate-feedback convergence and the standing joint gate remain
-outstanding; production stays unchanged.
+The paired live continuation completed 3/3 real candidate repairs versus 0/3
+with old feedback and preserved all 12 candidate control partitions/relations.
+It did not pass the full semantic gate: fresh rationale inaccuracies remain,
+including one reversed action in a valid-continuation control. These are forced
+continuations, not a fresh combined production replay. Jev prose diagnostics,
+fresh combined validation and the standing joint gate remain outstanding;
+production stays unchanged. See the linked replay record for exact receipts
+and the contingent same-owner responsibility split.
 
 ## Published knowledge: follow-on work
 

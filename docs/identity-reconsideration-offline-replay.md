@@ -1112,3 +1112,78 @@ failure preservation and cost lineage; database, publication and reader writes
 are N/A. Live convergence and independent endpoint-prose review are pending.
 Neither structural tests nor prepared/no-send artifacts permit activation,
 corpus repair or an ingestion restart.
+
+### Live paired continuation result: targeted recovery, semantic gate held
+
+Root executed the reviewed manifest once. The same five fixtures, 62 source
+blocks, provider/model/reasoning settings and provenance gaps matched the
+preceding accepted chapter-evidence audit; only the new feedback arm differed.
+No additional source scope, local model, database call or corpus write was
+introduced. Private results:
+`.data/identity-reconsideration-20261001/row-feedback-gateway-replay/e6bb22f0-ad28-43c2-bcbf-c0f7f4ef36f4/runs/c5068670-26bc-4c46-97a5-7dbcf2e875fa/`.
+Summary SHA-256:
+`43f3774b02f6473b85f20feec57d0af77fd28818931358e4b347cb131f315deb`.
+
+All 30 operations ran. The real forced continuation completed **0/3 with old
+feedback versus 3/3 with row coordinates**. Old repeats stalled after two new
+requests with the same composite-binding conflict. Candidate repeats used
+two, one and two new requests respectively. In candidate repeat 0, the owner
+first changed the named r30:2/r31:2 rows but omitted r29 endpoint coverage;
+precise coverage feedback prompted a second answer covering both endpoints.
+All three candidates preserved the provisional withdrawal partition, with no
+invented positive join. This is a protocol-recovery result, not a semantic
+gold label for the real prior identities.
+
+All **12 candidate control repeats** completed with the expected entity-level
+partition and complete directed nonreflexive relation set. The old arm passed
+11/12: s1 repeat 0 stalled on a spurious self-distinction. The six s3 repeats
+preserved unresolved identity and uncertainty to both known priors, without a
+new identity or forced assignment. Speed was not uniformly better: the s2
+candidate repeat 0 needed six new requests and several distinct mechanical
+repairs; its old counterpart used four. Healthy requests remained identical,
+so differing initial outputs are not evidence that the feedback caused them.
+
+Independent Astra source/prose review **withheld full semantic clearance**:
+
+- s2 candidate repeat 1 correctly assigns identity but its fresh r1:0
+  prior:p0 rationale reverses the supplied Society-sent-clerk action.
+- Real candidate repeat 0 overstates which original composite members an
+  individual replacement covers, although the complete replacement set covers
+  them correctly.
+- Real candidate repeat 2 describes abstract Sequence levels/paths as stored
+  where the supplied source stores potion formulas for Sequences/materials.
+  Repeat 1 attributes staff collection directly to the organization; retain
+  that source-wording concern separately rather than declaring the real prior
+  identities wrong.
+- Old s1 repeat 2 has correct labels but confuses subject/endpoint wording in
+  a fresh rationale. This is not a candidate regression.
+
+Retained historical wording remains historical provenance, not a new semantic
+decision. Newly written rationales can still be inaccurate despite valid
+partitions and labels; these outputs are not approved training targets.
+
+There were **103 actual HTTP requests and 103 receipts**, below the cap of
+192. An additional **78 historical response injections** are explicitly
+nontraffic/noncost; the generic private wire trail consequently has 181
+request records, not 181 billable requests. Actual-only receipts report
+737,858 prompt tokens (589,646 cached), 38,993 completion tokens, zero reported
+reasoning tokens and Gateway `usage.cost` **$0.043911735**. All 12 forced
+prefix traces and historian records/gaps matched their originals. The maximum
+final turn was 12, including the injected prefix; no budget reset occurred.
+Frozen source hashes remained unchanged.
+
+**Decision:** retain the measured mechanical improvement audit-only. The next
+narrow experiment asks Jev to flag the freshly authored source/endpoint prose
+errors alongside valid controls. It is observational and cannot repair or
+publish a decision. A fresh combined production-controller replay and the
+standing joint gate remain required before any activation or ingestion run.
+
+If repair still needs a responsibility split, keep it inside the same owner:
+a provisional partition plus an explicit model disposition for **every**
+affected row, followed by a bounded call for mechanically broken or
+model-marked rows. Rejudging only mechanically invalid rows is unsafe because
+coherent old labels can still be semantically stale. Publish neither call on
+its own; apply the complete result atomically through the existing gate. This
+is a contingent refactor, not implemented behavior. Its extra context and
+call cost must be measured; the rejected delta arm warns against assuming a
+new schema alone makes the task easier.
