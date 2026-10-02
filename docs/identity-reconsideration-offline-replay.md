@@ -1187,3 +1187,176 @@ its own; apply the complete result atomically through the existing gate. This
 is a contingent refactor, not implemented behavior. Its extra context and
 call cost must be measured; the rejected delta arm warns against assuming a
 new schema alone makes the task easier.
+
+### Jev selected-prose audit: first presentation failed
+
+The next audit froze nine blinded packets: four observed fresh-wording leads
+and five legitimate adjacent controls, including new identity, prior-only
+endpoint, unresolved identity and correctly divided composite coverage.
+Each packet retained complete frozen source, exact subject/endpoint receipts,
+proposed objects, sibling replacements, relevant inspected prior results and
+retrieval gaps. Three shared questions evaluated source support, endpoint
+explanation and other material defects. Expected answers stayed outside model
+state. Ambiguous cross-question dimensions were explicitly unscored; these
+labels judge local wording, not the real case's global prior identities or
+training suitability.
+
+Preparation:
+`.data/jev-audit/reconsideration-prose-19b35d73-2c58-41fa-af2b-642332bc9c50/`.
+Cases SHA-256:
+`be0b473bb152e30361f315a981078ca01ca7695beb41eee1f98a5e25eb9c7683`.
+The pre-call private manual expectations have SHA-256
+`7aa4102893e9acdba87a51394428ff09155d40ff712c4bc2e1b06a2b2c79ef9e`;
+they were never supplied to Jev. Results:
+`.data/jev-audit/reconsideration-prose-evaluation-20261002-0449/`.
+
+All **27 evaluations** completed on the immutable packets without
+application-level retries. Completion is not a semantic pass: the custom case file contains no
+expected labels, and the CLI's standard category summary does not score these
+custom questions. Independent review found **16/24 scored question dimensions
+unanimously correct**, or **50/72 individual answers correct**. Only **1/9
+packets** passed all their scored dimensions unanimously.
+
+Jev called every selected explanation source-supported. It therefore missed
+all three scored source failures in all repeats: sender/recipient inversion,
+self-negating wording, and formulas versus abstract Sequence storage. It also
+missed the individual-replacement coverage overstatement in all repeats.
+Only the self-negating lead was detected, through the endpoint question.
+Conversely, the endpoint question wrongly flagged three valid controls in
+every repeat; the valid unresolved control disagreed across repeats. The
+correct adjacent real-case coverage control passed. The other-defect question
+returned absent throughout; this battery has no positive unknown-defect case
+and establishes no recall for that question.
+
+The sender/recipient false negative carried **0.90–0.92 provider confidence**
+and **0.93–0.95 supported-choice probability**. These are distinct quantities;
+neither supplies a safe correctness threshold. An earlier 24-evaluation
+standard-control run passed its intended categories but also produced stable
+extraneous classifications, so it did not establish general audit accuracy.
+
+Actual provider metadata reports 151,341 input tokens, 3,644 output tokens and
+Gateway cost **$0.006356322** for this nine-packet battery. The standard-control
+battery cost **$0.00383355**. Fresh receipts are nonzero; promotional free
+pricing must not be presumed. No database, local model, publication, training
+approval or ingestion restart occurred.
+
+**Decision:** reject this presentation as a production gate. Preserve the
+failed arm. One bounded focused presentation test will promote the exact
+selected wording and its endpoints, retain complete source and sibling
+coverage, and exclude unrelated historical model interpretations from the
+model packet only. It uses the same nine cases, pre-call labels and three
+repeats. That bundled presentation change cannot isolate the effect of each
+individual field or wording change, and it will not be rerun until green.
+
+### Focused Jev presentation: coverage improvement, overall failure retained
+
+The single focused arm promoted the literal selected comparison before source
+and historical bindings. It kept all chapter source, exact subject/selected
+endpoint and sibling receipts, source exposure, prior inspection results and
+retrieval gaps. Unrelated proposed meanings and historical model judgments
+were removed from this packet only. Outside-scope row subjects correctly have
+no invented new meaning or partition assignment. The same opaque IDs,
+question criteria, pre-call manual labels and three unscored ambiguities were
+preserved. Field-binding wording changed uniformly. Independent review
+verified all nine projections, original archive hashes, current helper hashes
+and private permissions before dispatch.
+
+Preparation:
+`.data/jev-audit/reconsideration-prose-focus-3d3d5a13-bc59-43a9-9492-874b6979fcb0/`.
+Manifest SHA-256:
+`9ddcf61c644db71df83627a3c457180b7c47b792e740916df05651c4ee980b29`.
+Cases SHA-256:
+`ed1153f1aeaafc59732ef0e050dcb2107fb6fe83e8a5c6fa587e40db2409021f`.
+Results:
+`.data/jev-audit/reconsideration-prose-focus-evaluation-20261002-0508/`.
+
+All 27 evaluations completed without application-level retries or terminal
+errors. **14/24 scored
+dimensions** were unanimously correct, with **44/72 individual answers**
+correct and **1/9 packets** passing all scored dimensions. This did not improve
+overall discrimination over the first presentation. The endpoint question
+returned misaligned for **every answer**, including all valid controls;
+detecting the composite-coverage lead therefore did not demonstrate
+discrimination. The self-negating lead remained
+correctly flagged by the endpoint question, while its source question varied.
+Sender/recipient inversion and abstract Sequence storage remained false
+negatives in all repeats. The actor-inversion false negative still carried
+0.82–0.89 provider confidence.
+
+All four synthetic valid controls now received an incorrect endpoint flag in
+every repeat. The adjacent valid real-case coverage control regressed to
+incorrect source and endpoint flags in all repeats. One legitimate new-entity
+control also received two incorrect source flags. The unknown-defect question
+still had no positive control and cannot establish recall.
+
+Actual provider metadata reports 145,740 input tokens, 3,699 output tokens and
+Gateway cost **$0.00612108**. The bundled presentation change does not isolate
+why any answer changed; low cost and repeated consistency do not make its
+answers semantic truth.
+
+Application attempts and Gateway-internal routing are different axes. Both
+batteries have 27 successful application calls, all at attempt zero; metadata
+records 32 original and 31 focused provider attempts. Five and four internal
+DigitalOcean 503 attempts respectively fell back successfully to TypeSafe AI.
+These complete routing receipts remain private. No new provider selection,
+fallback configuration or production retry policy was introduced; claiming
+zero retries at every layer would be incorrect.
+
+**Decision:** stop this packet experiment, retain both failures, and do not
+make Jev acceptance authority or threshold away its errors. Separate the
+effect of explanatory wording from fields consumed by future authoritative
+decisions before treating every prose symptom as a release blocker. Existing
+identity/publication owners and release gates remain unchanged.
+
+The post-change advisory review covered read-only authority, literal
+projection, complete evidence and sibling coverage, blinded labels, exact
+archive/code hashes, bounded transport retries, immutable private writes and
+preserved failed arms. Database/publication/reader changes and migrations are
+N/A. Private fixture integration tests explicitly skip when original archives
+are unavailable; clean-CI coverage is consequently incomplete, not a semantic
+pass. Root typecheck passed, focused exporter tests passed 7/7, and the full
+ingestion suite passed **855 tests with four existing skips** (79 passing
+files, one skipped). No production default, local service, corpus, worker,
+training approval or ingestion cursor changed.
+
+### Consequence trace: rationale defects are not published claims
+
+A read-only trace of the three candidate leads distinguished explanatory text
+from fields that actually drive the pipeline. The sender/recipient inversion,
+individual composite-coverage overstatement and abstract Sequence storage
+assertion occur in **rationale**. Their selected candidate meanings correctly
+describe the Archive or Church. The synthetic subject's fresh current meaning
+correctly says the Society sent the clerk. The real Sequence subject is
+outside affected meanings, so its replacements preserve the old row-local
+meaning, which correctly describes stored formulas for Sequences.
+
+`applyReconsideration` retains those distinctions by explicit bindings and
+model-emitted relationship labels. `identity-context.ts` derives endpoint IDs
+from those bindings, not from the prose. If these audit outputs were adopted
+in production, resolved `different_objects` rationales would persist as
+private distinction provenance; the unresolved sibling is recorded separately
+without a published pair. This experiment adopted none of them.
+
+In the same chapter, `extract.ts` supplies the accepted occurrence's
+`currentMeaning` to component review, not the selected comparison rationales.
+Default compact earlier-difference cards supply handles rather than rationale;
+the complete rationale remains private audit lineage. A later reconsideration
+can include a scoped row's rationale, and chapter-gated prior-history tools
+can show persisted distinctions to identity and component models with exact
+source and `historical_review_not_binding`. That is a contingent future
+model-input risk, not direct claim or article publication. Reader/article
+code does not render these reviewed-identity rows directly; an intervening
+model judgment and published claim would be required for reader corruption.
+
+The training inventory can enumerate a successful raw response, but leaves
+its semantic review `unreviewed` and eligibility `not_approved`. These flawed
+responses are not approved positive targets. Keep the original failed wording
+and the diagnostic lineage; do not silently rewrite or delete it.
+
+**Implication:** retain the defects and withhold a claim of complete semantic
+clearance, but do not make rationale perfection an additional release gate or
+add a universal Jev veto. No downstream corruption was observed in this
+read-only experiment. The meaningful next validation remains the combined
+production-controller replay and standing joint gate, followed by reader
+evidence; the forced continuation does not replace them. A new repair stage
+is not justified solely by these explanatory errors.

@@ -270,6 +270,16 @@ separate private file that is never sent. This is an observational experiment,
 not identity gold, training approval or a production repair stage. See the
 [measured continuation and prose tests](./identity-reconsideration-offline-replay.md#live-paired-continuation-result-targeted-recovery-semantic-gate-held).
 
+The separate `src/audit/identity-reconsideration-prose-jev-focus.ts` exporter
+mechanically projects those immutable packets into one focused presentation
+arm. Exact selected wording appears first, with its subject, endpoint and all
+sibling endpoint coverage; complete source, inspected prior results and gaps
+remain. Unrelated historical model interpretations are omitted from model
+state, not erased from the original archive. Preparation is also no-send and
+private. Both measured presentations failed source/endpoint discrimination;
+neither is a production gate or training-label authority. Keep their results
+and the unchanged pre-call expectations rather than rerunning until green.
+
 Diagnostic IDs and case-specific question wording can still cue answers.
 Blinded comparisons should use opaque IDs, omit correctness/counterfactual
 labels from model state, and use shared wording for paired controls. Record

@@ -572,3 +572,18 @@ assignments. Its dedicated initial packet remains in the decision trail, not
 implicitly included in that projection. Live production-model replay, the standing
 joint gate, a meaningful ingestion run, cost measurement and Hayden's visual
 reader evidence remain pending.
+
+The subsequent forced-continuation experiment recovered the real mechanical
+row conflict in 3/3 repeats, with 12/12 valid partition/relation controls, but
+fresh explanatory prose still contained source and endpoint errors. The first
+blinded Jev prose audit missed three of four leads and wrongly flagged valid
+controls; its confidence did not rescue accuracy. These are audit-only
+results, not release clearance. See the retained [offline replay evidence](./identity-reconsideration-offline-replay.md)
+for exact packets, measured cost, disagreements and the single focused
+presentation diagnostic. Those results do not justify activating a production
+arm or restarting ingestion; the existing combined-controller and standing
+joint gates remain required. The subsequent consumer trace identifies the
+selected prose defects as rationale-only, with contingent later model-input
+risk rather than direct published claims. Do not add another release gate or
+universal Jev veto merely to perfect explanations; validate the owning
+controller and reader outcome instead.
