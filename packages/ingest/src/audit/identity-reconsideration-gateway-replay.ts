@@ -24,6 +24,10 @@ const casesPath = ".data/identity-reconsideration-20260930/local-controls-flat-v
 const expectedPath = ".data/identity-reconsideration-20260930/local-controls-flat-v1/expected-valid-responses.json";
 const overlayPath = ".data/identity-reconsideration-20260930/local-controls-history-v1/history-overlay.json";
 const deltaControlPath = ".data/identity-reconsideration-20261001/delta-controls-v1/s3.json";
+const supportedBaselinePath = ".data/identity-reconsideration-20261001/supported-gateway-replay/7dee6690-06b2-4104-b4a2-7b702b48257f/manifest.json";
+const supportedBaselineHash = "c217d919c098684a8fba0629cc426f2444f109243618d02285b49e217d07a9f9";
+const oldIdentityClause = "Identity means the same referent in this occurrence.";
+const chapterEvidenceClause = "Identity means the same referent, judged for each occurrence using all supplied or inspected source through this chapter, including later source that identifies an earlier occurrence.";
 const expectedHashes = {
   fixture: "dbefa7b7a53ddf014cb0ad2b26332e2add2c0239c1da521d43fcae7c852d6035",
   cases: "e7d32d7ba0e6ebc0347bf7956a7416a4cc68256f20cd3b5c88c26cdbd9225617",
@@ -37,7 +41,7 @@ const sha = (value: string | Uint8Array) => createHash("sha256").update(value).d
 const stopPrepare = "GATEWAY_REPLAY_PREPARED_NO_SEND";
 const stopCap = "GATEWAY_REPLAY_HTTP_CAP_REACHED";
 type Arm = "0" | "1";
-type Experiment = "meaning" | "delta" | "supported";
+type Experiment = "meaning" | "delta" | "supported" | "chapter_evidence";
 type ReplayCase = { id: string; input: ReconsiderationInput;
   scope: ReturnType<typeof buildReconsiderationScope>;
   expectedGroups: ReturnType<typeof canonicalGroups> | null;
@@ -259,6 +263,23 @@ function compareSupportedArms(oldBody: string, supportedBody: string) {
     identicalInitialRequestBytes: true };
 }
 
+/** The chapter-evidence arm changes exactly one owner instruction, not the response contract or evidence. */
+export function compareChapterEvidenceArms(oldBody: string, newBody: string) {
+  const oldWire = comparableRequest(oldBody), newWire = comparableRequest(newBody);
+  assert(oldBody.split(oldIdentityClause).length === 2 &&
+    newBody.split(chapterEvidenceClause).length === 2 &&
+    oldBody.replace(oldIdentityClause, chapterEvidenceClause) === newBody,
+  "GATEWAY_REPLAY_CHAPTER_EVIDENCE_NONPROMPT_WIRE_CHANGED");
+  assert(oldWire.user === newWire.user && oldWire.contract === newWire.contract &&
+    oldWire.prompt.replace(oldIdentityClause, chapterEvidenceClause) === newWire.prompt,
+  "GATEWAY_REPLAY_CHAPTER_EVIDENCE_PROMPT_DELTA_INVALID");
+  return { oldBodyHash: sha(oldBody), newBodyHash: sha(newBody),
+    packetHash: sha(oldWire.user), oldPromptHash: sha(oldWire.prompt),
+    newPromptHash: sha(newWire.prompt), contractHash: sha(oldWire.contract),
+    toolDefinitionsHash: sha(JSON.stringify(oldWire.request.tools)),
+    onlyIdentityClauseChanged: true };
+}
+
 export async function makeCases(experiment: Experiment): Promise<{ cases: ReplayCase[]; hashes: Record<string, string>;
   archiveIntegrity: string; archiveCoverage: string; sourceBlockHashes: unknown[];
   provenanceGaps: unknown[] }> {
@@ -378,7 +399,9 @@ async function captureFirstWire(input: ReconsiderationInput, arm: Arm,
     await auditScope({ enabled: false }, () => experiment === "meaning"
       ? reconsiderIdentityComponents(input, "inline", arm === "1" ? "bounded" : "open")
       : reconsiderIdentityComponents(input, "inline", "open",
-        arm === "0" ? "partition" : experiment === "delta" ? "delta" : "partition_supported"));
+        experiment === "chapter_evidence"
+          ? arm === "0" ? "partition_supported" : "partition_supported_chapter_evidence"
+          : arm === "0" ? "partition" : experiment === "delta" ? "delta" : "partition_supported"));
     throw new Error("GATEWAY_REPLAY_PREPARE_FETCH_MISSING");
   } catch (error) {
     if (!causeHas(error, stopPrepare)) throw error;
@@ -398,11 +421,19 @@ async function main() {
   const maxRequests = Number(values["max-http-requests"] ?? "192");
   assert(Number.isSafeInteger(maxRequests) && maxRequests >= 1 && maxRequests <= 192,
     "GATEWAY_REPLAY_HTTP_CAP_INVALID");
-  assert(values.contract === undefined || values.contract === "delta" || values.contract === "supported",
+  assert(values.contract === undefined || values.contract === "delta" ||
+    values.contract === "supported" || values.contract === "chapter_evidence",
     "GATEWAY_REPLAY_CONTRACT_INVALID");
   const experiment: Experiment = values.contract === "delta" ? "delta" :
-    values.contract === "supported" ? "supported" : "meaning";
+    values.contract === "supported" ? "supported" :
+      values.contract === "chapter_evidence" ? "chapter_evidence" : "meaning";
   const dataset = await makeCases(experiment);
+  const baselineText = experiment === "chapter_evidence"
+    ? await readFile(resolve(workspace, supportedBaselinePath), "utf8") : null;
+  if (baselineText !== null)
+    assert(sha(baselineText) === supportedBaselineHash,
+      "GATEWAY_REPLAY_SUPPORTED_BASELINE_MANIFEST_CHANGED");
+  const baseline = baselineText === null ? null : JSON.parse(baselineText);
   const sourcePath = fileURLToPath(import.meta.url);
   const stagePath = fileURLToPath(new URL("../pipeline/identity-review-reconsideration.ts", import.meta.url));
   const codeHashes: Record<string, string> = {
@@ -429,6 +460,8 @@ async function main() {
       ? `.data/identity-reconsideration-20261001/delta-gateway-replay/${randomUUID()}`
       : experiment === "supported"
         ? `.data/identity-reconsideration-20261001/supported-gateway-replay/${randomUUID()}`
+        : experiment === "chapter_evidence"
+          ? `.data/identity-reconsideration-20261001/chapter-evidence-gateway-replay/${randomUUID()}`
         : `.data/identity-reconsideration-20260930/gateway-replay/${randomUUID()}`));
   if (!values.execute) {
     assert(!values["reviewed-manifest-hash"], "GATEWAY_REPLAY_PREPARE_REVIEW_HASH_UNEXPECTED");
@@ -439,7 +472,11 @@ async function main() {
       const newBody = await captureFirstWire(gatewayConfig(specimen.input), "1", experiment);
       const pair = experiment === "delta" ? compareDeltaArms(oldBody, newBody)
         : experiment === "supported" ? compareSupportedArms(oldBody, newBody)
+        : experiment === "chapter_evidence" ? compareChapterEvidenceArms(oldBody, newBody)
         : compareArms(oldBody, newBody);
+      if (baseline !== null)
+        assert(baseline.prepared.find((entry: any) => entry.id === specimen.id)?.oldBodyHash === sha(oldBody),
+          `GATEWAY_REPLAY_SUPPORTED_BASELINE_FIRST_WIRE_CHANGED:${specimen.id}`);
       await writeFile(resolve(out, `${specimen.id}-old-first-request.json`), oldBody,
         { flag: "wx", mode: 0o600 });
       await writeFile(resolve(out, `${specimen.id}-new-first-request.json`), newBody,
@@ -452,10 +489,14 @@ async function main() {
     }
     const manifest = { purpose: experiment === "delta"
         ? "audit_only_partition_vs_judgment_delta" : experiment === "supported"
-          ? "audit_only_partition_vs_supported_partition" : "bounded_read_only_full_controller_ab",
+          ? "audit_only_partition_vs_supported_partition" : experiment === "chapter_evidence"
+            ? "audit_only_supported_partition_chapter_evidence_prompt" : "bounded_read_only_full_controller_ab",
       ...(experiment !== "meaning" ? { contract: experiment,
         arms: experiment === "delta" ? { "0": "partition_open", "1": "judgment_delta" }
-          : { "0": "partition_open", "1": "supported_partition" },
+          : experiment === "supported" ? { "0": "partition_open", "1": "supported_partition" }
+            : { "0": "supported_partition", "1": "supported_partition_chapter_evidence" },
+        ...(baseline === null ? {} : { supportedBaselineManifestHash: supportedBaselineHash,
+          chapterEvidencePromptChange: { oldClause: oldIdentityClause, newClause: chapterEvidenceClause } }),
         invocationScope: "one focused reconsideration call per operation; no outer turn retry envelope",
         reviewedControlCriteria: dataset.cases.filter((specimen) => specimen.expectedGroups !== null)
           .map((specimen) => ({ id: specimen.id, entityGroups: specimen.expectedGroups,
@@ -463,7 +504,7 @@ async function main() {
               const [subject, endpoint] = JSON.parse(encoded) as [string, string];
               return subject !== endpoint;
             }) ?? [],
-            ...(experiment === "supported" ? {
+            ...(experiment === "supported" || experiment === "chapter_evidence" ? {
               requireExactDirectedNonreflexivePairSet: true,
               extraPairsDisposition: "manual_semantic_review",
               endpointProseDisposition: "manual_source_review",
@@ -483,10 +524,15 @@ async function main() {
           "The supplemental s3 source leaves its sender unresolved between two existing prior identities",
           "The s3 chapter-5 prior occurrences are constructed synthetic fixture records from frozen prior factText, not archived production",
           "The packet contains no expected response or correctness label",
-          ...(experiment === "supported" ? [
-            "Both arms have byte-identical initial requests; only controller acceptance differs",
+          ...(experiment === "supported" || experiment === "chapter_evidence" ? [
+            ...(experiment === "supported" ? [
+              "Both arms have byte-identical initial requests; only controller acceptance differs",
+            ] : []),
             "Strict directed nonreflexive pair equality detects extras and omissions; an extra pair needs manual semantic review before being called an error",
             "Endpoint wording and rationale require separate manual source review; relational scoring is not a semantic certificate",
+          ] : []),
+          ...(experiment === "chapter_evidence" ? [
+            "Only the one frozen identity prompt clause changes; schema, packet, tools and transport are byte-identical",
           ] : [])] : [])],
       prepared };
     const manifestText = JSON.stringify(manifest);
@@ -507,7 +553,8 @@ async function main() {
     JSON.stringify(manifest.codeHashes) === JSON.stringify(codeHashes) &&
     manifest.maxHttpRequests === maxRequests && manifest.model === model &&
     manifest.presentation === "inline" && manifest.traffic === "not_dispatched" &&
-    (experiment === "meaning" ? !manifest.contract : manifest.contract === experiment),
+    (experiment === "meaning" ? !manifest.contract : manifest.contract === experiment) &&
+    (baseline === null || manifest.supportedBaselineManifestHash === supportedBaselineHash),
   "GATEWAY_REPLAY_PREPARED_INPUT_CHANGED");
   for (const specimen of dataset.cases) {
     const frozen = manifest.prepared.find((entry: any) => entry.id === specimen.id);
@@ -546,7 +593,9 @@ async function main() {
               ? reconsiderIdentityComponents(gatewayConfig(specimen.input), "inline",
                 arm === "1" ? "bounded" : "open")
               : reconsiderIdentityComponents(gatewayConfig(specimen.input), "inline", "open",
-                arm === "0" ? "partition" : experiment === "delta" ? "delta" : "partition_supported");
+                experiment === "chapter_evidence"
+                  ? arm === "0" ? "partition_supported" : "partition_supported_chapter_evidence"
+                  : arm === "0" ? "partition" : experiment === "delta" ? "delta" : "partition_supported");
           });
         } catch (error) { failure = error instanceof Error ? error.message : String(error); }
         finally { process.stdout.write = originalWrite; }
@@ -586,7 +635,8 @@ async function main() {
           nonreflexivePairExactMatch, missingNonreflexivePairs, extraNonreflexivePairs,
           actualNonreflexivePairs: actualNonReflexivePairs,
           expectedNonreflexivePairs: expectedNonReflexivePairs,
-          endpointProseReview: experiment === "supported" ? "pending_manual_source_review" : null,
+          endpointProseReview: experiment === "supported" || experiment === "chapter_evidence"
+            ? "pending_manual_source_review" : null,
           rowPairExactMatch: specimen.expectedRowPairs === null ? null :
             JSON.stringify(actualRowPairs) === JSON.stringify(specimen.expectedRowPairs),
           actualGroups, expectedGroups: specimen.expectedGroups,

@@ -424,6 +424,25 @@ invocation exercised its new missing-support feedback. The candidate remains
 audit-only, with no production activation or restart; see the
 [measured result and limits](./identity-reconsideration-offline-replay.md#gateway-positive-support-experiment-inactive-semantic-gate-failed).
 
+Two presentation hypotheses remain separate. The failed later-identification
+control explicitly discounted evidence that was not present at the first
+occurrence, despite inspecting the later identifying source. A one-clause
+chapter-evidence experiment tests that scope ambiguity without changing the
+schema, prior-root restriction, packet or controller. It does not command the
+owner to accept the newest proposal.
+
+Separately, the existing focused packet shows row-local `subjectMeaning`
+without a temporal label and does not show the affected occurrence's latest
+`currentMeaning` beside it. Retained rows can therefore expose an older
+interpretation after the occurrence meaning changes. A future experiment may
+show both exact versions as model-authored interpretations, preserving their
+distinct source exposure and all originals. The measured s0 dual-state output
+is evidence of different interpretation versions, not an observed second-turn
+misassignment or proof that retention is invalid. Test a constructed second
+reconsideration, harmless descriptive evolution, distinct namesakes and
+genuine uncertainty before adopting such a presentation change. Keep it out
+of the one-clause experiment so the result remains attributable.
+
 ## Published knowledge: follow-on work
 
 Keep three cases distinct:

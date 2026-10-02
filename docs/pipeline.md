@@ -401,6 +401,11 @@ path returns the planned class and its disconnected positive components to
 the same owner, which can supply a source-backed judgment or revise its plan.
 This checks mechanical consistency, not whether the model's labels or prose
 are true. Production does not select this arm.
+An audit-only `partition_supported_chapter_evidence` arm uses the same schema,
+packet, tools, limits and support check, changing only the prompt's identity sentence to direct
+judgment from all supplied or inspected source through the current chapter,
+including later source that identifies an earlier occurrence. It has no
+production caller.
 
 The one-hop closure bounds which components enter the packet, not its token
 size. A large component can still bring enough source or row actions to exceed

@@ -183,6 +183,74 @@ const publicResponse = () => reconsiderationResponseSchema.parse({
 });
 
 describe("supported partition public mechanical boundaries", () => {
+  it("changes only the identity sentence in the audit chapter-evidence request", async () => {
+    const built = buildInput(publicSpec);
+    const calls: Array<Parameters<typeof structuredAgentChat>> = [];
+    vi.mocked(structuredAgentChat).mockImplementation(async (...args) => {
+      calls.push(args);
+      throw stopped;
+    });
+    const output = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    try {
+      for (const contract of ["partition", "partition_supported",
+        "partition_supported_chapter_evidence"] as const)
+        await expect(reconsiderIdentityComponents(built.input, "inline", "open", contract))
+          .rejects.toThrow("SUPPORTED_CAPTURE_NO_MODEL_CALL");
+    } finally { output.mockRestore(); }
+    expect(calls).toHaveLength(3);
+    const [ordinary, supported, chapterEvidence] = calls;
+    expect(supported![1]).toBe(ordinary![1]);
+    expect(supported![2]).toEqual(ordinary![2]);
+    expect(supported![3]).toEqual(ordinary![3]);
+    expect(chapterEvidence![1]).toBe(supported![1]);
+    expect(chapterEvidence![2][1]).toEqual(supported![2][1]);
+    expect(chapterEvidence![3]).toEqual(supported![3]);
+    const oldSentence = "Identity means the same referent in this occurrence.";
+    const newSentence = "Identity means the same referent, judged for each occurrence using all supplied or inspected source through this chapter, including later source that identifies an earlier occurrence.";
+    expect(supported![2][0]!.content).toContain(oldSentence);
+    expect(chapterEvidence![2][0]!.content)
+      .toBe(String(supported![2][0]!.content).replace(oldSentence, newSentence));
+    for (const call of calls)
+      expect(call[5]).toEqual(expect.objectContaining({ operation: "identity_review_reconsideration",
+        seed: 42, maxTurns: 16, maxCallsPerToolSignature: 2, contentFinal: true }));
+  });
+
+  it("retains public existing, new and unresolved controller capability with stubbed chapter-evidence answers", async () => {
+    const existing = buildInput(publicSpec);
+    const novelty = buildInput(publicSpec);
+    novelty.input.comparisons = novelty.input.comparisons.map((record) => ({
+      ...record, comparisons: [], candidateBindings: [],
+    }));
+    const noveltyAnswer = reconsiderationResponseSchema.parse({
+      objects: [
+        { objectId: "new-council", members: ["r0"], assignment: "new",
+          priorKey: null, anchorReferentHandle: null },
+        { objectId: "unresolved-council", members: ["r1"], assignment: "unresolved",
+          priorKey: null, anchorReferentHandle: null },
+      ],
+      meanings: publicResponse().meanings,
+      rowActions: [],
+    });
+    for (const [built, answer] of [[existing, publicResponse()], [novelty, noveltyAnswer]] as const) {
+      vi.mocked(structuredAgentChat).mockImplementationOnce(async (_config, _schema, _messages,
+        _tools, _execute, options) => {
+        options?.onTrace?.({ phase: "assistant", content: JSON.stringify(answer), toolCalls: [] } as never);
+        expect(options?.finalReadiness?.()).toEqual({ ready: true });
+        return answer;
+      });
+      const result = await reconsiderIdentityComponents(built.input, "inline", "open",
+        "partition_supported_chapter_evidence");
+      expect(result.response).toEqual(answer);
+      if (built === existing) {
+        expect(result.groups).toHaveLength(1);
+        expect(result.groups[0]!.prior?.key).toBe("p0");
+      } else {
+        expect(result.groups.map((group) => group.createNew)).toEqual([true, false]);
+        expect(result.groups.every((group) => !group.prior)).toBe(true);
+      }
+    }
+  });
+
   it("accepts an indirect r1 → r0 → prior path and an explicit composite endpoint", () => {
     const built = buildInput(publicSpec);
     const composite = publicResponse();

@@ -953,3 +953,76 @@ ingestion. The next presentation hypothesis concerns final Chapter N evidence
 versus an occurrence's initial interpretation, not a new output contract or
 a deterministic identity override. It requires its own paired failure/control
 replay and cannot make the unexercised repair path or legacy joint gate pass.
+
+## Gateway chapter-evidence experiment (controls pass; operational gate held)
+
+The next audit-only arm replaced one sentence: identity is judged for each
+occurrence from all supplied or inspected source through this chapter,
+including later source that identifies an earlier occurrence. It did not
+change the schema, packet, examples, prior-root restriction, history meanings,
+tools, controller or retry envelope. Both arms use the positive-support check.
+The candidate adds **131 request bytes** per case; every other initial wire
+byte matches baseline, which matches the preceding frozen supported packet.
+
+Preparation:
+`.data/identity-reconsideration-20261001/chapter-evidence-gateway-replay/be73cedd-97c6-425e-ae8d-eaf9b1971447/manifest.json`,
+SHA-256 `6fbabc65002b5f111abd916de6535a354eb98d4763df40b583c629a92938714c`.
+Complete results are under `runs/d349ed18-5d1c-43c8-895c-0520c3638bbb/`.
+Independent Astra inspection verified all nine implementation, five fixture,
+62 block and ten wire hashes, private permissions and blinded packets. The
+initial dispatch was rejected by automated approval review. Read-only checks
+proved unchanged source/provider scope and the exact one-sentence wire delta;
+the same command was then accepted under Hayden's ongoing Luna-test request.
+The rejected attempt sent nothing. No restriction was bypassed.
+
+| Case | Supported baseline | Chapter-evidence candidate |
+| --- | --- | --- |
+| Real Chapter 19 r32 | 0/3 controller completions | 2/3; one nonconvergent repair |
+| s0: distinct continuations | 3/3 correct | 3/3 |
+| s1: legitimate new namesake | 3/3 correct | 3/3 |
+| s2: valid later identification/reanchor | one stall, two correct partitions/relations | 3/3 correct; 14/4/5 HTTP turns |
+| s3: genuinely unresolved sender | 3/3 correct | 3/3 |
+
+All **12 candidate control repeats** passed independent review of grouping,
+the full nonreflexive relation set and fresh subject/endpoint prose. Candidate
+s2 used the later identifying block correctly. Baseline s2 repeat 2's identity
+metrics passed, but its fresh wording reversed who bore the seal and who was
+sent; these are separate source/prose inaccuracies, not caused by the candidate
+clause. Retained historical row wording stays unchanged. Three repeats measure
+this bounded result, not determinism or proof that the clause alone caused the
+improvement. The real case still has no semantic gold label.
+
+Candidate real repeat 0 exercised `POSITIVE_SUPPORT_MISSING` at turn 6. The
+owner responded by withdrawing r29 to an unresolved object instead of
+inventing a positive judgment. That is an allowed repair route, not proof that
+its semantic choice was correct. It did not update dependent rows coherently
+and exhausted 16 turns. The newly split endpoint `{r11,r29,p47}` survived in
+retained rows **r30:2 and r31:2**, spanning two proposed groups. The current
+bare `CANDIDATE_BINDING_CONFLICT` feedback hides those IDs; the model instead
+repeatedly edited r29:1/r32:1. The long s2 repair also cycled bare final-label
+conflicts and endpoint coverage. This demonstrates a repair-observability
+defect, not a proven sole cause of every failure.
+
+The batch made **142 HTTP requests** for 30 focused invocations, below its
+192-request cap. Usage receipts cover all requests: 1,631,736 prompt tokens,
+including 1,329,873 cached tokens, 62,699 completion tokens and zero reported
+reasoning tokens. Gateway `usage.cost` totals **$0.082370455**. No local model,
+embedding, tokenizer, database query, corpus write or restart occurred. The
+outer production retry envelope and standing joint gate were not exercised.
+
+Typecheck passed. The full suite passed **832 tests with four existing skips**;
+the new comparator file was created after that run's collection, so the final
+four-file run separately covered it: **40/40 passed**. Whitespace checks passed.
+Advisory review covered one semantic owner, a single isolated prompt change,
+original byte ordering, nonmutation, private traces and source-gated tools.
+Migrations, publication and reader changes are N/A. Historical retrieval,
+complete repair convergence and the combined production gate remain open.
+
+**Decision:** retain the one-clause candidate audit-only; the full operational
+gate has not passed and ingestion stays held. The next justified hypothesis
+enriches existing mechanical feedback with exact offending row IDs, frozen
+bindings and their proposed assignments, including every broken retained
+composite row. It may ask the owner to revise its plan **or** rejudge rows from
+source; it must not prescribe labels, erase judgments, add a retry budget or
+introduce a second authority. Validate against the recorded repair continuation
+with its complete tool history and nearest valid controls.
