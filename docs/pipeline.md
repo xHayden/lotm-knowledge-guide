@@ -380,6 +380,11 @@ historical correction is follow-on
 work. See the [reconsideration plan](./identity-reconsideration-plan-2026-09-30.md)
 for the recorded failure and validation status.
 
+A separate judgment-delta schema/compiler is a controller-only candidate with
+offline tests. No production caller uses it: the operation above still emits
+`objects[]` and row actions. Its planned integration and live failure/control
+gate are described in the reconsideration plan, not active pipeline behavior.
+
 The one-hop closure bounds which components enter the packet, not its token
 size. A large component can still bring enough source or row actions to exceed
 the model context or output ceiling; this remains a measured-run risk, with no

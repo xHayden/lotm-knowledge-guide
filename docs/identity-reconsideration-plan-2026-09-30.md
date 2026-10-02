@@ -139,6 +139,281 @@ original endpoint evidence and every affected judgment, retain one identity
 owner and atomic application, and pass the actual failure/control replay
 before adoption. No compaction or extra semantic pass is adopted here.
 
+## Judgment-delta slice — October 1 Opus design review
+
+Status: **controller-only candidate implemented; not integrated or
+model-validated**. The current operation above, its requests, flags and retry
+behavior remain unchanged. This section records the design and its first
+checkpoint, not another executable pipeline map.
+
+### Decision and evidence
+
+Prefer a narrow refactor of **conditional reconsideration**, not an extra
+chapter-wide pass or a wholesale pipeline rewrite. Reuse the ordinary identity
+review's judgment-first design: the model declares identity judgments, and code
+assembles their explicit equivalence into a partition. Remove the conditional
+operation's obligation to independently author both that partition and a
+complete, verbose row-action list.
+
+Three source-free consultations ran through Hayden's Claude Max account with
+the pinned `claude-opus-5-5` model. Tools, repository customization and session
+persistence were disabled. Opus saw architecture, code-inspection summaries
+and aggregate measurements, **not book source**. These are design critiques,
+not production replays or semantic labels. Packets, responses, model/usage
+receipts and a reproducible read-only measurement are private under
+`.data/architecture-review-20261001/`.
+
+The measured Chapter 19 packet contains 39 rows: four `same_object`, 26
+`different_objects`, nine `uncertain`. Against every completed archived
+prospective partition, **38 old rows remain mechanically coherent and one
+does not** (`r32:1`). The failed first split proposal has 35 coherent rows,
+three broken composite endpoints and one label conflict. Those counts route
+review; they neither approve the 38 rows semantically nor authorize retiring
+the four problematic rows. The accepted finals explicitly retain 37–38 rows
+and replace one or two. Some first proposals retain the conflicting row and
+need repair. The accounting uses the existing endpoint/enum checks and reads
+frozen artifacts only: no database, model, embedding or tokenizer calls.
+
+Of the 62,137 packet bytes, old row detail accounts for 31,082 (about 50%),
+original candidate/history cards for 26,833 (about 43%), and supplied current
+source blocks for 3,579 (about 6%). This supports reducing repeated bookkeeping,
+not assuming source complexity caused the model failure. These are correlated
+proposals from one case, not a full-corpus distribution or a latency forecast.
+The three-to-five historian query mismatches per invocation remain explicit;
+none of this establishes global `p46`/`p47` identity.
+
+Opus first recommended snapshot-based partitions with automatically
+nonbinding “stale” judgments. Root challenged that boundary; Opus withdrew
+the semantic classifier and the bare-override design. The agreed plan keeps
+changed endpoint dispositions with the identity owner. Opus also withdrew its
+categorical objection to multiple focused calls within one owner. We are not
+adopting every proposal from the consultation.
+
+### 1. Smallest implementation boundary
+
+Build and test the private **judgment-delta contract and assembler** before
+changing the prompt or making further model calls. Scope it to the existing
+conditional reconsideration module and its production-caller integration.
+
+- Reuse original candidate bindings: they already freeze the shown member
+  handles and original prior-candidate receipts. They are not pointers that
+  silently gain members. Missing legacy snapshots remain incomplete; do not
+  reconstruct them from names or current groups.
+- The owner's output proposes source-backed replacement/bridging judgments,
+  compact **explicit retention of named row IDs**, prior anchors, and
+  `new`/`unresolved` choices where needed. It does not independently emit an
+  `objects[]` partition that can contradict those judgments. Prior equivalence
+  remains tied to the selecting member's original candidate receipt.
+- Assemble groups only from model-declared equivalence. Do not generate new
+  pairwise semantic judgments, use names as identity, merge published roots,
+  or expand the candidate scope to make closure succeed. There is no quadratic
+  all-pairs review. Reuse ordinary comparison assembly where its contract fits;
+  do not assume old composite judgments can be reinterpreted as singleton
+  judgments without owner review.
+- Every original affected row needs exactly one disposition: explicit compact
+  retention or source-backed replacement. A single ID list removes repeated
+  retain objects without omitting the owner's decision. If named retention
+  groups are used, their exact membership and bindings must be shown and bound
+  to the reviewed input; an opaque digest is not readable evidence. Do not use
+  omission or `retainEverythingElse` as semantic approval.
+- Only mechanically coherent, unchanged bindings are eligible for compact
+  retention. Changed/broken bindings require explicit rejudgment of every old
+  endpoint. Code selects that work; it cannot decide which fragment an old
+  distinction concerns, classify it as obsolete, or choose its replacement.
+- A contradiction is symmetric: the owner may revise the old judgment **or
+  withdraw/amend the newer proposal**. Never force history to agree with the
+  most recent output. After any change, recompute eligibility and validate the
+  retention approval against the actual final bindings.
+- Preserve every original row, meaning and source-exposure snapshot. The owner
+  chooses per-occurrence meaning **keep or rewrite**, rather than being forced
+  to paraphrase every occurrence again. Code copies a retained interpretation
+  exactly; it never judges prose as root-independent. Rewrites need inspected
+  source and keep their new exposure separate from retained row history.
+- Return exact offending row IDs, endpoint IDs and field coordinates in
+  protocol feedback, while preserving bounded durable diagnostic codes and
+  stall-count keys. No new natural-language validator is added.
+
+Coverage, original endpoint preservation, prior-anchor provenance and the
+derived partition must pass together before atomic application. Preserve the
+current initial-plus-three whole-operation envelope and pre-turn retry reset;
+no per-subcall retry multiplier, partial cache acceptance or fabricated
+`uncertain`/`unresolved` recovery. New authoritative behavior needs a default-on
+rollback flag after validation; exploratory arms do not change production.
+Healthy ordinary comparisons must keep their existing request bytes and call
+counts. No database versioning framework or historical mutation is required
+for this private slice.
+
+First no-model tests re-express the archived proposals in the candidate
+contract: reject blind retention of the required row, preserve the successful
+partitions when their actual reviewed judgments support them, and require
+all four dispositions for the broken split. Include a large-delta synthetic
+case; 38/1 is not a hard-coded expected workload. These tests prove controller
+structure, not that a live model will produce the right judgments. If the
+assembler cannot preserve old composite semantics, revise its contract before
+implementing a broader rewrite.
+
+### 2. Split responsibilities only if simplification is insufficient
+
+Keep **decision versus source-local description** as the optional split, not
+partition versus a second call commanded to reconcile it. First measure the
+simplified contract. If real replays still show failures concentrated between
+identity and meaning authoring, use two focused subcalls of the same owner:
+judgments/novelty first, occurrence meanings second. The first result remains
+provisional. Source-supported inconsistency returns to that owner within the
+same aggregate operation budget; only the coherent combined result applies.
+
+This is not a second publication authority or a universal verifier. Naming,
+kind, facts, edges and reader prose keep their existing owners. Measure total
+tokens, output, tool turns, retries and wall time: two smaller calls are not
+automatically cheaper or better than one.
+
+### 3. Upstream context and full-run performance are separate experiments
+
+After the private contract gate, test the recovered Chapter 15 comparison
+with receipt-bound prior-source neighborhoods. Prior tools already supplied
+complete origin/latest blocks; the missing adjacent bridge is an exposure
+gap, not proof of a false creation. Prefer bounded on-demand neighborhood
+inspection over adding every historical paragraph to every normal request.
+Keep exact source visibly distinct from model-authored interpretation. Test
+legitimate generic references, distinct institutions/buildings/subsets,
+continuations and **real new entities with uncertain prior alternatives**.
+No rule may equate uncertainty with mandatory creation or mandatory deferral.
+
+Ordinary identity review consumed 80.80M of the recorded 119.36M input tokens
+(about 68%). Its packet repeats already reviewed current-chapter source as
+well as candidate cards, despite complete-source inspectors. Measure those
+sections and repeated/tool-delivered bytes across a chapter before selecting
+an optimization. Candidate arms include exact shared history, stable cached
+prefix presentation, or replacing unrelated repeated inline blocks with
+source references while preserving complete-source access and required
+inspection. Each changes model presentation and needs its own failure/control
+replay. Batching source-order decisions must preserve their dependencies; do
+not assume they are independent to obtain parallelism.
+
+Do not combine context, ordering, schema and neighborhood changes in one
+exploratory arm. After separately justified adoption, test their **combined**
+configuration. No automatic local/remote model fallback, production voting,
+global candidate-count increase or general dynamic revision scheduler.
+
+### 4. Auditability and later correction
+
+The private decision trail remains the audit source: original and replacement
+judgments, snapshots, source exposure, tools, exact requests, failed attempts,
+retention membership and derived bindings. Distinguish mechanical validation,
+model/controller completion and semantic approval.
+
+Before the next long ingestion run, inventory and carry forward the exact
+claim/edge identity dependencies already present in the dataflow. Keep this
+separate from the reconsideration checkpoint. A component/binding dependency
+is **not** proof of a particular supporting occurrence; record unknown
+occurrence support as unlinked. Shared blocks, names or entity IDs cannot
+manufacture that provenance. Additional semantic linking, if needed, returns
+to the existing claim/edge owner rather than another identity judge.
+
+Jev remains an independent diagnostic, including unresolved/new failure
+categories and candidate/control experiments. Probabilities may inform
+calibrated inspection routing, never force a merge or become a training gold
+label. Existing chapter-effective revelation edges stay unchanged. Historical
+error correction starts with the read-only proposals below, not automatic
+reassignment of every fact or global aliasing. A general correction apply path
+is justified by reviewed published failures and sufficient dependency lineage,
+not required just to simplify this private operation.
+
+### 5. Validation, checkpoints and larger-refactor triggers
+
+Root/Astra owns source-bounded diagnosis, labels and integration verification;
+GPT-6 Sol xhigh agents own narrow implementation and test work when delegated.
+No agent independently starts a worker, calls a local model during Hayden's
+benchmark, resets the corpus or applies historical corrections.
+
+Run exact baseline/candidate failure and nearest valid-control replays on the
+**intended production provider/model**, at least three times per case and at
+entity level. Hosted Luna not reproducing a local 31B failure cannot certify
+the local remedy. Incomplete historian snapshots are protocol/structural
+evidence, not a semantic release certificate. Characterize query mismatches
+per arm and freeze complete dependent state wherever recoverable.
+
+Keep the current unanimous release gate. Three successes do not establish
+determinism or accuracy; one failed repeat does not establish causation.
+Use additional **balanced, preregistered** baseline/candidate repetitions on
+marginal packets, not selective reruns until green. Freeze source-grounded
+labels or acceptable outcome sets before judging outputs; the unknown global
+root pair remains unknown. Jev unanimity and coherent JSON are not substitutes.
+Report protocol exhaustion, recovery, false merges/splits, uncertainty and
+novelty separately, including their distributions on held-out examples.
+
+Before restarting, resolve the standing joint gate for the selected combined
+configuration, checkpoint the validated structural change, and verify the
+recovery backup. Then run a contiguous 10–30-chapter experiment covering the
+15–19 failure range and unseen chapters, followed by Hayden's reader pass.
+Measure trigger frequency, delta sizes, retries by cause, latency, semantic
+quality and projected full-run cost at non-promotional rates including tools,
+articles and repair. Do not promise zero retries or the $10 target from the
+cached diagnostic batch. This planning review does not authorize a restart.
+
+A larger refactor becomes justified if composite endpoint revisions still
+dominate work, reconsiderations regularly cascade beyond the bounded scope,
+decision/description interactions persist after simplification, or measured
+ordinary context costs cannot meet the budget. Published correction requires
+its own provenance and reader-boundary gate. Conversely, a successful small
+contract plus a useful reader run is a reason **not** to add more machinery.
+
+The design review's frozen-artifact measurement completed without model calls.
+Controller implementation and its separate verification are recorded below;
+neither replaces the proposed live gates.
+
+### Controller-only implementation checkpoint
+
+The candidate schema and pure compiler live in
+`packages/ingest/src/pipeline/identity-review-reconsideration-delta.ts`.
+Only tests call it. No prompt, production selector, tool, retry envelope,
+cache, publication flow or corpus state changed. No model, embedding or
+tokenizer calls were made for this checkpoint.
+
+The compiler derives groups from explicit judgments, requires every original
+row's disposition, and preserves exact candidate receipts and retained row
+meaning/exposure. Coherent composite endpoints stay single judgments; a split
+requires explicit endpoint coverage, not invented singleton judgments.
+Fresh bridge handles are invocation-scoped. Generated protocol diagnostics
+include field coordinates and a separate bounded stall key; invalid frozen
+input is nonretryable. Meaning rewrites and new/unresolved choices remain
+model-emitted decisions.
+
+The private frozen Chapter 19 tests re-express **four** completed finals using
+only their recorded judgments and chosen receipts. A fifth completed response
+authored `objects[]` membership without a surviving positive judgment for
+that join; its translation is explicitly rejected rather than inventing one.
+Blind retention and the failed first split are also rejected. These are
+mechanical controller tests, not semantic labels or live model replays.
+Existing historian gaps remain visible, and unavailable private archives
+produce an explicit skipped-coverage notice.
+
+Verification on the final combined files:
+
+- `pnpm --filter @lotm/ingest typecheck`: passed.
+- Full ingest Vitest suite with two workers and a 15-second **test-runner**
+  timeout: **815 passed, four existing tests skipped**. Production deadlines
+  are unchanged. The 20 candidate synthetic/frozen tests all ran and passed.
+- Independent Astra review: 49 focused tests passed, including existing
+  reconsideration and identity-context controls; no unresolved must-fix finding.
+- Existing offline rollback replay still matches the archived request bytes
+  and controller failure; no requests were dispatched.
+- Staged diff whitespace check: passed.
+
+Advisory review covered one semantic owner, mechanical-only assembly, stable
+IDs, complete row coverage, nonmutation, source/privacy boundaries and
+generated-protocol versus trusted-input failure routing. Database migrations,
+publication, reader changes and live cost/latency checks are N/A to this
+dormant slice. Accepted risk: archival re-expression cannot establish how
+often a live model will supply a sufficient delta or whether its judgments are
+correct. The candidate adds no production gate or extra model call.
+
+The production integration, exact live failure/control comparisons and
+standing combined gate remain outstanding. Production still uses its existing
+contract. The current compiler is intentionally dormant until those stages
+are implemented and validated; neither this checkpoint nor the archived
+translations authorize a restart or certify the full-run budget.
+
 ## Published knowledge: follow-on work
 
 Keep three cases distinct:
