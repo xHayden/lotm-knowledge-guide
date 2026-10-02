@@ -365,6 +365,7 @@ describe("comparison identity owner", () => {
       accepted.meanings[1]!,
     ] };
     const packets: string[] = [];
+    const comparisonVisits: Array<{ handle: string; seed: number | undefined }> = [];
     let focusedCalls = 0;
     vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, execute, options = {}) => {
       const packet = JSON.parse(messages[1]!.content!);
@@ -391,7 +392,9 @@ describe("comparison identity owner", () => {
         expect(options.finalReadiness?.()).toEqual({ ready: true });
         return schema.parse(accepted);
       }
-      const first = packet.currentReferent.referentHandle === "r0";
+      const handle = packet.currentReferent.referentHandle;
+      comparisonVisits.push({ handle, seed: options.seed });
+      const first = handle === "r0";
       if (!first) await execute("inspect_candidate", { candidateHandle: "c0" });
       const value = result(first
         ? [{ candidateHandle: "c1", relationship: "same_object" }]
@@ -402,6 +405,11 @@ describe("comparison identity owner", () => {
     const reviewed = await run(chapter, {} as Historian,
       { ...config, IDENTITY_REVIEW_RECONSIDERATION: "1" }, sourceBlocks);
     expect(focusedCalls).toBe(2);
+    expect(comparisonVisits).toEqual([
+      { handle: "r0", seed: 42 },
+      { handle: "r1", seed: 42 },
+      { handle: "r1", seed: 43 },
+    ]);
     expect(packets[1]).toBe(packets[0]);
     expect(reviewed.review.decisions).toMatchObject([
       { referentHandle: "r0", decision: "existing", targetHandle: "p0" },
@@ -442,6 +450,44 @@ describe("comparison identity owner", () => {
       { ...config, IDENTITY_REVIEW_RECONSIDERATION: "1" }, sourceBlocks)).rejects.toBe(abort);
     expect(focusedCalls).toBe(1);
     expect(visited).toEqual(["r0", "r1"]);
+    expect(JSON.stringify(input)).toBe(originalInput);
+  });
+  it("does not retry a nested trusted prior lookup failure or advance the owner", async () => {
+    const { chapter, sourceBlocks } = focusedConflictFixture();
+    const input = [...chapter, assignments[2]!];
+    const originalInput = JSON.stringify(input);
+    const historian = {
+      resolutionCandidateEntityId: vi.fn(() => undefined),
+      call: vi.fn(() => { throw new Error("TRUSTED_LOOKUP_SHOULD_NOT_RUN"); }),
+    } as unknown as Historian;
+    const visited: string[] = [];
+    let focusedCalls = 0;
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, _tools, execute, options = {}) => {
+      const packet = JSON.parse(messages[1]!.content!);
+      if (messages[0]!.content!.includes("one focused reconsideration")) {
+        focusedCalls++;
+        expect(packet.triggeringReferentHandle).toBe("r1");
+        expect(packet.revisableRows.map((row: { rowId: string }) => row.rowId))
+          .toEqual(["r0:0", "r1:0", "r1:1"]);
+        await execute("inspect_prior_target", { priorKey: "p47", anchorReferentHandle: "r0",
+          query: "Check the frozen prior receipt." });
+        throw new Error("TRUSTED_PRIOR_LOOKUP_UNEXPECTED_RETURN");
+      }
+      const handle = packet.currentReferent.referentHandle;
+      visited.push(handle);
+      if (handle === "r1") await execute("inspect_candidate", { candidateHandle: "c0" });
+      const value = result(handle === "r0"
+        ? [{ candidateHandle: "c1", relationship: "same_object" }]
+        : [{ candidateHandle: "c0", relationship: "same_object" }, { candidateHandle: "c1", relationship: "same_object" }]);
+      final(options, value);
+      return schema.parse(value);
+    });
+    await expect(run(input, historian, { ...config, IDENTITY_REVIEW_RECONSIDERATION: "1" }, sourceBlocks))
+      .rejects.toThrow("IDENTITY_RECONSIDERATION_PRIOR_TARGET_NOT_EXPOSED");
+    expect(focusedCalls).toBe(1);
+    expect(visited).toEqual(["r0", "r1"]);
+    expect(historian.resolutionCandidateEntityId).toHaveBeenCalledTimes(1);
+    expect(historian.call).not.toHaveBeenCalled();
     expect(JSON.stringify(input)).toBe(originalInput);
   });
   it("retries whitespace-only operational meaning inside the owner, before publication", async () => {

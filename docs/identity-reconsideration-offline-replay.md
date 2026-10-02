@@ -1360,3 +1360,97 @@ read-only experiment. The meaningful next validation remains the combined
 production-controller replay and standing joint gate, followed by reader
 evidence; the forced continuation does not replace them. A new repair stage
 is not justified solely by these explanatory errors.
+
+## Fresh comparison-owner continuation preparation — October 2
+
+Status: **offline preparation passed; live dispatch blocked by external-data
+approval; no production activation or ingestion restart.**
+
+The next audit invokes `reviewIdentityComparisons` itself rather than returning
+archived final decisions or adding another retry wrapper. Historical `r0–r31`
+responses pass through the actual transport parser, native tools, feedback and
+comparison controller: all 159 request/raw-response exchanges, tool arguments,
+results, complete traces and accepted outputs match the archive. Source and
+candidate tools execute their production callbacks; prior tools return their
+exact matched archived receipts, not a reconstructed database. The fresh `r32`
+comparison and any resulting reconsideration are never injected.
+
+The paired arms change only the nested reconsideration contract: current
+`inline/open/partition/existing` versus audit-only
+`inline/open/partition_supported_chapter_evidence/row_coordinates`. The actual
+owner retains its initial attempt plus three whole-operation retries. Separate
+mocked tests pin `r0@42 → r1@42 → r1@43` after a transient nested failure, and
+confirm a missing trusted prior receipt stops without retry, historian call or
+advancement. These tests are not evidence of a live provider retry.
+
+Final private preparation:
+`.data/identity-reconsideration-20261002/owner-gateway-replay/8c62155a-a8ac-43a2-acb3-f9fa3df82fea/manifest.json`,
+SHA-256 `603d40af8254babdb8a7e21ada4dde93b1e103fb51aca27efb91a359fe85637a`.
+An independent root preparation in `root-no-send-20261002-1315/` produced the
+same manifest bytes and hash. Astra independently verified the frozen artifact,
+15 dependency hashes, private permissions and first requests. Every paired
+first request is identical; the real first request also equals the archived
+`r32` bytes. Preparation denies fetch throughout helper loading and controller
+execution, except for explicitly injected historical responses, and dispatches
+zero requests.
+
+The isolated runner is intentionally separate from normal Vitest discovery:
+
+```sh
+IDENTITY_R32_OWNER_MODE=prepare \
+IDENTITY_R32_OWNER_OUT=.data/identity-reconsideration-20261002/owner-gateway-replay/NEW-PREPARATION \
+pnpm --dir packages/ingest exec vitest run \
+  --config src/audit/vitest.identity-owner-gateway.config.ts \
+  src/audit/identity-reconsideration-owner-gateway-replay.test.ts
+```
+
+Use a new private output directory; existing manifests cannot be overwritten.
+The hashed runner includes only this file, runs serially, and supplies an
+explicit public Vitest injection marker. Execute mode requires that marker,
+the reviewed manifest hash and an explicit 192-request ceiling. A normal
+configuration with leaked execute flags fails before loading the manifest or
+fetching. Worker `process.argv` was experimentally empty, so it is not used as
+dispatch authority. Neither runner nor harness changes a production API or flag.
+
+The planned battery is five cases × two arms × three repeats: one historical
+continuation and four fresh two-occurrence controls. Every actual Gateway HTTP
+attempt, including transport and whole-operation retries, shares one 192-request
+cap; historical injections are nontraffic and noncost. That ceiling does not
+guarantee all 30 operations will complete. Partial coverage must remain partial.
+Complete private requests, responses, tool payloads, failures and actual cost
+receipts are retained if a separately authorized execution occurs.
+
+Coverage limits remain explicit:
+
+- The real continuation uses today's rollback-compatible designation selector
+  (`0`), although the historical parent recorded designation scope `true`.
+  Exact request bytes establish compatibility; this is not evidence that old
+  naming was disabled or a current-default naming release gate.
+- Fresh `r32` historian calls inspect the approved frozen snapshots. Changed
+  queries and unavailable lookups retain their provenance gaps; this is not
+  live historian/database equivalence or a global real-identity gold label.
+- Real execution stops before sending `r33`, whose later prior receipts are
+  incomplete. When reconsideration succeeds, the next packet's group cards
+  must equal the accepted group projection. A legitimate no-trigger result
+  also stops there, with repair coverage explicitly unexercised.
+- Controls use current designation scope (`1`) and fresh `r0/r1` owner calls,
+  without injecting the old mistaken grouping. Either occurrence may naturally
+  trigger reconsideration, or neither may. Entity-group matches do not certify
+  all relations, explanations, publication or whole-chapter behavior.
+
+The approval system rejected the requested live dispatch before process
+creation because this Chapter 19 packet was not covered by the retained bounded
+Luna approvals. No batch ran, no new Gateway request was sent, and the final
+artifact still contains only its `not_dispatched` manifest. Unused request
+allowances and technical review clearance do not extend data-sharing authority;
+no workaround or alternate dispatch was attempted. The older offline-only
+legacy fixtures and standing joint gate remain held.
+
+Verification: ingest typecheck passes; the normal ingest suite passed **856
+tests with 5 skips**; the final hard-deny preparation also passes independently.
+Advisory review: one existing controller owns judgment/state/retry; hashes and
+receipt IDs are mechanical; no new semantic assembler, publication authority or
+automatic prose gate. Database, reader, migration and destructive-operation
+checks are N/A. Accepted risks are the stated frozen-evidence, configuration and
+coverage limitations, not waived release gates. Production ownership, retries
+and publication flow are unchanged, so the executable pipeline map is unchanged.

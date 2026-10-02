@@ -587,3 +587,13 @@ selected prose defects as rationale-only, with contingent later model-input
 risk rather than direct published claims. Do not add another release gate or
 universal Jev veto merely to perfect explanations; validate the owning
 controller and reader outcome instead.
+
+The next comparison-owner continuation is now prepared and independently
+reviewed: all 159 archived prefix exchanges run through the native controller,
+and both arms reach the exact first fresh `r32` request without sending it.
+Fresh controls and the real continuation retain different, explicit coverage
+limits. Live dispatch was rejected before process creation for missing scope
+authorization, so there are no new model outcomes or cost receipts. See the
+[frozen preparation and remaining gate](./identity-reconsideration-offline-replay.md#fresh-comparison-owner-continuation-preparation--october-2).
+This is a validated audit harness, not production activation, a passed joint
+gate, or permission to restart ingestion.
