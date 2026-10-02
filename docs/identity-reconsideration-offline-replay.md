@@ -1081,6 +1081,34 @@ query gaps remain gaps. The probe fails closed on any request/trace/history
 drift, including SDK-wrapped fetch errors, with a byte coordinate and hashes;
 it never delegates native fetch even during fixture loading.
 
-The coordinate-feedback candidate still needs its separate read-only paired
-continuation test. Neither controller tests nor this no-send artifact permit
-activation, corpus repair or an ingestion restart.
+The separate coordinate-feedback A/B harness successfully prepared five cases
+with zero network dispatches. It replays the newer chapter-evidence real
+candidate's first seven raw responses and s2 candidate's first six, stopping
+before their changed control feedback. Every prefix request, raw response,
+trace event and historical tool invocation is pinned. The `existing` first
+continuations also match the archived next requests directly. Paired first
+continuations differ only in the last repair-feedback message; the healthy
+s0/s1/s3 controls start with identical wires. Both arms retain the open meaning
+contract and full 16-turn controller budget, counting injected turns against
+that budget. There is no response injection after the first difference.
+
+Preparation manifest:
+`.data/identity-reconsideration-20261001/row-feedback-gateway-replay/e6bb22f0-ad28-43c2-bcbf-c0f7f4ef36f4/manifest.json`,
+SHA-256 `4934605ba1c37fc9e3a9cc4ace23638f7c91349a7d6fcf1f32a834b8bb757dd7`.
+Harness source:
+`b48156d975330e94a0ea2fba140eb2e9c0b8252ac7372fb5eadacc72978f11d8`.
+The planned comparison has 30 operations (five cases, two arms, three repeats)
+and a hard cap of 192 actual Gateway HTTP attempts including transport retries.
+Injected historical responses have per-response provenance and explicit
+nontraffic/noncost annotations. **Only `actualGatewayReceipts` measure new
+traffic and cost**; generic model-audit responses also contain the simulated
+historical prefix. These are forced continuations, not naturally reproduced
+failures or training-approved corrections. Original retrieval gaps remain.
+
+Root typecheck and four new harness tests passed. The latest combined full
+suite passed **848 tests with four existing skips**. Advisory review checked
+unchanged authority/defaults, exact bounded continuation, source privacy,
+failure preservation and cost lineage; database, publication and reader writes
+are N/A. Live convergence and independent endpoint-prose review are pending.
+Neither structural tests nor prepared/no-send artifacts permit activation,
+corpus repair or an ingestion restart.
