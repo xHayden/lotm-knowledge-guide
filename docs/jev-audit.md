@@ -255,6 +255,21 @@ Expected labels are validated and saved in provenance but never supplied to
 Jev. Empty expectations permit unscored probes. Replay retains expectations
 and scores unanimous outcomes. Use source questions and legitimate controls,
 not questions asking Jev merely to endorse a proposed fix.
+
+The audit-only `src/audit/identity-reconsideration-prose-jev-cases.ts` exporter
+prepares the frozen October 2 comparison-prose leads and adjacent valid rows
+for this existing interface. Run it from the ingest package with
+`node --import tsx`; preparation forbids network dispatch and performs no
+database reads. It requires the private original archives and writes a new
+private directory, preserving exact original/selected endpoint receipts,
+complete frozen chapter source, inspected prior results and retrieval gaps.
+Its three shared questions distinguish source assertions, endpoint coverage
+wording and other defects. The immutable cases have empty expected fields;
+manual pre-call expectations and ambiguous unscored questions stay in a
+separate private file that is never sent. This is an observational experiment,
+not identity gold, training approval or a production repair stage. See the
+[measured continuation and prose tests](./identity-reconsideration-offline-replay.md#live-paired-continuation-result-targeted-recovery-semantic-gate-held).
+
 Diagnostic IDs and case-specific question wording can still cue answers.
 Blinded comparisons should use opaque IDs, omit correctness/counterfactual
 labels from model state, and use shared wording for paired controls. Record
