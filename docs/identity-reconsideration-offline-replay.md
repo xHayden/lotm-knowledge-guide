@@ -875,3 +875,81 @@ particular link, identity, reanchor or novelty decision. The frozen tests alread
 preserve four supported archived finals and reject the fifth unsupported join;
 this hypothesis still needs implementation and live failure/control replay.
 It does not solve semantic-label or endpoint-prose errors by itself.
+
+## Gateway positive-support experiment (inactive; semantic gate failed)
+
+The narrower October 1 candidate preserves the existing partition prompt,
+packet, schema, tools and transport. The audit-only `partition_supported` arm
+checks that every proposed affected object has a surviving explicit
+`same_object` path. Affected old groups and proposed memberships cannot provide
+that path. It checks the owner's labels mechanically, not their semantic truth.
+Missing support returns the proposed class and its disconnected components to
+the same owner, allowing either a source-backed judgment or a revised plan.
+Missing original comparison records are a nonretryable frozen-input gap;
+explicitly recorded empty comparisons are valid. Production remains unchanged.
+
+The frozen preparation is
+`.data/identity-reconsideration-20261001/supported-gateway-replay/7dee6690-06b2-4104-b4a2-7b702b48257f/manifest.json`,
+SHA-256 `c217d919c098684a8fba0629cc426f2444f109243618d02285b49e217d07a9f9`.
+Results and complete private requests, tool payloads, feedback and receipts
+are under `runs/5f721aa7-9d7d-4948-9960-a2ac32c5bef6/`. The five cases are
+the same real prefix and s0–s3 controls as the delta experiment. Every paired
+first request is byte-identical, and matches the preceding baseline. Each arm
+ran three focused invocations, not the outer whole-operation retry envelope.
+No local model, tokenizer, embedding, database query, corpus write or restart
+occurred. Independent Astra review verified the frozen hashes and traces.
+
+| Case | Existing partition arm | Positive-support arm |
+| --- | --- | --- |
+| Real Chapter 19 r32 | 2/3 controller completions; one unsupported accepted join | 2/3 completions; completed joins positively supported |
+| s0: distinct Archive/Society continuations | 3/3 source-correct | 3/3 |
+| s1: legitimate new namesake | 3/3 source-correct | 3/3 |
+| s2: valid later identification/reanchor | 3/3 source-correct | 2/3; accepted false split |
+| s3: genuinely unresolved existing sender | 3/3 source-correct | 3/3 |
+
+The new missing-support feedback occurred **zero times**. The archived
+unsupported final is rejected in a no-model test, and this live baseline
+reproduced the unsupported acceptance, but the candidate did not emit that
+same bad final. Therefore this batch does not establish live repair convergence
+after the new feedback. The real candidate's failed repeat used prior/anchor
+tool arguments absent from the original receipts. Historian query mismatches
+remain explicit; completion is not a semantic gold verdict for the real case.
+
+The decisive s2 failure (`s2-1-1.json`) inspected both source blocks and all
+four relevant prior histories with no retrieval gaps. It nevertheless left
+r0 unresolved, declared r1 different from r0, and treated r0's link to p1 as
+uncertain despite the later source explicitly identifying the earlier Society.
+Its rationale discounted that identification because the first occurrence
+did not itself give the full name. No controller feedback preceded this
+response, and its initial request was byte-identical to baseline. This is an
+observed model marginality, not evidence that the new check caused the split.
+It still fails the unanimous semantic release gate.
+
+Independent review checked every control's full nonreflexive relations and
+fresh subject/endpoint prose, not just expected-pair inclusion. The other
+controls passed. In s0, retained historical row interpretations still describe
+the old mistaken Archive association while the new occurrence meaning
+correctly describes the Society. Retention preserves that historical snapshot;
+these results do not claim that every stored prose interpretation was rewritten.
+
+The batch made **142 HTTP requests** for all 30 invocations, below the
+192-request cap. All 142 have usage receipts: 1,155,774 prompt tokens,
+including 881,230 cached tokens, 37,628 completion tokens and zero reported
+reasoning tokens. Gateway `usage.cost` totals **$0.06193365**. This diagnostic
+cost is not a full-run estimate or proof of promotional pricing.
+
+Typecheck and the full ingest suite passed: **830 tests, four existing skips**.
+After the final composite-endpoint assertion, the focused support/HTTP-guard
+tests passed **17/17**; independent Astra support/legacy tests passed **28/28**.
+The full suite was not rerun after that assertion-only test edit. Whitespace
+checks passed. Advisory review covered one semantic owner, enum-only graph
+assembly, missing versus empty input, exact receipts, nonmutation, bounded
+repair and private traces. Migrations, reader changes, publication and backup
+operations are N/A. Semantic reliability, historical retrieval and the
+standing combined production gate are outstanding, not waived.
+
+**Decision:** keep the candidate audit-only. Do not activate it or restart
+ingestion. The next presentation hypothesis concerns final Chapter N evidence
+versus an occurrence's initial interpretation, not a new output contract or
+a deterministic identity override. It requires its own paired failure/control
+replay and cannot make the unexercised repair path or legacy joint gate pass.

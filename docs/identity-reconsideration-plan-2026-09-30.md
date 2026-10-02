@@ -416,6 +416,14 @@ are recorded in the [offline replay record](./identity-reconsideration-offline-r
 Production still uses its existing contract; neither these controller tests
 nor the failed live candidate authorize a restart or certify the full-run budget.
 
+The subsequent positive-support experiment keeps that existing request
+byte-identical and checks only whether explicit surviving positive judgments
+support each proposed class. Its controller tests passed, but live validation
+retained an accepted false split on the later-identification control. No live
+invocation exercised its new missing-support feedback. The candidate remains
+audit-only, with no production activation or restart; see the
+[measured result and limits](./identity-reconsideration-offline-replay.md#gateway-positive-support-experiment-inactive-semantic-gate-failed).
+
 ## Published knowledge: follow-on work
 
 Keep three cases distinct:

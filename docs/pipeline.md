@@ -392,6 +392,16 @@ actions. Its failure/control experiment and remaining release gates belong in
 the [offline replay record](./identity-reconsideration-offline-replay.md), not
 active pipeline behavior.
 
+The separate audit-only `partition_supported` call arm keeps that existing
+partition request byte-for-byte. After the normal row/provenance checks, it
+requires each proposed affected class to have a surviving explicit
+`same_object` path. Only active positive judgments and frozen unaffected groups
+connect nodes; proposed membership and affected old groups do not. A missing
+path returns the planned class and its disconnected positive components to
+the same owner, which can supply a source-backed judgment or revise its plan.
+This checks mechanical consistency, not whether the model's labels or prose
+are true. Production does not select this arm.
+
 The one-hop closure bounds which components enter the packet, not its token
 size. A large component can still bring enough source or row actions to exceed
 the model context or output ceiling; this remains a measured-run risk, with no
