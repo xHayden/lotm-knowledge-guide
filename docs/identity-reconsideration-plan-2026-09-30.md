@@ -443,6 +443,17 @@ reconsideration, harmless descriptive evolution, distinct namesakes and
 genuine uncertainty before adopting such a presentation change. Keep it out
 of the one-clause experiment so the result remains attributable.
 
+The one-clause candidate passed all 12 nearest control repeats, but its real
+repair still failed to update dependent composite rows in one repeat. The
+next controller-only slice supplies exact mechanical row coordinates through
+an explicit audit-only feedback arm, with original acceptance and retry keys
+unchanged. A separate hard-no-send probe successfully reproduced four complete
+archived request/response/tool steps and captured the new support feedback.
+It preserves historical gaps and proves no live semantic correction. See the
+[continuation evidence](./identity-reconsideration-offline-replay.md#mechanical-row-feedback-and-exact-no-send-continuation).
+Live coordinate-feedback convergence and the standing joint gate remain
+outstanding; production stays unchanged.
+
 ## Published knowledge: follow-on work
 
 Keep three cases distinct:

@@ -407,6 +407,18 @@ judgment from all supplied or inspected source through the current chapter,
 including later source that identifies an earlier occurrence. It has no
 production caller.
 
+An optional audit-only fifth `reconsiderIdentityComponents` argument,
+`row_coordinates`, changes only feedback after an existing mechanical row
+rejection. It reports the frozen row ID, judgment label and binding receipt,
+the proposed subject/endpoint assignments, and any uncovered original endpoint.
+When the existing check reaches a retained composite binding conflict, it
+reports all broken retained rows together. The same row/partition checks still
+decide acceptance, and the existing failure codes, progress keys, retry limits,
+schema, packet, prompt, tools and healthy requests are unchanged. The default
+`existing` feedback keeps the previous bytes; no production caller selects
+`row_coordinates`. The coordinates do not decide identity or supply a new
+judgment label.
+
 The one-hop closure bounds which components enter the packet, not its token
 size. A large component can still bring enough source or row actions to exceed
 the model context or output ceiling; this remains a measured-run risk, with no

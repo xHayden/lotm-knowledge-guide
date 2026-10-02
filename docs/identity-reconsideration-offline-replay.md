@@ -1026,3 +1026,61 @@ composite row. It may ask the owner to revise its plan **or** rejudge rows from
 source; it must not prescribe labels, erase judgments, add a retry budget or
 introduce a second authority. Validate against the recorded repair continuation
 with its complete tool history and nearest valid controls.
+
+## Mechanical row feedback and exact no-send continuation
+
+The controller candidate now has an audit-only fifth argument,
+`row_coordinates`; `existing` remains the default. It enriches the same
+mechanical rejection with the offending row/action/replacement index, model
+relationship, frozen binding and prior receipt, proposed assignments and
+original/missing endpoint coverage. When an existing check rejects a retained
+composite binding, the report includes all broken retained bindings. It does
+not diagnose unvalidated replacement endpoints first, change acceptance,
+prescribe labels or independently invalidate rows. Historical prose is not
+duplicated into this feedback.
+
+The old error messages, precedence and incomplete-progress keys are preserved.
+An initially proposed coordinate-hash progress key was removed during review:
+better diagnostics must not create new retry states. Original endpoint and
+source validation still precede replacement diagnostics. Healthy requests,
+schema, tool definitions, call counts and the 16-turn budget are unchanged.
+The exact real candidate turn-7 conflict identifies **r30:2 and r31:2**. The
+actual 14-request s2 continuation is also covered, including malformed turn-6
+content recovered by the unchanged production parser, not hand-rewritten JSON.
+
+Root typecheck passed and all **50 tests in seven affected files** passed.
+Independent Astra review cleared the final stage/test/doc changes. These are
+structural checks, not live convergence or the standing production gate.
+Source hash at this checkpoint:
+`304466ecbbe57360785bb51d6cdf8d83c312d16ee94dd1576c718af8ac848f45`.
+
+The separate no-send probe ran the current production builder/controller with
+the earlier archived bounded-contract Chapter 19 repeat. Its first four
+outgoing bodies were byte-identical to the archived bodies; it served only
+their four complete, hash-verified raw responses. Nine original trace events,
+six historian calls and three original query-mismatch gaps matched exactly.
+It captured the genuine fifth, schema-only request containing the original
+fourth final and `POSITIVE_SUPPORT_MISSING` feedback, then stopped before any
+network dispatch. It uses `existing` feedback and the original bounded meaning
+schema; it does not validate the newer chapter-evidence or coordinate arm.
+
+Private result:
+`.data/identity-reconsideration-20261001/supported-prefix-no-send/21a442fa-09d0-4179-af61-d62702328dc3/result.json`,
+SHA-256 `6aa9696edbab62f435e91b665439f7ffc487b1332b01cafa116f7d3a57d187ae`.
+The captured request hash is
+`31096468e64a4fe1cea830a53826b445c47cc66ca2bfdd4e45e7dc5cc2f518dd`.
+Independent verification rechecked archived payload/raw/body hashes, byte
+counts, all eight current source hashes, private permissions and the four
+served/zero sent counters. Injected archived responses are not new provider
+generation, usage or training approval.
+
+This is an exact **constructed controller continuation**, not natural model
+generation under the supported gate, recovered original historical database
+results, real-case semantic gold or a successful repair. The preserved original
+query gaps remain gaps. The probe fails closed on any request/trace/history
+drift, including SDK-wrapped fetch errors, with a byte coordinate and hashes;
+it never delegates native fetch even during fixture loading.
+
+The coordinate-feedback candidate still needs its separate read-only paired
+continuation test. Neither controller tests nor this no-send artifact permit
+activation, corpus repair or an ingestion restart.

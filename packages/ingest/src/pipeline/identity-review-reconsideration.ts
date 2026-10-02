@@ -51,6 +51,38 @@ export const reconsiderationResponseSchema = z.object({
   }).strict()),
 }).strict();
 export type ReconsiderationResponse = z.infer<typeof reconsiderationResponseSchema>;
+export type ReconsiderationFeedbackContract = "existing" | "row_coordinates";
+
+type RowCoordinate = {
+  rowId: string;
+  action: "retain" | "replace";
+  replacementIndex: number | null;
+  replacementEndpoint: ReconsiderationResponse["rowActions"][number]["replacements"][number]["endpoint"] | null;
+  frozenSubject: { referentHandle: string; relationship: Judgment["relationship"] };
+  frozenBinding: { candidateHandle: string; referentHandles: string[];
+    priorReceipt: { candidateSetId: string; candidateHandle: string; priorKey: string } | null };
+  proposedSubject: { plannedKey: string; objectId: string | null;
+    assignment: "new" | "prior" | "unresolved" | null; priorKey: string | null };
+  proposedEndpointComponents: Array<{ kind: "referent" | "prior"; id: string; plannedKey: string;
+    objectId: string | null; assignment: "new" | "prior" | "unresolved" | null; priorKey: string | null }>;
+  proposedReplacementEndpoints: Array<{ endpoint: ReconsiderationResponse["rowActions"][number]["replacements"][number]["endpoint"];
+    relationship: Judgment["relationship"]; plannedKey: string | null;
+    objectId: string | null; assignment: "new" | "prior" | "unresolved" | null; priorKey: string | null }>;
+  originalCoverage: string[];
+  proposedCoverage: string[];
+  missingCoverage: string[];
+};
+
+/** Audit-only coordinates for a mechanical row rejection; the original labels remain the owner's. */
+export class ReconsiderationRowProtocolError extends Error {
+  readonly stallKey: string;
+  constructor(readonly code: string, readonly coordinates: readonly RowCoordinate[],
+    legacyMessage = `OLLAMA_STRUCTURED_SCHEMA_INVALID:IDENTITY_RECONSIDERATION_${code}`) {
+    super(legacyMessage);
+    this.name = "ReconsiderationRowProtocolError";
+    this.stallKey = this.message;
+  }
+}
 
 /** Scope only the mechanical occurrence handles/count; the owner still writes each meaning. */
 export function reconsiderationResponseSchemaForAffectedHandles(handles: readonly string[]) {
@@ -161,7 +193,8 @@ const invalid = (reason: string): never => { throw new Error(`OLLAMA_STRUCTURED_
 
 /** Validate a focused owner's entire replacement before exposing any state. */
 export function applyReconsideration(input: ReconsiderationInput, scope: Scope,
-  response: ReconsiderationResponse, inspectedBlockIds: readonly string[]) {
+  response: ReconsiderationResponse, inspectedBlockIds: readonly string[],
+  feedbackContract: ReconsiderationFeedbackContract = "existing") {
   const affected = new Set(scope.affected.map((item) => item.handle));
   const itemByHandle = new Map(scope.affected.map((item) => [item.handle, item]));
   const allObjects = response.objects;
@@ -235,28 +268,99 @@ export function applyReconsideration(input: ReconsiderationInput, scope: Scope,
       for (const member of group.members) keyByHandle.set(member.item.handle, key);
     }
   const oldOptions = priorOptionsFor(input.groups.flatMap((group) => group.members.map((m) => m.item)).concat(input.current), input.priorObjectHandle);
-  const candidateKey = (binding: Binding): string => {
-    const keys = binding.referentHandles.map((handle) => keyByHandle.get(handle) ?? invalid("ENDPOINT_REFERENT_UNKNOWN"));
+  const planned = (key: string) => {
+    const object = response.objects.find((candidate) => key === (candidate.assignment === "prior"
+      ? `prior:${candidate.priorKey}` : `object:${candidate.objectId}`));
+    return { plannedKey: key, objectId: object?.objectId ?? null,
+      assignment: object?.assignment ?? null, priorKey: object?.priorKey ?? null };
+  };
+  const bindingParts = (binding: Binding) => {
+    const parts: RowCoordinate["proposedEndpointComponents"] = binding.referentHandles.map((handle) => ({ kind: "referent" as const, id: handle,
+      ...planned(keyByHandle.get(handle) ?? invalid("ENDPOINT_REFERENT_UNKNOWN")) }));
     const prior = bindingPriorKey(binding, oldOptions);
-    if (prior) keys.push(`prior:${prior}`);
-    if (!keys.length || new Set(keys).size !== 1) invalid("CANDIDATE_BINDING_CONFLICT");
-    return keys[0]!;
+    if (prior) parts.push({ kind: "prior", id: prior, ...planned(`prior:${prior}`) });
+    return { parts, prior };
   };
   const subjectKey = (handle: string) => keyByHandle.get(handle) ?? invalid("SUBJECT_UNKNOWN");
-  const coherent = (subject: string, endpoint: string, label: Judgment["relationship"]) => {
-    if (label === "same_object" && subject !== endpoint) invalid("SAME_OBJECT_FINAL_CONFLICT");
-    if (label === "different_objects" && subject === endpoint) invalid("DIFFERENT_OBJECTS_FINAL_CONFLICT");
-  };
   const actionById = new Map(response.rowActions.map((action) => [action.rowId, action]));
   if (actionById.size !== scope.rows.length || response.rowActions.length !== scope.rows.length ||
     scope.rows.some((row) => !actionById.has(row.id)))
     invalid(`ROW_ACTION_COVERAGE:${JSON.stringify({ missing: scope.rows.filter((row) => !actionById.has(row.id)).map((row) => row.id), supplied: response.rowActions.map((action) => action.rowId) })}`);
+  const coordinate = (row: Row, action: ReconsiderationResponse["rowActions"][number],
+    replacementIndex: number | null, binding: Binding, proposedCoverage: readonly string[] = [],
+    missingCoverage: readonly string[] = []): RowCoordinate => {
+    const originalPrior = bindingPriorKey(row.binding, oldOptions);
+    const originalCoverage = row.binding.referentHandles.map((handle) => `r:${handle}`);
+    if (originalPrior) originalCoverage.push(`p:${originalPrior}`);
+    return {
+      rowId: row.id, action: action.action, replacementIndex,
+      replacementEndpoint: replacementIndex === null ? null : action.replacements[replacementIndex]!.endpoint,
+      frozenSubject: { referentHandle: row.record.referentHandle,
+        relationship: row.judgment.relationship },
+      frozenBinding: { candidateHandle: row.binding.candidateHandle,
+        referentHandles: [...row.binding.referentHandles],
+        priorReceipt: row.binding.priorTarget && originalPrior ? {
+          candidateSetId: row.binding.priorTarget.candidateSetId,
+          candidateHandle: row.binding.priorTarget.candidateHandle,
+          priorKey: originalPrior,
+        } : null },
+      proposedSubject: planned(subjectKey(row.record.referentHandle)),
+      proposedEndpointComponents: bindingParts(binding).parts,
+      proposedReplacementEndpoints: action.replacements.map((replacement) => {
+        const endpoint = replacement.endpoint;
+        const object = endpoint.kind === "object"
+          ? response.objects.find((candidate) => candidate.objectId === endpoint.id) : undefined;
+        const plannedKey = endpoint.kind === "prior" ? `prior:${endpoint.id}`
+          : object ? object.assignment === "prior" ? `prior:${object.priorKey}` : `object:${object.objectId}`
+            : null;
+        return { endpoint, relationship: replacement.relationship, plannedKey,
+          objectId: object?.objectId ?? null, assignment: object?.assignment ?? null,
+          priorKey: object?.priorKey ?? (endpoint.kind === "prior" ? endpoint.id : null) };
+      }),
+      originalCoverage, proposedCoverage: [...proposedCoverage], missingCoverage: [...missingCoverage],
+    };
+  };
+  const rowInvalid = (code: string, row: Row, action: ReconsiderationResponse["rowActions"][number],
+    replacementIndex: number | null, binding: Binding, proposedCoverage: readonly string[] = [],
+    missingCoverage: readonly string[] = []): never => {
+    if (feedbackContract === "existing") invalid(code);
+    throw new ReconsiderationRowProtocolError(code, [coordinate(row, action, replacementIndex,
+      binding, proposedCoverage, missingCoverage)]);
+  };
+  const candidateKey = (binding: Binding, row: Row,
+    action: ReconsiderationResponse["rowActions"][number], replacementIndex: number | null): string => {
+    const { parts } = bindingParts(binding);
+    const keys = parts.map((part) => part.plannedKey);
+    if (!keys.length || new Set(keys).size !== 1) {
+      if (feedbackContract === "row_coordinates" && action.action === "retain" && !action.replacements.length) {
+        const brokenRetained = scope.rows.flatMap((candidate) => {
+          const candidateAction = actionById.get(candidate.id)!;
+          if (candidateAction.action !== "retain" || candidateAction.replacements.length) return [];
+          const candidateKeys = bindingParts(candidate.binding).parts.map((part) => part.plannedKey);
+          return !candidateKeys.length || new Set(candidateKeys).size !== 1
+            ? [coordinate(candidate, candidateAction, null, candidate.binding)] : [];
+        });
+        throw new ReconsiderationRowProtocolError("CANDIDATE_BINDING_CONFLICT", brokenRetained);
+      }
+      rowInvalid("CANDIDATE_BINDING_CONFLICT", row, action, replacementIndex, binding);
+    }
+    return keys[0]!;
+  };
+  const coherent = (subject: string, endpoint: string, label: Judgment["relationship"],
+    row: Row, action: ReconsiderationResponse["rowActions"][number], replacementIndex: number | null,
+    binding: Binding) => {
+    if (label === "same_object" && subject !== endpoint)
+      rowInvalid("SAME_OBJECT_FINAL_CONFLICT", row, action, replacementIndex, binding);
+    if (label === "different_objects" && subject === endpoint)
+      rowInvalid("DIFFERENT_OBJECTS_FINAL_CONFLICT", row, action, replacementIndex, binding);
+  };
   const actions = new Map<string, { judgments: Judgment[]; bindings: Binding[] }>();
   for (const row of scope.rows) {
     const action = actionById.get(row.id)!;
     if (action.action === "retain") {
       if (action.replacements.length) invalid(`RETAIN_HAS_REPLACEMENTS:${row.id}`);
-      coherent(subjectKey(row.record.referentHandle), candidateKey(row.binding), row.judgment.relationship);
+      coherent(subjectKey(row.record.referentHandle), candidateKey(row.binding, row, action, null),
+        row.judgment.relationship, row, action, null, row.binding);
       actions.set(row.id, { judgments: [row.judgment], bindings: [row.binding] });
       continue;
     }
@@ -301,7 +405,8 @@ export function applyReconsideration(input: ReconsiderationInput, scope: Scope,
       for (const handle of binding.referentHandles) covered.add(`r:${handle}`);
       const boundPrior = bindingPriorKey(binding, oldOptions);
       if (boundPrior) covered.add(`p:${boundPrior}`);
-      coherent(subjectKey(row.record.referentHandle), candidateKey(binding), replacement.relationship);
+      coherent(subjectKey(row.record.referentHandle), candidateKey(binding, row, action, index),
+        replacement.relationship, row, action, index, binding);
       return {
         judgment: {
           candidateHandle: binding.candidateHandle,
@@ -314,8 +419,14 @@ export function applyReconsideration(input: ReconsiderationInput, scope: Scope,
         binding,
       };
     });
-    if ([...oldRequired].some((endpoint) => !covered.has(endpoint)))
-      invalid(`OLD_ENDPOINT_NOT_REJUDGED:${row.id}:${[...oldRequired].filter((endpoint) => !covered.has(endpoint)).join(",")}`);
+    if ([...oldRequired].some((endpoint) => !covered.has(endpoint))) {
+      const missing = [...oldRequired].filter((endpoint) => !covered.has(endpoint));
+      if (feedbackContract === "row_coordinates")
+        throw new ReconsiderationRowProtocolError("OLD_ENDPOINT_NOT_REJUDGED",
+          [coordinate(row, action, null, row.binding, [...covered], missing)],
+          `OLLAMA_STRUCTURED_SCHEMA_INVALID:IDENTITY_RECONSIDERATION_OLD_ENDPOINT_NOT_REJUDGED:${row.id}:${missing.join(",")}`);
+      invalid(`OLD_ENDPOINT_NOT_REJUDGED:${row.id}:${missing.join(",")}`);
+    }
     if (!unique(replacements.map(({ binding }) => binding.candidateHandle))) invalid("REPLACEMENT_ENDPOINT_DUPLICATE");
     actions.set(row.id, {
       judgments: replacements.map(({ judgment }) => judgment),
@@ -603,7 +714,8 @@ export function shareReconsiderationHistory<T extends {
 export async function reconsiderIdentityComponents(input: ReconsiderationInput,
   presentation: ReconsiderationPresentation = "inline",
   meaningContract: ReconsiderationMeaningContract = "open",
-  callContract: ReconsiderationCallContract = "partition") {
+  callContract: ReconsiderationCallContract = "partition",
+  feedbackContract: ReconsiderationFeedbackContract = "existing") {
   const scope = buildReconsiderationScope(input);
   const supportedPartition = callContract === "partition_supported" ||
     callContract === "partition_supported_chapter_evidence";
@@ -791,7 +903,7 @@ export async function reconsiderIdentityComponents(input: ReconsiderationInput,
       finalReadiness: () => {
         if (!proposal) return { ready: true as const };
         try {
-          const applied = applyReconsideration(input, scope, proposal, [...inspected]);
+          const applied = applyReconsideration(input, scope, proposal, [...inspected], feedbackContract);
           if (supportedPartition)
             assertReconsiderationPositiveSupport(input, scope, proposal, applied);
           return { ready: true as const };
@@ -800,6 +912,11 @@ export async function reconsiderIdentityComponents(input: ReconsiderationInput,
             return { ready: false as const,
               feedback: `The proposed object ${JSON.stringify(error.proposedObject)} is not connected by surviving same_object judgments. Its positive components are ${JSON.stringify(error.positiveComponents)}. Add a source-backed same_object judgment that supports the join, or revise the object partition, prior assignment, and row actions.`,
               progressKey: error.stallKey };
+          if (error instanceof ReconsiderationRowProtocolError) {
+            return { ready: false as const,
+              feedback: `The focused replacement is incomplete: ${error.message}. Mechanical row coordinates: ${JSON.stringify(error.coordinates)}. Revise the partition or the affected row actions using the supplied source and IDs.`,
+              progressKey: error.stallKey };
+          }
           if (!(error instanceof Error) || !error.message.startsWith("OLLAMA_STRUCTURED_SCHEMA_INVALID:")) throw error;
           return { ready: false as const, feedback: `The focused replacement is incomplete: ${error.message}. Correct the response using the supplied IDs and source.`, progressKey: error.message };
         }
@@ -815,7 +932,7 @@ export async function reconsiderIdentityComponents(input: ReconsiderationInput,
         }
       },
     });
-    const applied = applyReconsideration(input, scope, run, [...inspected]);
+    const applied = applyReconsideration(input, scope, run, [...inspected], feedbackContract);
     if (supportedPartition)
       assertReconsiderationPositiveSupport(input, scope, run, applied);
     return { ...applied, trace, response: run, shownBlockIds: scope.shownBlocks.map((block) => block.id), inspectedBlockIds: [...inspected] };
