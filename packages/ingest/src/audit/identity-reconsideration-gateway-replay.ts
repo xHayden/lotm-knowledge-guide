@@ -23,15 +23,21 @@ const archivePath = ".data/identity-reconsideration-20260930/ch19-archived-trail
 const casesPath = ".data/identity-reconsideration-20260930/local-controls-flat-v1/cases.json";
 const expectedPath = ".data/identity-reconsideration-20260930/local-controls-flat-v1/expected-valid-responses.json";
 const overlayPath = ".data/identity-reconsideration-20260930/local-controls-history-v1/history-overlay.json";
+const deltaControlPath = ".data/identity-reconsideration-20261001/delta-controls-v1/s3.json";
 const expectedHashes = {
   fixture: "dbefa7b7a53ddf014cb0ad2b26332e2add2c0239c1da521d43fcae7c852d6035",
   cases: "e7d32d7ba0e6ebc0347bf7956a7416a4cc68256f20cd3b5c88c26cdbd9225617",
   overlay: "d3d0b7dc97fdcc076649331da334aef7d2362e2b2e54f0253096aa00f332c432",
 };
+const deltaExpectedHashes = {
+  expected: "e3bcea6ee1e10d0634314a002deca4286546922ef1a2a28ba1b2274870460c5e",
+  supplemental: "5b4abd7b946ef8f51cbd7bcf73b5e61a175fb29ba6460adb8556fc3cfd188a0c",
+};
 const sha = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const stopPrepare = "GATEWAY_REPLAY_PREPARED_NO_SEND";
 const stopCap = "GATEWAY_REPLAY_HTTP_CAP_REACHED";
 type Arm = "0" | "1";
+type Experiment = "meaning" | "delta";
 type ReplayCase = { id: string; input: ReconsiderationInput;
   scope: ReturnType<typeof buildReconsiderationScope>;
   expectedGroups: ReturnType<typeof canonicalGroups> | null;
@@ -112,8 +118,23 @@ function firstFinalMetrics(trace: readonly unknown[], affected: readonly string[
   const complete = supplied !== null && supplied.length === affected.length &&
     new Set(supplied).size === affected.length &&
     affected.every((handle) => supplied.includes(handle));
+  const delta = Array.isArray(value?.retainedRowIds) ? {
+    retainedRows: value.retainedRowIds.length,
+    replacedRows: Array.isArray(value?.replacedRows) ? value.replacedRows.length : null,
+    bridgingJudgments: Array.isArray(value?.bridgingJudgments) ? value.bridgingJudgments.length : null,
+    unanchoredChoices: Array.isArray(value?.unanchoredChoices) ? value.unanchoredChoices.length : null,
+    meaningActions: Array.isArray(value?.meanings) ? value.meanings.map((item: any) =>
+      [item?.referentHandle ?? null, item?.action ?? null]) : null,
+  } : null;
   return { status: "parsed", contentHash: sha(event.content),
-    meaningsComplete: complete, suppliedMeaningHandles: supplied };
+    meaningsComplete: complete, suppliedMeaningHandles: supplied, delta };
+}
+
+function allFinalMetrics(trace: readonly unknown[], affected: readonly string[]) {
+  return trace.filter((entry: any) => entry?.phase === "assistant" &&
+    typeof entry.content === "string" && entry.content.length > 0 &&
+    Array.isArray(entry.toolCalls) && entry.toolCalls.length === 0)
+    .map((entry) => firstFinalMetrics([entry], affected));
 }
 
 function failureTrace(stdout: readonly string[]) {
@@ -166,7 +187,66 @@ function compareArms(oldBody: string, newBody: string) {
     promptHash: sha(oldWire.prompt) };
 }
 
-async function makeCases(): Promise<{ cases: ReplayCase[]; hashes: Record<string, string>;
+/** The delta packet is richer; compare the frozen evidence, not the two schemas or prompts. */
+function compareDeltaArms(oldBody: string, deltaBody: string) {
+  const oldWire = comparableRequest(oldBody), deltaWire = comparableRequest(deltaBody);
+  const oldRequest = structuredClone(oldWire.request), deltaRequest = structuredClone(deltaWire.request);
+  for (const request of [oldRequest, deltaRequest]) {
+    request.messages.find((message: any) => message.role === "system").content = "<contract>";
+    request.messages.find((message: any) => message.role === "user").content = "<packet>";
+    delete request.response_format;
+  }
+  assert(JSON.stringify(oldRequest) === JSON.stringify(deltaRequest),
+    "GATEWAY_REPLAY_DELTA_TRANSPORT_OR_TOOLS_CHANGED");
+  const oldPacket = JSON.parse(oldWire.user), deltaPacket = JSON.parse(deltaWire.user);
+  for (const packet of [oldPacket, deltaPacket])
+    assert(!Object.hasOwn(packet, "expected") && !Object.hasOwn(packet, "caseId") &&
+      !Object.hasOwn(packet, "acceptableOutcome"), "GATEWAY_REPLAY_BLIND_PACKET_INVALID");
+  const common = (packet: any) => ({ chapter: packet.chapter,
+    triggeringReferentHandle: packet.triggeringReferentHandle,
+    affectedReferents: packet.affectedReferents.map((item: any) => ({
+      referentHandle: item.referentHandle, designation: item.designation,
+      blockId: item.blockId, evidenceQuote: item.evidenceQuote,
+      originalPriorCandidates: item.originalPriorCandidates.map((candidate: any) => ({
+        priorKey: candidate.priorKey, name: candidate.name, excerpt: candidate.excerpt,
+        reviewedIdentityContext: candidate.reviewedIdentityContext,
+      })),
+    })), oldComponents: packet.oldComponents, sourceBlocks: packet.sourceBlocks,
+    selectablePriorKeys: packet.selectablePriorKeys });
+  assert(JSON.stringify(common(oldPacket)) === JSON.stringify(common(deltaPacket)),
+    "GATEWAY_REPLAY_DELTA_SOURCE_OR_CANDIDATES_CHANGED");
+  const oldRows = oldPacket.revisableRows.map((row: any) => ({ rowId: row.rowId,
+    subject: row.subject, subjectMeaning: row.subjectMeaning,
+    referents: row.candidateEndpoint.referents,
+    prior: row.candidateEndpoint.prior,
+    candidateMeaning: row.candidateMeaning, relationship: row.relationship,
+    rationale: row.rationale }));
+  const deltaRows = deltaPacket.revisableRows.map((row: any) => ({ rowId: row.rowId,
+    subject: row.subject, subjectMeaning: row.subjectMeaning,
+    referents: row.originalEndpointReferents,
+    prior: row.originalPriorReceipt ? { priorKey: row.originalPriorReceipt.priorKey,
+      designation: row.originalPriorReceipt.designation,
+      originalAnchor: row.originalPriorReceipt.originalAnchor } : null,
+    candidateMeaning: row.originalJudgment.candidateMeaning,
+    relationship: row.originalJudgment.relationship,
+    rationale: row.originalJudgment.rationale }));
+  assert(JSON.stringify(oldRows) === JSON.stringify(deltaRows),
+    "GATEWAY_REPLAY_DELTA_ORIGINAL_JUDGMENTS_CHANGED");
+  assert(deltaPacket.revisableRows.every((row: any) =>
+    row.originalCandidateBinding && row.originalJudgmentSourceExposure &&
+    (!row.originalPriorReceipt || (row.originalPriorReceipt.candidateSetId &&
+      row.originalPriorReceipt.candidateHandle))),
+  "GATEWAY_REPLAY_DELTA_RECEIPT_OR_EXPOSURE_MISSING");
+  return { oldBodyHash: sha(oldBody), newBodyHash: sha(deltaBody),
+    oldPacketHash: sha(oldWire.user), deltaPacketHash: sha(deltaWire.user),
+    oldPromptHash: sha(oldWire.prompt), deltaPromptHash: sha(deltaWire.prompt),
+    oldContractHash: sha(oldWire.contract), deltaContractHash: sha(deltaWire.contract),
+    toolDefinitionsHash: sha(JSON.stringify(oldWire.request.tools)),
+    sourceBlocksHash: sha(JSON.stringify(oldPacket.sourceBlocks)),
+    originalRowsHash: sha(JSON.stringify(oldRows)) };
+}
+
+async function makeCases(experiment: Experiment): Promise<{ cases: ReplayCase[]; hashes: Record<string, string>;
   archiveIntegrity: string; archiveCoverage: string; sourceBlockHashes: unknown[];
   provenanceGaps: unknown[] }> {
   const [fixtureBytes, casesBytes, expectedBytes, overlayBytes, archive] = await Promise.all([
@@ -174,10 +254,12 @@ async function makeCases(): Promise<{ cases: ReplayCase[]; hashes: Record<string
     readFile(resolve(workspace, expectedPath)), readFile(resolve(workspace, overlayPath)),
     loadIdentityReconsiderationArchive(archivePath),
   ]);
-  const hashes = { fixture: sha(fixtureBytes), cases: sha(casesBytes),
+  const hashes: Record<string, string> = { fixture: sha(fixtureBytes), cases: sha(casesBytes),
     expected: sha(expectedBytes), overlay: sha(overlayBytes) };
   for (const [name, hash] of Object.entries(expectedHashes))
     assert(hashes[name as keyof typeof hashes] === hash, `GATEWAY_REPLAY_${name.toUpperCase()}_HASH_CHANGED`);
+  if (experiment === "delta")
+    assert(hashes.expected === deltaExpectedHashes.expected, "GATEWAY_REPLAY_EXPECTED_HASH_CHANGED");
   const fixture = JSON.parse(fixtureBytes.toString("utf8")) as FrozenIdentityFixture;
   const specs = JSON.parse(casesBytes.toString("utf8")) as CasesFile;
   const expected = JSON.parse(expectedBytes.toString("utf8")) as ExpectedFile;
@@ -226,6 +308,45 @@ async function makeCases(): Promise<{ cases: ReplayCase[]; hashes: Record<string
       expectedRowPairs: canonicalRowPairs(built.input, applied.groups, applied.comparisons),
       historian: { invocations: built.invocations as unknown[], gaps: [] as unknown[] } };
   });
+  if (experiment === "delta") {
+    const supplementalBytes = await readFile(resolve(workspace, deltaControlPath));
+    const supplementalHash = sha(supplementalBytes);
+    assert(supplementalHash === deltaExpectedHashes.supplemental,
+      "GATEWAY_REPLAY_SUPPLEMENTAL_HASH_CHANGED");
+    hashes.supplemental = supplementalHash;
+    const supplemental = JSON.parse(supplementalBytes.toString("utf8"));
+    assert(supplemental.version === 1 && supplemental.case?.id === "s3" &&
+      supplemental.authority === "source_grounded_supplemental_control_not_model_input" &&
+      supplemental.acceptableOutcome?.r0 === "prior:p0" &&
+      supplemental.acceptableOutcome?.r1 === "unresolved",
+    "GATEWAY_REPLAY_SUPPLEMENTAL_SCOPE_INVALID");
+    const spec = supplemental.case as CasesFile["cases"][number];
+    const histories: NonNullable<Parameters<typeof buildInput>[1]> = {};
+    for (const [index, prior] of spec.priorCorpus.entries()) {
+      const recordId = `h${6 + index}`;
+      histories[prior.key] = {
+        recordId, entityRef: prior.entityRef, chapter: 5,
+        occurrenceText: prior.name, reviewedMeaning: prior.factText,
+        sourceDocumentId: `doc:${recordId}`, sourceBlockId: `block:${recordId}`,
+        sourceBlockDatabaseId: `blockdb:${recordId}`,
+        sourceBlockText: prior.factText, sourceBlockTextHash: sha(prior.factText),
+        sourceDocumentContentHash: sha(prior.factText), exactText: prior.name,
+        exactTextHash: sha(prior.name),
+      };
+      assert(prior.factText.includes(prior.name), "GATEWAY_REPLAY_SUPPLEMENTAL_PRIOR_SOURCE_INVALID");
+    }
+    const built = buildInput(spec, histories);
+    const valid = reconsiderationResponseSchema.parse(supplemental.expectedPartitionResponse);
+    const applied = applyReconsideration(built.input, built.scope, valid, []);
+    const groups = canonicalGroups(applied.groups);
+    assert(groups.some((group) => group.priorKey === "p0" && group.members.join(",") === "r0") &&
+      groups.some((group) => group.priorKey === null && !group.createNew &&
+        group.members.join(",") === "r1"), "GATEWAY_REPLAY_SUPPLEMENTAL_EXPECTATION_INVALID");
+    controls.push({ id: spec.id, input: built.input, scope: built.scope,
+      expectedGroups: groups,
+      expectedRowPairs: canonicalRowPairs(built.input, applied.groups, applied.comparisons),
+      historian: { invocations: built.invocations as unknown[], gaps: [] as unknown[] } });
+  }
   return { cases: [{ id: "ch19-r32", input: realInput, scope: realScope,
       expectedGroups: null, expectedRowPairs: null,
       historian: { invocations: frozen.invocations, gaps: frozen.gaps } }, ...controls],
@@ -235,13 +356,15 @@ async function makeCases(): Promise<{ cases: ReplayCase[]; hashes: Record<string
     provenanceGaps: prefix.provenanceGaps };
 }
 
-async function captureFirstWire(input: ReconsiderationInput, arm: Arm) {
+async function captureFirstWire(input: ReconsiderationInput, arm: Arm,
+  experiment: Experiment = "meaning") {
   const guard = installGatewayOnlyFetch(true, 1);
   const originalWrite = process.stdout.write.bind(process.stdout);
   process.stdout.write = (() => true) as typeof process.stdout.write;
   try {
-    await auditScope({ enabled: false }, () => reconsiderIdentityComponents(input, "inline",
-      arm === "1" ? "bounded" : "open"));
+    await auditScope({ enabled: false }, () => experiment === "meaning"
+      ? reconsiderIdentityComponents(input, "inline", arm === "1" ? "bounded" : "open")
+      : reconsiderIdentityComponents(input, "inline", "open", arm === "1" ? "delta" : "partition"));
     throw new Error("GATEWAY_REPLAY_PREPARE_FETCH_MISSING");
   } catch (error) {
     if (!causeHas(error, stopPrepare)) throw error;
@@ -254,26 +377,49 @@ async function captureFirstWire(input: ReconsiderationInput, arm: Arm) {
 async function main() {
   const { values } = parseArgs({ options: {
     execute: { type: "boolean" }, out: { type: "string" },
+    contract: { type: "string" },
     "reviewed-manifest-hash": { type: "string" },
     "max-http-requests": { type: "string" },
   } });
   const maxRequests = Number(values["max-http-requests"] ?? "192");
   assert(Number.isSafeInteger(maxRequests) && maxRequests >= 1 && maxRequests <= 192,
     "GATEWAY_REPLAY_HTTP_CAP_INVALID");
-  const dataset = await makeCases();
+  assert(values.contract === undefined || values.contract === "delta",
+    "GATEWAY_REPLAY_CONTRACT_INVALID");
+  const experiment: Experiment = values.contract === "delta" ? "delta" : "meaning";
+  const dataset = await makeCases(experiment);
   const sourcePath = fileURLToPath(import.meta.url);
   const stagePath = fileURLToPath(new URL("../pipeline/identity-review-reconsideration.ts", import.meta.url));
-  const codeHashes = { harness: sha(await readFile(sourcePath)), stage: sha(await readFile(stagePath)) };
+  const codeHashes: Record<string, string> = {
+    harness: sha(await readFile(sourcePath)), stage: sha(await readFile(stagePath)),
+  };
+  if (experiment === "delta") {
+    const sources = {
+      deltaCompiler: "../pipeline/identity-review-reconsideration-delta.ts",
+      localControls: "./identity-reconsideration-local-controls.ts",
+      localTeacher: "./identity-reconsideration-local-teacher.ts",
+      frozenPrefix: "./identity-reconsideration-prefix.ts",
+      archiveLoader: "./identity-reconsideration-archive.ts",
+      ingestChatAdapter: "../pipeline/ollama.ts",
+      llmTransport: "../../../llm/src/index.ts",
+      llmAudit: "../../../llm/src/audit.ts",
+    };
+    for (const [name, source] of Object.entries(sources))
+      codeHashes[name] = sha(await readFile(fileURLToPath(new URL(source, import.meta.url))));
+  }
   const out = await privateIdentityArchivePath(values.out ??
-    `.data/identity-reconsideration-20260930/gateway-replay/${randomUUID()}`);
+    (experiment === "delta"
+      ? `.data/identity-reconsideration-20261001/delta-gateway-replay/${randomUUID()}`
+      : `.data/identity-reconsideration-20260930/gateway-replay/${randomUUID()}`));
   if (!values.execute) {
     assert(!values["reviewed-manifest-hash"], "GATEWAY_REPLAY_PREPARE_REVIEW_HASH_UNEXPECTED");
     await mkdir(out, { recursive: true, mode: 0o700 });
     const prepared = [];
     for (const specimen of dataset.cases) {
-      const oldBody = await captureFirstWire(gatewayConfig(specimen.input), "0");
-      const newBody = await captureFirstWire(gatewayConfig(specimen.input), "1");
-      const pair = compareArms(oldBody, newBody);
+      const oldBody = await captureFirstWire(gatewayConfig(specimen.input), "0", experiment);
+      const newBody = await captureFirstWire(gatewayConfig(specimen.input), "1", experiment);
+      const pair = experiment === "delta"
+        ? compareDeltaArms(oldBody, newBody) : compareArms(oldBody, newBody);
       await writeFile(resolve(out, `${specimen.id}-old-first-request.json`), oldBody,
         { flag: "wx", mode: 0o600 });
       await writeFile(resolve(out, `${specimen.id}-new-first-request.json`), newBody,
@@ -284,7 +430,17 @@ async function main() {
         rows: specimen.scope.rows.length, shownBlocks: specimen.scope.shownBlocks.length,
         priorOptions: specimen.scope.priorOptions.length });
     }
-    const manifest = { purpose: "bounded_read_only_full_controller_ab", provider: "vercel-ai-gateway",
+    const manifest = { purpose: experiment === "delta"
+        ? "audit_only_partition_vs_judgment_delta" : "bounded_read_only_full_controller_ab",
+      ...(experiment === "delta" ? { contract: "delta",
+        arms: { "0": "partition_open", "1": "judgment_delta" },
+        invocationScope: "one focused reconsideration call per operation; no outer turn retry envelope",
+        reviewedControlCriteria: dataset.cases.filter((specimen) => specimen.expectedGroups !== null)
+          .map((specimen) => ({ id: specimen.id, entityGroups: specimen.expectedGroups,
+            requiredNonreflexiveRelations: specimen.expectedRowPairs?.filter((encoded) => {
+              const [subject, endpoint] = JSON.parse(encoded) as [string, string];
+              return subject !== endpoint;
+            }) ?? [] })) } : {}), provider: "vercel-ai-gateway",
       model, reasoning: "none", presentation: "inline", repetitionsPerCaseArm: 3,
       plannedOperations: dataset.cases.length * 2 * 3, maxHttpRequests: maxRequests,
       traffic: "not_dispatched", hashes: dataset.hashes, codeHashes,
@@ -294,7 +450,12 @@ async function main() {
         "No global p46/p47 identity label is asserted",
         "The 25 future r33-r57 original receipts are unavailable",
         "Archived historian snapshots are query-specific; gaps are recorded",
-        "Synthetic controls have explicit source and chapter-5 prior occurrences"],
+        "Synthetic controls have explicit source and chapter-5 prior occurrences",
+        ...(experiment === "delta" ? [
+          "Each operation calls the focused owner once; production outer retries are not exercised",
+          "The supplemental s3 source leaves its sender unresolved between two existing prior identities",
+          "The s3 chapter-5 prior occurrences are constructed synthetic fixture records from frozen prior factText, not archived production",
+          "The packet contains no expected response or correctness label"] : [])],
       prepared };
     const manifestText = JSON.stringify(manifest);
     await writeFile(resolve(out, "manifest.json"), manifestText,
@@ -313,12 +474,13 @@ async function main() {
   assert(JSON.stringify(manifest.hashes) === JSON.stringify(dataset.hashes) &&
     JSON.stringify(manifest.codeHashes) === JSON.stringify(codeHashes) &&
     manifest.maxHttpRequests === maxRequests && manifest.model === model &&
-    manifest.presentation === "inline" && manifest.traffic === "not_dispatched",
+    manifest.presentation === "inline" && manifest.traffic === "not_dispatched" &&
+    (experiment === "meaning" ? !manifest.contract : manifest.contract === "delta"),
   "GATEWAY_REPLAY_PREPARED_INPUT_CHANGED");
   for (const specimen of dataset.cases) {
     const frozen = manifest.prepared.find((entry: any) => entry.id === specimen.id);
-    assert(frozen && frozen.oldBodyHash === sha(await captureFirstWire(gatewayConfig(specimen.input), "0")) &&
-      frozen.newBodyHash === sha(await captureFirstWire(gatewayConfig(specimen.input), "1")),
+    assert(frozen && frozen.oldBodyHash === sha(await captureFirstWire(gatewayConfig(specimen.input), "0", experiment)) &&
+      frozen.newBodyHash === sha(await captureFirstWire(gatewayConfig(specimen.input), "1", experiment)),
     `GATEWAY_REPLAY_FIRST_REQUEST_CHANGED:${specimen.id}`);
   }
   assert(typeof getConfig().AI_GATEWAY_API_KEY === "string", "GATEWAY_REPLAY_API_KEY_MISSING");
@@ -347,9 +509,12 @@ async function main() {
               command: "identity-reconsideration-gateway-replay" } }, async () => {
             auditRecord("gateway_replay_operation", { caseId: specimen.id, arm, repeat,
               hashes: dataset.hashes, codeHashes, model, reasoning: "none",
-              presentation: "inline", maxHttpRequests: maxRequests });
-            return reconsiderIdentityComponents(gatewayConfig(specimen.input), "inline",
-              arm === "1" ? "bounded" : "open");
+              presentation: "inline", experiment, maxHttpRequests: maxRequests });
+            return experiment === "meaning"
+              ? reconsiderIdentityComponents(gatewayConfig(specimen.input), "inline",
+                arm === "1" ? "bounded" : "open")
+              : reconsiderIdentityComponents(gatewayConfig(specimen.input), "inline", "open",
+                arm === "1" ? "delta" : "partition");
           });
         } catch (error) { failure = error instanceof Error ? error.message : String(error); }
         finally { process.stdout.write = originalWrite; }
@@ -362,18 +527,23 @@ async function main() {
         }) ?? null;
         const requiredPairsPresent = expectedNonReflexivePairs === null ? null :
           actualRowPairs !== null && expectedNonReflexivePairs.every((pair) => actualRowPairs.includes(pair));
+        const operationTrace = result?.trace ?? failureTrace(stdout);
+        const finals = allFinalMetrics(operationTrace,
+          specimen.scope.affected.map((item) => item.handle));
+        const partitionMatch = specimen.expectedGroups === null ? null :
+          JSON.stringify(actualGroups) === JSON.stringify(specimen.expectedGroups);
         const record = { caseId: specimen.id, arm, repeat, sessionId,
           outcome: failure ?? "completed", httpRequests: guard.summary().attempts - before,
-          firstFinal: firstFinalMetrics(result?.trace ?? failureTrace(stdout),
-            specimen.scope.affected.map((item) => item.handle)),
-          partitionMatch: specimen.expectedGroups === null ? null :
-            JSON.stringify(actualGroups) === JSON.stringify(specimen.expectedGroups),
+          firstFinal: finals[0] ?? { status: "no_content_final" },
+          lastFinal: finals.at(-1) ?? { status: "no_content_final" },
+          allFinals: finals,
+          partitionMatch,
           requiredPairsPresent,
           rowPairExactMatch: specimen.expectedRowPairs === null ? null :
             JSON.stringify(actualRowPairs) === JSON.stringify(specimen.expectedRowPairs),
           actualGroups, expectedGroups: specimen.expectedGroups,
           actualRowPairs, expectedRowPairs: specimen.expectedRowPairs,
-          response: result?.response ?? null, trace: result?.trace ?? null,
+          response: result?.response ?? null, trace: operationTrace,
           historianInvocations: specimen.historian.invocations,
           historianGaps: specimen.historian.gaps, privateStdout: stdout,
           httpReceipts: guard.summary().receipts.slice(before) };
@@ -381,11 +551,12 @@ async function main() {
           JSON.stringify(record), { flag: "wx", mode: 0o600 });
         summaries.push({ caseId: specimen.id, arm, repeat, outcome: record.outcome,
           httpRequests: record.httpRequests, firstFinal: record.firstFinal,
-          partitionMatch: record.partitionMatch, requiredPairsPresent,
+          lastFinal: record.lastFinal, partitionMatch, requiredPairsPresent,
           historianGaps: specimen.historian.gaps.length });
       }
   } finally { guard.restore(); }
   const summary = { runOut, model, reasoning: "none", presentation: "inline",
+    experiment, invocationScope: "one focused reconsideration call per operation",
     maxHttpRequests: maxRequests, requestsSent: guard.summary().attempts,
     capReached: guard.summary().attempts >= maxRequests,
     operationsAttempted: summaries.length, summaries };

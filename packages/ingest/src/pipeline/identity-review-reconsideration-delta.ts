@@ -492,7 +492,9 @@ export function compileReconsiderationDelta(
         } else {
           rowSubjectMeanings[active.judgment.candidateHandle] = changedMeaning?.action === "rewrite"
             ? changedMeaning.currentMeaning
-            : (record.rowSubjectMeanings?.[judgment.candidateHandle] ?? record.currentMeaning);
+            : changedMeaning?.action === "keep"
+              ? record.currentMeaning
+              : (record.rowSubjectMeanings?.[judgment.candidateHandle] ?? record.currentMeaning);
         }
       }
     }

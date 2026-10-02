@@ -790,3 +790,88 @@ and meaningful reader run remain unresolved. A bounded next diagnosis is the
 earliest observed Chapter 15 identity creation with its exact prior source,
 including the recorded Chapter 13 b3-to-b4 bridge neighborhood. That is an
 input-exposure hypothesis to replay, not a proven cause or an adopted fix.
+
+## Gateway judgment-delta experiment (not adopted)
+
+The October 1 audit-only invocation used the pure compiler with a new response
+contract: retain or replace old judgments, emit additional bridges, choose
+new/unresolved for unanchored classes, and keep or rewrite occurrence meanings.
+No independent `objects[]` partition was requested. Exact original bindings,
+receipt tuples, current versus historical meanings and judgment exposure were
+shown. Fresh affected judgments use the chosen current meaning; retained rows
+keep historical row-local meaning and exposure. Ordinary production requests,
+tools, call counts and publication behavior are unchanged.
+
+One read-only Luna batch used the same frozen real Chapter 19 prefix and s0–s2
+controls, plus s3, whose source explicitly leaves an unsigned note's sender
+unresolved between two existing councils. Its Chapter 5 prior occurrences are
+constructed synthetic records from frozen fixture source, not production
+history. Each case/arm ran three focused invocations, not the outer production
+whole-operation retry envelope. No local models, database queries, corpus
+writes or ingestion restart were used.
+
+The frozen preparation is
+`.data/identity-reconsideration-20261001/delta-gateway-replay/e8f6a197-6ab3-4985-85ac-ad673c9b05c6/manifest.json`,
+SHA-256 `2257e4c0b9acbb992fe49ffecfb84ad63b8f6f87ff204fde9c5dc26bb60c9efc`.
+Complete requests, failed finals, feedback, tools and receipts are under its
+`runs/149dc1cd-63bc-48e5-bb5d-4b759e55384f/` directory. Source, candidate and
+original-judgment evidence matched across arms; model packets excluded expected
+labels. The real baseline first body still matches the preceding experiment
+byte-for-byte. The delta first body is **108,169 bytes versus 72,548** baseline:
+output responsibilities were reduced, but input grew 49.1%. The packet grew
+from 62,137 to 89,171 bytes; revisable rows grew from 31,082 to 54,289 bytes.
+
+| Case | Existing partition arm | Delta-only arm |
+| --- | --- | --- |
+| Real Chapter 19 r32 | 2/3 controller completions | 0/3 |
+| s0: distinct Archive/Society continuations | 3/3 expected groups and relations | 3/3 |
+| s1: legitimate new namesake | 3/3 expected groups and relations | 3/3; endpoint-meaning defects |
+| s2: valid later identification/reanchor | 3/3 expected groups and relations | 1/3; one accepted false split, one stall |
+| s3: genuinely unresolved existing sender | 3/3 expected groups and relations | 3/3 grouping; one extra false exclusion |
+
+The real delta failures omitted replacement endpoints/dispositions, failed to
+cover composite endpoints completely, and repeatedly borrowed Chanis Gate
+endpoints from adjacent row r29:0 while revising r29:1. Its frozen r29:1 endpoint
+is r11 plus prior p47, not Chanis Gate. Code correctly rejected these changes;
+no accepted state was applied. Baseline historian query-mismatch counts were
+4/3/2, versus delta 5/4/7. These retrieval gaps remain diagnostic limits, not
+proof of global p46/p47 identity or a semantic gold label for completion.
+
+Independent prose review found that delta s1 occurrence meanings were correct
+but several `candidateMeaning` fields described the subject Harbor Council
+instead of their Eastport endpoint. In s2, one accepted false split paired a
+`different_objects` label with a rationale asserting continuity. In s3, one
+accepted final excluded Eastport through its r0 occurrence while correctly
+returning uncertainty to that same prior identity. The source explicitly permits
+Eastport. Required-pair **subset** scoring missed that extra false relation;
+the complete canonical row-pair comparison did not match. Grouping, all emitted
+relations, endpoint meaning and source-grounded prose require separate review.
+
+The batch attempted all 30 invocations and made **168 HTTP requests**, below
+its 192-request cap. All had usage receipts: 2,578,948 prompt tokens, including
+2,163,049 cached tokens, 69,552 completion tokens and zero reported reasoning
+tokens. Gateway `usage.cost` totaled **$0.108381265**. This cached diagnostic
+cost is not a production forecast. No unused request allowance is treated as
+permission to change this frozen experiment.
+
+Typecheck and the full ingest suite passed: **821 tests, four existing skips**.
+Independent Astra review cleared source/receipt fidelity, privacy and transport
+guards; 34 targeted tests passed. A late harness-only metrics edit after launch
+was exactly reverted to the prepared source hash; the running process had
+already loaded, hashed and checked the frozen module before dispatch. The
+requests and results belong to that immutable preparation. Advisory checks
+covered single ownership, mechanical-only compilation, input/protocol error
+routing, nonmutation and private traces. Migrations, reader changes and corpus
+writes are N/A. Historical retrieval and the full production gate are unresolved.
+
+**Decision:** retain the delta contract only as an explicit audit experiment;
+do not enable it in production. The narrower next hypothesis preserves the
+working partition request as a model planning scaffold but derives membership
+from active explicit judgments. Compare complete derived classes to that plan,
+never seed unions from its membership. If a join lacks a surviving positive
+path, show the planned class and surviving components and allow the model to
+supply an evidence-backed judgment **or revise its plan**. Do not force a
+particular link, identity, reanchor or novelty decision. The frozen tests already
+preserve four supported archived finals and reject the fifth unsupported join;
+this hypothesis still needs implementation and live failure/control replay.
+It does not solve semantic-label or endpoint-prose errors by itself.

@@ -141,8 +141,9 @@ before adoption. No compaction or extra semantic pass is adopted here.
 
 ## Judgment-delta slice — October 1 Opus design review
 
-Status: **controller-only candidate implemented; not integrated or
-model-validated**. The current operation above, its requests, flags and retry
+Status: **controller candidate and audit-only invocation implemented;
+delta-only model contract rejected after live validation**. The current
+operation above, its requests, flags and retry
 behavior remain unchanged. This section records the design and its first
 checkpoint, not another executable pipeline map.
 
@@ -408,11 +409,12 @@ dormant slice. Accepted risk: archival re-expression cannot establish how
 often a live model will supply a sufficient delta or whether its judgments are
 correct. The candidate adds no production gate or extra model call.
 
-The production integration, exact live failure/control comparisons and
-standing combined gate remain outstanding. Production still uses its existing
-contract. The current compiler is intentionally dormant until those stages
-are implemented and validated; neither this checkpoint nor the archived
-translations authorize a restart or certify the full-run budget.
+At this controller-only checkpoint, production integration, exact live
+failure/control comparisons and the standing combined gate remained
+outstanding. The subsequent audit-only invocation and rejected live contract
+are recorded in the [offline replay record](./identity-reconsideration-offline-replay.md#gateway-judgment-delta-experiment-not-adopted).
+Production still uses its existing contract; neither these controller tests
+nor the failed live candidate authorize a restart or certify the full-run budget.
 
 ## Published knowledge: follow-on work
 
