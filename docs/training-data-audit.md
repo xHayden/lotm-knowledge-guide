@@ -286,7 +286,10 @@ local GPU model tests were serialized. This is a practical workstation
 comparison, not an isolated hardware performance certification.
 
 Qwen3.6 is the most promising fast alternative in this limited battery; Gemma
-31B is a promising bounded-task teacher. Neither is yet validated as a complete
+31B is a promising bounded-task teacher. The October 1
+[local model speed trial](./local-model-speed-trial-2026-10-01.md) supersedes
+the fast-alternative reading: both Qwen3.6 builds fail the standing resolver
+gate and cannot complete the Chapter 7 controller. Neither is yet validated as a complete
 pipeline replacement. Qwen3.8 on the tested Ollama configuration did not improve
 these short judgments or first-occurrence latency over the current Gemma 26B.
 
