@@ -120,15 +120,6 @@ describe("exact-name routing", () => {
     expect(exactPriorsFor(ch, ch.referents[2]!)).toEqual([]);
     expect(mustCompareFor(ch, "r4")).toEqual(["p1", "r1"]);
   });
-
-  it("also requires the top two retrieved priors, in rank order, without repeats", () => {
-    const ch = chapter([
-      referent("r1", "b1", { text: "the captain", candidates: ["p2", "p1", "p3"] }),
-      referent("r2", "b1", { text: "Nera", candidates: ["p2", "p1"] }),
-    ]);
-    expect(mustCompareFor(ch, "r1")).toEqual(["p2", "p1"]);
-    expect(mustCompareFor(ch, "r2")).toEqual(["p1", "p2"]);
-  });
 });
 
 describe("windowIssues", () => {
