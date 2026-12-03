@@ -6,6 +6,8 @@ import {
   buildPrefixContent,
   buildConsolidationMessages,
   buildWindowMessages,
+  batchedSystemPrompt,
+  windowPriorsFor,
   chapterRoster,
   consolidationIssues,
   mergesOf,
@@ -65,7 +67,8 @@ describe("request building", () => {
   it("keeps the system prompt and shared prefix byte-identical across windows", () => {
     const first = buildWindowMessages(ch, windows, 0, []);
     const second = buildWindowMessages(ch, windows, 1, [{ index: 0, content: "{\"decisions\":[]}" }]);
-    expect(second.slice(0, 3)).toEqual(first.slice(0, 3));
+    expect(second.slice(0, 2)).toEqual(first.slice(0, 2));
+    expect(first[0]!.content).toBe(batchedSystemPrompt);
     expect(second).toHaveLength(5);
     expect(second[3]).toEqual({ role: "assistant", content: "{\"decisions\":[]}" });
     const decide = JSON.parse(second[4]!.content);
@@ -76,7 +79,8 @@ describe("request building", () => {
   });
 
   it("uses a fixed key order for the prefix", () => {
-    expect(Object.keys(JSON.parse(buildPrefixContent(ch)))).toEqual(["chapter", "priors", "priorDistinctions", "source", "referents"]);
+    expect(Object.keys(JSON.parse(buildPrefixContent(ch)))).toEqual(["chapter", "source", "referents"]);
+    expect(Object.keys(JSON.parse(buildPrefixContent(ch)).referents[0])).toEqual(["r", "text", "kind", "b", "quote"]);
   });
 
   it("rejects history that is not strictly earlier", () => {
@@ -87,6 +91,41 @@ describe("request building", () => {
     expect(opaqueIdentifiersIn("r1 p2 b3")).toEqual([]);
     expect(opaqueIdentifiersIn("x a4a1e3d9-29bd-4421-8df6-3729bff0d5b8 y")).toHaveLength(1);
     expect(opaqueIdentifiersIn(`h ${"a".repeat(64)} h`)).toHaveLength(1);
+  });
+});
+
+describe("window-local prior cards", () => {
+  const base = chapter([
+    referent("r1", "b1", { candidates: ["p1"] }),
+    referent("r2", "b1"),
+    referent("r3", "b2", { text: "Captain Ives" }),
+  ]);
+  const ch: FrozenChapter = {
+    ...base,
+    priors: [...base.priors, { ...base.priors[0]!, p: "p3", name: "Ives", designations: [] }],
+    distinctions: [{ a: "p1", b: "p2", ch: 3 }, { a: "p2", b: "p3", ch: 4 }],
+  };
+  const windows = [["r1", "r2"], ["r3"]];
+
+  it("shows each window only the cards retrieved or exact-matched for its referents", () => {
+    const now = JSON.parse(buildWindowMessages(ch, windows, 0, [])[2]!.content);
+    expect(Object.keys(now)).toEqual(["window", "priors", "priorDistinctions", "decide"]);
+    expect(now.priors.map((prior: { p: string }) => prior.p)).toEqual(["p1"]);
+    expect(now.priorDistinctions).toEqual([]);
+    // Window 2 reaches p2 by exact designation only; p3 was never retrieved.
+    const later = JSON.parse(buildWindowMessages(ch, windows, 1, [{ index: 0, content: "{}" }])[4]!.content);
+    expect(later.priors.map((prior: { p: string }) => prior.p)).toEqual(["p2"]);
+  });
+
+  it("re-renders an earlier window without its cards once it is history", () => {
+    const earlier = JSON.parse(buildWindowMessages(ch, windows, 1, [{ index: 0, content: "{}" }])[2]!.content);
+    expect(Object.keys(earlier)).toEqual(["window", "decide"]);
+  });
+
+  it("lists only distinctions between priors shown together", () => {
+    const wide: FrozenChapter = { ...ch, referents: ch.referents.map((r) => r.r === "r1" ? { ...r, candidates: ["p1", "p2"] } : r) };
+    expect(windowPriorsFor(wide, ["r1", "r2"]).map((prior) => prior.p)).toEqual(["p1", "p2"]);
+    expect(JSON.parse(buildWindowMessages(wide, windows, 0, [])[2]!.content).priorDistinctions).toEqual([["p1", "p2", 3]]);
   });
 });
 
@@ -233,12 +272,14 @@ describe("consolidation turn", () => {
     expect(roster[2]!.members.map((member) => member[0])).toEqual(["r3", "r4"]);
   });
 
-  it("appends the roster after every accepted window without changing earlier turns", () => {
+  it("appends the roster after every accepted window, the last one re-rendered as history", () => {
     const windows = [["r1", "r2"], ["r3", "r4"]];
     const history = [{ index: 0, content: "{\"a\":1}" }, { index: 1, content: "{\"b\":2}" }];
     const messages = buildConsolidationMessages(ch, windows, history, decisions);
     expect(messages).toHaveLength(7);
-    expect(messages.slice(0, 6)).toEqual(buildWindowMessages(ch, windows, 1, history.slice(0, 1)).concat([{ role: "assistant", content: "{\"b\":2}" }]).slice(0, 6));
+    expect(messages.slice(0, 4)).toEqual(buildWindowMessages(ch, windows, 1, history.slice(0, 1)).slice(0, 4));
+    expect(Object.keys(JSON.parse(messages[4]!.content))).toEqual(["window", "decide"]);
+    expect(messages[5]).toEqual({ role: "assistant", content: "{\"b\":2}" });
     expect(JSON.parse(messages[6]!.content).entities).toHaveLength(3);
   });
 
