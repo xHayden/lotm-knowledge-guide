@@ -13,7 +13,7 @@
 import { z } from "zod";
 
 export const BATCHED_INPUT_FORMAT = "identity-batched-input-v1";
-export const BATCHED_PROMPT_VERSION = "identity-batched-prompt-v6";
+export const BATCHED_PROMPT_VERSION = "identity-batched-prompt-v7";
 /**
  * The optional roster turn after the windows. v1 (runs without this field)
  * returned only `merges`, and the model listed pairs its own reason called
@@ -197,8 +197,15 @@ export function chapterMatchesFor(chapter: FrozenChapter, r: string) {
 }
 
 /**
- * Comparisons the model must answer, selected by exact string equality only:
- * exact-name priors, and earlier referents with identical text.
+ * How many top-ranked retrieved priors need a row. v6 left cmp empty on 18% of
+ * decisions, and most missed prior links were the first or second candidate.
+ */
+export const REQUIRED_TOP_CANDIDATES = 2;
+
+/**
+ * Comparisons the model must answer, selected mechanically: exact-name priors,
+ * the top retrieved priors in their recorded rank order, and earlier referents
+ * with identical text. Selection only; the model decides every row.
  */
 export function mustCompareFor(chapter: FrozenChapter, r: string) {
   const index = chapter.referents.findIndex((referent) => referent.r === r);
@@ -208,7 +215,7 @@ export function mustCompareFor(chapter: FrozenChapter, r: string) {
   const earlier = chapter.referents.slice(0, index)
     .filter((other) => identityText(other.text) === text)
     .map((other) => other.r);
-  return [...exactPriorsFor(chapter, referent), ...earlier];
+  return [...new Set([...exactPriorsFor(chapter, referent), ...referent.candidates.slice(0, REQUIRED_TOP_CANDIDATES), ...earlier])];
 }
 
 export function buildWindowContent(chapter: FrozenChapter, window: readonly string[], index: number, total: number) {
@@ -484,7 +491,7 @@ export function windowIssues(
     issues.push(`One entity would be same as ${[...priors].map(label).join(" and ")} through ${members.map(label).join(", ")}. Each entity continues at most one prior. Re-decide the rows in this message: a mention that denotes something else (for example a group, a part or a related thing) is different from those entities; only if the priors are duplicates of one entity, keep one same and list them in priorDuplicates.`);
   }
 
-  // 4. Required comparisons (selected by exact string equality only). A
+  // 4. Required comparisons (selected mechanically; see mustCompareFor). A
   // handle already in this referent's entity needs no separate row.
   for (const decision of output.decisions) {
     const compared = new Set(decision.cmp.map((row) => row.h));
