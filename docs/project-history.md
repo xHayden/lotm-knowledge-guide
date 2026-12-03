@@ -1,0 +1,223 @@
+# Project history and decision record
+
+How the ingestion pipeline got from V1 (July 30, 2026) to the December 2
+assessment: what each era tried, what it cost, what worked, what did not, and
+where the evidence lives. Read this first when you need to retrace a decision.
+It summarizes; the linked experiment records and the private archive hold the
+detail. Current behavior is still defined only by [pipeline.md](./pipeline.md)
+and [decisions.md](./decisions.md).
+
+## Where the evidence is
+
+| Evidence | Location | Notes |
+| --- | --- | --- |
+| Private history archive (Dec 2) | `.data/run-archives/history-20261203-YM7z9I` (date stamp is UTC) | Database dumps of every corpus still on disk, the model-audit trail, run logs, Jev audits, experiment outputs, a Git bundle and the spend ledger. See its `README.md` and `MANIFEST.json`. Git-ignored: contains copyrighted source and private traces. |
+| Earlier archives | `.data/run-archives/pre-restart-*`, `pre-resume25-*`, `luna-*`, `ollama-*` | Snapshots taken before each September restart. The July `luna-*` archive is evidence-only; its dump belonged to another project (see its `RECOVERY.md`). |
+| Spend ledger | `node scripts/model-spend-ledger.mjs --out DIR` | Read-only. Per-session tokens plus charged and market cost from the model-audit trail. Prints no content. |
+| Rebuild the archive | `node scripts/archive-history.mjs --label NAME` | Non-destructive. Dumps, restore-tests, clones and checksums. |
+| Run logs | `logs/rebuild-v3-*.log` (August), `.data/logs/ingest-*.log` (September onward) | JSONL; `model_usage` events carry chapter, operation and tokens. |
+| Experiment records | `docs/*-2026-09-*.md`, `docs/*-2026-10-*.md` | One file per experiment, linked from the era sections below. |
+
+To inspect an old corpus without touching the live one, restore its dump into
+a scratch database (the archive `README.md` has the exact commands), then
+point read-only audits at it.
+
+## Timeline
+
+| Era | Dates | Design | Model(s) | Furthest reader boundary | Per chapter |
+| --- | --- | --- | --- | --- | --- |
+| V1 → V3 | Jul 30 – Aug 28 | Fail-soft: every stage degrades instead of stopping | local `gemma4:26b-mlx`; Gateway Luna 5.6 for articles | **Chapter 290** | ~271 calls, ~1.7M input tokens, ~42 min (Ch 190–291) |
+| Audit and reset | Sep 19 | Diagnose Hayden's reported defects; switch to fail-closed | Jev (audit only) | — | — |
+| Reviewed identity | Sep 20 – Sep 26 | Per-referent identity review before allocation (D-003); component review owns grounding | local `gemma4:31b-mlx`, then Gateway `gpt-6-luna` as a diagnostic | Chapter 18 | 31B: 130–490 calls, 1–3M tokens, 2.5–8 h. Luna: 280–1,244 calls, 2–15M tokens, 9–38 min |
+| Reconsideration | Sep 30 – Oct 5 | Private same-chapter identity revision; many contract experiments | Gateway `gpt-6-luna` | **Chapter 20** | Ch 20: 1,270 calls, 15M tokens, 47 min |
+| Assessment | Dec 2 | Read-only review of cost, failures, process and reader quality | none | Chapter 20 | — |
+
+### V1 → V3: fast, fail-soft, wrong at scale (July 30 – August 28)
+
+- **Design.** Extraction, resolution, a whole-chapter identity agent,
+  component review and articles. Each stage could degrade: malformed output
+  was salvaged, an exhausted resolver referent became unresolved, and a failed
+  component review accepted everything (`0de8197`, `95368a8`, `47c60cb`).
+- **Result.** The pipeline ran unattended under `scripts/supervise.mjs` from
+  Chapter 189 to Chapter 291 (`logs/rebuild-v3-20260825-resume189.log`). In
+  those ~100 chapters it logged 23 degraded identity reviews, 26 degraded
+  component reviews, 14 resolutions degraded to unresolved and 10 degraded
+  extraction phases. It stopped on August 28 after three supervisor attempts
+  hit a database connection timeout.
+- **Preserved corpus.** `lotm_legacy_controller_20260925_sol1` holds that
+  Chapter 290 build (1,394 entities); its dump is in the December archive.
+- **Lesson.** Throughput was good. But the degraded paths let wrong identities
+  and lost candidates publish silently, and the errors compounded over 290
+  chapters.
+
+### September 19: audit and reset
+
+- Hayden reported reader defects in the Chapter 290 build: revolvers,
+  Dunn/Nighthawk, Qilangos/Gramir, Fors/doctor, Elvish variants,
+  formula/potion/Sequence, and missing connections.
+- The [Jev audit](./jev-audit-findings-2026-09-19.md) traced them to two
+  sources. Some were **mechanical losses**: source-local references treated as
+  global identity, candidates dropped at handoffs, and reader string
+  replacement making new decisions. Others were **genuine model review
+  errors**.
+- Cost: the broad audit was $0 charged but **$33.80 at market price**. Its
+  output was diagnostic leads, not verified defect counts.
+- **Decision.** Fail closed instead of degrading, review identity before
+  allocating entities ([decisions.md](./decisions.md) D-003), let the
+  source-aware component review own claim grounding, and rebuild from
+  Chapter 1.
+
+### September 20–26: reviewed identity, the 31B trial and the Luna diagnostic
+
+- **Per-referent identity review.** Each referent gets its own tool-using
+  identity conversation. Naming admission was separated from reader headings
+  (`86704f7`), exact-word comparisons are required before a new object
+  (`b95c921`), and distinction history was compacted (`865f5eb`), which saved
+  43% of tokens with 36/36 decisions intact
+  ([record](./identity-compact-history-validation-2026-09-24.md)).
+- **Local 31B approved** as the text default on September 21
+  ([validation](./local-31b-validation-2026-09-21.md)). Its September 22 run
+  took 3–8 hours per chapter for Chapters 1–5.
+- **Luna as a diagnostic.** Chapters 1–20 were rebuilt several times on
+  Gateway `openai/gpt-6-luna` to test whether the local model was at fault
+  ([Luna validation](./luna-validation-2026-09-22.md),
+  [naming run](./naming-fresh-run-2026-09-24.md)). Luna still stalled: the
+  September 26 run stopped in Chapter 19 identity review (the "Church" /
+  "Church of Evernight" conflict).
+- Per-chapter calls and tokens on the same chapters rose 2–3.5× between the
+  September 22 and September 26 code.
+
+### September 30 – October 5: reconsideration and experiment arms
+
+- **Reconsideration.** A private route lets the model revise its earlier
+  same-chapter assignments when a later proposal conflicts (`7f686fd`,
+  [plan](./identity-reconsideration-plan-2026-09-30.md)). It let Chapter 19
+  complete.
+- **Contract experiments**
+  ([offline replay record](./identity-reconsideration-offline-replay.md)).
+  None became the production default:
+
+  | Arm | Outcome |
+  | --- | --- |
+  | Luna occurrence contract | Not adopted |
+  | Judgment delta | Not adopted; dormant code remains |
+  | Positive support | Semantic gate failed |
+  | Chapter evidence | Controls passed; operational gate held |
+  | Row-coordinate feedback | Recovered the targeted case 3/3, versus 0/3 with today's feedback; semantic gate held, not the production default |
+  | Jev prose presentations | Failed |
+
+  The live `r32` owner replay was prepared and never dispatched.
+- **Speed trial**
+  ([record](./local-model-speed-trial-2026-10-01.md)). No faster local model
+  replaces 31B. `gemma4:26b-mlx` passes the resolver gate but re-mints an
+  established potion in identity review; both Qwen3.6 builds fail. Prefill,
+  not generation, is the bottleneck. This led to the
+  [prompt-size plan](./prompt-size-reduction-plan-2026-10-02.md), which is
+  unimplemented.
+- **Chapters 19–20 published** on October 2. Chapter 21 then failed with
+  `IDENTITY_REVIEW_KIND_OUTPUT_SCOPE_INVALID`; `b0eaef1` fixed it.
+- **Approved continuation to Chapter 25.** It started on October 2 and
+  stalled once on referent `r39`. The retry request then hung across a
+  ~3-day machine sleep, and the remaining retries failed within half a second
+  of waking (DNS not yet available). Nothing ran after October 5.
+
+## What worked and what did not
+
+| Approach | Evidence | Verdict |
+| --- | --- | --- |
+| Chapter-gated evidence (D-001) | No published claim, name or summary row visible after Ch 20 in the Ch 20 build | **Worked.** One gap: a stored digest can cite a later-chapter fact through contextual mentions (Tingen digest at Ch 1 cites a Ch 2 fact) |
+| Component review owning claim grounding | ~0 wrong-owner claims in a random sample of 60 observations | **Worked** |
+| Chapter recaps | Strongest reader surface at Ch 20 | **Worked** |
+| Compact identity history | 36/36 decisions, 43% fewer prompt tokens | **Worked** |
+| Capped prior context (8 prior cards, origin + latest history) | Per-referent prior context flat from Ch 4 to Ch 21 | **Worked:** cost does not explode with corpus size |
+| Fail-soft degradation (August) | Silent identity corruption by Ch 290 | **Failed** at scale |
+| Per-referent multi-turn identity review | ~127k input tokens per referent (about the whole per-chapter budget); ~93% of input repeats earlier content in the same chapter; each review shows ~42 candidates and compares ~6 | **Too expensive by 50–150×** for a 1,430-chapter run. Identity-review calls per chapter are 13–24× August's (~23 → 300–560) |
+| Halt the whole run on any unresolved referent | 13 stops in 64 chapter publications since Sep 19. Recurring incompatible-prior stalls recovered 0/3 times on retry. Identity-review work is never reused after a restart | **Not workable** unattended |
+| Faster local models (Oct 1) | 26B re-mints; Qwen alters typographic quotes | **Not yet.** Retest on Ollama 0.40 |
+| Luna diagnostic | Same structural stalls as local; $12.12 for the Ch 1–21 corpus | **Answered its question:** the main stall is structural, not model capability |
+| Broad Jev audits | $33.80 market for leads, not verified counts | **Useful for leads, expensive at market price** |
+| Standing joint gate with 3/3 unanimity | 17/17 only on 26B; 16/17 on 31B; 8/17 on Luna. Every run since Sep 21 needed an exception | **Not a working release gate** |
+| Rollback flag per change | 66 flags, 36 added Sep 19 – Oct 2, none retired | **Complexity debt** |
+
+## Spend
+
+Ledger over the private model-audit trail (September 2026 onward), generated
+December 2 by `scripts/model-spend-ledger.mjs`:
+
+| Provider / model | Responses | Prompt tokens | Charged | Market |
+| --- | ---: | ---: | ---: | ---: |
+| Gateway `openai/gpt-6-luna` | 35,854 | 333.9M | $24.79 | $24.79 |
+| Gateway `typesafe-ai/jev` (in-trail calls) | 18,085 (5,321 HTTP errors) | 62.2M | $0.03 | $2.61 |
+| Gateway `openai/gpt-5.6-luna` | 232 | 0.2M | $0.10 | $0.10 |
+| Local Ollama (26B, 31B, embeddings) | 8,785 | 27.6M | $0 | $0 |
+| **Total in trail** | | | **$24.92** | **$27.50** |
+
+Outside the trail: the September 19 Jev audit batteries (`.data/jev-audit/`,
+$33.80 market, $0 charged at the time) and the August Gateway article
+generation. The Gateway billing dashboard is authoritative. The budget target
+is ~$10 for a whole 1,430-chapter run (~$0.007 per chapter). The current
+per-referent design costs $0.52–1.00 per chapter on Luna.
+
+## Where we ended up (December 2, 2026)
+
+- **Corpus:** reader published through Chapter 20 of 1,430, built on Luna.
+  578 pages: 117 have no content, 334 have no connections, and 53% of headings
+  are provisional. Main-cast identity errors remain (the protagonist headed
+  "Zhou Mingrui", "Nighthawk" split across four pages). No reader pass has
+  been recorded for this build.
+- **Runtime:** Ollama upgraded from 0.32.13 to 0.40.19 on December 2. All
+  earlier speed and gate numbers were measured on 0.32.13. `inkling-2-mini`
+  is being installed for evaluation.
+- **Jev** is no longer free. On December 2 AGENTS.md was revised so paid Jev
+  and Gateway runs need a receipt-based cost estimate and Hayden's approval,
+  and `.env.local` was switched back to local models (it had still selected
+  Luna, with recaps and digests also sent to the Gateway).
+
+## Direction set on December 2
+
+Hayden delegated the next decisions. The read-only assessment concluded:
+
+1. **The unit of work is the main lever.** Deciding identity per chapter (or
+   per window of referents) over one shared, cacheable context could cut
+   identity and resolver tokens 10–30× (estimate, not measured). It also gives
+   a fine-tuned small model a bounded task to learn.
+2. **Runs need to survive single-referent failures and machine sleep** before
+   any long unattended run.
+3. **Release by reader outcome (proposed; needs Hayden's explicit decision).**
+   A meaningful chapter range plus Hayden's reader pass, with the joint gate
+   kept as a diagnostic. AGENTS.md still requires converging the joint gate
+   before layered-flag runs; that rule was deliberately not changed without
+   Hayden's sign-off.
+4. **Reader quality beyond identity:** page admission (nearly every referent
+   becomes a page) and relationship extraction, plus the digest boundary gap.
+5. **Fine-tuning a smaller local model** comes after the task shape is fixed,
+   trained on evidence-conditioned behavior only.
+
+Follow-up records should be appended as new dated sections below, not by
+rewriting the history above.
+
+## December 2 follow-up: archive and first fixes
+
+- **Archive:** `.data/run-archives/history-20261203-YM7z9I` holds 11 database
+  dumps (the live Chapter 20 corpus, two copies of the August Chapter 290
+  corpus, and every September pre-restart snapshot still on disk), clones of
+  186 `.data` evidence directories including all 663,679 model-audit files, the
+  repository's `logs/`, a Git bundle and the spend ledger. The live and Chapter
+  290 dumps passed restore tests with exact per-table row counts (160,402 and
+  384,972 rows), and every checksum in `SHA256SUMS` verifies. Its `README.md`
+  maps each database to its era and model and gives restore commands. The
+  clones share disk blocks with the originals, so the archive still needs a
+  copy on external storage.
+- **Digest boundary gap fixed.** Digests are now written from the article as of
+  their own milestone chapter, never from a later reader's page. The audit
+  found 25 of 776 stored digests built from a later page (for example Tingen at
+  Chapters 1, 10 and 17). They were deleted for regeneration, and all 751
+  remaining digests match their milestone page. The deleted rows are preserved
+  in the archive's `postgres` dump.
+- **Retries:** connection failures, timeouts, 408, 429 and 5xx now wait 15 s,
+  60 s and then 240 s between the existing retries. HTTP 401, 402 and 403 stop
+  immediately instead of spending the retry budget.
+- **Sleep:** on macOS the ingest launchers hold a `caffeinate` assertion for the
+  life of the worker.
+- **Not changed:** the joint-gate release rule (direction item 3) awaits
+  Hayden's decision.
