@@ -2,6 +2,7 @@ import {
   articleMilestones,
   digestInput,
   digestInputHash,
+  digestSourcePage,
   generateEntityDigest,
   readEntityDigest,
   type EntityDigest,
@@ -26,8 +27,10 @@ export { articleMilestones, type EntityDigest };
  *   adjudication staleness, not the primary producer.
  * - Coalescing + a small semaphore, so concurrent misses cost one call and a
  *   crawler cannot fan out model generations.
- * - A regeneration cooldown, so two scopes that ever disagreed about the
- *   input cannot ping-pong regenerations.
+ * - A regeneration cooldown, so a stale row is not regenerated on every view.
+ * - Freshness is judged against the article AS OF the milestone (the page the
+ *   digest is written from). From a later reader scope that page needs its
+ *   own load, which happens in the background task, never on the request.
  *
  * Flag: READER_ENTITY_DIGEST default on, "0" restores the digest-less page.
  * This is the second documented exception to "reader requests never call a
@@ -38,12 +41,22 @@ const env: Record<string, string | undefined> =
   (import.meta as { env?: Record<string, string | undefined> }).env ??
   process.env;
 
-const inFlight = new Map<string, Promise<EntityDigest | null>>();
+const inFlight = new Map<
+  string,
+  Promise<{ digest: EntityDigest | null; generated: boolean }>
+>();
 const maxConcurrentGenerations = 3;
 let activeGenerations = 0;
 
 /** A stale row younger than this is served as-is rather than regenerated. */
 const regenerationCooldownMs = 60 * 60 * 1000;
+
+/**
+ * Stored input hashes recently confirmed against the milestone page by the
+ * background check, so later-chapter views of a fresh digest do not reload
+ * that page on every request. In-process only; nothing is written.
+ */
+const verifiedAt = new Map<string, { inputHash: string; at: number }>();
 
 export function entityDigestEnabled() {
   return env.READER_ENTITY_DIGEST !== "0" && readerWriterConfig() !== null;
@@ -62,13 +75,20 @@ export async function getEntityDigest(
   const entityId = page.topic.entityId;
   const row = await readEntityDigest(db, entityId, asOfChapter);
 
+  const key = `${entityId}:${asOfChapter}`;
   const current = row?.asOfChapter === asOfChapter ? row : undefined;
   if (current) {
+    // At the milestone the request page is the digest's own source page.
     const fresh =
+      scope.chapter === asOfChapter &&
       current.inputHash === digestInputHash(digestInput(page, asOfChapter));
+    const verified = verifiedAt.get(key);
+    const recentlyVerified =
+      verified?.inputHash === current.inputHash &&
+      Date.now() - verified.at < regenerationCooldownMs;
     const cooling =
       Date.now() - current.updatedAt.getTime() < regenerationCooldownMs;
-    if (fresh || cooling) {
+    if (fresh || recentlyVerified || cooling) {
       return {
         status: current.status,
         portrait: current.portrait,
@@ -77,18 +97,39 @@ export async function getEntityDigest(
     }
   }
 
-  const key = `${entityId}:${asOfChapter}`;
   if (!inFlight.has(key) && activeGenerations < maxConcurrentGenerations) {
-    const generation = generateEntityDigest(
-      db,
-      modelConfig,
-      scope,
-      page,
-      asOfChapter,
-    )
+    const generation = (async () => {
+      if (current) {
+        const source = await digestSourcePage(db, scope, page, asOfChapter);
+        if (
+          source &&
+          current.inputHash === digestInputHash(digestInput(source, asOfChapter))
+        ) {
+          verifiedAt.set(key, { inputHash: current.inputHash, at: Date.now() });
+          return {
+            digest: {
+              status: current.status,
+              portrait: current.portrait,
+              asOfChapter,
+            },
+            generated: false,
+          };
+        }
+      }
+      return {
+        digest: await generateEntityDigest(
+          db,
+          modelConfig,
+          scope,
+          page,
+          asOfChapter,
+        ),
+        generated: true,
+      };
+    })()
       .catch((error) => {
         console.error("entity_digest_failed", error);
-        return null;
+        return { digest: null, generated: false };
       })
       .finally(() => {
         inFlight.delete(key);
@@ -116,6 +157,9 @@ export async function ensureEntityDigest(
   const cached = await getEntityDigest(scope, page, asOfChapter);
   const key = `${page.topic.entityId}:${asOfChapter}`;
   const pending = inFlight.get(key);
-  if (pending) return { digest: await pending, generated: true };
+  if (pending) {
+    const result = await pending;
+    return { digest: result.digest ?? cached, generated: result.generated };
+  }
   return { digest: cached, generated: false };
 }

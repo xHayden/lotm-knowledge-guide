@@ -1230,6 +1230,17 @@ the exact legacy prompt/schema and input-only hash. This fixes an incentive to
 pad, not upstream claim ownership or all writer hallucinations; see the
 [curation replay findings](./training-data-curation.md).
 
+A digest row is keyed by the article's last milestone (`as_of_chapter`) and is
+served to every reader at or after that chapter. Every producer therefore
+builds its input from the article as of that milestone (`digestSourcePage`),
+not from the requesting reader's later page, which can carry later contextual
+mentions. Before December 2, 2026, lazy requests from a later chapter wrote the
+milestone row from the later page, so a reader at the milestone could be served
+prose drawn from later chapters. `scripts/audit-digest-boundaries.ts` lists
+stored digests whose input hash differs from the milestone page and, with
+`--delete-mismatched`, removes them for regeneration (derived data; take a
+database dump first).
+
 ### Live telemetry on `/maintenance`
 
 The launchers bind the worker PID, log path, start time and chapter target in

@@ -521,6 +521,35 @@ export async function resolveReaderPageSourceName(
   return resolved ?? null;
 }
 
+/**
+ * The article for one entity, addressed by id rather than URL slug, at the
+ * given scope. Producers that render an article at an EARLIER boundary than
+ * the one they were asked from need this: the caller's slug can belong to a
+ * name that only becomes visible later, so it may not resolve at that scope.
+ * Returns null when the entity has no visible name at the scope.
+ */
+export async function getEntityPageForEntity(
+  db: Database,
+  scope: ReaderScope,
+  entityId: string,
+): Promise<ReaderEntityPage | null> {
+  const [name] = await db
+    .select({ slug: entityNames.slug })
+    .from(entityNames)
+    .where(
+      and(
+        eq(entityNames.bookId, scope.bookId),
+        eq(entityNames.entityId, entityId),
+        eq(entityNames.publicationState, PUBLISHED),
+        lte(entityNames.visibleFromChapter, scope.chapter),
+        activeClaimSql("entity_name", entityNames.id),
+      ),
+    )
+    .orderBy(asc(entityNames.visibleFromChapter), asc(entityNames.id))
+    .limit(1);
+  return name ? getEntityPage(db, scope, name.slug) : null;
+}
+
 export async function getEntityPage(
   db: Database,
   scope: ReaderScope,

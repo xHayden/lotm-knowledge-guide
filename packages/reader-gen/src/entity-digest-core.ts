@@ -3,6 +3,8 @@ import { and, desc, eq, lte } from "drizzle-orm";
 import { z } from "zod";
 import {
   entityDigests,
+  getEntityPageForEntity,
+  readerChapterSchema,
   type Database,
   type ReaderEntityPage,
   type ReaderScope,
@@ -25,9 +27,12 @@ import { factsWindow } from "./facts-window";
  * Cache key = (entity, as_of_chapter) where as_of is the article's last
  * milestone at the viewed boundary, plus an input hash: claim adjudications
  * change articles under an unchanged milestone, so rows regenerate in place
- * when the serialized input moves. Spoiler safety is by construction — the
- * input is a chapter-scoped ReaderEntityPage, so a digest cannot contain a
- * fact invisible to a reader of the same page.
+ * when the serialized input moves.
+ *
+ * Spoiler safety: a digest stored at milestone M is served to every reader
+ * from chapter M until the next milestone, so it is always written (and its
+ * freshness hashed) from the article AS OF M — see digestSourcePage — never
+ * from the later scope that happened to request it.
  */
 
 export interface EntityDigest {
@@ -171,6 +176,28 @@ export function digestInputHash(
 }
 
 /**
+ * The article a digest at `asOfChapter` is written from: the page as of that
+ * milestone. Contextual mentions, names and related-topic names can change
+ * after the article's last milestone without moving it, so a page loaded at a
+ * later reader scope may contain text a reader at the milestone cannot see.
+ * (The Chapter 1 Tingen digest once cited a Chapter 2 mention this way.)
+ * Returns null when the entity has no visible name at the milestone.
+ */
+export async function digestSourcePage(
+  db: Database,
+  scope: ReaderScope,
+  page: ReaderEntityPage,
+  asOfChapter: number,
+): Promise<ReaderEntityPage | null> {
+  if (scope.chapter === asOfChapter) return page;
+  return getEntityPageForEntity(
+    db,
+    { ...scope, chapter: readerChapterSchema.parse(asOfChapter) },
+    page.topic.entityId,
+  );
+}
+
+/**
  * Newest stored digest at or below the milestone. An article that just gained
  * a fact moves its milestone; the previous milestone's digest is spoiler-safe
  * (an earlier view) and honestly labeled by its own as-of chapter, so callers
@@ -206,9 +233,11 @@ export async function generateEntityDigest(
   page: ReaderEntityPage,
   asOfChapter: number,
 ): Promise<EntityDigest> {
+  const source = await digestSourcePage(db, scope, page, asOfChapter);
+  if (!source) throw new Error("READER_DIGEST_MILESTONE_PAGE_UNAVAILABLE");
   return auditScope({ context: { book: scope.bookSlug, bookId: scope.bookId, entityId: page.topic.entityId, chapter: asOfChapter } },
-    () => auditOperation("reader_entity_digest", { page, asOfChapter }, async () => {
-  const input = digestInput(page, asOfChapter);
+    () => auditOperation("reader_entity_digest", { page: source, asOfChapter }, async () => {
+  const input = digestInput(source, asOfChapter);
   const inputHash = digestInputHash(input);
   const contract = digestWritingContract();
   const identity = chatModelIdentity(modelConfig);
@@ -269,10 +298,14 @@ export async function ensureEntityDigestFresh(
   asOfChapter: number,
 ): Promise<{ digest: EntityDigest; generated: boolean }> {
   const row = await readEntityDigest(db, page.topic.entityId, asOfChapter);
+  const source = row?.asOfChapter === asOfChapter
+    ? await digestSourcePage(db, scope, page, asOfChapter)
+    : null;
   if (
     row &&
+    source &&
     row.asOfChapter === asOfChapter &&
-    row.inputHash === digestInputHash(digestInput(page, asOfChapter))
+    row.inputHash === digestInputHash(digestInput(source, asOfChapter))
   ) {
     return {
       digest: { status: row.status, portrait: row.portrait, asOfChapter },
