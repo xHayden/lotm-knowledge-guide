@@ -475,6 +475,10 @@ async function score(name: string, runId: string) {
     outputTokens: calls.reduce((sum, call) => sum + call.outputTokens, 0),
     wallMs: record.wallMs,
     referents: result.referents,
+    // Referents the published reference binds. Unbound ones score as
+    // singletons; with none bound (a chapter past the published range) the
+    // scores below are not a measurement.
+    referenceBound: chapter.referents.filter((referent) => labels.referents[referent.r]?.entityId).length,
     deferred: result.deferred,
     priorLinkAgreement: `${result.priorLink.agree}/${result.priorLink.total}`,
     priorLinks: { reference: result.priorLink.referenceLinked, predicted: result.priorLink.predictedLinked, bothSame: result.priorLink.bothLinkedSame },
