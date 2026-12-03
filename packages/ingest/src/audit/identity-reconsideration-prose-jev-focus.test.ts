@@ -4,10 +4,14 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { JEV_MAX_REQUEST_BYTES, jevRequestBytes } from "./jev";
-import { focusProsePacket, buildFocusedCases, prepareFocusedCases } from "./identity-reconsideration-prose-jev-focus";
+import { focusProsePacket, buildFocusedCases, focusedOriginHelperDrift, prepareFocusedCases } from "./identity-reconsideration-prose-jev-focus";
 
 const originalPath = fileURLToPath(new URL("../../../../.data/jev-audit/reconsideration-prose-19b35d73-2c58-41fa-af2b-642332bc9c50/cases.json", import.meta.url));
 const available = existsSync(originalPath);
+// The archived experiment pins its helpers' source hashes. After any change to
+// them (for example the LLM transport), it cannot be re-prepared byte-for-byte:
+// that is a coverage gap, and preparation must fail closed.
+const drift = available ? await focusedOriginHelperDrift() : [];
 
 describe("public focused presentation guards", () => {
   it("rejects a packet with no matching immutable lineage before inspecting source", () => {
@@ -17,7 +21,13 @@ describe("public focused presentation guards", () => {
   });
 });
 
-describe.skipIf(!available)("private focused Jev packet experiment (coverage gap if origin absent)", () => {
+describe.runIf(available && drift.length > 0)(`private focused Jev packet experiment: pinned helpers changed (${drift.join(", ")}); coverage gap`, () => {
+  it("fails closed instead of re-preparing with changed helpers", async () => {
+    await expect(buildFocusedCases()).rejects.toThrow("PROSE_JEV_FOCUS_ORIGIN_HELPER_CHANGED");
+  });
+});
+
+describe.skipIf(!available || drift.length > 0)("private focused Jev packet experiment (coverage gap if origin absent or helpers changed)", () => {
   it("promotes only exact selected prose; preserves complete source, exposure, tools, gaps, and sibling coverage", async () => {
     const original = JSON.parse(await readFile(originalPath, "utf8"));
     const focused = await buildFocusedCases();

@@ -121,6 +121,40 @@ export function focusProsePacket(packet: JevPacket, lineage: Lineage, replay: Ca
   return focused;
 }
 
+const pinnedHelpers = {
+  harness: "./identity-reconsideration-row-feedback-gateway-replay.ts",
+  baseGatewayHarness: "./identity-reconsideration-gateway-replay.ts",
+  localControls: "./identity-reconsideration-local-controls.ts",
+  frozenPrefix: "./identity-reconsideration-prefix.ts",
+  frozenHistorian: "./identity-reconsideration-local-teacher.ts",
+  archiveLoader: "./identity-reconsideration-archive.ts",
+  stage: "../pipeline/identity-review-reconsideration.ts",
+  chatAdapter: "../pipeline/ollama.ts",
+  llmTransport: "../../../llm/src/index.ts",
+  llmAudit: "../../../llm/src/audit.ts",
+} as const;
+
+async function currentHelperHashes() {
+  return Object.fromEntries(await Promise.all(Object.entries(pinnedHelpers).map(async ([name, relative]) =>
+    [name, sha(await readFile(fileURLToPath(new URL(relative, import.meta.url))))] as const)));
+}
+
+const helperDrift = (pinned: Record<string, string>, current: Record<string, string>) =>
+  Object.entries(current).filter(([name, hash]) => pinned[name] !== hash).map(([name]) => name);
+
+/**
+ * Pinned helpers whose source changed after the origin lineage was written.
+ * Any drift means the archived experiment can no longer be re-prepared
+ * byte-for-byte; buildFocusedCases then fails closed. Read-only.
+ */
+export async function focusedOriginHelperDrift() {
+  const root = await privateIdentityArchivePath(origin);
+  const lineageBytes = await readFile(resolve(root, "lineage.json"));
+  check(sha(lineageBytes) === expectedHashes.lineage, "ORIGIN_HASH_CHANGED");
+  const lineage = JSON.parse(lineageBytes.toString("utf8")) as { sourceCodeHashes: Record<string, string> };
+  return helperDrift(lineage.sourceCodeHashes, await currentHelperHashes());
+}
+
 export async function buildFocusedCases() {
   const root = await privateIdentityArchivePath(origin);
   const [casesBytes, lineageBytes, manifestBytes] = await Promise.all(["cases", "lineage", "manifest"]
@@ -134,20 +168,8 @@ export async function buildFocusedCases() {
   check(JSON.stringify(dataset.hashes) === JSON.stringify(originLineage.datasetHashes) &&
     JSON.stringify(dataset.sourceBlockHashes) === JSON.stringify(originLineage.sourceBlockHashes) &&
     originCases.cases.length === 9 && originLineage.packets.length === 9, "ORIGIN_DATASET_CHANGED");
-  const currentHelpers = Object.fromEntries(await Promise.all(Object.entries({
-    harness: "./identity-reconsideration-row-feedback-gateway-replay.ts",
-    baseGatewayHarness: "./identity-reconsideration-gateway-replay.ts",
-    localControls: "./identity-reconsideration-local-controls.ts",
-    frozenPrefix: "./identity-reconsideration-prefix.ts",
-    frozenHistorian: "./identity-reconsideration-local-teacher.ts",
-    archiveLoader: "./identity-reconsideration-archive.ts",
-    stage: "../pipeline/identity-review-reconsideration.ts",
-    chatAdapter: "../pipeline/ollama.ts",
-    llmTransport: "../../../llm/src/index.ts",
-    llmAudit: "../../../llm/src/audit.ts",
-  }).map(async ([name, relative]) => [name,
-    sha(await readFile(fileURLToPath(new URL(relative, import.meta.url))))])));
-  check(Object.entries(currentHelpers).every(([name, hash]) => originLineage.sourceCodeHashes[name] === hash),
+  const currentHelpers = await currentHelperHashes();
+  check(helperDrift(originLineage.sourceCodeHashes, currentHelpers).length === 0,
     "ORIGIN_HELPER_CHANGED");
   const cases = originCases.cases.map(({ packet, expected }, index) => {
     const line = originLineage.packets[index]!;
