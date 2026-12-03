@@ -60,6 +60,10 @@ const environmentSchema = z.object({
   // Preserve frozen names/opaque endpoint handles in manifest and source tools.
   // "0" restores the lossy display-name-only cards for A/B.
   COMPONENT_REVIEW_IDENTITY_CONTEXT: z.enum(["0", "1"]).optional(),
+  // Largest candidate count in one component review request (default 32).
+  // Longer components are reviewed as consecutive source-ordered parts.
+  // "0" restores one unbounded request per component for A/B.
+  COMPONENT_REVIEW_MAX_CANDIDATES: z.coerce.number().int().min(0).optional(),
   // Accepted identity mentions have one owner. "0" restores the downstream
   // entity/designation review and legacy mention/orphan cleanup for A/B.
   IDENTITY_OWNS_MENTIONS: z.enum(["0", "1"]).optional(),

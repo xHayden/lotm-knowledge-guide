@@ -4,7 +4,9 @@ import type { SourceBlock } from "../epub/contracts";
 import { extractionOutputSchema, type ExtractionOutput } from "./contracts";
 import type { Historian } from "./historian";
 import {
+  boundReviewComponents,
   buildReviewComponents,
+  componentReviewMaxCandidates,
   componentReviewDecisionSchema,
   componentReviewWireOutputSchema,
   componentReviewKeyedOutputSchema,
@@ -152,6 +154,47 @@ describe("terminal component review structure", () => {
       "observation",
       "structured_detail",
     ]);
+  });
+
+  it("bounds a long component into balanced source-ordered parts and leaves short ones unchanged", () => {
+    const [entity] = buildReviewComponents(output, blocks).filter(
+      (component) => component.componentKind === "entity",
+    );
+    const candidate = entity!.candidates[0]!;
+    const long = {
+      ...entity!,
+      candidates: Array.from({ length: 93 }, (_, index) => ({
+        ...candidate,
+        candidateId: `c${index}`,
+      })),
+    };
+    const parts = boundReviewComponents([entity!, long], 32);
+    expect(parts[0]).toBe(entity);
+    expect(parts.slice(1).map((part) => part.candidates.length)).toEqual([31, 31, 31]);
+    expect(parts.slice(1).flatMap((part) => part.candidates.map((c) => c.candidateId)))
+      .toEqual(long.candidates.map((c) => c.candidateId));
+    expect(new Set(parts.map((part) => part.handle)).size).toBe(4);
+    expect(parts.slice(1).every((part) => part.primaryRef === long.primaryRef)).toBe(true);
+    expect(boundReviewComponents([long], 32).map((part) => part.candidates.length)).toEqual([31, 31, 31]);
+    expect(boundReviewComponents([{ ...long, candidates: long.candidates.slice(0, 63) }], 32)
+      .map((part) => part.candidates.length)).toEqual([32, 31]);
+    expect(boundReviewComponents([long], null)).toEqual([long]);
+    const config = {
+      BOOK_SLUG: "component-review-test",
+      BOOK_SOURCE: "component-review-test.epub",
+      INGEST_TARGET_CHAPTER: 1,
+      DATABASE_URL: "postgresql://test:test@localhost:5432/test",
+      SUPABASE_URL: "http://localhost:54321",
+      SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
+      OLLAMA_BASE_URL: "http://ollama.invalid",
+      OLLAMA_EXTRACTION_MODEL: "gemma4-test",
+      OLLAMA_VISION_MODEL: "vision-test",
+      OLLAMA_EMBEDDING_MODEL: "embedding-test",
+      OLLAMA_EMBEDDING_DIMENSIONS: 1024 as const,
+    };
+    expect(componentReviewMaxCandidates(config)).toBe(32);
+    expect(componentReviewMaxCandidates({ ...config, COMPONENT_REVIEW_MAX_CANDIDATES: 0 })).toBeNull();
+    expect(componentReviewMaxCandidates({ ...config, COMPONENT_REVIEW_MAX_CANDIDATES: 12 })).toBe(12);
   });
 
   it("reviews every proposed relationship as its own edge component", () => {

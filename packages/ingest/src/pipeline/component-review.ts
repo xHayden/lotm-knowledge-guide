@@ -161,14 +161,14 @@ const componentReviewTraceSchema = z.object({
   result: z.unknown(),
 });
 
-type ReviewCandidateKind =
+export type ReviewCandidateKind =
   | "entity"
   | "designation"
   | "observation"
   | "relationship"
   | "structured_detail";
 
-interface ReviewCandidate {
+export interface ReviewCandidate {
   candidateId: string;
   candidateKind: ReviewCandidateKind;
   blockId: string;
@@ -178,7 +178,7 @@ interface ReviewCandidate {
   value: Record<string, unknown>;
 }
 
-interface ReviewComponent {
+export interface ReviewComponent {
   handle: string;
   componentKind: "entity" | "edge";
   primaryRef: string;
@@ -498,13 +498,58 @@ export function buildReviewComponents(
   return pending.map(
     (component): ReviewComponent => ({
       ...component,
-      handle: `component:${sha256(
-        JSON.stringify(
-          component.candidates.map((candidate) => candidate.candidateId),
-        ),
-      ).slice(0, 16)}`,
+      handle: reviewComponentHandle(component.candidates),
     }),
   );
+}
+
+function reviewComponentHandle(candidates: readonly ReviewCandidate[]) {
+  return `component:${sha256(
+    JSON.stringify(candidates.map((candidate) => candidate.candidateId)),
+  ).slice(0, 16)}`;
+}
+
+export const defaultComponentReviewMaxCandidates = 32;
+
+/** Largest candidate count one review request may carry; null = unbounded. */
+export function componentReviewMaxCandidates(config: IngestionConfig) {
+  const value =
+    config.COMPONENT_REVIEW_MAX_CANDIDATES ??
+    defaultComponentReviewMaxCandidates;
+  return value === 0 ? null : value;
+}
+
+/**
+ * Bound one review request. A component longer than `maxCandidates` is
+ * reviewed as consecutive, source-ordered parts of balanced size, each with
+ * its own handle. Every decision is per candidate (its own source, the frozen
+ * endpoint cards, and the prior tools), so a part is a routing unit, not a
+ * new judgment. Measured cause: an inkling Ch 2 protagonist component of 93
+ * candidates reached ~157k prompt tokens and exhausted its output budget on
+ * every attempt. Components at or under the bound are returned unchanged.
+ */
+export function boundReviewComponents(
+  components: readonly ReviewComponent[],
+  maxCandidates: number | null,
+): ReviewComponent[] {
+  if (maxCandidates === null) return [...components];
+  return components.flatMap((component) => {
+    const total = component.candidates.length;
+    if (total <= maxCandidates) return [component];
+    const parts = Math.ceil(total / maxCandidates);
+    const size = Math.ceil(total / parts);
+    return Array.from({ length: parts }, (_, part) => {
+      const candidates = component.candidates.slice(
+        part * size,
+        (part + 1) * size,
+      );
+      return {
+        ...component,
+        candidates,
+        handle: reviewComponentHandle(candidates),
+      };
+    });
+  });
 }
 
 function endpointSummary(
@@ -1237,7 +1282,10 @@ async function reviewComponents(input: {
     cacheHit: boolean;
   }> = [];
   let allCacheHits = true;
-  for (const component of input.components) {
+  for (const component of boundReviewComponents(
+    input.components,
+    componentReviewMaxCandidates(input.config),
+  )) {
     const reviewed = await reviewOneComponent({
       ...input,
       component,
@@ -1488,6 +1536,7 @@ export async function reviewExtractionComponents(input: {
       stage: "component_review",
       chapter: input.chapter,
       components: components.length,
+      reviewRequests: reviews.length,
       candidates: reviewCandidates(input.output).length,
       accepted: finalAcceptedCandidateIds.size,
       identityOwned: identityCandidateIds.size,

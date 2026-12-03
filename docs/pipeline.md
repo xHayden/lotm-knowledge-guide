@@ -873,6 +873,29 @@ source, controller readiness continues the same agent invocation with the
 exact missing indexes; the post-run coverage check is only a defensive
 invariant, not the normal retry path.
 
+`COMPONENT_REVIEW_MAX_CANDIDATES` (default 32) bounds one review request. A
+longer component is reviewed as consecutive, source-ordered parts of balanced
+size (93 candidates become 3 parts of 31), each its own request, handle, cache
+entry and private review record. Each decision already depends only on its own
+candidate's source, the frozen endpoint cards and the prior tools, so a part
+is a routing unit, not a new judgment or pass; prompt, tools, schema and retry
+contract are unchanged, and components at or under the bound send
+byte-identical requests. Measured cause: an inkling Ch 2 protagonist
+component of 93 candidates reached about 157k prompt tokens (above the 131k
+agent context setting) and exhausted the 12,288-token output budget on all
+four attempts; the largest earlier request on this stage was about 78k
+(Luna, Ch 4–18). Validation (`.replay-component-bound.mjs`, production
+path, cold cache, 3 runs, local inkling): the 93-candidate failure completes
+in all runs with identical decisions; the harness reproduces the recorded
+Ch 1 63-candidate requests byte-for-byte unbounded; bounded, that control is
+unanimous but rejects 8 claims the single request had accepted (it accepted
+63/63). In each, readerText adds a detail ("right" hand, "Hermes language")
+present in the block but absent from the evidenceQuote, which the prompt's
+"the exact evidenceQuote must itself support the proposition" rejects; the
+long request was not applying its own contract. `0` restores one unbounded request per component. The
+effective bound is recorded in publication provenance, and the stage log
+reports `reviewRequests` beside `components`.
+
 `COMPONENT_REVIEW_CONTEXT_CACHE` (default on) keys the exact ordered source
 payload available to `get_component_source`, including target ±1 adjacent
 blocks. Changing exposed context invalidates the verdict; changing an
