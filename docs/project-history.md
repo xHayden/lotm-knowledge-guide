@@ -271,3 +271,34 @@ Three consecutive arms have now failed to beat v6:
 
 v6 stands as the prototype's current form: held-out mean F1 0.905 on
 Chapters 4, 10 and 16, with one control error.
+
+## December 3, later: scaling decisions and window-local prior cards (v8)
+
+Hayden delegated the open prototype decisions and set the goal: thousands of
+chapters. The main error patterns are already known, so further early-book
+accuracy measurement is not the priority.
+
+- **Decisions:**
+  - Passed repairs on known corpus duplicates do not count against the
+    first-attempt bar.
+  - No more held-out chapters are spent on Ch 1–21 F1; the unseen chapters
+    are reserved for the final adoption claim.
+  - The defects draft is the working list.
+  - Inkling-class models are the scale target. Each production stage
+    switches only after its own replay gate.
+- **The first scale blocker was context.** v6 put every retrieved prior in
+  the shared prefix. Chapter 20 already used 103k of the 131k-token context,
+  and the prior union grows with the corpus.
+- **v8 shows each window only its own candidates' cards.** Request size now
+  depends on the chapter, not the corpus.
+  - Peak input fell to 71k tokens and total input by 37%; wall time was
+    unchanged.
+  - Mean dev F1 fell from 0.869 to 0.834 with equal prior-link agreement.
+    The 47 changed pairs touch 63 of 718 referents; the regressions are
+    recorded as residuals.
+  - Adopted because v6 cannot run past the early book.
+- **Next scale step:** the closed loop (Phase 3). Priors come from the
+  pipeline's own output, so compounding errors and accumulating duplicates
+  become measurable.
+- **Needs Hayden:** the data volume has 99 GB free (95% full). Production
+  traces will need the 47 GB archive moved off this machine before a long run.

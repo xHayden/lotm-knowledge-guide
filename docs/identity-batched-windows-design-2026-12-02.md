@@ -1,6 +1,7 @@
 # Window-batched identity decisions: offline prototype design (December 2, 2026)
 
-Status: **design plus Phase 0 measurements. Nothing here changes production.**
+Status: **design plus Phase 0 and Phase 1 measurements; the prototype is at
+v8 (window-local prior cards). Nothing here changes production.**
 The current pipeline remains defined by [pipeline.md](./pipeline.md). Background
 and the measurements that motivated this design are in
 [project-history.md](./project-history.md#direction-set-on-december-2).
@@ -546,6 +547,101 @@ run):**
 - **Reverted to v6.** Arm commit `df296ac`; its runs stay recorded under
   `identity-batched-prompt-v7`.
 
+**Decisions for scale (December 3).** Hayden delegated the open questions and
+set the goal: scale to thousands of chapters. The main error patterns are
+already known.
+
+- **Passed repairs on known corpus duplicates do not count against the
+  first-attempt bar.** A repair turn costs about 40 s with a warm prefix.
+  The scale risk is different: in a closed loop, every fragmentation becomes
+  a permanent duplicate prior that the model meets again. `priorDuplicates`
+  needs a consumer at integration.
+- **No more held-out chapters are spent on early-book F1.** Ch 1–21 with a
+  registry of at most 206 priors cannot show chapter-1,000 behavior. The
+  unseen chapters are reserved for the final adoption claim.
+- **`labels/defects-draft.json` is the working defect list.** Hayden has not
+  reviewed it item by item.
+- **Model:** inkling-class (sparse, ~5B active) is the target for scale.
+  The production default is unchanged until each stage passes its own
+  replay gate.
+- **The first scale blocker was context, not accuracy.** v6 put every
+  retrieved prior in the shared prefix, so the request grew with the chapter's
+  prior union. Chapter 20's last window used 103,405 of 131,072 tokens. Prior
+  cards stay about 550 characters each, but the union is bounded only by 8
+  per referent. Some chapter would overflow outright shortly past Chapter 20.
+
+**v8: window-local prior cards (adopted).**
+
+- **Change:**
+  - The shared prefix holds only the chapter: source blocks and the referent
+    inventory, without candidate lists.
+  - The window being decided carries the cards retrieved or exact-matched for
+    its own referents, and the distinctions among them.
+  - Once that window is history, it is re-rendered without its cards.
+  - Prior handles stay chapter-wide.
+  - Request size now depends on the chapter and at most 8 candidates per
+    referent, not on the corpus.
+- **Request sizes:**
+  - Largest first request: Ch 20 fell from 197k to 111k characters; Ch 21
+    from 157k to 100k.
+  - Measured on the dev chapters, the peak input fell from 103,405 to 71,228
+    tokens.
+  - Estimated worst case: 30 referents with 8 distinct candidates each is
+    about 48k tokens of cards, plus the chapter and its history. That still
+    fits.
+- **Runs:** recorded as a `--window-priors` arm of v6 (settings
+  `arm.windowPriors`; the flag was never committed). Folding it into v8
+  rebuilds all 38 recorded window requests byte-identically, so they are v8
+  runs. Repeats on Ch 12 were byte-identical (3/3).
+
+| Chapter | v6 F1 / links | v8 F1 / links | v8 P / R | First attempt v6 → v8 | Peak input v6 → v8 |
+| --- | --- | --- | --- | --- | --- |
+| 4 | 0.810 / 77 | 0.800 / 77 | 1.00 / 0.67 | 4/4 → 4/4 | 56,911 → 44,336 |
+| 6 | 0.889 / 55 | 0.780 / 53 | 0.76 / 0.80 | 3/3 → 3/3 | 45,977 → 34,808 |
+| 8 | 0.714 / 79 | 0.767 / 82 | 0.85 / 0.70 | 4/4 → 4/4 | 66,514 → 53,036 |
+| 10 | 0.950 / 57 | 0.950 / 58 | 0.93 / 0.97 | 3/3 → 3/3 | 52,474 → 42,590 |
+| 12 | 0.889 / 42 | 0.774 / 41 | 0.63 / 1.00 | 2/2 → 2/2 | 42,958 → 38,690 |
+| 14 | 0.945 / 64 | 0.808 / 61 | 0.81 / 0.81 | 2/3 → 1/3 | 61,954 → 51,824 |
+| 16 | 0.955 / 81 | 0.973 / 82 | 1.00 / 0.95 | 2/4 → 3/4 | 78,763 → 51,730 |
+| 17 | 0.745 / 59 | 0.739 / 59 | 0.90 / 0.63 | 3/3 → 3/3 | 61,912 → 43,421 |
+| 19 | 0.857 / 56 | 0.857 / 56 | 0.94 / 0.79 | 3/3 → 3/3 | 57,212 → 37,719 |
+| 20 | 0.933 / 99 | 0.893 / 100 | 0.91 / 0.88 | 1/5 → 3/5 | 103,405 → 71,228 |
+| Mean (10 chapters) / links of 718 | 0.869 / 669 | 0.834 / 669 | | 27/34 → 29/34 | |
+
+- **Cost and time:** nominal input across the ten chapters fell from 2.51M to
+  1.59M tokens. Wall time was unchanged (2,917 s → 2,909 s). Peak output was
+  4,546 tokens (55% of the ceiling). No window failed.
+- **Pair changes from v6:**
+  - 4 true pairs gained and 16 lost; 18 false pairs added and 9 removed.
+  - These 47 changed pairs touch 63 of 718 referents. One referent joining or
+    leaving a cluster changes a pair with every member, so a few flipped
+    decisions inside large clusters account for the F1 drop.
+- **Regressions:**
+  - A five-pound note joined to the currency (Ch 20), the scope sentence's own
+    case.
+  - "Professional policeman" joined to Dunn (Ch 12).
+  - A single "Nighthawk" (the kind of person Klein would become) joined to the
+    organization (Ch 14). That is a member taken as its organization.
+  - "Iron Age" / "Fifth Epoch" split (Ch 6).
+- **Reference questionable, v8 plausible:**
+  - Ch 14's first "Nighthawk" joins the organization instead of Dunn. The
+    reference follows the corpus's Nighthawk defect.
+  - "Dunn's subordinates" joins "four policemen".
+  - "Fragrances" joins the essence Daly names "Amantha".
+- **Controls:**
+  - "Klein and Benson" stays a new entity.
+  - Ch 10's "original owner of this body" still joins the protagonist, as in
+    v6 and v7.
+- **Adopted because v6 cannot run past the early book.** v8 is the only
+  measured shape whose request does not grow with the corpus. Its cost is
+  0.035 mean F1 on dev chapters, with equal prior-link agreement. The
+  regressions above are recorded as residuals, not chased with new clauses.
+- **Not tested:**
+  - The consolidation arm on v8. Its roster turn now follows history without
+    cards.
+  - Errors compounding when priors come from the pipeline's own output.
+    Only the closed loop (Phase 3) measures that.
+
 ## Offline evaluation
 
 - **Inputs:** frozen privately under `.data/identity-batched-eval/`. For each
@@ -614,8 +710,8 @@ run):**
     quantization: the inkling build is NVFP4, not MLX.
   - Optional reference arm: `gemma4:31b-mlx` on the same chapters, only if a
     disagreement needs a stronger local comparison.
-  - The window-local-priors arm, and a seam arm that re-decides each window's
-    last three referents.
+  - The window-local-priors arm: done, adopted as v8 (Phase 1 section).
+  - A seam arm that re-decides each window's last three referents.
   - Re-express the validated per-referent cases as windows: the joint gate,
     item continuity, Chapter 7 v14 controls, Chapter 21 rank scope, the potion
     and formula case, and the naming controls.
@@ -630,7 +726,7 @@ run):**
 | Risk | Evidence | Measure |
 | --- | --- | --- |
 | Long-context accuracy | On September 19 a ~58k-token whole-chapter request returned empty content or exhausted the output ceiling. Adding the full chapter source once gave three empty responses ([curation findings](./training-data-curation.md)). Both ran on Ollama 0.32 | Empty-response rate, F1 by prefix size and position |
-| Prefix outgrows the context | The union grows from 24 to 206 priors by Chapter 20 | Window-local-priors arm |
+| Prefix outgrows the context | The union grows from 24 to 206 priors by Chapter 20; v6's Chapter 20 peak was 103k of 131k tokens | Addressed by v8: requests are bounded by the chapter and ≤8 candidates per referent |
 | Window seams | A vague early referent is named later | Errors on pairs that cross a seam; `reopen` rate |
 | Output ceiling | The 12,288-token exhaustion on September 19 | Output tokens against the ceiling; p99 under 50% |
 | Validated per-referent fixes regress | Joint gate, item continuity, naming controls | Each re-expressed as a window, 3/3 at entity level |
