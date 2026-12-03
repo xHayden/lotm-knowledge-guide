@@ -50,6 +50,7 @@ import { dirname, resolve } from "node:path";
 import process from "node:process";
 import { StringDecoder } from "node:string_decoder";
 import { writeIngestRun } from "./ingest-run.mjs";
+import { keepAwakeWhile } from "./keep-awake.mjs";
 
 const repoRoot = resolve(new URL("..", import.meta.url).pathname);
 const target = Number(process.env.SUPERVISE_TARGET ?? "50");
@@ -458,6 +459,7 @@ async function main() {
     stallMinutes,
     maxStuckAttempts,
     degradeBudgets,
+    keepAwake: keepAwakeWhile(process.pid),
   });
   let stuckAttempts = 0;
   const tracker = createDegradeTracker();

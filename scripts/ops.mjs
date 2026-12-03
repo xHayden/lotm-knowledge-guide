@@ -16,6 +16,7 @@ import runtimeDefaults from "../config/runtime-defaults.json" with {
 };
 import { fileURLToPath } from "node:url";
 import { writeIngestRun } from "./ingest-run.mjs";
+import { keepAwakeWhile } from "./keep-awake.mjs";
 
 const root = new URL("../", import.meta.url);
 const envFile = new URL("../.env.local", import.meta.url);
@@ -362,6 +363,7 @@ async function compilerStart(options, script) {
     },
   );
   child.unref();
+  keepAwakeWhile(child.pid);
   await writeFile(ingestPidFile, `${child.pid}\n`, { mode: 0o600 });
   const existingEnv = await readExistingEnv();
   await writeIngestRun({

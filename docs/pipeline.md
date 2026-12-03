@@ -1251,6 +1251,11 @@ It never follows the legacy `logs/.current-run` pointer: that pointer can refer
 to an old run while the PID file already identifies a new worker. Supervised
 launches also publish the binding when using the standard PID file.
 
+On macOS both launchers hold a `caffeinate -i -s -w PID` assertion for the
+worker (or supervisor) so idle or system sleep cannot suspend a multi-hour run;
+it ends with that process. `INGEST_CAFFEINATE=0` disables it. Display sleep and
+lid-close sleep on battery are not prevented.
+
 The page aggregates in the browser:
 per-phase calls, tokens, model time, retry counters by failure code,
 agent-loop interventions, per-chapter cost, and a content-free activity feed. Cost
