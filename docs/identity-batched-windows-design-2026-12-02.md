@@ -181,7 +181,45 @@ command. Findings:
 
 ### Prefix cache on Ollama 0.40.19
 
-Pending: see the results appended below.
+Synthetic registry text only (no novel text), one fixed tool declared,
+temperature 0, seed 42, `num_ctx` 131,072, each model unloaded before its cold
+request. Raw results, the probe script and two failed attempts are in
+`.data/identity-batched-eval/cache-probe-*`.
+
+| Model | Prompt tokens | Cold prefill | Same prefix, new last message | Append-only turn | Decode at this context | Recall |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `gemma4:31b-mlx` | 50,686 | 469 s (108 tok/s) | 17.8 s | 0.86 s | 5–9 tok/s | 3/3 |
+| `gemma4:26b-mlx` | 50,686 | 75 s (675 tok/s) | 3.3 s | 0.25 s | 20–29 tok/s | 3/3 |
+| `inkling-2-mini:26b-a5b-nvfp4` | 39,340 | 48–79 s (500–820 tok/s) | 0.6–0.9 s | 0.9–1.0 s | 34–80 tok/s | 3/3 at 512 output tokens |
+
+Findings:
+
+- **Prefix reuse works on this runtime for all three models.** An append-only
+  turn costs about a second, compared with 1–8 minutes cold. Append-only is
+  the cheapest shape. That supports carrying `decided` forward in order rather
+  than rebuilding the window part.
+- **31B's cold prefill did not improve** with Ollama 0.40.19. It is still
+  about 108 tokens/s, matching October's ~100 on 0.32. Decode was 5–9 tokens/s
+  at ~50k context, so a 110-referent chapter (~6,600 output tokens) would
+  need 12–22 minutes of decode alone. On Hayden's call (December 2: "32b is pretty much always too
+  much"), the prototype uses the two sparse models, `gemma4:26b-mlx` and
+  `inkling-2-mini`, with 31B only as an optional reference arm. This does not
+  change the production default.
+- **inkling's tokenizer** produces about 22% fewer tokens for the same text.
+- **inkling generates tokens that are never returned.** Visible answers were
+  about 20 tokens, but `eval_count` was 85–125 with no `thinking` text, under
+  both `think: false` and `think: "none"`. With a 96-token ceiling, one answer
+  came back empty (`done_reason: length`). Its output ceiling must leave
+  headroom for these hidden tokens. What they are is not visible through the
+  API; this is a recorded gap.
+- **Two failed attempts.** Node's `fetch` aborts after 300 s without response
+  headers, and Ollama sends none until a long prefill finishes, even when
+  streaming. Offline harnesses must use the repository's Ollama dispatcher or
+  `node:http`.
+- **Not measured:** whether the cache survives interleaved requests with
+  other prefixes (extraction, kind review) on the same model, and recall on
+  real chapter text. The synthetic recall test is a capability smoke check,
+  not semantic validation.
 
 ## Offline evaluation
 
@@ -235,7 +273,9 @@ Pending: see the results appended below.
   - Write the leak test.
 - **Phase 1:**
   - Chapters 3 (the September 19 failure: 48 referents, ~58k tokens) and 19
-    (the incompatible-prior stall), on `gemma4:31b-mlx` only, 3 repeats.
+    (the incompatible-prior stall), on `gemma4:26b-mlx` and
+    `inkling-2-mini:26b-a5b-nvfp4`, 3 repeats each. Keep the request
+    byte-identical across the two models, so only the model changes.
   - New files: a pure request builder shared with replay, a window controller,
     a runner with a per-window cache, and an eval runner and scorer under
     `packages/ingest/src/audit/`.
@@ -245,9 +285,10 @@ Pending: see the results appended below.
     - every controller check fires;
     - residual routing drops nothing.
 - **Phase 2:**
-  - Chapters 1–20 on 31B.
-  - Model arms: `gemma4:26b-mlx` and `inkling-2-mini:26b-a5b-nvfp4` (NVFP4,
-    not MLX; record the exact weights).
+  - Chapters 1–20 on the better Phase 1 model. Record exact weights and
+    quantization: the inkling build is NVFP4, not MLX.
+  - Optional reference arm: `gemma4:31b-mlx` on the same chapters, only if a
+    disagreement needs a stronger local comparison.
   - The window-local-priors arm, and a seam arm that re-decides each window's
     last three referents.
   - Re-express the validated per-referent cases as windows: the joint gate,
@@ -269,5 +310,6 @@ Pending: see the results appended below.
 | Output ceiling | The 12,288-token exhaustion on September 19 | Output tokens against the ceiling; p99 under 50% |
 | Validated per-referent fixes regress | Joint gate, item continuity, naming controls | Each re-expressed as a window, 3/3 at entity level |
 | Duplicate-signal false positives | Original Klein and Klein are distinct | Precision on controls |
-| No prefix reuse on the MLX runtime | Unmeasured on Ollama 0.40 | Phase 0 probe |
+| Cache eviction under interleaved work | Reuse measured only for consecutive requests | Uncached tokens per window during a real chapter |
+| Hidden output tokens (inkling) | 65–105 unreturned tokens per short answer | `eval_count` against visible output; ceiling headroom |
 | Training contamination | Benchmark chapters carry reference labels | Exclude them from every training export |
