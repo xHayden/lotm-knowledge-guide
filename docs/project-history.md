@@ -255,3 +255,19 @@ state). Runs: `.data/identity-batched-eval/ch1-21-20261203/runs/` (private).
 - **Chapter bookkeeping:**
   - Dev: 3, 4, 6, 8, 10, 12, 14, 16, 17, 19, 20.
   - Unseen with a reference: 1, 2, 5, 7, 9, 11, 13, 15, 18.
+
+## December 3 follow-up: required comparisons reverted
+
+v7 required comparison rows for each referent's top two retrieved priors.
+Over the ten dev chapters, mean F1 fell from 0.869 to 0.732. The model
+answered the extra rows mostly "different", and they displaced within-chapter
+comparisons, which collapsed recall. v7 also joined "Klein and Benson" to the
+protagonist. It was reverted to v6 (`df296ac` and its revert).
+
+Three consecutive arms have now failed to beat v6:
+- nearby-block retrieval;
+- a consolidation turn;
+- required top-candidate rows.
+
+v6 stands as the prototype's current form: held-out mean F1 0.905 on
+Chapters 4, 10 and 16, with one control error.

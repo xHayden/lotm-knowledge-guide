@@ -499,12 +499,52 @@ run):**
   passed repair on a known duplicate should count against the bar is
   Hayden's call.
 
-**Next measured lever:** across the ten scored v6 runs, 16 prior misses had the
-reference prior shown but got no row for it. It was ranked 1st in 7 of them,
-2nd in 4, and 4th to 7th in 5. Only 46% of decisions compared their
-top-ranked candidate at all. Requiring rows for the top retrieved candidates
-is selection, not judgment. It is the next arm, measured on dev chapters
-(4, 10 and 16 are now dev too) before any fresh held-out chapter.
+**v7: required rows for the top two retrieved priors (reverted).**
+
+- **Motivation:** across the ten scored v6 runs, 16 prior misses had the
+  reference prior shown but got no row for it. It was ranked 1st in 7 of
+  them, 2nd in 4, and 4th to 7th in 5. Only 46% of decisions compared their
+  top-ranked candidate at all.
+- **Change:** `mustCompare` added the top two candidates in their recorded
+  rank order. This is selection only: the model still decided every row.
+- **Chapters:** all dev; 4, 10 and 16 became dev when their triage
+  motivated the arm.
+
+| Chapter | v6 F1 / links | v7 F1 / links | v7 P / R |
+| --- | --- | --- | --- |
+| 4 | 0.810 / 77 | 0.829 / 80 | 1.00 / 0.71 |
+| 6 | 0.889 / 55 | 0.780 / 53 | 0.76 / 0.80 |
+| 8 | 0.714 / 79 | 0.500 / 78 | 1.00 / 0.33 |
+| 10 | 0.950 / 57 | 0.645 / 57 | 0.87 / 0.51 |
+| 12 | 0.889 / 42 | 0.846 / 41 | 0.79 / 0.92 |
+| 14 | 0.945 / 64 | 0.791 / 59 | 1.00 / 0.65 |
+| 16 | 0.955 / 81 | 0.825 / 77 | 1.00 / 0.70 |
+| 17 | 0.745 / 59 | 0.667 / 59 | 0.76 / 0.59 |
+| 19 | 0.857 / 56 | 0.667 / 55 | 0.91 / 0.53 |
+| 20 | 0.933 / 99 | 0.766 / 96 | 0.92 / 0.66 |
+| Mean (10 chapters) / links of 718 | 0.869 / 669 | 0.732 / 655 | |
+
+- **Empty `cmp` went to zero, and no window failed.** First-attempt acceptance
+  rose from 27/34 to 31/34 windows (79% → 91%), mostly because Chapter 20 lost
+  its repairs. Peak output rose to 3,828 tokens (47% of the ceiling).
+- **The model answered the required rows, mostly with different.** Over the
+  608 decisions of Chapters 4–19, prior rows rose from 353 to 1,222, but prior same rows
+  only from 252 to 259. Rows against earlier referents fell from 357 to 133,
+  and their same verdicts from 196 to 113.
+- **The required prior rows crowded out within-chapter comparisons.** That is
+  where recall collapsed. Prior-link agreement also fell slightly
+  (669 → 655 of 718).
+- **The omission analysis overstated recoverability.** A missing row is not a
+  latent same: when forced to compare, the model usually said different.
+- **Ch 10's original-owner control failed identically under v7.** Its own
+  `hm` describes p1 as "Zhou Mingrui / Klein Moretti, the original owner of
+  the body". The p1 card is only "Zhou Mingrui" with no designations, and no
+  Original-Klein prior exists at Chapter 10. The conflation is the model's
+  judgment, in the corpus's known defect shape.
+- **A new control regression:** Chapter 20's "Klein and Benson" became same
+  as p1 (Zhou Mingrui). v6 keeps it a new entity.
+- **Reverted to v6.** Arm commit `df296ac`; its runs stay recorded under
+  `identity-batched-prompt-v7`.
 
 ## Offline evaluation
 
