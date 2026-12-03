@@ -13,7 +13,7 @@
 import { z } from "zod";
 
 export const BATCHED_INPUT_FORMAT = "identity-batched-input-v1";
-export const BATCHED_PROMPT_VERSION = "identity-batched-prompt-v4";
+export const BATCHED_PROMPT_VERSION = "identity-batched-prompt-v5";
 
 export type HistoryPoint = { ch: number; text: string; meaning: string };
 export type FrozenPrior = {
@@ -101,7 +101,7 @@ For each referent you are asked to decide, in this order:
 A same row joins the whole entity of that handle, so a repeated mention of something already mentioned in this chapter should be compared with that earlier referent. Candidates and earlierMentions are retrieval, not evidence: wording can differ while denoting the same entity (a description, a shortened name, a synonym), and similar wording can denote different entities.
 
 This is mention coreference, not creating objects for words or names. A person's name, new code name, title addressed to them, or description can all refer to that one person. If Lina says "My designation shall be North Star", the mention North Star refers to Lina, NOT a separate designation object and NOT the astronomical star. A named physical star remains a different entity from a person borrowing its name. In "he wanted the recipe for ember tea", the mention "ember tea" refers to the drink, whereas "the recipe for ember tea" would refer to its recipe.
-Preserve referent scope. A person is not their eyes, relative, possession, organization, or a class they belong to. "Her eyes" denotes eyes; "the green-eyed woman" denotes the woman. An organization is not the deity, person or place it is named after. A district is not its city, and a department is not its whole institution. A subset is not the whole collection, and a category within a system is not the entire system. Association is not identity. In "I am Mara, a Level 4 healer", the mention "Level 4" denotes the level, not Mara.
+Preserve referent scope. A person is not their eyes, relative, possession, organization, or a class they belong to. "Her eyes" denotes eyes; "the green-eyed woman" denotes the woman. An organization is not the deity, person or place it is named after. A district is not its city, and a department is not its whole institution. A subset is not the whole collection, and a category within a system is not the entire system. A house is not its street, a single coin is not its currency, and a group named together ("Nera and Ives") is not either member. Association is not identity. In "I am Mara, a Level 4 healer", the mention "Level 4" denotes the level, not Mara.
 One continuing actor or consciousness can acquire a personal name, embodied identity, title or persona when supplied source establishes that bridge. Do not split a continuing actor merely because their body or name changed.
 Never infer identity from shared words, retrieval rank, kind, or list position alone. When the evidence does not establish identity, use uncertain rather than forcing same.
 
@@ -141,7 +141,7 @@ export function buildPrefixContent(chapter: FrozenChapter) {
       b: referent.b,
       quote: referent.quote,
       candidates: referent.candidates,
-      exact: referent.exact,
+      exact: exactPriorsFor(chapter, referent),
     })),
   });
 }
@@ -151,18 +151,39 @@ const contentWords = (text: string) =>
   new Set(text.toLowerCase().replace(/['’]s\b/gu, "").split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word.length >= 4 && !stopWords.has(word)));
 
+/** Mirrors normalizeIdentityText in pipeline/identity-resolution.ts. */
+export const identityText = (value: string) =>
+  value.normalize("NFKC").toLocaleLowerCase().replace(/[^\p{Letter}\p{Number}]+/gu, " ").trim();
+
 /**
- * Lexical retrieval of earlier mentions in this chapter: earlier referents
- * sharing a content word, nearest first. It only selects what the model is
- * shown next to a decision; it decides nothing.
+ * Priors whose name or a recorded designation equals the referent's text
+ * (exact string equality after the pipeline's normalization), plus those the
+ * recorded candidate cards flagged exact. Selection only: it decides nothing.
  */
-export function chapterMatchesFor(chapter: FrozenChapter, r: string, limit = 8) {
+export function exactPriorsFor(chapter: FrozenChapter, referent: FrozenReferent) {
+  const text = identityText(referent.text);
+  const matched = chapter.priors
+    .filter((prior) => [prior.name, ...prior.designations].some((name) => identityText(name) === text))
+    .map((prior) => prior.p);
+  return [...new Set([...referent.exact, ...matched])];
+}
+
+/**
+ * Earlier mentions shown beside a decision, nearest first: earlier referents
+ * in the same or the preceding source block, and earlier referents sharing a
+ * content word. It only selects what the model is shown; it decides nothing.
+ */
+export function chapterMatchesFor(chapter: FrozenChapter, r: string, limit = 10) {
   const index = chapter.referents.findIndex((referent) => referent.r === r);
-  const words = contentWords(chapter.referents[index]?.text ?? "");
+  const referent = chapter.referents[index];
+  if (!referent) return [];
+  const blockIndex = chapter.source.findIndex((block) => block.b === referent.b);
+  const nearby = new Set([referent.b, chapter.source[blockIndex - 1]?.b].filter(Boolean));
+  const words = contentWords(referent.text);
   const matches: string[] = [];
   for (let earlier = index - 1; earlier >= 0 && matches.length < limit; earlier -= 1) {
     const other = chapter.referents[earlier]!;
-    if ([...contentWords(other.text)].some((word) => words.has(word))) matches.push(other.r);
+    if (nearby.has(other.b) || [...contentWords(other.text)].some((word) => words.has(word))) matches.push(other.r);
   }
   return matches;
 }
@@ -175,11 +196,11 @@ export function mustCompareFor(chapter: FrozenChapter, r: string) {
   const index = chapter.referents.findIndex((referent) => referent.r === r);
   const referent = chapter.referents[index];
   if (!referent) return [];
-  const text = referent.text.trim().toLowerCase();
+  const text = identityText(referent.text);
   const earlier = chapter.referents.slice(0, index)
-    .filter((other) => other.text.trim().toLowerCase() === text)
+    .filter((other) => identityText(other.text) === text)
     .map((other) => other.r);
-  return [...referent.exact, ...earlier];
+  return [...exactPriorsFor(chapter, referent), ...earlier];
 }
 
 export function buildWindowContent(chapter: FrozenChapter, window: readonly string[], index: number, total: number) {
@@ -195,7 +216,8 @@ export function buildWindowContent(chapter: FrozenChapter, window: readonly stri
         kind: referent.kind,
         b: referent.b,
         quote: referent.quote,
-        candidates: referent.candidates.map((p) => [p, priorCard.get(p)?.name ?? "", priorCard.get(p)?.kind ?? ""]),
+        candidates: [...new Set([...referent.candidates, ...exactPriorsFor(chapter, referent)])]
+          .map((p) => [p, priorCard.get(p)?.name ?? "", priorCard.get(p)?.kind ?? ""]),
         earlierMentions: chapterMatchesFor(chapter, r).map((other) => [other, byHandle.get(other)?.text ?? "", byHandle.get(other)?.kind ?? ""]),
         mustCompare: mustCompareFor(chapter, r),
       };
@@ -347,7 +369,7 @@ export function windowIssues(
     }
     const priors = sameOf(decision).filter((h) => h.startsWith("p"));
     if (priors.length > 1) {
-      issues.push(`${label(decision.r)} is same as ${priors.map(label).join(" and ")}, which are separate published entities. At most one prior can be same; if they denote the same entity, mark the other uncertain and list both in priorDuplicates.`);
+      issues.push(`${label(decision.r)} is same as ${priors.map(label).join(" and ")}, which are separate published entities, so it cannot be same as both. Re-decide what ${decision.r} denotes: if it denotes only one of them, mark that one same; if it denotes something else (for example a group, a part or a related thing), mark each different or uncertain; only if the two priors are duplicates of one entity, mark one same, the other uncertain, and list both in priorDuplicates.`);
     }
   }
   if (issues.length > 0) return issues;
@@ -368,7 +390,7 @@ export function windowIssues(
     if (priors.size < 2) continue;
     const members = membersByRoot.get(root) ?? [];
     if (!members.some((member) => windowSet.has(member))) continue;
-    issues.push(`One entity would be same as ${[...priors].map(label).join(" and ")} through ${members.map(label).join(", ")}. Each entity continues at most one prior: change the rows so it continues one, and list the priors in priorDuplicates if they denote the same entity.`);
+    issues.push(`One entity would be same as ${[...priors].map(label).join(" and ")} through ${members.map(label).join(", ")}. Each entity continues at most one prior. Re-decide the rows in this message: a mention that denotes something else (for example a group, a part or a related thing) is different from those entities; only if the priors are duplicates of one entity, keep one same and list them in priorDuplicates.`);
   }
 
   // 4. Required comparisons (selected by exact string equality only). A

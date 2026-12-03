@@ -5,6 +5,8 @@ import {
   batchedWindowOutputSchema,
   buildPrefixContent,
   buildWindowMessages,
+  exactPriorsFor,
+  mustCompareFor,
   opaqueIdentifiersIn,
   chapterMatchesFor,
   planWindows,
@@ -18,13 +20,13 @@ import {
 const referent = (r: string, b: string, extra: Partial<FrozenReferent> = {}): FrozenReferent => ({
   r, text: r, kind: "person", b, quote: r, candidates: [], exact: [], ...extra,
 });
-const chapter = (referents: FrozenReferent[]): FrozenChapter => ({
+const chapter = (referents: FrozenReferent[], blocks = ["b1", "b2"]): FrozenChapter => ({
   format: BATCHED_INPUT_FORMAT,
   chapter: 5,
-  source: [{ b: "b1", text: "one" }, { b: "b2", text: "two" }],
+  source: blocks.map((b) => ({ b, text: b })),
   priors: [
     { p: "p1", name: "Nera", kind: "person", nameKind: "name", firstChapter: 1, claimCount: 3, claimChapters: [1], designations: [], excerpts: [], history: null },
-    { p: "p2", name: "Nera Ives", kind: "person", nameKind: "name", firstChapter: 2, claimCount: 1, claimChapters: [2], designations: [], excerpts: [], history: null },
+    { p: "p2", name: "Nera Ives", kind: "person", nameKind: "name", firstChapter: 2, claimCount: 1, claimChapters: [2], designations: ["Captain Ives"], excerpts: [], history: null },
   ],
   distinctions: [],
   referents,
@@ -85,18 +87,34 @@ describe("request building", () => {
 });
 
 describe("chapterMatchesFor", () => {
-  it("retrieves earlier mentions sharing a content word, nearest first", () => {
+  it("retrieves earlier mentions in the same or preceding block, or sharing a content word, nearest first", () => {
     const ch = chapter([
       referent("r1", "b1", { text: "Tingen Technical School" }),
       referent("r2", "b1", { text: "the city" }),
-      referent("r3", "b2", { text: "Technical School" }),
-      referent("r4", "b2", { text: "school" }),
-      referent("r5", "b2", { text: "Klein's school" }),
-    ]);
-    expect(chapterMatchesFor(ch, "r4")).toEqual(["r3", "r1"]);
+      referent("r3", "b3", { text: "Technical School" }),
+      referent("r4", "b4", { text: "the old man" }),
+      referent("r5", "b4", { text: "school" }),
+    ], ["b1", "b2", "b3", "b4"]);
     expect(chapterMatchesFor(ch, "r5")).toEqual(["r4", "r3", "r1"]);
+    expect(chapterMatchesFor(ch, "r4")).toEqual(["r3"]);
+    expect(chapterMatchesFor(ch, "r3")).toEqual(["r1"]);
+    expect(chapterMatchesFor(ch, "r2")).toEqual(["r1"]);
     expect(chapterMatchesFor(ch, "r1")).toEqual([]);
-    expect(chapterMatchesFor(ch, "r2")).toEqual([]);
+  });
+});
+
+describe("exact-name routing", () => {
+  it("adds priors whose name or designation equals the text after normalization", () => {
+    const ch = chapter([
+      referent("r1", "b1", { text: "NERA" }),
+      referent("r2", "b1", { text: "captain  ives", exact: ["p1"] }),
+      referent("r3", "b2", { text: "Nera’s" }),
+      referent("r4", "b2", { text: "nera" }),
+    ]);
+    expect(exactPriorsFor(ch, ch.referents[0]!)).toEqual(["p1"]);
+    expect(exactPriorsFor(ch, ch.referents[1]!)).toEqual(["p1", "p2"]);
+    expect(exactPriorsFor(ch, ch.referents[2]!)).toEqual([]);
+    expect(mustCompareFor(ch, "r4")).toEqual(["p1", "r1"]);
   });
 });
 

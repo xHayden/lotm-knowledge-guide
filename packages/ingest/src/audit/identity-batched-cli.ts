@@ -273,7 +273,7 @@ async function run(input: { name: string; chapter: number; model: string; repeat
   const dir = privateDir(input.name);
   const chapter = JSON.parse(await readFile(join(dir, "inputs", `chapter-${input.chapter}.json`), "utf8")) as FrozenChapter;
   if (chapter.format !== BATCHED_INPUT_FORMAT) throw new Error("BATCHED_INPUT_FORMAT_MISMATCH");
-  const runId = `ch${input.chapter}-${input.model.replace(/[^a-z0-9.-]+/giu, "_")}-think_${input.think}-r${input.repeat}-${new Date().toISOString().replace(/[:.]/gu, "-")}`;
+  const runId = `ch${input.chapter}-${BATCHED_PROMPT_VERSION.replace("identity-batched-prompt-", "")}-${input.model.replace(/[^a-z0-9.-]+/giu, "_")}-think_${input.think}-r${input.repeat}-${new Date().toISOString().replace(/[:.]/gu, "-")}`;
   const out = join(dir, "runs", runId);
   await mkdir(join(dir, "runs"), { recursive: true, mode: 0o700 });
   await mkdir(out, { mode: 0o700 });
