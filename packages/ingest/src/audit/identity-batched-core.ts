@@ -14,6 +14,12 @@ import { z } from "zod";
 
 export const BATCHED_INPUT_FORMAT = "identity-batched-input-v1";
 export const BATCHED_PROMPT_VERSION = "identity-batched-prompt-v5";
+/**
+ * The optional roster turn after the windows. v1 (runs without this field)
+ * returned only `merges`, and the model listed pairs its own reason called
+ * distinct; v2 returns a verdict per checked pair, like the window cmp rows.
+ */
+export const CONSOLIDATION_PROMPT_VERSION = "identity-consolidation-v2";
 
 export type HistoryPoint = { ch: number; text: string; meaning: string };
 export type FrozenPrior = {
@@ -168,17 +174,22 @@ export function exactPriorsFor(chapter: FrozenChapter, referent: FrozenReferent)
   return [...new Set([...referent.exact, ...matched])];
 }
 
+/** Request-shape arms for offline A/B; recorded with every run. */
+export type RequestArm = { nearbyMentions: boolean; consolidate?: boolean };
+export const defaultArm: RequestArm = { nearbyMentions: true };
+
 /**
  * Earlier mentions shown beside a decision, nearest first: earlier referents
  * in the same or the preceding source block, and earlier referents sharing a
  * content word. It only selects what the model is shown; it decides nothing.
  */
-export function chapterMatchesFor(chapter: FrozenChapter, r: string, limit = 10) {
+export function chapterMatchesFor(chapter: FrozenChapter, r: string, arm: RequestArm = defaultArm) {
   const index = chapter.referents.findIndex((referent) => referent.r === r);
   const referent = chapter.referents[index];
   if (!referent) return [];
+  const limit = arm.nearbyMentions ? 10 : 8;
   const blockIndex = chapter.source.findIndex((block) => block.b === referent.b);
-  const nearby = new Set([referent.b, chapter.source[blockIndex - 1]?.b].filter(Boolean));
+  const nearby = new Set(arm.nearbyMentions ? [referent.b, chapter.source[blockIndex - 1]?.b].filter(Boolean) : []);
   const words = contentWords(referent.text);
   const matches: string[] = [];
   for (let earlier = index - 1; earlier >= 0 && matches.length < limit; earlier -= 1) {
@@ -203,7 +214,7 @@ export function mustCompareFor(chapter: FrozenChapter, r: string) {
   return [...exactPriorsFor(chapter, referent), ...earlier];
 }
 
-export function buildWindowContent(chapter: FrozenChapter, window: readonly string[], index: number, total: number) {
+export function buildWindowContent(chapter: FrozenChapter, window: readonly string[], index: number, total: number, arm: RequestArm = defaultArm) {
   const byHandle = new Map(chapter.referents.map((referent) => [referent.r, referent]));
   const priorCard = new Map(chapter.priors.map((prior) => [prior.p, prior]));
   return JSON.stringify({
@@ -218,7 +229,7 @@ export function buildWindowContent(chapter: FrozenChapter, window: readonly stri
         quote: referent.quote,
         candidates: [...new Set([...referent.candidates, ...exactPriorsFor(chapter, referent)])]
           .map((p) => [p, priorCard.get(p)?.name ?? "", priorCard.get(p)?.kind ?? ""]),
-        earlierMentions: chapterMatchesFor(chapter, r).map((other) => [other, byHandle.get(other)?.text ?? "", byHandle.get(other)?.kind ?? ""]),
+        earlierMentions: chapterMatchesFor(chapter, r, arm).map((other) => [other, byHandle.get(other)?.text ?? "", byHandle.get(other)?.kind ?? ""]),
         mustCompare: mustCompareFor(chapter, r),
       };
     }),
@@ -237,6 +248,7 @@ export function buildWindowMessages(
   windows: readonly string[][],
   index: number,
   history: ReadonlyArray<{ index: number; content: string }>,
+  arm: RequestArm = defaultArm,
 ): ChatTurn[] {
   if (history.some((turn) => turn.index >= index)) throw new Error("BATCHED_WINDOW_HISTORY_ORDER");
   const messages: ChatTurn[] = [
@@ -245,11 +257,79 @@ export function buildWindowMessages(
   ];
   for (const turn of history) {
     messages.push(
-      { role: "user", content: buildWindowContent(chapter, windows[turn.index]!, turn.index, windows.length) },
+      { role: "user", content: buildWindowContent(chapter, windows[turn.index]!, turn.index, windows.length, arm) },
       { role: "assistant", content: turn.content },
     );
   }
-  messages.push({ role: "user", content: buildWindowContent(chapter, windows[index]!, index, windows.length) });
+  if (index < windows.length) {
+    messages.push({ role: "user", content: buildWindowContent(chapter, windows[index]!, index, windows.length, arm) });
+  }
+  return messages;
+}
+
+// ---------------------------------------------------------------- consolidation
+
+export const consolidationInstruction = `Every referent is now decided. entities lists the entities your decisions formed, each keyed by its first mention e, with each member's text and your meaning m (up to six members), and the prior it continues, if any. A new entity also lists candidates: the priors retrieved for its members.
+Review the whole list against the source. Some entities may denote the same entity without having been joined, and a new entity may continue one of its candidates. Return each pair you check as {"a": e, "b": another entity's e or a candidate prior, "why": a short reason, "rel": "same", "different" or "uncertain"}; only same joins them. The same rules apply as before: a name, a title addressed to someone, and a description can denote one entity; a part, member, class, place, possession or group is not its whole, owner or members; shared words, kind and list position are not evidence. Each entity continues at most one prior. Return {"checks": []} if no pair needs checking.`;
+
+export type RosterEntity = {
+  e: string;
+  prior: [string, string] | null;
+  members: Array<[string, string, string]>;
+  more?: number;
+  candidates?: Array<[string, string, string]>;
+};
+
+/**
+ * The entities formed by the model's own accepted decisions, in source order
+ * of their first member, with the model's own meanings. Mechanical grouping and
+ * retrieval only; it decides nothing.
+ */
+export function chapterRoster(chapter: FrozenChapter, decisions: ReadonlyArray<BatchedDecision>): RosterEntity[] {
+  const decided = new Map(decisions.map((decision) => [decision.r, decision]));
+  const uf = componentsOf(decisions);
+  const prediction = new Map(assemblePrediction(chapter, decisions).map((row) => [row.r, row]));
+  const byHandle = new Map(chapter.referents.map((referent) => [referent.r, referent]));
+  const priorCard = new Map(chapter.priors.map((prior) => [prior.p, prior]));
+  const groups = new Map<string, string[]>();
+  for (const referent of chapter.referents) {
+    if (!decided.has(referent.r)) continue;
+    const root = uf.find(referent.r);
+    groups.set(root, [...(groups.get(root) ?? []), referent.r]);
+  }
+  return [...groups.values()].map((members) => {
+    const prior = prediction.get(members[0]!)?.prior ?? null;
+    const entity: RosterEntity = {
+      e: members[0]!,
+      prior: prior ? [prior, priorCard.get(prior)?.name ?? ""] : null,
+      members: members.slice(0, 6).map((r) => [r, byHandle.get(r)?.text ?? "", decided.get(r)?.m ?? ""]),
+    };
+    if (members.length > 6) entity.more = members.length - 6;
+    if (!prior) {
+      const candidates = [...new Set(members.flatMap((r) => {
+        const referent = byHandle.get(r)!;
+        return [...referent.candidates, ...exactPriorsFor(chapter, referent)];
+      }))].slice(0, 8);
+      entity.candidates = candidates.map((p) => [p, priorCard.get(p)?.name ?? "", priorCard.get(p)?.kind ?? ""]);
+    }
+    return entity;
+  });
+}
+
+export function buildConsolidationContent(chapter: FrozenChapter, decisions: ReadonlyArray<BatchedDecision>) {
+  return JSON.stringify({ consolidate: consolidationInstruction, entities: chapterRoster(chapter, decisions) });
+}
+
+/** The window conversation with every accepted window, then the roster turn. */
+export function buildConsolidationMessages(
+  chapter: FrozenChapter,
+  windows: readonly string[][],
+  history: ReadonlyArray<{ index: number; content: string }>,
+  decisions: ReadonlyArray<BatchedDecision>,
+  arm: RequestArm = defaultArm,
+): ChatTurn[] {
+  const messages = buildWindowMessages(chapter, windows, windows.length, history, arm);
+  messages.push({ role: "user", content: buildConsolidationContent(chapter, decisions) });
   return messages;
 }
 
@@ -285,6 +365,22 @@ export const batchedWindowOutputSchema = z.object({
   })),
 });
 export type BatchedWindowOutput = z.infer<typeof batchedWindowOutputSchema>;
+export const consolidationOutputSchema = z.object({
+  checks: z.array(z.object({
+    a: referentHandle,
+    b: z.union([referentHandle, priorHandle]),
+    why: z.string().trim().min(1).max(300),
+    rel: z.enum(["same", "different", "uncertain"]),
+  })).max(60),
+});
+export type ConsolidationOutput = z.infer<typeof consolidationOutputSchema>;
+export type Merge = { a: string; b: string };
+/** v1 consolidation records, kept readable for scoring earlier runs. */
+export type LegacyConsolidationOutput = { merges: Merge[] };
+
+/** The model's own same verdicts; every v1 row was an unconditional merge. */
+export const mergesOf = (output: ConsolidationOutput | LegacyConsolidationOutput | null | undefined): Merge[] =>
+  !output ? [] : "merges" in output ? output.merges : output.checks.filter((check) => check.rel === "same");
 export type BatchedDecision = BatchedWindowOutput["decisions"][number];
 
 /** Joins are assembled mechanically from the model's own same rows. */
@@ -423,19 +519,61 @@ export type PredictedReferent = {
 };
 
 /** Mechanical assembly of the model's accepted joins into a partition. */
+/** Mechanical checks for the consolidation turn: handles and one prior per entity. */
+export function consolidationIssues(
+  chapter: FrozenChapter,
+  decisions: ReadonlyArray<BatchedDecision>,
+  output: ConsolidationOutput,
+): string[] {
+  const issues: string[] = [];
+  const decided = new Set(decisions.map((decision) => decision.r));
+  const priorName = new Map(chapter.priors.map((prior) => [prior.p, prior.name]));
+  const referentText = new Map(chapter.referents.map((referent) => [referent.r, referent.text]));
+  const label = (handle: string) => `${handle} (${priorName.get(handle) ?? referentText.get(handle) ?? "unknown"})`;
+  for (const check of output.checks) {
+    if (!decided.has(check.a)) issues.push(`Check a=${check.a} is not a listed entity. Use an entity key e from the list.`);
+    if (check.b.startsWith("p") ? !priorName.has(check.b) : !decided.has(check.b)) issues.push(`Check b=${check.b} is not a listed entity or supplied prior.`);
+    if (check.a === check.b) issues.push(`Check ${check.a} with itself. Remove it.`);
+  }
+  if (issues.length > 0) return issues;
+  const merges = mergesOf(output);
+  const uf = componentsOf(decisions);
+  for (const merge of merges) uf.union(merge.a, merge.b);
+  const priorsByRoot = new Map<string, Set<string>>();
+  const addPrior = (handle: string) => {
+    const root = uf.find(handle);
+    priorsByRoot.set(root, (priorsByRoot.get(root) ?? new Set()).add(handle));
+  };
+  for (const decision of decisions) for (const handle of sameOf(decision)) if (handle.startsWith("p")) addPrior(handle);
+  for (const merge of merges) if (merge.b.startsWith("p")) addPrior(merge.b);
+  for (const [root, priors] of priorsByRoot) {
+    if (priors.size < 2) continue;
+    const involved = merges.filter((merge) => uf.find(merge.a) === root).map((merge) => `${label(merge.a)} with ${label(merge.b)}`);
+    issues.push(`The checks marked same (${involved.join("; ")}) would make one entity continue ${[...priors].map(label).join(" and ")}, which are separate published entities. Each entity continues at most one prior: re-decide these checks, keeping same only for pairs that denote one entity.`);
+  }
+  return issues;
+}
+
 export function assemblePrediction(
   chapter: FrozenChapter,
   decisions: ReadonlyArray<BatchedDecision>,
+  merges: ReadonlyArray<Merge> = [],
 ): PredictedReferent[] {
   const uf = componentsOf(decisions);
+  for (const merge of merges) uf.union(merge.a, merge.b);
   const decided = new Map(decisions.map((decision) => [decision.r, decision]));
   const priorByRoot = new Map<string, string>();
   const newByRoot = new Map<string, boolean>();
+  const priorHandles = [
+    ...decisions.flatMap((decision) => sameOf(decision).filter((h) => h.startsWith("p"))),
+    ...merges.map((merge) => merge.b).filter((h) => h.startsWith("p")),
+  ];
+  for (const handle of priorHandles) {
+    const root = uf.find(handle);
+    if (!priorByRoot.has(root)) priorByRoot.set(root, handle);
+  }
   for (const decision of decisions) {
-    const root = uf.find(decision.r);
-    const prior = sameOf(decision).find((h) => h.startsWith("p"));
-    if (prior && !priorByRoot.has(root)) priorByRoot.set(root, prior);
-    if (decision.ifNoPrior === "new") newByRoot.set(root, true);
+    if (decision.ifNoPrior === "new") newByRoot.set(uf.find(decision.r), true);
   }
   return chapter.referents.map((referent) => {
     if (!decided.has(referent.r)) return { r: referent.r, component: `deferred:${referent.r}`, prior: null, status: "deferred" };

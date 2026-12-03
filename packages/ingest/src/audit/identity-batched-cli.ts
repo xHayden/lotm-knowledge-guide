@@ -7,6 +7,10 @@
  *       Read-only. Writes NAME/inputs/chapter-N.json (what the model may see)
  *       and NAME/labels/chapter-N.json (the published reference), separately.
  *   run --in NAME --chapter N --model MODEL [--repeat K] [--window-size 20]
+ *       [--no-nearby]   (offline A/B arm: lexical earlierMentions only)
+ *       [--consolidate] (offline A/B arm: one chapter roster turn with a verdict per checked pair)
+ *       [--reuse-windows RUN_ID] (skip window calls whose rebuilt request is
+ *                       byte-identical to RUN_ID's; aborts on any mismatch)
  *       Local Ollama only. Reads NAME/inputs only; writes NAME/runs/<id>/.
  *   score --in NAME --run RUN_ID
  *       Compares a run with NAME/labels at entity level; the reference is not
@@ -36,6 +40,14 @@ import {
   type FrozenDistinction,
   type FrozenPrior,
   type FrozenReferent,
+  type RequestArm,
+  type ConsolidationOutput,
+  type LegacyConsolidationOutput,
+  CONSOLIDATION_PROMPT_VERSION,
+  mergesOf,
+  buildConsolidationMessages,
+  consolidationIssues,
+  consolidationOutputSchema,
 } from "./identity-batched-core";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -269,11 +281,25 @@ class BatchedControllerIssues extends Error {
 }
 
 type Think = false | "low" | "medium" | "high";
-async function run(input: { name: string; chapter: number; model: string; repeat: number; windowSize: number; think: Think }) {
+type RecordedRun = {
+  chapter: number; model: string; promptVersion: string;
+  settings: { think: Think; windowSize: number };
+  windows: Array<{ requestSha256: string; output: BatchedWindowOutput | null }>;
+};
+
+async function run(input: { name: string; chapter: number; model: string; repeat: number; windowSize: number; think: Think; arm: RequestArm; reuseWindows?: string }) {
   const dir = privateDir(input.name);
   const chapter = JSON.parse(await readFile(join(dir, "inputs", `chapter-${input.chapter}.json`), "utf8")) as FrozenChapter;
   if (chapter.format !== BATCHED_INPUT_FORMAT) throw new Error("BATCHED_INPUT_FORMAT_MISMATCH");
-  const runId = `ch${input.chapter}-${BATCHED_PROMPT_VERSION.replace("identity-batched-prompt-", "")}-${input.model.replace(/[^a-z0-9.-]+/giu, "_")}-think_${input.think}-r${input.repeat}-${new Date().toISOString().replace(/[:.]/gu, "-")}`;
+  // Reuse is only for requests proven byte-identical to a recorded run's
+  // (checked per window below); it never substitutes a different request.
+  const reuse = input.reuseWindows
+    ? JSON.parse(await readFile(join(dir, "runs", input.reuseWindows, "run.json"), "utf8")) as RecordedRun
+    : null;
+  if (reuse && (reuse.chapter !== input.chapter || reuse.model !== input.model || reuse.promptVersion !== BATCHED_PROMPT_VERSION
+    || reuse.settings.think !== input.think || reuse.settings.windowSize !== input.windowSize)) throw new Error("BATCHED_REUSE_SETTINGS_MISMATCH");
+  const consolidateTag = input.arm.consolidate ? `-consolidate-${CONSOLIDATION_PROMPT_VERSION.replace("identity-consolidation-", "")}` : "";
+  const runId = `ch${input.chapter}-${BATCHED_PROMPT_VERSION.replace("identity-batched-prompt-", "")}-${input.model.replace(/[^a-z0-9.-]+/giu, "_")}-think_${input.think}${input.arm.nearbyMentions ? "" : "-nonearby"}${consolidateTag}-r${input.repeat}-${new Date().toISOString().replace(/[:.]/gu, "-")}`;
   const out = join(dir, "runs", runId);
   await mkdir(join(dir, "runs"), { recursive: true, mode: 0o700 });
   await mkdir(out, { mode: 0o700 });
@@ -286,9 +312,18 @@ async function run(input: { name: string; chapter: number; model: string; repeat
   setModelUsageObserver((event) => usage.push(event));
   const started = Date.now();
   for (let index = 0; index < windows.length; index += 1) {
-    const messages = buildWindowMessages(chapter, windows, index, history);
+    const messages = buildWindowMessages(chapter, windows, index, history, input.arm);
     const leaked = opaqueIdentifiersIn(JSON.stringify(messages));
     if (leaked.length > 0) throw new Error(`BATCHED_REQUEST_OPAQUE_ID:${leaked.length}`);
+    if (reuse) {
+      const recorded = reuse.windows[index];
+      if (!recorded?.output || recorded.requestSha256 !== sha256(JSON.stringify(messages))) throw new Error(`BATCHED_REUSE_REQUEST_MISMATCH:window_${index}`);
+      accepted.push(...recorded.output.decisions);
+      history.push({ index, content: JSON.stringify(recorded.output) });
+      windowRecords.push({ ...recorded, reusedFrom: input.reuseWindows });
+      console.log(JSON.stringify({ phase: "window", runId, window: `${index + 1}/${windows.length}`, reusedFrom: input.reuseWindows }));
+      continue;
+    }
     const invalid: Array<{ repairAttempt: number; seed: number; content: string; error: string }> = [];
     usage = [];
     const windowStarted = Date.now();
@@ -345,6 +380,54 @@ async function run(input: { name: string; chapter: number; model: string; repeat
       repairs: invalid.length, failure,
     }));
   }
+  let consolidation: unknown = null;
+  if (input.arm.consolidate && accepted.length > 0) {
+    const messages = buildConsolidationMessages(chapter, windows, history, accepted, input.arm);
+    const leaked = opaqueIdentifiersIn(JSON.stringify(messages));
+    if (leaked.length > 0) throw new Error(`BATCHED_REQUEST_OPAQUE_ID:${leaked.length}`);
+    const invalid: Array<{ repairAttempt: number; seed: number; content: string; error: string }> = [];
+    usage = [];
+    const consolidationStarted = Date.now();
+    let output: ConsolidationOutput | null = null;
+    let failure: string | null = null;
+    try {
+      output = await structuredChat(config, consolidationOutputSchema, messages, {
+        operation: "identity_batched_consolidation",
+        think: input.think,
+        numPredict: 4_096,
+        numContext: 131_072,
+        maxRepairs: 2,
+        timeoutMs: 30 * 60_000,
+        validateOutput: (candidate) => {
+          const issues = consolidationIssues(chapter, accepted, candidate);
+          if (issues.length > 0) throw new BatchedControllerIssues(issues);
+        },
+        repairFeedback: (error) => error instanceof BatchedControllerIssues
+          ? `The answer cannot be accepted yet:\n- ${error.issues.join("\n- ")}\nReturn the complete corrected JSON for this message.`
+          : null,
+        onInvalidOutput: (event) => invalid.push({
+          repairAttempt: event.repairAttempt,
+          seed: event.seed,
+          content: event.content,
+          error: event.error instanceof BatchedControllerIssues ? event.error.issues.join(" | ") : String(event.error),
+        }),
+      });
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    consolidation = {
+      promptVersion: CONSOLIDATION_PROMPT_VERSION,
+      requestMessages: messages.length,
+      requestChars: JSON.stringify(messages).length,
+      requestSha256: sha256(JSON.stringify(messages)),
+      wallMs: Date.now() - consolidationStarted,
+      calls: usage.map(({ inputTokens, outputTokens, durationMs }) => ({ inputTokens, outputTokens, durationMs })),
+      invalid,
+      failure,
+      output,
+    };
+    console.log(JSON.stringify({ phase: "consolidation", runId, checks: output?.checks.length ?? null, merges: output ? mergesOf(output).length : null, repairs: invalid.length, failure }));
+  }
   setModelUsageObserver(null);
   await writeJson(join(out, "run.json"), {
     runId,
@@ -353,8 +436,9 @@ async function run(input: { name: string; chapter: number; model: string; repeat
     repeat: input.repeat,
     promptVersion: BATCHED_PROMPT_VERSION,
     inputSha256: sha256(JSON.stringify(chapter)),
-    settings: { think: input.think, numPredict: 8_192, numContext: 131_072, maxRepairs: 2, seedLadder: "42+retryIndex", windowSize: input.windowSize },
+    settings: { think: input.think, numPredict: 8_192, numContext: 131_072, maxRepairs: 2, seedLadder: "42+retryIndex", windowSize: input.windowSize, arm: input.arm, ...(input.reuseWindows ? { reuseWindowsFrom: input.reuseWindows } : {}) },
     windows: windowRecords,
+    consolidation,
     wallMs: Date.now() - started,
   });
   console.log(JSON.stringify({ phase: "run_done", runId, wallMs: Date.now() - started }));
@@ -368,20 +452,25 @@ async function score(name: string, runId: string) {
   const record = JSON.parse(await readFile(join(dir, "runs", runId, "run.json"), "utf8")) as {
     chapter: number; windows: Array<{ output: BatchedWindowOutput | null; calls: Array<{ inputTokens: number; outputTokens: number }>; invalid: unknown[]; failure: string | null }>;
     wallMs: number; model: string;
+    consolidation?: { output: ConsolidationOutput | LegacyConsolidationOutput | null; calls: Array<{ inputTokens: number; outputTokens: number }>; invalid: unknown[]; failure: string | null } | null;
   };
   const chapter = JSON.parse(await readFile(join(dir, "inputs", `chapter-${record.chapter}.json`), "utf8")) as FrozenChapter;
   const labels = JSON.parse(await readFile(join(dir, "labels", `chapter-${record.chapter}.json`), "utf8")) as ChapterLabels;
   const decisions = record.windows.flatMap((window) => window.output?.decisions ?? []);
-  const prediction = assemblePrediction(chapter, decisions);
+  const merges = mergesOf(record.consolidation?.output);
+  const prediction = assemblePrediction(chapter, decisions, merges);
   const result = scoreChapter(chapter, labels, prediction);
-  const calls = record.windows.flatMap((window) => window.calls);
+  const calls = [...record.windows.flatMap((window) => window.calls), ...(record.consolidation?.calls ?? [])];
   const summary = {
     runId,
     model: record.model,
     chapter: record.chapter,
     windows: record.windows.length,
     failedWindows: record.windows.filter((window) => window.failure).length,
-    repairTurns: record.windows.reduce((sum, window) => sum + window.invalid.length, 0),
+    reusedWindows: record.windows.filter((window) => "reusedFrom" in window).length,
+    repairTurns: record.windows.reduce((sum, window) => sum + window.invalid.length, 0) + (record.consolidation?.invalid.length ?? 0),
+    consolidationMerges: record.consolidation ? merges.length : null,
+    consolidationFailed: Boolean(record.consolidation?.failure),
     calls: calls.length,
     nominalInputTokens: calls.reduce((sum, call) => sum + call.inputTokens, 0),
     outputTokens: calls.reduce((sum, call) => sum + call.outputTokens, 0),
@@ -414,7 +503,7 @@ async function main() {
   const { values } = parseArgs({ args, options: {
     chapter: { type: "string", multiple: true }, out: { type: "string" }, in: { type: "string" },
     model: { type: "string" }, repeat: { type: "string" }, "window-size": { type: "string" }, run: { type: "string" },
-    think: { type: "string" },
+    think: { type: "string" }, "no-nearby": { type: "boolean" }, consolidate: { type: "boolean" }, "reuse-windows": { type: "string" },
   } });
   const integer = (value: string | undefined, fallback?: number) => {
     const n = value === undefined ? fallback : Number(value);
@@ -429,7 +518,8 @@ async function main() {
     await run({
       name: values.in, chapter: integer(values.chapter[0]), model: values.model,
       repeat: integer(values.repeat, 1), windowSize: integer(values["window-size"], 20),
-      think: thinkOption(values.think),
+      think: thinkOption(values.think), arm: { nearbyMentions: !values["no-nearby"], ...(values.consolidate ? { consolidate: true } : {}) },
+      reuseWindows: values["reuse-windows"],
     });
   } else if (command === "score") {
     if (!values.in || !values.run) throw new Error("usage: score --in NAME --run RUN_ID");

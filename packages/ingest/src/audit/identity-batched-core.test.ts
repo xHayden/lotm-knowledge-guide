@@ -4,7 +4,11 @@ import {
   BATCHED_INPUT_FORMAT,
   batchedWindowOutputSchema,
   buildPrefixContent,
+  buildConsolidationMessages,
   buildWindowMessages,
+  chapterRoster,
+  consolidationIssues,
+  mergesOf,
   exactPriorsFor,
   mustCompareFor,
   opaqueIdentifiersIn,
@@ -209,5 +213,69 @@ describe("assembly and scoring", () => {
     expect(result.priorLink.agree).toBe(3);
     expect(result.pairwise.falseNegative).toBe(2);
     expect(result.disagreements.map((row) => row.r)).toEqual(["r2"]);
+  });
+});
+
+describe("request arms", () => {
+  it("drops same-block and preceding-block mentions when nearbyMentions is off", () => {
+    const ch = chapter([
+      referent("r1", "b1", { text: "the old man" }),
+      referent("r2", "b2", { text: "Tingen school" }),
+      referent("r3", "b2", { text: "school" }),
+    ]);
+    expect(chapterMatchesFor(ch, "r3")).toEqual(["r2", "r1"]);
+    expect(chapterMatchesFor(ch, "r3", { nearbyMentions: false })).toEqual(["r2"]);
+  });
+});
+
+describe("consolidation turn", () => {
+  const ch = chapter([
+    referent("r1", "b1", { text: "the young officer", candidates: ["p2"] }),
+    referent("r2", "b1", { text: "Nera" }),
+    referent("r3", "b2", { text: "Leonard" }),
+    referent("r4", "b2", { text: "him" }),
+  ]);
+  const decisions = [decision("r1"), decision("r2", ["p1"]), decision("r3"), decision("r4", ["r3"])];
+
+  it("lists entities from the model's own decisions in source order, with candidates only for new ones", () => {
+    const roster = chapterRoster(ch, decisions);
+    expect(roster.map((entity) => entity.e)).toEqual(["r1", "r2", "r3"]);
+    expect(roster[0]).toEqual({ e: "r1", prior: null, members: [["r1", "the young officer", "meaning of r1"]], candidates: [["p2", "Nera Ives", "person"]] });
+    expect(roster[1]).toEqual({ e: "r2", prior: ["p1", "Nera"], members: [["r2", "Nera", "meaning of r2"]] });
+    expect(roster[2]!.members.map((member) => member[0])).toEqual(["r3", "r4"]);
+  });
+
+  it("appends the roster after every accepted window without changing earlier turns", () => {
+    const windows = [["r1", "r2"], ["r3", "r4"]];
+    const history = [{ index: 0, content: "{\"a\":1}" }, { index: 1, content: "{\"b\":2}" }];
+    const messages = buildConsolidationMessages(ch, windows, history, decisions);
+    expect(messages).toHaveLength(7);
+    expect(messages.slice(0, 6)).toEqual(buildWindowMessages(ch, windows, 1, history.slice(0, 1)).concat([{ role: "assistant", content: "{\"b\":2}" }]).slice(0, 6));
+    expect(JSON.parse(messages[6]!.content).entities).toHaveLength(3);
+  });
+
+  it("validates handles and keeps one prior per entity, counting only same verdicts", () => {
+    expect(consolidationIssues(ch, decisions, { checks: [{ a: "r1", b: "r3", why: "same man", rel: "same" }] })).toEqual([]);
+    expect(consolidationIssues(ch, decisions, { checks: [{ a: "r9", b: "p7", why: "?", rel: "different" }] })).toHaveLength(2);
+    const twoPriors = consolidationIssues(ch, decisions, { checks: [{ a: "r1", b: "p2", why: "x", rel: "same" }, { a: "r1", b: "r2", why: "y", rel: "same" }] });
+    expect(twoPriors).toHaveLength(1);
+    expect(twoPriors[0]).toMatch(/continue p\d \(Nera( Ives)?\) and p\d/u);
+    expect(consolidationIssues(ch, decisions, { checks: [{ a: "r1", b: "p2", why: "x", rel: "same" }, { a: "r1", b: "r2", why: "y", rel: "different" }] })).toEqual([]);
+  });
+
+  it("merges only the model's same verdicts, and reads v1 records", () => {
+    expect(mergesOf({ checks: [
+      { a: "r1", b: "r3", why: "x", rel: "same" },
+      { a: "r1", b: "r2", why: "y", rel: "different" },
+      { a: "r3", b: "p2", why: "z", rel: "uncertain" },
+    ] })).toEqual([{ a: "r1", b: "r3", why: "x", rel: "same" }]);
+    expect(mergesOf({ merges: [{ a: "r1", b: "r2" }] })).toEqual([{ a: "r1", b: "r2" }]);
+    expect(mergesOf(null)).toEqual([]);
+  });
+
+  it("assembles merges into the prediction", () => {
+    const merged = assemblePrediction(ch, decisions, [{ a: "r3", b: "r1" }, { a: "r1", b: "p2" }]);
+    expect(merged.map((row) => [row.r, row.prior])).toEqual([["r1", "p2"], ["r2", "p1"], ["r3", "p2"], ["r4", "p2"]]);
+    expect(assemblePrediction(ch, decisions).map((row) => row.prior)).toEqual([null, "p1", null, null]);
   });
 });
