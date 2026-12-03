@@ -1633,6 +1633,15 @@ export async function structuredAgentChat<Output>(
           feedback: string;
           progressKey?: string;
         };
+    /**
+     * Thinking level for turns sent without a `format` constraint (the
+     * tool-enabled working turns of a finalReadiness agent). Default false.
+     * Some models (measured: inkling-2-mini) still open a thinking channel on
+     * unconstrained turns under think:false; the server discards it, so the
+     * reasoning is invisible and can repeat until the output budget is spent.
+     * Constrained turns keep think:false.
+     */
+    unconstrainedTurnThink?: false | "low" | "medium" | "high";
   } = {},
 ): Promise<Output> {
   // Preserve controller events as they occur, including the final tool before a crash.
@@ -1761,6 +1770,7 @@ export async function structuredAgentChat<Output>(
       });
       toolsEnabled = false;
     }
+    const constrained = !(toolsEnabled && options.finalReadiness);
     const payload = await chatRequest(config, {
       model: chatModelIdentity(config).model,
       messages: history,
@@ -1779,11 +1789,10 @@ export async function structuredAgentChat<Output>(
       // controller with readiness can select contentFinal: its optional lookup
       // stays unconstrained, then repair/supplied-evidence turns close tools
       // and use the response schema instead of unconstrained generation.
-      format:
-        toolsEnabled && options.finalReadiness
-          ? undefined
-          : responseSchema,
-      think: false,
+      format: constrained ? responseSchema : undefined,
+      think: constrained
+        ? false
+        : (options.unconstrainedTurnThink ?? false),
       numPredict: 12_288,
       numContext:
         options.numContext ?? structuredAgentContextWindow,

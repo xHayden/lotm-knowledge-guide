@@ -519,6 +519,13 @@ export function componentReviewMaxCandidates(config: IngestionConfig) {
   return value === 0 ? null : value;
 }
 
+export function componentReviewThink(
+  config: IngestionConfig,
+): false | "low" | "medium" | "high" {
+  const value = config.COMPONENT_REVIEW_THINK;
+  return value === undefined || value === "0" ? false : value;
+}
+
 /**
  * Bound one review request. A component longer than `maxCandidates` is
  * reviewed as consecutive, source-ordered parts of balanced size, each with
@@ -872,6 +879,9 @@ async function reviewOneComponent(input: {
       failClosed: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
       agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
       historianQueryBeforeLimit: input.config.HISTORIAN_QUERY_BEFORE_LIMIT !== "0",
+      ...(componentReviewThink(input.config)
+        ? { unconstrainedTurnThink: componentReviewThink(input.config) }
+        : {}),
       compilerFingerprint: await moduleSourceFingerprint(import.meta.url),
       structuredOutputProtocolVersion,
       model: chatModelIdentity(input.config).cacheTag,
@@ -1106,6 +1116,7 @@ async function reviewOneComponent(input: {
                 seed: 42 + retryIndex,
                 onTrace: (event) => agentTrace.push(event),
                 finalReadiness,
+                unconstrainedTurnThink: componentReviewThink(input.config),
               },
             );
             if (

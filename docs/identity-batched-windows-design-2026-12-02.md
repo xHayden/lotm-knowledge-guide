@@ -664,7 +664,20 @@ loop must start from an empty corpus). Run directories are private under
   thinking or tool call). Fixed structurally by
   `COMPONENT_REVIEW_MAX_CANDIDATES` (0e5a52e; see the pipeline map for its
   replay validation).
-- **Run c** (`batched-20261203c`, 0e5a52e): in progress.
+- **Run c** (`batched-20261203c`, 0e5a52e): Chapter 1 completed (~24 min).
+  The bound worked in Chapter 2: the 89-candidate protagonist component
+  completed in parts. Chapter 2 then stopped in component review on a
+  ONE-candidate component (City of Tingen, 3.5k prompt tokens): 12,288
+  output tokens, nothing returned, four attempts. `logprobs` showed inkling
+  reasoning in its thinking channel under `think:false` (discarded by the
+  server's parser) and repeating one sentence until the budget ended.
+  Component review is the only stage with unconstrained turns, and most of
+  its output tokens in runs b and c were this hidden reasoning. Fixed by
+  `COMPONENT_REVIEW_THINK=low` (explicit thinking level on unconstrained
+  turns; see the pipeline map for the replay: failure completes 3/3,
+  controls unanimous, about half the time, and 11 wrongful rejections of
+  core facts reversed).
+- **Run d** (`batched-20261203d`): same as c plus `COMPONENT_REVIEW_THINK=low`.
 
 Chapter 1 (identical in runs a and b): 3 windows, ~90 s, 0 repairs; 63
 referents, 42 new / 21 existing / 0 unresolved. Against the Luna reference

@@ -53,7 +53,7 @@ import {
   type ClaimGroundingAudit,
 } from "./claim-grounding";
 import type { ExtractionOutput } from "./contracts";
-import { componentReviewMaxCandidates, reviewClaimRevisions } from "./component-review";
+import { componentReviewMaxCandidates, componentReviewThink, reviewClaimRevisions } from "./component-review";
 import { locateExactEvidenceSpan } from "./evidence";
 import {
   extractChapter,
@@ -506,6 +506,7 @@ export async function ensureProvenanceVersions(
     componentReviewKeyedDecisions: config.COMPONENT_REVIEW_KEYED_DECISIONS !== "0",
     componentReviewIdentityContext: config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0",
     componentReviewMaxCandidates: componentReviewMaxCandidates(config),
+    componentReviewThink: componentReviewThink(config),
     componentReviewIdentityEndpoints: config.COMPONENT_REVIEW_PERSONA_CONTRACT !== "0" &&
       config.COMPONENT_REVIEW_IDENTITY_ENDPOINTS !== "0",
     claimGroundingGate: claimGroundingGateEnabled(config),

@@ -7,6 +7,7 @@ import {
   boundReviewComponents,
   buildReviewComponents,
   componentReviewMaxCandidates,
+  componentReviewThink,
   componentReviewDecisionSchema,
   componentReviewWireOutputSchema,
   componentReviewKeyedOutputSchema,
@@ -195,6 +196,9 @@ describe("terminal component review structure", () => {
     expect(componentReviewMaxCandidates(config)).toBe(32);
     expect(componentReviewMaxCandidates({ ...config, COMPONENT_REVIEW_MAX_CANDIDATES: 0 })).toBeNull();
     expect(componentReviewMaxCandidates({ ...config, COMPONENT_REVIEW_MAX_CANDIDATES: 12 })).toBe(12);
+    expect(componentReviewThink(config)).toBe(false);
+    expect(componentReviewThink({ ...config, COMPONENT_REVIEW_THINK: "0" })).toBe(false);
+    expect(componentReviewThink({ ...config, COMPONENT_REVIEW_THINK: "low" })).toBe("low");
   });
 
   it("reviews every proposed relationship as its own edge component", () => {

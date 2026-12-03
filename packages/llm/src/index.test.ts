@@ -1040,6 +1040,34 @@ describe("structured agent tool calls", () => {
     expect(JSON.stringify(bodies[3]!.messages)).toContain("Additional exact source");
   });
 
+  it("applies unconstrainedTurnThink only to turns sent without a format", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const responses = [
+      { message: { role: "assistant", content: "", tool_calls: [{ function: { name: "inspect", arguments: {} } }] } },
+      { message: { role: "assistant", content: "not JSON" } },
+      { message: { role: "assistant", content: '{"decision":"same"}' } },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => responses.shift() };
+    }));
+    await expect(structuredAgentChat(
+      { OLLAMA_BASE_URL: "http://ollama.invalid", OLLAMA_EXTRACTION_MODEL: "test-model",
+        OLLAMA_VISION_MODEL: "test-vision", OLLAMA_EMBEDDING_MODEL: "test-embedding", OLLAMA_EMBEDDING_DIMENSIONS: 8 },
+      z.object({ decision: z.enum(["same", "different"]) }),
+      [{ role: "user", content: "Compare the supplied objects." }],
+      [{ type: "function", function: { name: "inspect", parameters: { type: "object", properties: {} } } }],
+      vi.fn(async () => ({ source: "Exact source." })),
+      { contentFinal: true, finalReadiness: () => ({ ready: true }), unconstrainedTurnThink: "low" },
+    )).resolves.toEqual({ decision: "same" });
+    expect(bodies).toHaveLength(3);
+    expect(bodies.map((body) => [Object.hasOwn(body, "format"), body.think])).toEqual([
+      [false, "low"],
+      [false, "low"],
+      [true, false],
+    ]);
+  });
+
   it.each([
     [true, true, 6, true],
     [true, false, 5, false],

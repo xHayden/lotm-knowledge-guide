@@ -894,7 +894,43 @@ present in the block but absent from the evidenceQuote, which the prompt's
 "the exact evidenceQuote must itself support the proposition" rejects; the
 long request was not applying its own contract. `0` restores one unbounded request per component. The
 effective bound is recorded in publication provenance, and the stage log
-reports `reviewRequests` beside `components`.
+reports `reviewRequests` beside `components`. (That 157k turn also returned
+no visible output; the hidden-thinking mechanism below may have contributed.
+The bound stands on the context overflow alone.)
+
+`COMPONENT_REVIEW_THINK` (unset or `0` = `think:false`, the previous request;
+`low`/`medium`/`high`) sets the thinking level on component review's
+unconstrained turns only: the tool-enabled finalReadiness turns sent without
+`format` (`structuredAgentChat` option `unconstrainedTurnThink`). Constrained
+turns keep `think:false`. It is off by default because it is validated only
+on inkling; the default model's behavior is unchanged. Inkling runs set `low`.
+Measured cause (closed-loop run c, Ch 2): inkling does not stop reasoning
+under `think:false` on unconstrained turns. It opens its thinking channel,
+which the server's inkling2 parser discards, so the reasoning is invisible
+(streaming returns nothing; `logprobs` shows the tokens). On a one-candidate,
+3.5k-token request it repeated one sentence of reasoning until the
+12,288-token budget, on all four attempts. Across that run, component review
+emitted 0.48 visible characters per output token (other stages 1.8–4.3):
+most of its generated tokens were discarded reasoning. With `low` the same
+request finishes in 405 tokens. Validation (`.replay-component-bound.mjs`,
+production path, cold cache, 3 runs, inkling): the failure completes in all
+runs (5–9 s, unanimous). Ten Ch 1 entity components (121 candidates) are
+unanimous across runs and take about half the time (304 s warm against
+645 s recorded). 25 decisions differ from the recorded `think:false`
+review:
+- 11 are wrongful rejections the recorded review made of core Klein
+  biography. It gave reasons such as "observed stance is not supported"
+  for narrated facts, or called a fact about his father a wrong subject.
+  `low` accepts them.
+- 8 are the narrow-evidenceQuote cases above, with the detail in the target
+  block. `low` accepts them, as the unbounded request did.
+- 2 are a near-duplicate pair whose dispositions swap.
+- 4 are changes either way: one subject-mismatch acceptance, two
+  detail-kind or epistemic-fit rejections, and one acceptance where the
+  recorded review said the text was the subject.
+
+The thinking text is kept in the raw response of the private model audit;
+it is not added to later turns.
 
 `COMPONENT_REVIEW_CONTEXT_CACHE` (default on) keys the exact ordered source
 payload available to `get_component_source`, including target ±1 adjacent

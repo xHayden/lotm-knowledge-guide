@@ -64,6 +64,11 @@ const environmentSchema = z.object({
   // Longer components are reviewed as consecutive source-ordered parts.
   // "0" restores one unbounded request per component for A/B.
   COMPONENT_REVIEW_MAX_CANDIDATES: z.coerce.number().int().min(0).optional(),
+  // Thinking level for component review's unconstrained (tool-enabled) turns.
+  // Unset or "0" keeps think:false. inkling-2-mini reasons in a discarded
+  // channel under think:false and can loop to the output budget; set "low"
+  // for that model (see docs/pipeline.md, component review).
+  COMPONENT_REVIEW_THINK: z.enum(["0", "low", "medium", "high"]).optional(),
   // Accepted identity mentions have one owner. "0" restores the downstream
   // entity/designation review and legacy mention/orphan cleanup for A/B.
   IDENTITY_OWNS_MENTIONS: z.enum(["0", "1"]).optional(),
