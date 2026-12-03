@@ -72,6 +72,13 @@ const environmentSchema = z.object({
   // Review one referent through explicit same-object comparisons. "0" restores
   // the whole-chapter mutable-partition review and its original model requests.
   IDENTITY_REVIEW_COMPARISONS: z.enum(["0", "1"]).optional(),
+  // Experimental, default OFF: decide each chapter's referents in v8 windows
+  // over one shared chapter prefix instead of the per-referent resolver and
+  // comparison conversations (docs/identity-batched-windows-design-2026-12-02.md).
+  // Requires the comparison owner, shared prior handles, and the local model.
+  IDENTITY_BATCHED_WINDOWS: z.enum(["0", "1"]).optional(),
+  // Local model for the windows; defaults to OLLAMA_EXTRACTION_MODEL.
+  IDENTITY_BATCHED_WINDOWS_MODEL: z.string().trim().min(1).optional(),
   // Contrast the exact supplied mention with a rank held by a person. "0"
   // restores the previous comparison system prompt byte-for-byte for A/B.
   IDENTITY_REVIEW_REFERENT_SCOPE: z.enum(["0", "1"]).optional(),

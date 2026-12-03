@@ -16,12 +16,12 @@ import {
   opaqueIdentifiersIn,
   chapterMatchesFor,
   planWindows,
-  scoreChapter,
   windowIssues,
   type BatchedWindowOutput,
   type FrozenChapter,
   type FrozenReferent,
 } from "./identity-batched-core";
+import { scoreChapter } from "../audit/identity-batched-score";
 
 const referent = (r: string, b: string, extra: Partial<FrozenReferent> = {}): FrozenReferent => ({
   r, text: r, kind: "person", b, quote: r, candidates: [], exact: [], ...extra,
@@ -163,8 +163,8 @@ describe("exact-name routing", () => {
 
 describe("windowIssues", () => {
   const ch = chapter([
-    referent("r1", "b1"), referent("r2", "b1", { exact: ["p1"] }),
-    referent("r3", "b2"), referent("r4", "b2"),
+    referent("r1", "b1", { candidates: ["p1", "p2"] }), referent("r2", "b1", { candidates: ["p1"], exact: ["p1"] }),
+    referent("r3", "b2", { candidates: ["p2"] }), referent("r4", "b2"),
   ]);
   const windows = [["r1", "r2"], ["r3", "r4"]];
 
@@ -215,6 +215,29 @@ describe("windowIssues", () => {
   it("rejects comparing the same candidate twice", () => {
     const issues = windowIssues(ch, windows, 0, [], output([decision("r1", ["p1"], "new", [{ h: "p1", hm: "Nera", rel: "different" }]), decision("r2", ["r1"])]));
     expect(issues.join("\n")).toMatch(/compares p1 more than once/u);
+  });
+
+  it("refuses a different row that same rows put inside one entity", () => {
+    const answer = output([
+      decision("r1", ["p1"]),
+      decision("r2", ["r1"], "new", [{ h: "p1", hm: "Nera", rel: "different" }]),
+    ]);
+    const issues = windowIssues(ch, windows, 0, [], answer);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatch(/r2 \(r2\) is marked different from p1 \(Nera\), but same rows put them in one entity/u);
+    const earlier = [decision("r1", [], "new", [{ h: "p1", hm: "Nera", rel: "different" }]), decision("r2")];
+    expect(windowIssues(ch, windows, 1, earlier, output([decision("r3", ["r1", "r2"]), decision("r4")])))
+      .toEqual([]);
+    expect(windowIssues(ch, windows, 1, [decision("r1", [], "new", [{ h: "r2", hm: "another", rel: "different" }]), decision("r2")],
+      output([decision("r3", ["r1", "r2"]), decision("r4")]))[0]).toMatch(/r1 \(r1\) is marked different from r2 \(r2\)/u);
+  });
+
+  it("continues a prior only through a referent it was retrieved for", () => {
+    const issues = windowIssues(ch, windows, 1, [decision("r1"), decision("r2")], output([decision("r3"), decision("r4", ["p1"])]));
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatch(/r4 \(r4\) would continue p1 \(Nera\), but p1 is not among the candidates retrieved/u);
+    expect(windowIssues(ch, windows, 1, [decision("r1", ["p1"]), decision("r2")], output([decision("r3"), decision("r4", ["r1"])])))
+      .toEqual([]);
   });
 
   it("parses the documented example shape", () => {

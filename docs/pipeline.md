@@ -168,6 +168,11 @@ draft. This resolver-only degrade is not a fabricated semantic `defer` and does
 not apply to the authoritative identity review or component review, which remain
 fail-closed. The degrade is not cached, so a re-run retries the referent.
 
+With experimental `IDENTITY_BATCHED_WINDOWS=1` (default off; see the batched
+windows arm under stage 4), this per-referent model call is not made. Retrieval
+and candidate sets are unchanged; each draft is an explicit `unresolved`
+proposal audited with reason `resolver_unavailable`.
+
 ### 4. Complete pre-claim assignment review
 
 `IDENTITY_REVIEW_COMPARISONS` defaults on. One identity owner reviews every
@@ -470,6 +475,64 @@ fingerprints are cache/publication provenance.
 working-partition controller below; it does not change corpus records.
 The existing global `SEMANTIC_REVIEW_FAIL_CLOSED=0` rollback also selects that
 original controller, preserving its resolver-draft degradation behavior.
+
+#### Batched windows arm (`IDENTITY_BATCHED_WINDOWS`, experimental, default off)
+
+`IDENTITY_BATCHED_WINDOWS=1` replaces the comparison owner's per-referent
+conversations, and the per-referent resolver call in stage 3, with the v8
+window design in
+[identity-batched-windows-design-2026-12-02.md](./identity-batched-windows-design-2026-12-02.md).
+It is the same identity owner, not a second authority. It requires the
+comparison owner, fail-closed review, shared prior handles, and the local
+(Ollama) transport. Any other combination throws at provenance setup instead
+of falling back. `IDENTITY_BATCHED_WINDOWS_MODEL` selects the window model; it
+defaults to `OLLAMA_EXTRACTION_MODEL`.
+
+The chapter's source blocks and referent inventory form one shared, cacheable
+prefix. The referents are decided in windows of about 20, cut only between
+source blocks. Each current window carries its own referents' retrieved and
+exact-name prior cards and the historical distinctions among them. Accepted
+windows stay in the conversation without their cards, so a request's size does
+not grow with the corpus. Window handles are request-local (`r1..`, `p1..`)
+and map one-to-one onto the review's `rN` and shared `pN` handles.
+
+The model writes every meaning, comparison verdict and new/unresolved choice.
+Mechanical checks in `identity-batched-core.ts` (`windowIssues`) route these
+violations back to the model as repair turns, never as decisions:
+
+- coverage;
+- unknown or later handles;
+- one prior per entity;
+- a `different` row inside one entity;
+- a prior continued only through a referent that retrieved it;
+- missing exact-string `mustCompare` rows.
+
+Code groups the model's own `same` rows into components. A prior anchors on a
+member whose candidate set offered it. The decisions and accepted comparison
+records then map onto the comparison owner's contracts. Every window row
+becomes a typed comparison, and different rows persist as reviewed
+distinctions. A model `null` designation kind falls back to extraction's
+emitted kind. Kind review, naming, materialization and the persistent identity
+history run unchanged.
+
+Because every resolver draft is `unresolved`, every resolved component counts
+as changed from its draft. That makes every component eligible for kind
+review, which adds kind-review calls.
+
+A window that cannot pass the checks after two repair turns fails the chapter
+(fail-closed). The transport's three whole-operation retries still apply.
+Model-usage receipts carry operation `identity_batched_window`. The private tool
+trace records:
+
+- `identity_batched_handles`: the handle bijection;
+- `identity_batched_window`: one record per window, holding the request hash,
+  the accepted output and every invalid attempt.
+
+The prompt version, model, settings and module fingerprints are part of the
+cache key and the publication provenance. Known gap: the standing joint gate
+replays per-referent resolver requests, which this arm does not make, so it
+does not validate this arm. Validation is the offline battery in the design
+document plus closed-loop scratch-database runs.
 
 #### Working-partition rollback arm
 

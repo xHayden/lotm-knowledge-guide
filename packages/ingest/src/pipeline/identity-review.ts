@@ -10,6 +10,13 @@ import {
 import type { Historian, ReviewedIdentityCardContext } from "./historian";
 import { acceptedIdentityComparisonSchema } from "./identity-context";
 import { identityComparisonReviewEnabled, reviewIdentityComparisons } from "./identity-review-comparisons";
+import {
+  batchedWindowSettings,
+  identityBatchedWindowsEnabled,
+  identityBatchedWindowsModel,
+  reviewIdentityBatchedWindows,
+} from "./identity-batched-windows";
+import { BATCHED_INPUT_FORMAT, BATCHED_PROMPT_VERSION } from "./identity-batched-core";
 import { buildObjectNamingRequest, identityObjectNamingEnabled, materializeReviewedObjectNames, reviewObjectNaming, type ReviewedObjectNaming } from "./identity-review-naming";
 import {
   resolvedDesignationKindSchema,
@@ -1613,6 +1620,7 @@ export async function reviewChapterAssignments(input: {
     if (value.revisionRoutedReferentHandles?.some((handle) => !itemByHandle.has(handle)))
       ctx.addIssue({ code: "custom", path: ["revisionRoutedReferentHandles"], message: "IDENTITY_REVIEW_REVISION_HANDLE_NOT_EXPOSED" });
   });
+  const batchedWindows = identityBatchedWindowsEnabled(input.config);
   const cacheKey = {
       phase: "chapter_assignment_review",
       failClosed: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
@@ -1639,6 +1647,20 @@ export async function reviewChapterAssignments(input: {
         comparisonTransportFingerprint: await moduleSourceFingerprint(
           import.meta.resolve("@lotm/llm"),
         ),
+      } : {}),
+      ...(batchedWindows ? {
+        batchedWindows: {
+          promptVersion: BATCHED_PROMPT_VERSION,
+          inputFormat: BATCHED_INPUT_FORMAT,
+          model: identityBatchedWindowsModel(input.config),
+          settings: batchedWindowSettings,
+          coreFingerprint: await moduleSourceFingerprint(
+            new URL("./identity-batched-core.ts", import.meta.url).href,
+          ),
+          runnerFingerprint: await moduleSourceFingerprint(
+            new URL("./identity-batched-windows.ts", import.meta.url).href,
+          ),
+        },
       } : {}),
       structuredOutputProtocolVersion,
       model: chatModelIdentity(input.config).cacheTag,
@@ -1679,6 +1701,16 @@ export async function reviewChapterAssignments(input: {
     key: cacheKey,
     schema: cacheSchema,
     generate: async () => {
+      if (batchedWindows) {
+        // Replaces the per-referent comparison conversations; kind review,
+        // naming and materialization below consume its result unchanged.
+        return reviewIdentityBatchedWindows({
+          config: input.config,
+          chapter: input.chapter,
+          blocks: input.blocks,
+          items,
+        });
+      }
       if (comparisonReview) {
         return reviewIdentityComparisons({
           ...input,

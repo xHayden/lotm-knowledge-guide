@@ -31,10 +31,8 @@ import {
   buildWindowMessages,
   opaqueIdentifiersIn,
   planWindows,
-  scoreChapter,
   windowIssues,
   type BatchedWindowOutput,
-  type ChapterLabels,
   type FrozenChapter,
   type FrozenDistinction,
   type FrozenPrior,
@@ -43,11 +41,15 @@ import {
   type ConsolidationOutput,
   type LegacyConsolidationOutput,
   CONSOLIDATION_PROMPT_VERSION,
+  addCandidateCardExcerpt,
+  collapseRepeatedHistory,
+  priorFromCandidateCard,
   mergesOf,
   buildConsolidationMessages,
   consolidationIssues,
   consolidationOutputSchema,
-} from "./identity-batched-core";
+} from "../pipeline/identity-batched-core";
+import { scoreChapter, type ChapterLabels } from "./identity-batched-score";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const evalRoot = resolve(root, ".data/identity-batched-eval");
@@ -77,15 +79,6 @@ type DecisionRow = {
 };
 
 const asString = (value: unknown) => (typeof value === "string" ? value : null);
-const asNumber = (value: unknown) => (typeof value === "number" ? value : null);
-const historyPoint = (value: unknown) => {
-  if (!value || typeof value !== "object") return null;
-  const point = value as Record<string, unknown>;
-  const ch = asNumber(point.chapter);
-  const text = asString(point.occurrenceText);
-  const meaning = asString(point.reviewedMeaning);
-  return ch === null || text === null || meaning === null ? null : { ch, text, meaning };
-};
 
 async function freeze(chapters: number[], name: string) {
   const config = getConfig();
@@ -146,28 +139,10 @@ async function freeze(chapters: number[], name: string) {
             if (!entityId) throw new Error(`BATCHED_PRIOR_ENTITY_MISSING:${chapter}:${row.referent_candidate_id}`);
             let prior = priorByEntity.get(entityId);
             if (!prior) {
-              const context = card.reviewedIdentityContext as Record<string, unknown> | undefined;
-              prior = {
-                entityId,
-                p: `p${priorByEntity.size + 1}`,
-                name: asString(card.name) ?? "",
-                kind: asString(card.kind) ?? "",
-                nameKind: asString(card.nameKind),
-                firstChapter: asNumber(card.firstKnownChapter),
-                claimCount: asNumber(card.claimCount),
-                claimChapters: Array.isArray(card.claimChapters) ? card.claimChapters.filter((v): v is number => typeof v === "number") : null,
-                designations: Array.isArray(card.knownDesignations) ? card.knownDesignations.filter((v): v is string => typeof v === "string") : [],
-                excerpts: [],
-                history: context && typeof context === "object" ? {
-                  occurrences: asNumber(context.occurrenceCount) ?? 0,
-                  origin: historyPoint(context.origin),
-                  latest: historyPoint(context.latest),
-                } : null,
-              };
+              prior = { entityId, ...priorFromCandidateCard(`p${priorByEntity.size + 1}`, card) };
               priorByEntity.set(entityId, prior);
             }
-            const excerpt = asString(card.excerpt);
-            if (excerpt && !prior.excerpts.includes(excerpt)) prior.excerpts.push(excerpt);
+            addCandidateCardExcerpt(prior, card);
             if (!candidates.includes(prior.p)) candidates.push(prior.p);
             if (card.exactMatch === true && !exact.includes(prior.p)) exact.push(prior.p);
           });
@@ -176,11 +151,7 @@ async function freeze(chapters: number[], name: string) {
             quote: row.evidence_quote, candidates, exact,
           });
         });
-        // Latest identical history renders once.
-        for (const prior of priorByEntity.values()) {
-          if (prior.history?.latest && prior.history.origin &&
-            JSON.stringify(prior.history.latest) === JSON.stringify(prior.history.origin)) prior.history.latest = null;
-        }
+        for (const prior of priorByEntity.values()) collapseRepeatedHistory(prior);
 
         const entityIds = [...priorByEntity.keys()];
         const handleByEntity = new Map([...priorByEntity.values()].map((prior) => [prior.entityId, prior.p]));

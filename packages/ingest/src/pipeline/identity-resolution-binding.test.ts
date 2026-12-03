@@ -128,4 +128,20 @@ describe("resolver proposal binding", () => {
     expect(result.currentEntries.map((entry) => entry.ref)).toEqual(["prior:0", "prior:0", "new:2"]);
     expect(result.output.entities.map((entry) => entry.ref)).toEqual(["new:2"]);
   });
+
+  it("skips the model call under IDENTITY_BATCHED_WINDOWS but keeps retrieval and the review work items", async () => {
+    const { historian } = fixture();
+    const result = await resolveInventoryEntities({
+      config: { ...config, IDENTITY_BATCHED_WINDOWS: "1" },
+      historian: historian as unknown as Historian, chapter: 2, blocks,
+      output: { entities, aliases: [], observations: [], relationships: [], details: [] },
+      currentRegistry: [], priorReferenceOffset: 0,
+    });
+    expect(structuredAgentChat).not.toHaveBeenCalled();
+    expect(historian.findResolutionCandidates).toHaveBeenCalledTimes(3);
+    expect(result.unresolvedCount).toBe(3);
+    expect(result.reviewAssignments.map((entry) => entry.priorCandidates.length)).toEqual([2, 2, 2]);
+    expect(historian.recordResolutionDecisions.mock.calls[0]?.[0]).toEqual(entities.map(() =>
+      expect.objectContaining({ reasonCode: "resolver_unavailable" })));
+  });
 });

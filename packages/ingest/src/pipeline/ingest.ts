@@ -42,6 +42,8 @@ import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { moduleSourceFingerprint, sha256 } from "../lib/hash";
 import { identityComparisonReviewEnabled } from "./identity-review-comparisons";
+import { batchedWindowSettings, identityBatchedWindowsEnabled, identityBatchedWindowsModel } from "./identity-batched-windows";
+import { BATCHED_PROMPT_VERSION } from "./identity-batched-core";
 import { identityObjectNamingEnabled } from "./identity-review-naming";
 import { spoilerNeutralSeriesPrimer } from "../prompts/series-primer";
 import {
@@ -518,6 +520,15 @@ export async function ensureProvenanceVersions(
     selfRelationshipAsObservation: config.SELF_RELATIONSHIP_AS_OBSERVATION !== "0",
     identityReviewSharedPriorHandles: config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES !== "0",
     identityReviewComparisons: identityComparisonReviewEnabled(config),
+    ...(identityBatchedWindowsEnabled(config) ? {
+      identityBatchedWindows: {
+        promptVersion: BATCHED_PROMPT_VERSION,
+        model: identityBatchedWindowsModel(config),
+        settings: batchedWindowSettings,
+        coreFingerprint: await moduleSourceFingerprint(new URL("./identity-batched-core.ts", import.meta.url).href),
+        runnerFingerprint: await moduleSourceFingerprint(new URL("./identity-batched-windows.ts", import.meta.url).href),
+      },
+    } : {}),
     identityReviewReferentScope: identityComparisonReviewEnabled(config) &&
       config.IDENTITY_REVIEW_REFERENT_SCOPE !== "0",
     identityReviewReconsideration: identityComparisonReviewEnabled(config) &&

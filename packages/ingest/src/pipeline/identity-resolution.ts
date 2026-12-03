@@ -31,6 +31,7 @@ import {
   structuredAgentContextWindow,
   structuredOutputProtocolVersion,
 } from "./ollama";
+import { identityBatchedWindowsEnabled } from "./identity-batched-windows";
 
 const resolutionCacheDirectory = new URL(
   "../../../../.data/identity-resolution-cache/",
@@ -1188,8 +1189,27 @@ export async function resolveInventoryEntities(input: {
   >();
   // One referent is one semantic component. Its request, tool boundary, and
   // response contract are singular rather than a one-item batch.
+  // IDENTITY_BATCHED_WINDOWS: the chapter identity owner decides every
+  // referent in windows; this per-referent proposal is not requested. Retrieval
+  // above is unchanged and supplies each referent's candidates. The draft is an
+  // explicit unresolved proposal audited as resolver_unavailable.
+  const resolverSkipped = identityBatchedWindowsEnabled(input.config);
   for (const referent of prepared) {
     let result: Awaited<ReturnType<typeof resolveWithModel>>;
+    if (resolverSkipped) {
+      result = {
+        output: {
+          referentId: referent.entity.candidateId,
+          decision: "unresolved",
+          candidateHandle: null,
+          designationKind: null,
+        } satisfies EntityResolutionDecision,
+        cacheHit: true,
+      };
+      modelResults.push(result);
+      modelStateByReferent.set(referent.entity.candidateId, { cacheHit: true });
+      continue;
+    }
     try {
       result = await resolveWithModel({
         config: input.config,
@@ -1267,7 +1287,7 @@ export async function resolveInventoryEntities(input: {
       throw new Error("ENTITY_RESOLUTION_DECISION_MISSING");
     }
     let reasonCode: ResolutionDecisionAuditInput["reasonCode"] =
-      "model_decision";
+      resolverSkipped ? "resolver_unavailable" : "model_decision";
     const addAudit = (
       normalizedDecision: EntityResolutionDecision,
       selectedRef: string | null,

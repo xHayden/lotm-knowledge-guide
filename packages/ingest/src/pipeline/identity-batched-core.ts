@@ -1,14 +1,14 @@
 /**
- * Window-batched identity decisions: offline prototype core (Phase 1 of
- * docs/identity-batched-windows-design-2026-12-02.md). Pure functions only: the
- * frozen input format, window planning, request building, the mechanical
- * window controller, partition assembly and entity-level scoring.
+ * Window-batched identity decisions: shared core (docs/identity-batched-windows-design-2026-12-02.md).
+ * Pure functions only: the chapter input format, window planning, request
+ * building, the mechanical window controller and partition assembly. Used by
+ * the offline prototype (audit/identity-batched-cli.ts) and by the flagged
+ * IDENTITY_BATCHED_WINDOWS branch of identity review.
  *
  * Determinism boundary: the model decides every co-reference and naming
  * judgment. Code here only orders, deduplicates by exact equality, plans
  * windows at block boundaries, checks coverage/handle/schema constraints and
- * routes violations back to the model with exact feedback. Nothing here is
- * used by production ingestion.
+ * routes violations back to the model with exact feedback.
  */
 import { z } from "zod";
 
@@ -59,13 +59,53 @@ export type FrozenChapter = {
   referents: FrozenReferent[];
 };
 
-/** Labels live in a separate file the runner never reads. */
-export type ChapterLabels = {
-  chapter: number;
-  priorEntityIds: Record<string, string>;
-  referents: Record<string, { candidateId: string; entityId: string | null; designation: unknown }>;
-  entityNames: Record<string, string>;
+const cardString = (value: unknown) => (typeof value === "string" ? value : null);
+const cardNumber = (value: unknown) => (typeof value === "number" ? value : null);
+const cardHistoryPoint = (value: unknown): HistoryPoint | null => {
+  if (!value || typeof value !== "object") return null;
+  const point = value as Record<string, unknown>;
+  const ch = cardNumber(point.chapter);
+  const text = cardString(point.occurrenceText);
+  const meaning = cardString(point.reviewedMeaning);
+  return ch === null || text === null || meaning === null ? null : { ch, text, meaning };
 };
+
+/**
+ * One prior card from a retrieval candidate card, recorded (offline freezer)
+ * or live (identity review): both carry the historian's field names. Shared so
+ * the two paths render byte-identical cards. Copying only; it judges nothing.
+ */
+export function priorFromCandidateCard(p: string, card: Readonly<Record<string, unknown>>): FrozenPrior {
+  const context = card.reviewedIdentityContext as Record<string, unknown> | undefined;
+  return {
+    p,
+    name: cardString(card.name) ?? "",
+    kind: cardString(card.kind) ?? "",
+    nameKind: cardString(card.nameKind),
+    firstChapter: cardNumber(card.firstKnownChapter),
+    claimCount: cardNumber(card.claimCount),
+    claimChapters: Array.isArray(card.claimChapters) ? card.claimChapters.filter((v): v is number => typeof v === "number") : null,
+    designations: Array.isArray(card.knownDesignations) ? card.knownDesignations.filter((v): v is string => typeof v === "string") : [],
+    excerpts: [],
+    history: context && typeof context === "object" ? {
+      occurrences: cardNumber(context.occurrenceCount) ?? 0,
+      origin: cardHistoryPoint(context.origin),
+      latest: cardHistoryPoint(context.latest),
+    } : null,
+  };
+}
+
+/** Adds a card's excerpt once; a prior exposed by several retrievals keeps each distinct excerpt. */
+export function addCandidateCardExcerpt(prior: FrozenPrior, card: Readonly<Record<string, unknown>>) {
+  const excerpt = cardString(card.excerpt);
+  if (excerpt && !prior.excerpts.includes(excerpt)) prior.excerpts.push(excerpt);
+}
+
+/** A latest occurrence identical to the origin renders once. */
+export function collapseRepeatedHistory(prior: FrozenPrior) {
+  if (prior.history?.latest && prior.history.origin &&
+    JSON.stringify(prior.history.latest) === JSON.stringify(prior.history.origin)) prior.history.latest = null;
+}
 
 // ---------------------------------------------------------------- windows
 
@@ -471,6 +511,7 @@ export function windowIssues(
   const priorSet = new Set(chapter.priors.map((prior) => prior.p));
   const priorName = new Map(chapter.priors.map((prior) => [prior.p, prior.name]));
   const referentText = new Map(chapter.referents.map((referent) => [referent.r, referent.text]));
+  const referentByHandle = new Map(chapter.referents.map((referent) => [referent.r, referent]));
   const label = (handle: string) =>
     `${handle} (${priorName.get(handle) ?? referentText.get(handle) ?? "unknown"})`;
 
@@ -519,6 +560,27 @@ export function windowIssues(
     const members = membersByRoot.get(root) ?? [];
     if (!members.some((member) => windowSet.has(member))) continue;
     issues.push(`One entity would be same as ${[...priors].map(label).join(" and ")} through ${members.map(label).join(", ")}. Each entity continues at most one prior. Re-decide the rows in this message: a mention that denotes something else (for example a group, a part or a related thing) is different from those entities; only if the priors are duplicates of one entity, keep one same and list them in priorDuplicates.`);
+  }
+
+  // 3b. A different row cannot end up inside one entity through other same
+  // rows: identity is transitive, and the persisted history records both.
+  for (const decision of all) {
+    for (const row of decision.cmp) {
+      if (row.rel !== "different" || uf.find(decision.r) !== uf.find(row.h)) continue;
+      const members = membersByRoot.get(uf.find(decision.r)) ?? [];
+      if (!members.some((member) => windowSet.has(member))) continue;
+      issues.push(`${label(decision.r)} is marked different from ${label(row.h)}, but same rows put them in one entity through ${members.map(label).join(", ")}. Re-decide the rows in this message so that either they are not joined or the difference is withdrawn (same or uncertain).`);
+    }
+  }
+
+  // 3c. A prior continues through a referent it was retrieved for: identity
+  // receipts bind a mention to a candidate set that offered that prior.
+  for (const [root, priors] of priorsByRoot) {
+    const [prior] = [...priors];
+    const members = membersByRoot.get(root) ?? [];
+    if (!prior || !members.some((member) => windowSet.has(member))) continue;
+    if (members.some((member) => referentByHandle.get(member)?.candidates.includes(prior))) continue;
+    issues.push(`${members.map(label).join(", ")} would continue ${label(prior)}, but ${prior} is not among the candidates retrieved for any of them. Compare it only through a referent whose candidates include it; otherwise mark that row uncertain.`);
   }
 
   // 4. Required comparisons (selected by exact string equality only). A
@@ -618,85 +680,4 @@ export function assemblePrediction(
       status: prior ? "prior" : newByRoot.get(root) ? "new" : "unresolved",
     };
   });
-}
-
-// ---------------------------------------------------------------- scoring
-
-export type ChapterScore = {
-  referents: number;
-  scored: number;
-  deferred: number;
-  priorLink: { agree: number; total: number; referenceLinked: number; predictedLinked: number; bothLinkedSame: number };
-  pairwise: { truePositive: number; falsePositive: number; falseNegative: number; precision: number; recall: number; f1: number };
-  disagreements: Array<{ r: string; text: string; predicted: string; reference: string }>;
-};
-
-/**
- * Entity-level comparison with the published reference. A referent's entity
- * is its prior's entity ID when it continues a prior, else its new component.
- * The reference is not gold: disagreements are listed for triage.
- */
-export function scoreChapter(chapter: FrozenChapter, labels: ChapterLabels, predicted: readonly PredictedReferent[]): ChapterScore {
-  const priorEntity = labels.priorEntityIds;
-  const priorByEntity = new Map(Object.entries(priorEntity).map(([p, id]) => [id, p]));
-  const text = new Map(chapter.referents.map((referent) => [referent.r, referent.text]));
-  const referenceKey = (r: string) => {
-    const entityId = labels.referents[r]?.entityId ?? null;
-    if (!entityId) return `none:${r}`;
-    return priorByEntity.has(entityId) ? `entity:${entityId}` : `chapter:${entityId}`;
-  };
-  const predictedKey = (row: PredictedReferent) =>
-    row.prior ? `entity:${priorEntity[row.prior] ?? row.prior}` : row.component;
-  const describeReference = (r: string) => {
-    const entityId = labels.referents[r]?.entityId ?? null;
-    if (!entityId) return "no published occurrence";
-    const prior = priorByEntity.get(entityId);
-    return prior ? `prior ${prior} (${labels.entityNames[entityId] ?? "?"})` : `new entity (${labels.entityNames[entityId] ?? "?"})`;
-  };
-  const scored = predicted.filter((row) => row.status !== "deferred");
-  let agree = 0;
-  let referenceLinked = 0;
-  let predictedLinked = 0;
-  let bothLinkedSame = 0;
-  const disagreements: ChapterScore["disagreements"] = [];
-  for (const row of scored) {
-    const reference = referenceKey(row.r);
-    const referencePrior = reference.startsWith("entity:") ? reference : null;
-    const predictedPrior = row.prior ? `entity:${priorEntity[row.prior] ?? row.prior}` : null;
-    if (referencePrior) referenceLinked += 1;
-    if (predictedPrior) predictedLinked += 1;
-    if (referencePrior && predictedPrior === referencePrior) bothLinkedSame += 1;
-    if (referencePrior === predictedPrior) agree += 1;
-    else disagreements.push({
-      r: row.r,
-      text: text.get(row.r) ?? "",
-      predicted: row.prior ? `prior ${row.prior} (${chapter.priors.find((prior) => prior.p === row.prior)?.name ?? "?"})` : row.status,
-      reference: describeReference(row.r),
-    });
-  }
-  let truePositive = 0;
-  let falsePositive = 0;
-  let falseNegative = 0;
-  for (let i = 0; i < scored.length; i += 1) {
-    for (let j = i + 1; j < scored.length; j += 1) {
-      const a = scored[i]!;
-      const b = scored[j]!;
-      const samePredicted = predictedKey(a) === predictedKey(b);
-      const sameReference = referenceKey(a.r) === referenceKey(b.r) && !referenceKey(a.r).startsWith("none:");
-      if (samePredicted && sameReference) truePositive += 1;
-      else if (samePredicted) falsePositive += 1;
-      else if (sameReference) falseNegative += 1;
-    }
-  }
-  const precision = truePositive + falsePositive === 0 ? 1 : truePositive / (truePositive + falsePositive);
-  const recall = truePositive + falseNegative === 0 ? 1 : truePositive / (truePositive + falseNegative);
-  const f1 = precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
-  return {
-    referents: predicted.length,
-    scored: scored.length,
-    deferred: predicted.length - scored.length,
-    priorLink: { agree, total: scored.length, referenceLinked, predictedLinked, bothLinkedSame },
-    pairwise: { truePositive, falsePositive, falseNegative, precision, recall, f1 },
-    disagreements,
-  };
 }
