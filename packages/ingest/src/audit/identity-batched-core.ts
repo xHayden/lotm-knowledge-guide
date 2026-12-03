@@ -13,7 +13,7 @@
 import { z } from "zod";
 
 export const BATCHED_INPUT_FORMAT = "identity-batched-input-v1";
-export const BATCHED_PROMPT_VERSION = "identity-batched-prompt-v5";
+export const BATCHED_PROMPT_VERSION = "identity-batched-prompt-v6";
 /**
  * The optional roster turn after the windows. v1 (runs without this field)
  * returned only `merges`, and the model listed pairs its own reason called
@@ -175,26 +175,23 @@ export function exactPriorsFor(chapter: FrozenChapter, referent: FrozenReferent)
 }
 
 /** Request-shape arms for offline A/B; recorded with every run. */
-export type RequestArm = { nearbyMentions: boolean; consolidate?: boolean };
-export const defaultArm: RequestArm = { nearbyMentions: true };
+export type RequestArm = { consolidate?: boolean };
 
 /**
  * Earlier mentions shown beside a decision, nearest first: earlier referents
- * in the same or the preceding source block, and earlier referents sharing a
- * content word. It only selects what the model is shown; it decides nothing.
+ * sharing a content word. It only selects what the model is shown; it decides
+ * nothing. (v5 also listed same- and preceding-block referents; its A/B did not
+ * support that, so v6 removed it.)
  */
-export function chapterMatchesFor(chapter: FrozenChapter, r: string, arm: RequestArm = defaultArm) {
+export function chapterMatchesFor(chapter: FrozenChapter, r: string) {
   const index = chapter.referents.findIndex((referent) => referent.r === r);
   const referent = chapter.referents[index];
   if (!referent) return [];
-  const limit = arm.nearbyMentions ? 10 : 8;
-  const blockIndex = chapter.source.findIndex((block) => block.b === referent.b);
-  const nearby = new Set(arm.nearbyMentions ? [referent.b, chapter.source[blockIndex - 1]?.b].filter(Boolean) : []);
   const words = contentWords(referent.text);
   const matches: string[] = [];
-  for (let earlier = index - 1; earlier >= 0 && matches.length < limit; earlier -= 1) {
+  for (let earlier = index - 1; earlier >= 0 && matches.length < 8; earlier -= 1) {
     const other = chapter.referents[earlier]!;
-    if (nearby.has(other.b) || [...contentWords(other.text)].some((word) => words.has(word))) matches.push(other.r);
+    if ([...contentWords(other.text)].some((word) => words.has(word))) matches.push(other.r);
   }
   return matches;
 }
@@ -214,7 +211,7 @@ export function mustCompareFor(chapter: FrozenChapter, r: string) {
   return [...exactPriorsFor(chapter, referent), ...earlier];
 }
 
-export function buildWindowContent(chapter: FrozenChapter, window: readonly string[], index: number, total: number, arm: RequestArm = defaultArm) {
+export function buildWindowContent(chapter: FrozenChapter, window: readonly string[], index: number, total: number) {
   const byHandle = new Map(chapter.referents.map((referent) => [referent.r, referent]));
   const priorCard = new Map(chapter.priors.map((prior) => [prior.p, prior]));
   return JSON.stringify({
@@ -229,7 +226,7 @@ export function buildWindowContent(chapter: FrozenChapter, window: readonly stri
         quote: referent.quote,
         candidates: [...new Set([...referent.candidates, ...exactPriorsFor(chapter, referent)])]
           .map((p) => [p, priorCard.get(p)?.name ?? "", priorCard.get(p)?.kind ?? ""]),
-        earlierMentions: chapterMatchesFor(chapter, r, arm).map((other) => [other, byHandle.get(other)?.text ?? "", byHandle.get(other)?.kind ?? ""]),
+        earlierMentions: chapterMatchesFor(chapter, r).map((other) => [other, byHandle.get(other)?.text ?? "", byHandle.get(other)?.kind ?? ""]),
         mustCompare: mustCompareFor(chapter, r),
       };
     }),
@@ -248,7 +245,6 @@ export function buildWindowMessages(
   windows: readonly string[][],
   index: number,
   history: ReadonlyArray<{ index: number; content: string }>,
-  arm: RequestArm = defaultArm,
 ): ChatTurn[] {
   if (history.some((turn) => turn.index >= index)) throw new Error("BATCHED_WINDOW_HISTORY_ORDER");
   const messages: ChatTurn[] = [
@@ -257,12 +253,12 @@ export function buildWindowMessages(
   ];
   for (const turn of history) {
     messages.push(
-      { role: "user", content: buildWindowContent(chapter, windows[turn.index]!, turn.index, windows.length, arm) },
+      { role: "user", content: buildWindowContent(chapter, windows[turn.index]!, turn.index, windows.length) },
       { role: "assistant", content: turn.content },
     );
   }
   if (index < windows.length) {
-    messages.push({ role: "user", content: buildWindowContent(chapter, windows[index]!, index, windows.length, arm) });
+    messages.push({ role: "user", content: buildWindowContent(chapter, windows[index]!, index, windows.length) });
   }
   return messages;
 }
@@ -326,9 +322,8 @@ export function buildConsolidationMessages(
   windows: readonly string[][],
   history: ReadonlyArray<{ index: number; content: string }>,
   decisions: ReadonlyArray<BatchedDecision>,
-  arm: RequestArm = defaultArm,
 ): ChatTurn[] {
-  const messages = buildWindowMessages(chapter, windows, windows.length, history, arm);
+  const messages = buildWindowMessages(chapter, windows, windows.length, history);
   messages.push({ role: "user", content: buildConsolidationContent(chapter, decisions) });
   return messages;
 }

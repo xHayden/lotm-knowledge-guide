@@ -91,7 +91,7 @@ describe("request building", () => {
 });
 
 describe("chapterMatchesFor", () => {
-  it("retrieves earlier mentions in the same or preceding block, or sharing a content word, nearest first", () => {
+  it("retrieves earlier mentions sharing a content word, nearest first, never by position alone", () => {
     const ch = chapter([
       referent("r1", "b1", { text: "Tingen Technical School" }),
       referent("r2", "b1", { text: "the city" }),
@@ -99,10 +99,10 @@ describe("chapterMatchesFor", () => {
       referent("r4", "b4", { text: "the old man" }),
       referent("r5", "b4", { text: "school" }),
     ], ["b1", "b2", "b3", "b4"]);
-    expect(chapterMatchesFor(ch, "r5")).toEqual(["r4", "r3", "r1"]);
-    expect(chapterMatchesFor(ch, "r4")).toEqual(["r3"]);
+    expect(chapterMatchesFor(ch, "r5")).toEqual(["r3", "r1"]);
+    expect(chapterMatchesFor(ch, "r4")).toEqual([]);
     expect(chapterMatchesFor(ch, "r3")).toEqual(["r1"]);
-    expect(chapterMatchesFor(ch, "r2")).toEqual(["r1"]);
+    expect(chapterMatchesFor(ch, "r2")).toEqual([]);
     expect(chapterMatchesFor(ch, "r1")).toEqual([]);
   });
 });
@@ -213,18 +213,6 @@ describe("assembly and scoring", () => {
     expect(result.priorLink.agree).toBe(3);
     expect(result.pairwise.falseNegative).toBe(2);
     expect(result.disagreements.map((row) => row.r)).toEqual(["r2"]);
-  });
-});
-
-describe("request arms", () => {
-  it("drops same-block and preceding-block mentions when nearbyMentions is off", () => {
-    const ch = chapter([
-      referent("r1", "b1", { text: "the old man" }),
-      referent("r2", "b2", { text: "Tingen school" }),
-      referent("r3", "b2", { text: "school" }),
-    ]);
-    expect(chapterMatchesFor(ch, "r3")).toEqual(["r2", "r1"]);
-    expect(chapterMatchesFor(ch, "r3", { nearbyMentions: false })).toEqual(["r2"]);
   });
 });
 

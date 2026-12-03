@@ -7,7 +7,6 @@
  *       Read-only. Writes NAME/inputs/chapter-N.json (what the model may see)
  *       and NAME/labels/chapter-N.json (the published reference), separately.
  *   run --in NAME --chapter N --model MODEL [--repeat K] [--window-size 20]
- *       [--no-nearby]   (offline A/B arm: lexical earlierMentions only)
  *       [--consolidate] (offline A/B arm: one chapter roster turn with a verdict per checked pair)
  *       [--reuse-windows RUN_ID] (skip window calls whose rebuilt request is
  *                       byte-identical to RUN_ID's; aborts on any mismatch)
@@ -299,7 +298,7 @@ async function run(input: { name: string; chapter: number; model: string; repeat
   if (reuse && (reuse.chapter !== input.chapter || reuse.model !== input.model || reuse.promptVersion !== BATCHED_PROMPT_VERSION
     || reuse.settings.think !== input.think || reuse.settings.windowSize !== input.windowSize)) throw new Error("BATCHED_REUSE_SETTINGS_MISMATCH");
   const consolidateTag = input.arm.consolidate ? `-consolidate-${CONSOLIDATION_PROMPT_VERSION.replace("identity-consolidation-", "")}` : "";
-  const runId = `ch${input.chapter}-${BATCHED_PROMPT_VERSION.replace("identity-batched-prompt-", "")}-${input.model.replace(/[^a-z0-9.-]+/giu, "_")}-think_${input.think}${input.arm.nearbyMentions ? "" : "-nonearby"}${consolidateTag}-r${input.repeat}-${new Date().toISOString().replace(/[:.]/gu, "-")}`;
+  const runId = `ch${input.chapter}-${BATCHED_PROMPT_VERSION.replace("identity-batched-prompt-", "")}-${input.model.replace(/[^a-z0-9.-]+/giu, "_")}-think_${input.think}${consolidateTag}-r${input.repeat}-${new Date().toISOString().replace(/[:.]/gu, "-")}`;
   const out = join(dir, "runs", runId);
   await mkdir(join(dir, "runs"), { recursive: true, mode: 0o700 });
   await mkdir(out, { mode: 0o700 });
@@ -312,7 +311,7 @@ async function run(input: { name: string; chapter: number; model: string; repeat
   setModelUsageObserver((event) => usage.push(event));
   const started = Date.now();
   for (let index = 0; index < windows.length; index += 1) {
-    const messages = buildWindowMessages(chapter, windows, index, history, input.arm);
+    const messages = buildWindowMessages(chapter, windows, index, history);
     const leaked = opaqueIdentifiersIn(JSON.stringify(messages));
     if (leaked.length > 0) throw new Error(`BATCHED_REQUEST_OPAQUE_ID:${leaked.length}`);
     if (reuse) {
@@ -382,7 +381,7 @@ async function run(input: { name: string; chapter: number; model: string; repeat
   }
   let consolidation: unknown = null;
   if (input.arm.consolidate && accepted.length > 0) {
-    const messages = buildConsolidationMessages(chapter, windows, history, accepted, input.arm);
+    const messages = buildConsolidationMessages(chapter, windows, history, accepted);
     const leaked = opaqueIdentifiersIn(JSON.stringify(messages));
     if (leaked.length > 0) throw new Error(`BATCHED_REQUEST_OPAQUE_ID:${leaked.length}`);
     const invalid: Array<{ repairAttempt: number; seed: number; content: string; error: string }> = [];
@@ -503,7 +502,7 @@ async function main() {
   const { values } = parseArgs({ args, options: {
     chapter: { type: "string", multiple: true }, out: { type: "string" }, in: { type: "string" },
     model: { type: "string" }, repeat: { type: "string" }, "window-size": { type: "string" }, run: { type: "string" },
-    think: { type: "string" }, "no-nearby": { type: "boolean" }, consolidate: { type: "boolean" }, "reuse-windows": { type: "string" },
+    think: { type: "string" }, consolidate: { type: "boolean" }, "reuse-windows": { type: "string" },
   } });
   const integer = (value: string | undefined, fallback?: number) => {
     const n = value === undefined ? fallback : Number(value);
@@ -518,7 +517,7 @@ async function main() {
     await run({
       name: values.in, chapter: integer(values.chapter[0]), model: values.model,
       repeat: integer(values.repeat, 1), windowSize: integer(values["window-size"], 20),
-      think: thinkOption(values.think), arm: { nearbyMentions: !values["no-nearby"], ...(values.consolidate ? { consolidate: true } : {}) },
+      think: thinkOption(values.think), arm: values.consolidate ? { consolidate: true } : {},
       reuseWindows: values["reuse-windows"],
     });
   } else if (command === "score") {
