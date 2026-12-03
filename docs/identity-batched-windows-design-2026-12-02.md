@@ -642,6 +642,47 @@ already known.
   - Errors compounding when priors come from the pipeline's own output.
     Only the closed loop (Phase 3) measures that.
 
+## Phase 3 closed loop (December 3, in progress)
+
+Integrated behind `IDENTITY_BATCHED_WINDOWS` (default off) in 508aa4a. The
+closed loop runs `pnpm ingest -- --to 20` with every stage on
+`inkling-2-mini:26b-a5b-nvfp4`, in a scratch database built fresh by
+migrate + `ingest:import` (not restored from the December 2 archive: the
+loop must start from an empty corpus). Run directories are private under
+`.data/closed-loop-runs/`.
+
+- **Run a** (`batched-20261203`): Chapter 1 completed. Chapter 2 stopped
+  fail-closed in component kind review: inkling quoted "The fourth step
+  was …" where the source has lowercase "the", identically on every repair
+  and all three whole retries. Not a batched-identity failure; kind review on
+  inkling needs its own replay before it can run there. Runs b and c set
+  `COMPONENT_KIND_REVIEW=0` (the documented rollback).
+- **Run b** (`batched-20261203b`): Chapter 1 completed. Chapter 2 stopped in
+  component (claim) review: the protagonist's 93-candidate component reached
+  ~157k prompt tokens and spent the whole 12,288-token output budget with
+  nothing returned, on four attempts (a streamed replay returned no content,
+  thinking or tool call). Fixed structurally by
+  `COMPONENT_REVIEW_MAX_CANDIDATES` (0e5a52e; see the pipeline map for its
+  replay validation).
+- **Run c** (`batched-20261203c`, 0e5a52e): in progress.
+
+Chapter 1 (identical in runs a and b): 3 windows, ~90 s, 0 repairs; 63
+referents, 42 new / 21 existing / 0 unresolved. Against the Luna reference
+(matched by block and mention text, 30 referents): pairwise P 1.000,
+R 0.538, F1 0.700. The miss is one split: "Zhou Mingrui" and "Klein"
+became separate entities, with no comparison row between them (lexically
+unrelated, so not a mustCompare pair). Chapter 1 is an unseen chapter: this
+is measurement, not a reason to change the window prompt.
+
+Side effects measured so far:
+
+- **Kind-review eligibility.** Batched mode skips the resolver, so every
+  resolved component differs from its (unresolved) draft and becomes kind
+  review eligible: 42/42 in Chapter 1, versus about 11 of 53 in late
+  per-referent chapters. Relevant to throughput once kind review is on.
+- **Embedding degenerate.** One historian semantic probe in Chapter 1 fell
+  back to lexical-only after a degenerate embedding.
+
 ## Offline evaluation
 
 - **Inputs:** frozen privately under `.data/identity-batched-eval/`. For each
