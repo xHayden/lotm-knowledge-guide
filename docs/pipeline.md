@@ -1111,6 +1111,14 @@ retry group and stop immediately. Failed private agent traces include complete
 tool arguments/results plus controller feedback and progress keys. A protocol
 failure is never converted to a semantic `defer` in an authoritative stage
 (identity review, component review): there it stops the chapter.
+Network and timeout retries wait before re-sending (15 s, 60 s, then 240 s by
+default; `MODEL_TRANSPORT_RETRY_BACKOFF_MS` overrides, `0` disables) so a
+briefly unavailable host, such as the first seconds after the machine wakes,
+does not exhaust every retry within a second. Retry counts are unchanged, and
+schema/empty/budget failures still retry immediately, as do other HTTP 4xx
+rejections (only 408, 429 and 5xx wait). HTTP 401, 402 and 403 responses are
+not retried: credentials or the provider account must be fixed first.
+`model_retry` events record `backoffMs`.
 Transport errors keep bounded diagnostic codes and preserve the original
 network/timeout/JSON exception in the private cause chain. HTTP failures retain
 status metadata, not response bodies or request credentials, in that chain.

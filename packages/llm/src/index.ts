@@ -373,8 +373,51 @@ function withResponseSchemaContract(
   );
 }
 
+/**
+ * HTTP statuses that a replay cannot fix: missing/invalid credentials and an
+ * exhausted or unpaid provider account (402). Retrying them only burns the
+ * budget instantly, as two September 24 Gateway runs did.
+ */
+const nonRetryableHttpStatuses = new Set([401, 402, 403]);
+
+function httpStatusOf(error: Error): number | null {
+  const cause = error.cause;
+  return cause && typeof cause === "object" && "status" in cause &&
+    typeof cause.status === "number" ? cause.status : null;
+}
+
+/**
+ * Wait before re-sending after a transport failure. A timeout or connection
+ * drop often means the host or network is briefly unavailable (for example the
+ * first seconds after the machine wakes from sleep, before DNS returns), so
+ * immediate retries would all fail within a second. The retry count is
+ * unchanged; only the spacing differs. A request the server answered with
+ * another 4xx status keeps its immediate retries, since waiting cannot change
+ * that answer. `MODEL_TRANSPORT_RETRY_BACKOFF_MS` is a comma-separated list
+ * indexed by retry (the last value repeats); `0` disables waiting. Tests run
+ * without waiting unless they set the variable.
+ */
+export function transportRetryBackoffMs(retryIndex: number) {
+  const raw = process.env.MODEL_TRANSPORT_RETRY_BACKOFF_MS ??
+    (process.env.VITEST ? "0" : "15000,60000,240000");
+  const steps = raw.split(",").map((value) => Number(value.trim()))
+    .filter((value) => Number.isFinite(value) && value >= 0);
+  if (steps.length === 0) return 0;
+  return steps[Math.min(retryIndex, steps.length - 1)]!;
+}
+
+/** No status (connection drop, timeout), request timeout, rate limit or server error. */
+function mayRecoverByWaiting(error: unknown) {
+  const status = error instanceof Error ? httpStatusOf(error) : null;
+  return status === null || status === 408 || status === 429 || status >= 500;
+}
+
 export function isRetryableModelFailure(error: unknown) {
   if (!(error instanceof Error)) return false;
+  if (/_REQUEST_FAILED$/u.test(error.message)) {
+    const status = httpStatusOf(error);
+    if (status !== null && nonRetryableHttpStatuses.has(status)) return false;
+  }
   return (
     /_NETWORK_FAILURE$/u.test(error.message) ||
     /_TIMEOUT$/u.test(error.message) ||
@@ -427,6 +470,11 @@ export async function retryTransientModelOperation<Output>(
       if (retryIndex >= cap || !isRetryable(error)) {
         throw error;
       }
+      const backoffMs =
+        (failureClass === "timeout" || failureClass === "network") &&
+        mayRecoverByWaiting(error)
+          ? transportRetryBackoffMs(retryIndex)
+          : 0;
       process.stdout.write(
         `${JSON.stringify({
           stage: "model_retry",
@@ -435,9 +483,13 @@ export async function retryTransientModelOperation<Output>(
           failureClass,
           retry: retryIndex + 1,
           maxRetries: cap,
+          backoffMs,
           at: new Date().toISOString(),
         })}\n`,
       );
+      if (backoffMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      }
     }
   }
 }
