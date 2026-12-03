@@ -20,6 +20,7 @@
     "audit:review": "node --import tsx src/cli.ts chapter-review-audit",
     "audit:jev": "node --import tsx src/audit/jev-cli.ts",
     "audit:trail": "node --import tsx src/audit/trail-cli.ts",
+    "audit:identity-batched": "node --import tsx src/audit/identity-batched-cli.ts",
     "audit:topics": "node --import tsx src/cli.ts topic-admission-audit",
     "repair:articles": "node --import tsx src/cli.ts repair-articles",
     "typecheck": "tsc --noEmit",

@@ -1423,6 +1423,11 @@ function recoverArrayEnvelope(
 export interface StructuredChatOptions<Output = unknown> {
   think?: false | "low" | "medium" | "high";
   numPredict?: number;
+  /**
+   * Ollama context window for long single-request prompts. Absent keeps the
+   * request unchanged (the runtime's default window).
+   */
+  numContext?: number;
   maxRepairs?: number;
   /** May reduce, but never raise, the repository-wide retry ceiling. */
   maxRetries?: number;
@@ -1512,6 +1517,7 @@ async function structuredChatAttempt<Output>(
       format: responseSchema,
       think: options.think ?? "low",
       numPredict: options.numPredict ?? 8_192,
+      ...(options.numContext ? { numContext: options.numContext } : {}),
       // Temperature remains zero for stable structured output, while each
       // whole-operation retry gets a distinct deterministic path instead of
       // reproducing the same exhausted response.

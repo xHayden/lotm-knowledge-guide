@@ -1,0 +1,442 @@
+/**
+ * Offline prototype for window-batched identity decisions (Phase 1 of
+ * docs/identity-batched-windows-design-2026-12-02.md). Never writes corpus
+ * state; outputs stay under the private, git-ignored .data/identity-batched-eval/.
+ *
+ *   freeze --chapter N [--chapter M ...] --out NAME
+ *       Read-only. Writes NAME/inputs/chapter-N.json (what the model may see)
+ *       and NAME/labels/chapter-N.json (the published reference), separately.
+ *   run --in NAME --chapter N --model MODEL [--repeat K] [--window-size 20]
+ *       Local Ollama only. Reads NAME/inputs only; writes NAME/runs/<id>/.
+ *   score --in NAME --run RUN_ID
+ *       Compares a run with NAME/labels at entity level; the reference is not
+ *       gold, so every disagreement is listed for triage.
+ */
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { createDatabase } from "@lotm/db";
+import { setModelUsageObserver, structuredChat, type ModelUsageEvent } from "@lotm/llm";
+import { getConfig } from "../config";
+import {
+  assemblePrediction,
+  BATCHED_INPUT_FORMAT,
+  BATCHED_PROMPT_VERSION,
+  batchedWindowOutputSchema,
+  buildWindowMessages,
+  opaqueIdentifiersIn,
+  planWindows,
+  scoreChapter,
+  windowIssues,
+  type BatchedWindowOutput,
+  type ChapterLabels,
+  type FrozenChapter,
+  type FrozenDistinction,
+  type FrozenPrior,
+  type FrozenReferent,
+} from "./identity-batched-core";
+
+const root = fileURLToPath(new URL("../../../../", import.meta.url));
+const evalRoot = resolve(root, ".data/identity-batched-eval");
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+
+function privateDir(name: string) {
+  const dir = resolve(evalRoot, name);
+  const rel = relative(evalRoot, dir);
+  if (!rel || rel.startsWith("..") || rel.startsWith("/")) throw new Error("BATCHED_OUTPUT_MUST_BE_PRIVATE_SUBDIRECTORY");
+  return dir;
+}
+const writeJson = (file: string, value: unknown) =>
+  writeFile(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+
+// ---------------------------------------------------------------- freeze
+
+type CardRow = Record<string, unknown>;
+type DecisionRow = {
+  referent_candidate_id: string;
+  block_id: string;
+  proposed_name: string;
+  proposed_kind: string;
+  evidence_quote: string;
+  candidate_set: CardRow[];
+  historian_candidates: CardRow[] | null;
+  book_id: string;
+};
+
+const asString = (value: unknown) => (typeof value === "string" ? value : null);
+const asNumber = (value: unknown) => (typeof value === "number" ? value : null);
+const historyPoint = (value: unknown) => {
+  if (!value || typeof value !== "object") return null;
+  const point = value as Record<string, unknown>;
+  const ch = asNumber(point.chapter);
+  const text = asString(point.occurrenceText);
+  const meaning = asString(point.reviewedMeaning);
+  return ch === null || text === null || meaning === null ? null : { ch, text, meaning };
+};
+
+async function freeze(chapters: number[], name: string) {
+  const config = getConfig();
+  const out = privateDir(name);
+  await mkdir(evalRoot, { recursive: true, mode: 0o700 });
+  await mkdir(out, { mode: 0o700 });
+  await mkdir(join(out, "inputs"), { mode: 0o700 });
+  await mkdir(join(out, "labels"), { mode: 0o700 });
+  const { connection } = createDatabase(config.DATABASE_URL, { maxConnections: 1 });
+  const provenance: unknown[] = [];
+  try {
+    for (const chapter of chapters) {
+      await connection.begin("read only", async (sql) => {
+        const [latest] = await sql<{ ingestion_run_id: string }[]>`
+          select ingestion_run_id from knowledge.entity_resolution_decisions
+          where current_chapter = ${chapter} order by created_at desc limit 1`;
+        if (!latest) throw new Error(`BATCHED_NO_RESOLVER_RUN:${chapter}`);
+        const decisions = await sql<DecisionRow[]>`
+          select distinct on (d.referent_candidate_id)
+            d.referent_candidate_id, d.block_id, d.proposed_name, d.proposed_kind, d.evidence_quote,
+            d.candidate_set, h.result->'candidates' as historian_candidates, d.book_id
+          from knowledge.entity_resolution_decisions d
+          left join knowledge.historian_tool_invocations h on h.id = d.candidate_tool_invocation_id
+          where d.current_chapter = ${chapter} and d.ingestion_run_id = ${latest.ingestion_run_id}
+          order by d.referent_candidate_id, d.created_at desc`;
+        const blocks = await sql<{ block_id: string; block_order: number; exact_text: string; document_id: string }[]>`
+          select b.block_id, b.block_order, b.exact_text, b.document_id
+          from source.source_blocks b join source.documents doc on doc.id = b.document_id
+          where doc.canonical_chapter = ${chapter} order by b.block_order`;
+        if (new Set(blocks.map((block) => block.document_id)).size !== 1) throw new Error(`BATCHED_CHAPTER_DOCUMENT_COUNT:${chapter}`);
+        const blockOrder = new Map(blocks.map((block) => [block.block_id, block]));
+
+        // Source order: block order, then the quote's position in its block.
+        const ordered = [...decisions].sort((a, b) => {
+          const blockA = blockOrder.get(a.block_id);
+          const blockB = blockOrder.get(b.block_id);
+          if (!blockA || !blockB) throw new Error(`BATCHED_BLOCK_MISSING:${chapter}`);
+          if (blockA.block_order !== blockB.block_order) return blockA.block_order - blockB.block_order;
+          const position = (row: DecisionRow, text: string) => Math.max(0, text.indexOf(row.evidence_quote));
+          return position(a, blockA.exact_text) - position(b, blockB.exact_text) ||
+            a.referent_candidate_id.localeCompare(b.referent_candidate_id);
+        });
+
+        // Priors: deduplicated by exact entity ID, in order of first exposure.
+        const priorByEntity = new Map<string, FrozenPrior & { entityId: string }>();
+        const referents: FrozenReferent[] = [];
+        const candidateIdByHandle: Record<string, string> = {};
+        ordered.forEach((row, index) => {
+          const r = `r${index + 1}`;
+          candidateIdByHandle[r] = row.referent_candidate_id;
+          const candidates: string[] = [];
+          const exact: string[] = [];
+          row.candidate_set.forEach((card) => {
+            const handle = asString(card.candidateHandle) ?? "";
+            const match = /^candidate:(\d+)$/u.exec(handle);
+            if (!match) return; // current-chapter cards: every referent is in the inventory
+            const entityId = asString(row.historian_candidates?.[Number(match[1])]?.entityRef);
+            if (!entityId) throw new Error(`BATCHED_PRIOR_ENTITY_MISSING:${chapter}:${row.referent_candidate_id}`);
+            let prior = priorByEntity.get(entityId);
+            if (!prior) {
+              const context = card.reviewedIdentityContext as Record<string, unknown> | undefined;
+              prior = {
+                entityId,
+                p: `p${priorByEntity.size + 1}`,
+                name: asString(card.name) ?? "",
+                kind: asString(card.kind) ?? "",
+                nameKind: asString(card.nameKind),
+                firstChapter: asNumber(card.firstKnownChapter),
+                claimCount: asNumber(card.claimCount),
+                claimChapters: Array.isArray(card.claimChapters) ? card.claimChapters.filter((v): v is number => typeof v === "number") : null,
+                designations: Array.isArray(card.knownDesignations) ? card.knownDesignations.filter((v): v is string => typeof v === "string") : [],
+                excerpts: [],
+                history: context && typeof context === "object" ? {
+                  occurrences: asNumber(context.occurrenceCount) ?? 0,
+                  origin: historyPoint(context.origin),
+                  latest: historyPoint(context.latest),
+                } : null,
+              };
+              priorByEntity.set(entityId, prior);
+            }
+            const excerpt = asString(card.excerpt);
+            if (excerpt && !prior.excerpts.includes(excerpt)) prior.excerpts.push(excerpt);
+            if (!candidates.includes(prior.p)) candidates.push(prior.p);
+            if (card.exactMatch === true && !exact.includes(prior.p)) exact.push(prior.p);
+          });
+          referents.push({
+            r, text: row.proposed_name, kind: row.proposed_kind, b: row.block_id,
+            quote: row.evidence_quote, candidates, exact,
+          });
+        });
+        // Latest identical history renders once.
+        for (const prior of priorByEntity.values()) {
+          if (prior.history?.latest && prior.history.origin &&
+            JSON.stringify(prior.history.latest) === JSON.stringify(prior.history.origin)) prior.history.latest = null;
+        }
+
+        const entityIds = [...priorByEntity.keys()];
+        const handleByEntity = new Map([...priorByEntity.values()].map((prior) => [prior.entityId, prior.p]));
+        const distinctionRows = entityIds.length === 0 ? [] : await sql<{
+          left_entity_id: string; right_entity_id: string; subject_entity_id: string; visible_from_chapter: number;
+        }[]>`
+          select left_entity_id, right_entity_id, subject_entity_id, visible_from_chapter
+          from knowledge.reviewed_identity_distinctions
+          where visible_from_chapter < ${chapter}
+            and left_entity_id = any(${sql.array(entityIds)}::uuid[]) and right_entity_id = any(${sql.array(entityIds)}::uuid[])
+          order by visible_from_chapter desc, created_at desc`;
+        // Only pairs retrieved together for at least one referent, as compact
+        // triples: production shows distinctions between co-retrieved
+        // candidates, not every historical pair among the chapter's priors.
+        const coExposed = new Set(referents.flatMap((referent) =>
+          referent.candidates.flatMap((a) => referent.candidates.filter((b) => a < b).map((b) => `${a}|${b}`))));
+        const seenPairs = new Set<string>();
+        const distinctions: FrozenDistinction[] = [];
+        for (const row of distinctionRows) {
+          const subject = row.subject_entity_id === row.right_entity_id ? row.right_entity_id : row.left_entity_id;
+          const other = subject === row.left_entity_id ? row.right_entity_id : row.left_entity_id;
+          const a = handleByEntity.get(subject)!;
+          const b = handleByEntity.get(other)!;
+          const key = [a, b].sort().join("|");
+          if (a === b || seenPairs.has(key) || !coExposed.has(key)) continue;
+          seenPairs.add(key);
+          distinctions.push({ a, b, ch: row.visible_from_chapter });
+        }
+
+        const frozen: FrozenChapter = {
+          format: BATCHED_INPUT_FORMAT,
+          chapter,
+          source: blocks.map((block) => ({ b: block.block_id, text: block.exact_text })),
+          priors: [...priorByEntity.values()].map(({ entityId: _entityId, ...prior }) => prior),
+          distinctions,
+          referents,
+        };
+        const leaked = opaqueIdentifiersIn(JSON.stringify(frozen));
+        if (leaked.length > 0) throw new Error(`BATCHED_INPUT_OPAQUE_ID:${chapter}:${leaked.length}`);
+
+        // Labels: the published reviewed occurrence for each referent.
+        const occurrences = await sql<{ candidate_id: string; entity_id: string; designation: unknown }[]>`
+          select distinct on (candidate_id) candidate_id, entity_id, designation
+          from knowledge.reviewed_identity_occurrences
+          where visible_from_chapter = ${chapter} and candidate_id = any(${sql.array(Object.values(candidateIdByHandle))}::text[])
+          order by candidate_id, created_at desc`;
+        const occurrenceByCandidate = new Map(occurrences.map((row) => [row.candidate_id, row]));
+        const labelEntityIds = [...new Set([...entityIds, ...occurrences.map((row) => row.entity_id)])];
+        const names = labelEntityIds.length === 0 ? [] : await sql<{ entity_id: string; display_name: string }[]>`
+          select distinct on (entity_id) entity_id, display_name from knowledge.entity_names
+          where entity_id = any(${sql.array(labelEntityIds)}::uuid[]) and visible_from_chapter <= ${chapter}
+          order by entity_id, visible_from_chapter, created_at`;
+        const labels: ChapterLabels = {
+          chapter,
+          priorEntityIds: Object.fromEntries([...priorByEntity.values()].map((prior) => [prior.p, prior.entityId])),
+          referents: Object.fromEntries(Object.entries(candidateIdByHandle).map(([r, candidateId]) => {
+            const occurrence = occurrenceByCandidate.get(candidateId);
+            return [r, { candidateId, entityId: occurrence?.entity_id ?? null, designation: occurrence?.designation ?? null }];
+          })),
+          entityNames: Object.fromEntries(names.map((row) => [row.entity_id, row.display_name])),
+        };
+        const inputText = JSON.stringify(frozen);
+        await writeJson(join(out, "inputs", `chapter-${chapter}.json`), frozen);
+        await writeJson(join(out, "labels", `chapter-${chapter}.json`), labels);
+        const summary = {
+          chapter,
+          resolverRunId: latest.ingestion_run_id,
+          referents: referents.length,
+          priors: frozen.priors.length,
+          distinctions: distinctions.length,
+          blocks: blocks.length,
+          inputChars: inputText.length,
+          inputSha256: sha256(inputText),
+          labeled: occurrences.length,
+        };
+        provenance.push(summary);
+        console.log(JSON.stringify({ phase: "frozen", ...summary }));
+      });
+    }
+  } finally {
+    await connection.end();
+  }
+  await writeJson(join(out, "provenance.json"), {
+    format: BATCHED_INPUT_FORMAT,
+    frozenAt: new Date().toISOString(),
+    database: new URL(config.DATABASE_URL).pathname.slice(1),
+    chapters: provenance,
+  });
+}
+
+// ---------------------------------------------------------------- run
+
+class BatchedControllerIssues extends Error {
+  constructor(readonly issues: string[]) {
+    super("BATCHED_CONTROLLER_ISSUES");
+  }
+}
+
+type Think = false | "low" | "medium" | "high";
+async function run(input: { name: string; chapter: number; model: string; repeat: number; windowSize: number; think: Think }) {
+  const dir = privateDir(input.name);
+  const chapter = JSON.parse(await readFile(join(dir, "inputs", `chapter-${input.chapter}.json`), "utf8")) as FrozenChapter;
+  if (chapter.format !== BATCHED_INPUT_FORMAT) throw new Error("BATCHED_INPUT_FORMAT_MISMATCH");
+  const runId = `ch${input.chapter}-${input.model.replace(/[^a-z0-9.-]+/giu, "_")}-think_${input.think}-r${input.repeat}-${new Date().toISOString().replace(/[:.]/gu, "-")}`;
+  const out = join(dir, "runs", runId);
+  await mkdir(join(dir, "runs"), { recursive: true, mode: 0o700 });
+  await mkdir(out, { mode: 0o700 });
+  const config = { ...getConfig(), LLM_CHAT_PROVIDER: "ollama" as const, OLLAMA_EXTRACTION_MODEL: input.model };
+  const windows = planWindows(chapter.referents, input.windowSize);
+  const history: Array<{ index: number; content: string }> = [];
+  const accepted: BatchedWindowOutput["decisions"] = [];
+  const windowRecords: unknown[] = [];
+  let usage: ModelUsageEvent[] = [];
+  setModelUsageObserver((event) => usage.push(event));
+  const started = Date.now();
+  for (let index = 0; index < windows.length; index += 1) {
+    const messages = buildWindowMessages(chapter, windows, index, history);
+    const leaked = opaqueIdentifiersIn(JSON.stringify(messages));
+    if (leaked.length > 0) throw new Error(`BATCHED_REQUEST_OPAQUE_ID:${leaked.length}`);
+    const invalid: Array<{ repairAttempt: number; seed: number; content: string; error: string }> = [];
+    usage = [];
+    const windowStarted = Date.now();
+    let output: BatchedWindowOutput | null = null;
+    let failure: string | null = null;
+    try {
+      output = await structuredChat(config, batchedWindowOutputSchema, messages, {
+        operation: "identity_batched_window",
+        think: input.think,
+        numPredict: 8_192,
+        numContext: 131_072,
+        maxRepairs: 2,
+        // No seed override: whole-operation retries use the default
+        // 42 + retryIndex ladder instead of replaying an exhausted seed.
+        timeoutMs: 30 * 60_000,
+        validateOutput: (candidate) => {
+          const issues = windowIssues(chapter, windows, index, accepted, candidate);
+          if (issues.length > 0) throw new BatchedControllerIssues(issues);
+        },
+        repairFeedback: (error) => error instanceof BatchedControllerIssues
+          ? `The answer cannot be accepted yet:\n- ${error.issues.join("\n- ")}\nReturn the complete corrected JSON for this message, deciding only the referents in its decide list.`
+          : null,
+        onInvalidOutput: (event) => invalid.push({
+          repairAttempt: event.repairAttempt,
+          seed: event.seed,
+          content: event.content,
+          error: event.error instanceof BatchedControllerIssues ? event.error.issues.join(" | ") : String(event.error),
+        }),
+      });
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    if (output) {
+      accepted.push(...output.decisions);
+      history.push({ index, content: JSON.stringify(output) });
+    }
+    const record = {
+      index,
+      referents: windows[index],
+      requestMessages: messages.length,
+      requestChars: JSON.stringify(messages).length,
+      requestSha256: sha256(JSON.stringify(messages)),
+      wallMs: Date.now() - windowStarted,
+      calls: usage.map(({ inputTokens, outputTokens, durationMs }) => ({ inputTokens, outputTokens, durationMs })),
+      invalid,
+      failure,
+      output,
+    };
+    windowRecords.push(record);
+    console.log(JSON.stringify({
+      phase: "window", runId, window: `${index + 1}/${windows.length}`, referents: windows[index]!.length,
+      calls: record.calls.length, inputTokens: record.calls.map((call) => call.inputTokens),
+      outputTokens: record.calls.map((call) => call.outputTokens), wallMs: record.wallMs,
+      repairs: invalid.length, failure,
+    }));
+  }
+  setModelUsageObserver(null);
+  await writeJson(join(out, "run.json"), {
+    runId,
+    chapter: input.chapter,
+    model: input.model,
+    repeat: input.repeat,
+    promptVersion: BATCHED_PROMPT_VERSION,
+    inputSha256: sha256(JSON.stringify(chapter)),
+    settings: { think: input.think, numPredict: 8_192, numContext: 131_072, maxRepairs: 2, seedLadder: "42+retryIndex", windowSize: input.windowSize },
+    windows: windowRecords,
+    wallMs: Date.now() - started,
+  });
+  console.log(JSON.stringify({ phase: "run_done", runId, wallMs: Date.now() - started }));
+  return runId;
+}
+
+// ---------------------------------------------------------------- score
+
+async function score(name: string, runId: string) {
+  const dir = privateDir(name);
+  const record = JSON.parse(await readFile(join(dir, "runs", runId, "run.json"), "utf8")) as {
+    chapter: number; windows: Array<{ output: BatchedWindowOutput | null; calls: Array<{ inputTokens: number; outputTokens: number }>; invalid: unknown[]; failure: string | null }>;
+    wallMs: number; model: string;
+  };
+  const chapter = JSON.parse(await readFile(join(dir, "inputs", `chapter-${record.chapter}.json`), "utf8")) as FrozenChapter;
+  const labels = JSON.parse(await readFile(join(dir, "labels", `chapter-${record.chapter}.json`), "utf8")) as ChapterLabels;
+  const decisions = record.windows.flatMap((window) => window.output?.decisions ?? []);
+  const prediction = assemblePrediction(chapter, decisions);
+  const result = scoreChapter(chapter, labels, prediction);
+  const calls = record.windows.flatMap((window) => window.calls);
+  const summary = {
+    runId,
+    model: record.model,
+    chapter: record.chapter,
+    windows: record.windows.length,
+    failedWindows: record.windows.filter((window) => window.failure).length,
+    repairTurns: record.windows.reduce((sum, window) => sum + window.invalid.length, 0),
+    calls: calls.length,
+    nominalInputTokens: calls.reduce((sum, call) => sum + call.inputTokens, 0),
+    outputTokens: calls.reduce((sum, call) => sum + call.outputTokens, 0),
+    wallMs: record.wallMs,
+    referents: result.referents,
+    deferred: result.deferred,
+    priorLinkAgreement: `${result.priorLink.agree}/${result.priorLink.total}`,
+    priorLinks: { reference: result.priorLink.referenceLinked, predicted: result.priorLink.predictedLinked, bothSame: result.priorLink.bothLinkedSame },
+    pairwise: {
+      precision: Number(result.pairwise.precision.toFixed(3)),
+      recall: Number(result.pairwise.recall.toFixed(3)),
+      f1: Number(result.pairwise.f1.toFixed(3)),
+    },
+    priorDuplicateSignals: record.windows.flatMap((window) => window.output?.priorDuplicates ?? []).length,
+  };
+  await writeJson(join(dir, "runs", runId, "score.json"), { summary, prediction, disagreements: result.disagreements });
+  console.log(JSON.stringify(summary));
+}
+
+// ---------------------------------------------------------------- main
+
+function thinkOption(value: string | undefined): Think {
+  if (value === undefined || value === "false") return false;
+  if (value === "low" || value === "medium" || value === "high") return value;
+  throw new Error(`BATCHED_INVALID_THINK:${value}`);
+}
+
+async function main() {
+  const [command, ...args] = process.argv.slice(2).filter((arg) => arg !== "--");
+  const { values } = parseArgs({ args, options: {
+    chapter: { type: "string", multiple: true }, out: { type: "string" }, in: { type: "string" },
+    model: { type: "string" }, repeat: { type: "string" }, "window-size": { type: "string" }, run: { type: "string" },
+    think: { type: "string" },
+  } });
+  const integer = (value: string | undefined, fallback?: number) => {
+    const n = value === undefined ? fallback : Number(value);
+    if (n === undefined || !Number.isInteger(n) || n < 0) throw new Error(`BATCHED_INVALID_INTEGER:${value}`);
+    return n;
+  };
+  if (command === "freeze") {
+    if (!values.out || !values.chapter?.length) throw new Error("usage: freeze --chapter N --out NAME");
+    await freeze(values.chapter.map((value) => integer(value)), values.out);
+  } else if (command === "run") {
+    if (!values.in || !values.model || values.chapter?.length !== 1) throw new Error("usage: run --in NAME --chapter N --model MODEL [--repeat K]");
+    await run({
+      name: values.in, chapter: integer(values.chapter[0]), model: values.model,
+      repeat: integer(values.repeat, 1), windowSize: integer(values["window-size"], 20),
+      think: thinkOption(values.think),
+    });
+  } else if (command === "score") {
+    if (!values.in || !values.run) throw new Error("usage: score --in NAME --run RUN_ID");
+    await score(values.in, values.run);
+  } else {
+    console.log("identity-batched: freeze | run | score (see file header)");
+  }
+}
+
+await main();
