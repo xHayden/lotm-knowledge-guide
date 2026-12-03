@@ -140,6 +140,14 @@ answers and probabilities; it does not generate explanatory prose. See
 [the Jev guide](https://www.langchain.com/blog/building-a-harness-with-jev)
 and [our audit workflow](./docs/jev-audit.md).
 
+**Cost, December 2026:** Jev is no longer free, and Gateway chat models
+(Luna) were always billed. Paid Jev and Gateway runs are optional diagnostics.
+Before one, estimate its cost from measured receipts
+(`node scripts/model-spend-ledger.mjs`) and get Hayden's approval. Prefer local
+models for offline validation. `.env.local` selects local models; a Gateway
+run needs an explicit, approved override. Earlier approvals for broad or
+repeated Jev use were tied to promotional pricing and have lapsed.
+
 Use `pnpm audit:jev` for read-only historical failure classification. Categories
 cover object-instance conflation, role-holder capture, impersonation/persona
 conflation, missing connections, prose reference corruption, designation
@@ -155,7 +163,7 @@ for Hayden's September 2026 examples, `--sample N` for discovery, and
 complete private traces. A full trace export and its smaller model packet have
 different coverage: only the supplied packet was inspected by Jev.
 
-Every offline audit packet runs at least three times. Preserve disagreements, abstentions,
+When a Jev audit is approved, each packet runs at least three times. Preserve disagreements, abstentions,
 probabilities, exact requests, provider metadata, usage, and errors in ignored
 `.data/jev-audit/` directories. They contain copyrighted source and private
 model traces: never commit or expose them through the reader. Validate source
@@ -184,9 +192,9 @@ authoritative component requires separate implementation and the production
 failure/control replay requirements above. Read actual Gateway cost metadata
 rather than assuming promotional pricing lasts.
 
-Use Jev broadly for the approved promotional audit and counterfactual/control
-tests; this is not the production spending policy. With external data-sharing
-scope approved, `--all-entities --source-range START:END` audits a full prefix.
+Broad Jev use was approved only for the September 2026 promotional audit; that
+approval has lapsed. With external data-sharing scope and a cost estimate
+approved, `--all-entities --source-range START:END` audits a full prefix.
 `--cases FILE` runs bounded decision experiments with expected labels excluded
 from model state. Keep provider confidence separate from choice probability
 and from source epistemic status. Calibrate by task and held-out examples;
@@ -212,9 +220,9 @@ The production `JEV_CLAIM_SHADOW` pilot is explicitly opt-in and observational:
 it evaluates support, ownership and structure inside component review, saves
 typed suggested repair routes, and never changes acceptance or identity. See
 the current pipeline map for prefix consent, traffic caps, caching and retry
-behavior. Do not apply its traffic cap to offline validation: use broad and
-repeated Jev tests now, with an explicit audit-only override, while retaining
-bounded single-pass work in production. This is not yet an automated repair
+behavior. Offline validation may lift its traffic cap only with an explicit
+audit-only override and an approved cost estimate; production stays bounded
+single-pass work. This is not yet an automated repair
 loop or proof of the $10 full-run budget.
 
 For a future production flag-and-repair loop, route findings to the existing
