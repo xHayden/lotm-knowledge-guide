@@ -221,6 +221,291 @@ Findings:
   real chapter text. The synthetic recall test is a capability smoke check,
   not semantic validation.
 
+## Phase 1 measurements (December 3)
+
+**Setup.**
+
+- Code: `pnpm audit:identity-batched freeze|run|score`
+  (`packages/ingest/src/audit/identity-batched-*.ts`).
+- Inputs: frozen privately for Chapters 1–21 in
+  `.data/identity-batched-eval/ch1-21-20261203/`. Labels are kept separate,
+  and the mechanical leak check passed.
+- Requests:
+  - about 20 referents per window, cut at block boundaries;
+  - `num_ctx` 131072, `num_predict` 8192, up to 2 repair turns;
+  - thinking off unless a row says otherwise.
+- Repeats: one per row, except v4 and v5 on Chapters 6, 12 and 17 (three
+  each). See the determinism note below.
+- Scoring:
+  - F1 is entity-level and pairwise, measured against the published binding.
+  - "Prior links" counts referents whose prior, or new entity, agrees with the
+    published binding.
+  - The published binding came from Luna-era runs. It is a reference, not
+    gold.
+
+**Representation iterations on Chapter 3 (dev chapter), `gemma4:26b-mlx`:**
+
+| Version | Change | Failed windows | Repairs | Deferred | Prior links | P | R | F1 | Wall |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| v1 | Bare `same` lists | 0 | 0 | 0 | 71/78 | 1.00 | 0.65 | 0.79 | 53 s |
+| v2 | Inline candidate names; lexical `earlierMentions` | 0 | 0 | 0 | 67/78 | 0.82 | 0.73 | 0.77 | 64 s |
+| v3 | `m`/`cmp` comparison rows; required `mustCompare` rows | 2 | 7 | 34 | 35/44 | 0.55 | 0.60 | 0.57 | 310 s |
+| v4 | `hm` must say what the candidate is; candidate kinds shown; joined handles exempt | 1 | 6 | 23 | 45/55 | 0.70 | 0.74 | 0.72 | 573 s |
+| v4, think low | | 1 | 8 | 24 | 51/54 | 1.00 | 0.50 | 0.67 | 33 min |
+
+In the batch shape, 26B matched mostly on surface wording. It joined Church of
+Evernight to Evernight Goddess, and a department to a different university. It
+copied names into `hm`. It refused required comparisons, so repairs churned and
+windows were deferred. Thinking made this slower without fixing it.
+
+**`inkling-2-mini:26b-a5b-nvfp4`, v4, thinking off:**
+
+| Chapter | Role | Windows | Calls | Nominal input | Output | Wall | Prior links | P | R | F1 | Duplicate signals |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | dev | 4 | 4 | 166k | 8.6k | 201 s | 73/78 | 0.92 | 0.95 | 0.93 | 0 |
+| 19 | held out | 3 | 4 | 197k | 9.0k | 258 s | 56/58 | 0.94 | 0.79 | 0.86 | 1 |
+| 8 | held out | 4 | 4 | 221k | 8.0k | 253 s | 80/88 | 0.89 | 0.70 | 0.78 | 0 |
+| 14 | held out | 3 | 4 | 220k | 12.5k | 303 s | 59/65 | 0.80 | 0.77 | 0.78 | 2 |
+| 20 | held out | 5 | 7 | 601k | 16.5k | 519 s | 99/110 | 0.86 | 0.91 | 0.89 | 2 |
+
+Across these 19 windows, none failed and nothing was deferred. The largest
+output was 3,538 tokens, 43% of the ceiling. Fifteen windows were accepted on
+the first attempt (79%, below the 95% bar). All four repairs were the
+one-prior rule:
+
+- Two were the corpus's Beyonder / Beyonders duplicate, and the model then
+  reported it in `priorDuplicates`.
+- One was pound / gold pound, joined across windows.
+- One was "Klein and Benson", marked same as both Klein and Benson. The repair
+  feedback offered only "keep one, mark the other uncertain, report a
+  duplicate". The model followed it: it kept Klein and reported **Klein ~
+  Benson as a prior duplicate**. That is a false positive on a named control,
+  and a stop-early signal under the criteria below. The feedback caused it,
+  which is what v5 changes.
+
+Nominal input counts cached prefix tokens: Ollama reports cached and fresh
+prompt tokens together.
+
+**Triage of held-out disagreements** (Claude's reading of the source, not yet
+confirmed by Hayden):
+
+- **Batched miss from what the model was shown:**
+  - "Audrey's father" (Ch 8): an exact-name prior was never compared. Its
+    production card had `exactMatch` false.
+  - "Daly" / "Spirit Medium" and "two-floored bungalow" / "Welch's rented
+    place" (Ch 14): name/description pairs in nearby blocks that share no word
+    were never suggested.
+- **Batched judgment error:**
+  - "Klein and Benson" joined to Klein (Ch 20), plus the duplicate signal
+    above.
+  - An address joined to its street (Ch 20).
+  - A five-pound note joined to the currency (Ch 20).
+  - A second "Nighthawk" joined to Dunn Smith (Ch 14). This follows a corpus
+    defect: Dunn's page carries "Nighthawk" as a designation, and the reference
+    makes the same join for the first "Nighthawk".
+- **Reference questionable, batched plausible:**
+  - "Gatekeeper" kept apart from Ince Zangwill (Ch 19): a class title, not the
+    person.
+  - A greeting phrase kept apart from the deity (Ch 8).
+  - "Beyonder" as the concept, not the serial killer (Ch 20).
+- **Corpus prior duplicates, either link defensible:** Beyonder / Beyonders,
+  Church / Church of Evernight, pound / gold pound.
+- **Unresolved:** a ghost ship joined to an earlier three-masted sailboat;
+  "Keeper of the Sea"; "The Fool" as the tarot card or Klein's persona; "hidden
+  god"; and the grade/label pairs of Ch 19.
+
+**v5** (built from the triage of Chapters 8, 14, 19 and 20):
+
+- Exact-name routing adds priors whose name or designation equals the text
+  under the pipeline's `normalizeIdentityText`.
+- `earlierMentions` adds earlier referents in the same or the preceding block
+  ("nearby").
+- Repair feedback for two priors lists the alternatives neutrally (one of
+  them, something else such as a group or part, or a duplicate pair).
+- One scope sentence: a house is not its street, a coin is not its currency,
+  and a group named together is not either member.
+
+**v4 / v5 / v5 without nearby, inkling, thinking off** (F1 / prior links). For
+v5, Chapters 6, 12 and 17 were fresh and 8, 14, 19 and 20 were dev. The
+no-nearby arm was chosen after seeing all seven, so all seven are now dev:
+
+| Chapter | Referents | v4 | v5 | v5 without nearby (= v6) |
+| --- | ---: | --- | --- | --- |
+| 6 | 56 | 0.837 / 53 | 0.837 / 55 | 0.889 / 55 |
+| 8 | 88 | 0.780 / 80 | 0.759 / 82 | 0.714 / 79 |
+| 12 | 48 | 0.864 / 42 | 0.864 / 42 | 0.889 / 42 |
+| 14 | 65 | 0.784 / 59 | 0.917 / 62 | 0.945 / 64 |
+| 17 | 67 | 0.792 / 61 | 0.741 / 59 | 0.745 / 59 |
+| 19 | 58 | 0.857 / 56 | 0.824 / 56 | 0.857 / 56 |
+| 20 | 110 | 0.886 / 99 | 0.932 / 102 | 0.933 / 99 |
+| Mean F1 / links of 492 | | 0.829 / 450 | 0.839 / 458 | 0.853 / 454 |
+
+On the chapters fresh to v5, v5 tied v4 on 6 and 12 and lost on 17. Its
+gains are on the chapters its changes came from.
+
+- **v5 fixed:**
+  - "Audrey's father" now reaches its prior, through exact-name routing.
+  - The bungalow joins Welch's house.
+  - "Klein and Benson" stays apart from both, with no duplicate signal (the
+    neutral repair feedback).
+  - The five-pound note stays apart from the currency.
+  - The second "Nighthawk" stays apart from Dunn.
+  - Iron Age joins Fifth Epoch.
+- **Daly / "Spirit Medium":** the pair the nearby arm targeted. With nearby
+  mentions on, v5 still split Daly. Without them (v6), both Daly mentions
+  join the reference prior.
+- **Still wrong in v5 and v6:** "No. 3 Zouteland Street" is joined to the
+  street.
+- All the fixes above hold in v6 (checked per referent).
+- **Window format** across all v4/v5 inkling runs:
+  - none failed and none deferred;
+  - peak output was 3,538 tokens, 43% of the ceiling;
+  - first-attempt acceptance in the no-nearby runs was 18/23 windows (78%).
+- **Repairs in the no-nearby runs:**
+  - three were one-prior conflicts (Beyonder / Beyonders twice; "Klein and
+    Benson" as both, after which the model chose neither);
+  - two removed comparisons with later-window handles;
+  - one was an incomplete window answer.
+
+**Determinism.** The 18 repeated runs (v4 and v5 on Chapters 6, 12 and 17)
+were byte-identical in every request and output, including when interleaved
+with other arms. The consolidation runs also reproduced the no-nearby window
+outputs byte for byte (7/7 chapters). On this runtime (Ollama, inkling NVFP4, the 42+retry seed
+ladder), extra repeats measured nothing. That does not show marginal flips
+are impossible elsewhere, so three repeats stay required before an adoption
+claim.
+
+**Where recall is lost (v5 without nearby, seven chapters).** 87 of 492
+decisions (18%) have an empty `cmp`. Among the reference joins the run
+missed:
+
+| Miss type | No row for the needed handle | `different` | `uncertain` | Handle never shown |
+| --- | ---: | ---: | ---: | ---: |
+| Prior link (18) | 10 | 3 | 2 | 3 |
+| Within-chapter pair (28) | 21 | 3 | 4 | — |
+
+Fifteen of the 21 pair omissions are within a single window. The dominant
+failure is omission, not wrong judgment. The model often writes a correct
+meaning `m`, but no comparison row for the handle that would join it, so the
+referent defaults to new. Nearby retrieval did not change that: the no-nearby
+arm lost Ch 8 and did not restore Ch 17, which refutes the idea that nearby
+mentions crowded out the right comparison.
+
+**Consolidation turn (not adopted).** After the windows, one more user turn
+lists the entities formed by the model's own decisions. Each entity shows up to
+six members with their meanings, and a new entity also shows its retrieved
+candidate priors. The model may join entities, or link a new one to a prior.
+The window outputs were byte-identical to the no-nearby runs, so this turn was
+the only variable.
+
+- **v1, bare `merges`:**
+  - Mean F1 0.801. F1 fell on 6 of 7 chapters; only Ch 8 rose (0.714 →
+    0.813).
+  - Of 60 merges, 24 agree with the reference and 35 do not.
+  - Many disagreeing rows give the model's own reason that the pair is
+    distinct. Examples: "Red Moonlight Street is a street, not the crimson
+    moon"; "r17 is Klein and Benson as a pair; r61 is Benson alone". The format
+    could not report a checked pair as different, and code joined every row.
+  - It did find real misses: Dunn and the gray-eyed policeman, the four
+    grade/danger-label pairs, the bronze mirrors, Leonard and the young
+    officer, and the Captain.
+- **v2, a `same | different | uncertain` verdict after each reason; only same
+  joins:**
+  - Run with verified window reuse (below).
+  - Mean F1 0.863, against 0.853 without the turn. The gain is all from Ch 17
+    (0.745 → 0.857): the Captain joins Dunn Smith, the young officer joins
+    the young police inspector, and Tingen joins Tingen City.
+  - It lost Ch 8 (0.714 → 0.702) and Ch 14 (0.945 → 0.912), and changed
+    nothing elsewhere.
+  - It marked v1's correct joins uncertain (the mirrors, the airship, the
+    Storm).
+  - It spent its 60-row cap re-checking pairs already joined (three chapters
+    hit the cap).
+  - It added a part/whole join (Seventh Unit with Special Operations
+    Department) and a handle slip (a ghost-ship row citing another entity's
+    handle).
+- **Decision:** an extra pass for +0.01 mean F1 from one chapter, with new
+  false joins of a known shape, is not supported. `--consolidate` stays
+  available offline, with both versions recorded.
+
+**v6** is v5 without the nearby mentions. Its window requests are
+byte-identical (sha256, 23/23 windows) to the recorded no-nearby runs, so
+those results are v6's.
+
+**Tooling:** `run --reuse-windows RUN_ID` skips a window call only when the
+rebuilt request hashes equal to the recorded one under the same model,
+thinking and window size. Otherwise it aborts. The run records `reusedFrom`.
+
+**Held-out (v6, Chapters 4, 10, 16 and 21; not used for iteration before this
+run):**
+
+| Chapter | Referents | Windows | First attempt | Peak output | Wall | Prior links | P | R | F1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 82 | 4 | 4 | 1,835 | 220 s | 77/82 | 0.94 | 0.71 | 0.81 |
+| 10 (×3) | 60 | 3 | 3 | 2,422 | 167–188 s | 57/60 | 0.93 | 0.97 | 0.95 |
+| 16 | 84 | 4 | 2 | 2,431 | 365 s | 81/84 | 0.98 | 0.93 | 0.96 |
+| 21 | 72 | 3 | 2 | 2,769 | 280 s | no reference | | | |
+
+- **Overall:** mean F1 0.905 over 4, 10 and 16, and 215/226 prior links.
+  First-attempt acceptance was 11/14 windows (79%). None failed and none were
+  deferred. Ch 10's three repeats were byte-identical.
+- **Chapter 21 cannot be scored.** The published corpus ends at Chapter 20,
+  so the reference binds none of its 72 referents. Its F1 of 0 is not a
+  measurement. The scorer now reports `referenceBound` so this is visible.
+- **Repairs:** the corpus's Beyonder / Beyonders duplicate in Chapters 16 and
+  21, and the "civilian staff member" / "civilian staff" pair in Chapter 16.
+  The repairs passed.
+- **Omission again:**
+  - Ch 4 left `cmp` empty on 48 of 82 decisions.
+  - All five of its prior misses have an empty `cmp`, though the meaning was
+    right. In four, the reference prior was the first candidate shown:
+    George III, the brass revolver twice, and God of Craftsmanship → God of
+    Steam and Machinery. For Tingen → City of Tingen it was the second.
+  - Ch 4's pair misses include the revolver pair, and Roselle Gustav with
+    "first Consul", "Consul" and "Emperor Caesar".
+  - Ch 16's "Blackthorn Security Company" has the meaning "current name of the
+    small mercenary squad", but no row for that prior.
+- **Control failure (Ch 10):** "original owner of this body" was marked same
+  as p1 (Zhou Mingrui, the protagonist). This is the Original-Klein-vs-Klein
+  control and must stay distinct, so it is a judgment error on a named defect
+  shape.
+- **Known residual:** "No. 36 Zouteland Street" joined to the street (Ch 16),
+  the same shape as Chapter 20's address.
+- **No reference binding, batched plausible:** Awwa joined to Awwa County;
+  "Tribunal" joined to tribunals.
+- **Reference questionable, batched plausible:** "Enmat beer" kept apart from
+  Enmat, and "Southville beer" from Southville. The reference joins each
+  pair.
+- **Unresolved:**
+  - Diary-like notes joined to the earlier notes.
+  - "Nighthawk" as Klein's cover, joined to a Nighthawk prior. This is the
+    corpus's four-page defect.
+  - Police / Public Security Officers.
+  - "Zoeterland" / "Zouteland" spelling variants kept apart.
+
+**Against the stop criteria:**
+
+- **Going to Chapters 1–20** needs ≥95% first-attempt windows and F1 ≥ 0.90.
+  The held-out mean F1 (0.905) clears the F1 bar on average, but Chapter 4
+  does not (0.81), and first-attempt acceptance is 79%. The one control
+  failure would stop an adoption claim.
+- **Early-stop criterion:** a duplicate false positive on a control. It was not
+  triggered. The only `priorDuplicates` signals were the corpus's Beyonder /
+  Beyonders (Chapters 16 and 21) and civilian staff member / civilian staff
+  (Chapter 16).
+- **The first-attempt bar may not be reachable on this corpus.** Most repairs
+  are the model correctly meeting a corpus duplicate (Beyonder / Beyonders)
+  that will recur in every chapter until the corpus is cleaned. Whether a
+  passed repair on a known duplicate should count against the bar is
+  Hayden's call.
+
+**Next measured lever:** across the ten scored v6 runs, 16 prior misses had the
+reference prior shown but got no row for it. It was ranked 1st in 7 of them,
+2nd in 4, and 4th to 7th in 5. Only 46% of decisions compared their
+top-ranked candidate at all. Requiring rows for the top retrieved candidates
+is selection, not judgment. It is the next arm, measured on dev chapters
+(4, 10 and 16 are now dev too) before any fresh held-out chapter.
+
 ## Offline evaluation
 
 - **Inputs:** frozen privately under `.data/identity-batched-eval/`. For each

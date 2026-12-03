@@ -221,3 +221,37 @@ rewriting the history above.
   life of the worker.
 - **Not changed:** the joint-gate release rule (direction item 3) awaits
   Hayden's decision.
+
+## December 3: window-batched identity prototype (offline)
+
+Design, measurements and every arm, including the failed ones:
+[identity-batched-windows-design-2026-12-02.md](./identity-batched-windows-design-2026-12-02.md).
+Code: `pnpm audit:identity-batched` (offline only; it never writes corpus
+state). Runs: `.data/identity-batched-eval/ch1-21-20261203/runs/` (private).
+
+- **Model:** `inkling-2-mini:26b-a5b-nvfp4`, thinking off. `gemma4:26b-mlx`
+  failed the batch format, and Hayden judged 31B too heavy.
+- **What worked:**
+  - About 20 referents per request over a shared, cached prefix.
+  - Exact-name routing.
+  - Neutral repair feedback, which removed v4's false "Klein ~ Benson"
+    duplicate signal.
+  - One scope sentence (house/street, coin/currency, group/member).
+- **What did not:**
+  - Nearby-block retrieval (v5), removed in v6.
+  - A whole-chapter consolidation turn: v1 joined pairs its own reasons
+    called distinct; v2 was neutral at an extra call.
+  - Thinking on 26B.
+- **Held-out v6 (Chapters 4, 10, 16):**
+  - Mean F1 0.905 against the published bindings.
+  - 79% of windows accepted first time; none failed or deferred.
+  - Repeats were byte-identical.
+  - One control error: "original owner of this body" was joined to the
+    protagonist.
+  - Chapter 21 has no reference.
+- **Dominant failure:** omission. The model writes the right meaning but no
+  comparison row for the right candidate. Next arm: required rows for the top
+  retrieved candidates.
+- **Chapter bookkeeping:**
+  - Dev: 3, 4, 6, 8, 10, 12, 14, 16, 17, 19, 20.
+  - Unseen with a reference: 1, 2, 5, 7, 9, 11, 13, 15, 18.
