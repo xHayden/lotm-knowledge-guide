@@ -794,6 +794,40 @@ pages, repairs, harder later decisions) grows with the corpus.
   no union across reference-distinct controls (Klein vs Benson, Original
   Klein vs Klein at Chapter 10).
 
+### Throughput (run d, Chapter 3)
+
+Run d takes about 2 hours per chapter. At that rate 1,430 chapters would need
+about 4 months on this machine, so throughput is now the largest scale risk.
+The split below comes from the raw Ollama responses in the private trail
+(`prompt_eval_*` and `eval_*` fields), totaled per operation.
+
+| Operation | Calls | Wall (min) | Prefill | Decode | Prompt cached |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| component review | 196 | 39.8 | 20.6 | 18.9 | 33% |
+| extraction, all passes | 23 | 37.9 | 6.9 | 30.9 | 0–51% |
+| naming heading + admission | 158 | 17.9 | 16.5 | 1.2 | 0% |
+| identity windows | 10 | 15.3 | 6.0 | 9.3 | 62% |
+| entity digests | 74 | 10.0 | 2.2 | 2.9 | 0% |
+| editorial (plan, write, verify) | 90 | 5.3 | 4.1 | 0.8 | 0% |
+| recap and embeddings | 218 | 2.8 | | | |
+| **all model calls** | | **128.9** | **56.5** | **65.1** | |
+
+Findings:
+
+- **Prefill runs at about 650 tokens/s and decode at about 65 tokens/s**,
+  matching the Phase 0 probe. The cost comes from the number of calls, not
+  from unusually large prompts or outputs.
+- **Four relationship-extraction attempts each produced 16,384 tokens** of the
+  same runaway output (15.5 minutes). Commit 6edc5b0 sends a budget stop
+  straight to the existing split when one is available.
+- **Naming, digests and editorial reuse no prompt cache.** Consecutive naming
+  prompts share only about 450 tokens; the rest is entity-specific. Reordering
+  them would save little.
+- **Ollama served one request at a time.** Its MLX runner logged "automatic
+  parallelism parallel=1", sized for the model's full 262,144-token context,
+  and the pipeline also issues its calls one at a time. Whether more slots
+  raise total throughput for this sparse model is measured separately.
+
 ## Offline evaluation
 
 - **Inputs:** frozen privately under `.data/identity-batched-eval/`. For each
