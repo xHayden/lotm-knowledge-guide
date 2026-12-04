@@ -339,3 +339,43 @@ was the batched-windows closed-loop launch (`IDENTITY_BATCHED_WINDOWS=1`,
   kind keep-prior paths, `IDENTITY_OWNS_MENTIONS=0`, editorial, historian,
   coverage, publish and transport off-arms). Each touches live request
   construction or the component-kind island and needs its own golden.
+
+## December 4, evening: what a chapter costs, and the first levers
+
+[Token budget](./token-budget-2026-12-04.md) measured run e's chapters at
+about 700 times their own length in input tokens and 45 times in output.
+Component review is the largest consumer, then identity windows (on long
+chapters), naming and extraction. Results so far, all on recorded run e
+inputs:
+
+- **Single-call component review** (`COMPONENT_REVIEW_SINGLE_CALL`, off by
+  default). Measured on Chapter 6: 2–3× cheaper, but it accepts claims filed
+  under the wrong owner, so it is not a replacement. The reasoning turn is what
+  checks ownership.
+- **The reviewer's own noise.** Two byte-identical Luna replays of the
+  Chapter 6 review agreed on 84% of 339 candidates. The disagreements are
+  marginal calls: considered against chosen, paraphrase strictness, and the
+  owner of a shared fact. Agreement with one recorded run is therefore not
+  pass/fail evidence for an arm. Compare against a repeated baseline and
+  inspect clear errors.
+- **Blind ownership routing** (a cheap "whose fact is this?" question). It was
+  parked because none of its wordings routed well. The wording itself encodes
+  an ownership policy for reported speech and shared facts, and the agent
+  reviewer applies that policy inconsistently.
+- **Edge components by ordered endpoint pair** (`COMPONENT_REVIEW_EDGE_GROUPS`,
+  off by default). On Luna, Chapter 6 went from 82 to 69 reviews, and the
+  decisions stayed within the noise floor. The inkling replay is queued.
+- **mustCompare liveness** (`IDENTITY_MUST_COMPARE_CAP`, on by default). Run e
+  reached 39 identical-text referents in one chapter, past the 16-row answer
+  limit. Without the cap that forces a join or fails the chapter closed.
+- **Naming chapter prefix** (`IDENTITY_NAMING_CHAPTER_PREFIX`, off by
+  default). Naming took 9–37 model-minutes per chapter, almost all of it
+  re-prefilled source. On Luna, Chapter 6 admissions shifted toward
+  contextual (97% to 91% agreement with recorded). The inkling replay is
+  queued.
+- **Observations pass.** Half of its candidates are rejected in review (run e
+  Chapters 3, 4, 6 and 7), mostly because an actor's action is filed under
+  the prop it touches. That follows from the task's "For every registry topic,
+  enumerate…" coverage instruction. Inkling extraction arms are queued for
+  removing it and for adding a binding sentence. Luna is not representative
+  here: it writes 36 observations where inkling writes 84.
