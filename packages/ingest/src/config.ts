@@ -373,7 +373,8 @@ const environmentSchema = z.object({
   RESOLVER_CONJUNCTION_GUARD: z.enum(["0", "1"]).optional(),
   // TODO(resolver arms, 2026-08-12): three further resolver arms were
   // candidate-built and replay-validated against byte-proven ch1-10 audit
-  // packets (.replay-resolver-arms.mjs, 11-case fixture, all packets cache-
+  // packets (.replay-resolver-arms.mjs, since removed; see git history;
+  // 11-case fixture, all packets cache-
   // HIT the production resolver cache) and NONE converged 3/3 with controls,
   // so no flag is registered and no prompt/demonstration bytes changed:
   // - RESOLVER_TITLE_APPOSITION ("TITLE, ProperName" apposition continues

@@ -2560,8 +2560,6 @@ async function ensureEditorialVersions(
   };
 }
 
-// Exported for the .replay-rich-summary.mjs battery (production generation
-// path on reconstructed inputs); production callers are unchanged.
 export async function generateEditorialBatch(
   config: IngestionConfig,
   inputs: EditorialInput[],
