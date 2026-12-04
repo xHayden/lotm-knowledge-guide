@@ -528,6 +528,13 @@ violations back to the model as repair turns, never as decisions:
 - a prior continued only through a referent that retrieved it;
 - missing exact-string `mustCompare` rows.
 
+`mustCompare` holds at most the 16 rows an answer can carry
+(`IDENTITY_MUST_COMPARE_CAP`, default on). Past the cap it keeps the exact-name
+priors and the nearest earlier identical-text mentions; below it the list is
+unchanged. Uncapped (`0`), 17 earlier identical mentions that are not one
+entity left no acceptable answer that did not join them. Run e's Chapters 1–8
+reached 39 identical protagonist mentions in one chapter.
+
 Code groups the model's own `same` rows into components. A prior anchors on a
 member whose candidate set offered it. The decisions and accepted comparison
 records then map onto the comparison owner's contracts. Every window row

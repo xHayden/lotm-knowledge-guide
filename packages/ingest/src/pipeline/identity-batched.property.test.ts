@@ -23,6 +23,7 @@ import {
   batchedWindowOutputSchema,
   buildWindowMessages,
   componentsOf,
+  maxCmpRows,
   mustCompareFor,
   planWindows,
   priorFromCandidateCard,
@@ -32,6 +33,7 @@ import {
   type BatchedWindowOutput,
   type FrozenChapter,
   type FrozenReferent,
+  type RequestArm,
 } from "./identity-batched-core";
 import {
   assembleBatchedReview,
@@ -264,8 +266,8 @@ describe("batched controller soundness", () => {
           };
           if (accepts(chapter, windows, index, accepted, output)) chosen = output;
         }
-        // Liveness: the non-joining answer is always acceptable (precondition:
-        // no referent has more than 16 mustCompare handles; see the it.fails below).
+        // Liveness: the non-joining answer is always acceptable (mustCompare is
+        // capped at the cmp row limit; see the liveness block below).
         if (!chosen) {
           chosen = conservativeOutput(chapter, window);
           expect(windowIssues(chapter, windows, index, accepted, chosen)).toEqual([]);
@@ -329,33 +331,63 @@ describe("batched controller soundness", () => {
     }), { numRuns: 250 });
   });
 
-  // mustCompare lists every earlier referent with identical normalized text
-  // (exact string equality), each needing its own cmp row unless already in
-  // the referent's entity, while the window schema caps cmp at 16 rows. With
-  // 17 earlier identical-text referents that are not one entity, no answer is
-  // acceptable without joining: the 18th mention must either be marked same
-  // as an earlier one (code-forced identity) or the window exhausts its
-  // repairs and the chapter fails closed. Minimal counterexample: 18
-  // referents with the same text ("the man") in one window. Not observed in
-  // the frozen Chapters 1-21 inputs (max 4 identical texts, max 4 mustCompare).
-  it.fails("KNOWN COUNTEREXAMPLE: a non-joining answer is always acceptable", () => {
-    fc.assert(fc.property(fc.integer({ min: 1, max: 30 }), (count) => {
-      const referents = Array.from({ length: count }, (_, index): FrozenReferent => ({
-        r: `r${index + 1}`, text: "the man", kind: "person", b: `b${index + 1}`, quote: "the man", candidates: [], exact: [],
-      }));
-      const chapter: FrozenChapter = {
-        format: BATCHED_INPUT_FORMAT, chapter: 3,
-        source: referents.map((referent) => ({ b: referent.b, text: "the man" })),
-        priors: [], distinctions: [], referents,
+  // mustCompare lists earlier referents with identical normalized text (exact
+  // string equality), each needing its own cmp row unless already in the
+  // referent's entity, while the window schema caps cmp at 16 rows. Uncapped,
+  // 17 earlier identical-text referents that are not one entity left no
+  // acceptable non-joining answer: the 18th mention had to be marked same as
+  // an earlier one (code-forced identity) or the window exhausted its repairs
+  // and the chapter failed closed. Minimal counterexample: 18 referents with
+  // the same text ("the man") in one window. Observed scale: run e's frozen
+  // Chapters 1-8 inputs have up to 39 identical-text referents (one protagonist
+  // name, coreferent, so the forced join happened to be right).
+  const sameTextChapter = (count: number): FrozenChapter => {
+    const referents = Array.from({ length: count }, (_, index): FrozenReferent => ({
+      r: `r${index + 1}`, text: "the man", kind: "person", b: `b${index + 1}`, quote: "the man", candidates: [], exact: [],
+    }));
+    return {
+      format: BATCHED_INPUT_FORMAT, chapter: 3,
+      source: referents.map((referent) => ({ b: referent.b, text: "the man" })),
+      priors: [], distinctions: [], referents,
+    };
+  };
+  const conservativeRun = (chapter: FrozenChapter, arm: RequestArm) => {
+    const windows = planWindows(chapter.referents, batchedWindowSettings.windowSize);
+    const accepted: BatchedDecision[] = [];
+    for (const [index, window] of windows.entries()) {
+      const output: BatchedWindowOutput = {
+        decisions: window.map((r) => ({
+          r, m: `meaning of ${r}`,
+          cmp: mustCompareFor(chapter, r, arm).map((h) => ({ h, hm: `meaning of ${h}`, rel: "uncertain" as const })),
+          ifNoPrior: "new" as const, dk: null, dt: null,
+        })),
+        priorDuplicates: [],
       };
-      const windows = planWindows(referents, batchedWindowSettings.windowSize);
-      const accepted: BatchedDecision[] = [];
-      for (const [index, window] of windows.entries()) {
-        const output = conservativeOutput(chapter, window);
-        expect(accepts(chapter, windows, index, accepted, output)).toBe(true);
-        accepted.push(...output.decisions);
+      if (!batchedWindowOutputSchema.safeParse(output).success || windowIssues(chapter, windows, index, accepted, output, arm).length) return false;
+      accepted.push(...output.decisions);
+    }
+    return true;
+  };
+  it("a non-joining answer is always acceptable", () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 40 }), (count) => {
+      expect(conservativeRun(sameTextChapter(count), {})).toBe(true);
+    }), runs);
+  });
+  it("keeps the nearest earlier identical mentions at the cap and changes nothing below it", () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 40 }), (count) => {
+      const chapter = sameTextChapter(count);
+      for (const referent of chapter.referents) {
+        const capped = mustCompareFor(chapter, referent.r);
+        const full = mustCompareFor(chapter, referent.r, { uncappedMustCompare: true });
+        expect(capped.length).toBeLessThanOrEqual(maxCmpRows);
+        if (full.length <= maxCmpRows) expect(capped).toEqual(full);
+        else expect(capped).toEqual(full.slice(-maxCmpRows));
       }
     }), runs);
+  });
+  it("IDENTITY_MUST_COMPARE_CAP=0 restores the former unanswerable case", () => {
+    expect(conservativeRun(sameTextChapter(17), { uncappedMustCompare: true })).toBe(true);
+    expect(conservativeRun(sameTextChapter(18), { uncappedMustCompare: true })).toBe(false);
   });
 });
 

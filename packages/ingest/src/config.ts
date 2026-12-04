@@ -99,6 +99,11 @@ const environmentSchema = z.object({
   // compact list of earlier decisions (bounded prompt); "compact" also asks
   // for cmp rows only for same/uncertain candidates. Experimental arms.
   IDENTITY_BATCHED_REQUEST: z.enum(["full", "decided", "compact"]).optional(),
+  // Default on: a window referent's mustCompare list holds at most the 16
+  // rows an answer can carry, keeping the nearest earlier identical-text
+  // mentions (unchanged below the cap). "0" lists every earlier identical
+  // mention, which made 17+ non-coreferent identical mentions unanswerable.
+  IDENTITY_MUST_COMPARE_CAP: z.enum(["0", "1"]).optional(),
   // Contrast the exact supplied mention with a rank held by a person. "0"
   // restores the previous comparison system prompt byte-for-byte for A/B.
   IDENTITY_REVIEW_REFERENT_SCOPE: z.enum(["0", "1"]).optional(),

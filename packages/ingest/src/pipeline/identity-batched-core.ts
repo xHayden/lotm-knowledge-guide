@@ -253,7 +253,11 @@ export function exactPriorsFor(chapter: FrozenChapter, referent: FrozenReferent)
  * Offline arm (December 4): the full conversation grew to 84-88k prompt tokens
  * by window 6, and all-different rows were ~85% of window output.
  */
-export type RequestArm = { consolidate?: boolean; compact?: boolean; decidedList?: boolean; sparseCmp?: boolean };
+export type RequestArm = {
+  consolidate?: boolean; compact?: boolean; decidedList?: boolean; sparseCmp?: boolean;
+  /** IDENTITY_MUST_COMPARE_CAP=0: list every earlier identical-text referent (former behavior). */
+  uncappedMustCompare?: boolean;
+};
 const usesDecidedList = (arm: RequestArm) => Boolean(arm.compact || arm.decidedList);
 const usesSparseCmp = (arm: RequestArm) => Boolean(arm.compact || arm.sparseCmp);
 
@@ -276,11 +280,19 @@ export function chapterMatchesFor(chapter: FrozenChapter, r: string) {
   return matches;
 }
 
+/** The window answer's cmp row cap (batchedWindowOutputSchema). */
+export const maxCmpRows = 16;
+
 /**
  * Comparisons the model must answer, selected by exact string equality only:
- * exact-name priors, and earlier referents with identical text.
+ * exact-name priors, and earlier referents with identical text. The list never
+ * demands more rows than an answer can hold: past maxCmpRows it keeps the
+ * nearest earlier identical mentions (source order). A same row to any of them
+ * reaches the rest through the model's own earlier same rows; otherwise, with
+ * 17 earlier identical-text referents that are not one entity, no non-joining
+ * answer was acceptable. Below the cap the list is unchanged.
  */
-export function mustCompareFor(chapter: FrozenChapter, r: string) {
+export function mustCompareFor(chapter: FrozenChapter, r: string, arm: RequestArm = {}) {
   const index = chapter.referents.findIndex((referent) => referent.r === r);
   const referent = chapter.referents[index];
   if (!referent) return [];
@@ -288,7 +300,10 @@ export function mustCompareFor(chapter: FrozenChapter, r: string) {
   const earlier = chapter.referents.slice(0, index)
     .filter((other) => identityText(other.text) === text)
     .map((other) => other.r);
-  return [...exactPriorsFor(chapter, referent), ...earlier];
+  const exact = exactPriorsFor(chapter, referent);
+  if (arm.uncappedMustCompare || exact.length + earlier.length <= maxCmpRows) return [...exact, ...earlier];
+  const room = Math.max(0, maxCmpRows - exact.length);
+  return [...exact.slice(0, maxCmpRows), ...(room > 0 ? earlier.slice(-room) : [])];
 }
 
 /** A window's retrieved and exact-name priors, in the chapter's prior order. */
@@ -313,6 +328,7 @@ export function buildWindowContent(
   total: number,
   current = true,
   decided?: Array<[string, string, string[]]>,
+  arm: RequestArm = {},
 ) {
   const byHandle = new Map(chapter.referents.map((referent) => [referent.r, referent]));
   const priorCard = new Map(chapter.priors.map((prior) => [prior.p, prior]));
@@ -338,7 +354,7 @@ export function buildWindowContent(
         candidates: [...new Set([...referent.candidates, ...exactPriorsFor(chapter, referent)])]
           .map((p) => [p, priorCard.get(p)?.name ?? "", priorCard.get(p)?.kind ?? ""]),
         earlierMentions: chapterMatchesFor(chapter, r).map((other) => [other, byHandle.get(other)?.text ?? "", byHandle.get(other)?.kind ?? ""]),
-        mustCompare: mustCompareFor(chapter, r),
+        mustCompare: mustCompareFor(chapter, r, arm),
       };
     }),
   });
@@ -366,17 +382,17 @@ export function buildWindowMessages(
   ];
   if (usesDecidedList(arm)) {
     if (index >= windows.length) throw new Error("BATCHED_COMPACT_ARM_HAS_NO_CONSOLIDATION");
-    messages.push({ role: "user", content: buildWindowContent(chapter, windows[index]!, index, windows.length, true, decidedSoFar(history)) });
+    messages.push({ role: "user", content: buildWindowContent(chapter, windows[index]!, index, windows.length, true, decidedSoFar(history), arm) });
     return messages;
   }
   for (const turn of history) {
     messages.push(
-      { role: "user", content: buildWindowContent(chapter, windows[turn.index]!, turn.index, windows.length, false) },
+      { role: "user", content: buildWindowContent(chapter, windows[turn.index]!, turn.index, windows.length, false, undefined, arm) },
       { role: "assistant", content: turn.content },
     );
   }
   if (index < windows.length) {
-    messages.push({ role: "user", content: buildWindowContent(chapter, windows[index]!, index, windows.length) });
+    messages.push({ role: "user", content: buildWindowContent(chapter, windows[index]!, index, windows.length, true, undefined, arm) });
   }
   return messages;
 }
@@ -466,7 +482,7 @@ export const batchedWindowOutputSchema = z.object({
       h: z.string().regex(/^[rp]\d+$/),
       hm: z.string().trim().min(1).max(200),
       rel: z.enum(["same", "different", "uncertain"]),
-    })).max(16),
+    })).max(maxCmpRows),
     ifNoPrior: z.enum(["new", "unresolved"]),
     dk: z.enum(["name", "alias", "title", "translation", "provisional"]).nullable(),
     dt: z.string().trim().min(1).max(160).nullable(),
@@ -543,6 +559,7 @@ export function windowIssues(
   index: number,
   accepted: ReadonlyArray<BatchedDecision>,
   output: BatchedWindowOutput,
+  arm: RequestArm = {},
 ): string[] {
   const issues: string[] = [];
   const window = windows[index]!;
@@ -629,7 +646,7 @@ export function windowIssues(
   for (const decision of output.decisions) {
     const compared = new Set(decision.cmp.map((row) => row.h));
     const root = uf.find(decision.r);
-    const absent = mustCompareFor(chapter, decision.r).filter((handle) =>
+    const absent = mustCompareFor(chapter, decision.r, arm).filter((handle) =>
       !compared.has(handle) && uf.find(handle) !== root);
     if (absent.length) issues.push(`${label(decision.r)} needs a cmp row for ${absent.map(label).join(", ")} (listed in mustCompare).`);
   }

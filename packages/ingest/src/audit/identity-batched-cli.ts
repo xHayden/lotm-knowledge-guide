@@ -315,7 +315,7 @@ async function run(input: { name: string; chapter: number; model: string; repeat
         // 42 + retryIndex ladder instead of replaying an exhausted seed.
         timeoutMs: 30 * 60_000,
         validateOutput: (candidate) => {
-          const issues = windowIssues(chapter, windows, index, accepted, candidate);
+          const issues = windowIssues(chapter, windows, index, accepted, candidate, input.arm);
           if (issues.length > 0) throw new BatchedControllerIssues(issues);
         },
         repairFeedback: (error) => error instanceof BatchedControllerIssues

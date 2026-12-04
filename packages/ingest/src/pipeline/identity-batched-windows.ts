@@ -79,7 +79,8 @@ export function identityBatchedWindowsModel(config: IngestionConfig) {
 /** The window request arm (IDENTITY_BATCHED_REQUEST); "full" is the v8 conversation. */
 export function identityBatchedRequestArm(config: IngestionConfig): RequestArm {
   const value = config.IDENTITY_BATCHED_REQUEST ?? "full";
-  return value === "compact" ? { compact: true } : value === "decided" ? { decidedList: true } : {};
+  const shape: RequestArm = value === "compact" ? { compact: true } : value === "decided" ? { decidedList: true } : {};
+  return config.IDENTITY_MUST_COMPARE_CAP === "0" ? { ...shape, uncappedMustCompare: true } : shape;
 }
 
 /** Local Ollama, or the Gateway when the window model is a provider/model id. */
@@ -353,7 +354,7 @@ export async function reviewIdentityBatchedWindows(input: {
       maxRepairs: batchedWindowSettings.maxRepairs,
       timeoutMs: batchedWindowSettings.timeoutMs,
       validateOutput: (candidate) => {
-        const issues = windowIssues(chapter, windows, index, accepted, candidate);
+        const issues = windowIssues(chapter, windows, index, accepted, candidate, arm);
         if (issues.length > 0) throw new BatchedWindowIssues(issues);
       },
       repairFeedback: (error) => error instanceof BatchedWindowIssues
