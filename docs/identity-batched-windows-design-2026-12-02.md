@@ -95,8 +95,11 @@ window sees the full source and inventory, and earlier decisions carry forward.
 - `m` feeds the reviewed-occurrence history that later chapters see.
 - `priorDuplicates` is the missing legal signal. It is recorded as a private
   proposal for the adjudication path, never a merge.
-- Output is ~60 tokens per referent. A ceiling of 8,192 gives ~4× headroom for
-  a 25-referent window.
+- Output was estimated at ~60 tokens per referent, with a ceiling of 8,192.
+  Measured in the closed loop it is 110–390 tokens per referent, mostly `cmp`
+  rows (the model writes a row for every listed candidate, nearly all
+  `different`). Run e stopped in Chapter 8 on four identical 8,192-token budget
+  stops for a 21-referent window; the ceiling is now 16,384 (December 4).
 
 Mechanical checks (each routes work back to the model; none is a semantic
 judgment):
@@ -233,7 +236,7 @@ Findings:
   and the mechanical leak check passed.
 - Requests:
   - about 20 referents per window, cut at block boundaries;
-  - `num_ctx` 131072, `num_predict` 8192, up to 2 repair turns;
+  - `num_ctx` 131072, `num_predict` 8192 (16384 from December 4), up to 2 repair turns;
   - thinking off unless a row says otherwise.
 - Repeats: one per row, except v4 and v5 on Chapters 6, 12 and 17 (three
   each). See the determinism note below.

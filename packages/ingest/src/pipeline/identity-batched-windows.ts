@@ -39,7 +39,10 @@ import { structuredChat } from "./ollama";
 
 export const batchedWindowSettings = {
   windowSize: 20,
-  numPredict: 8_192,
+  // Measured up to ~390 output tokens per referent (Chapter 8 of run e: four
+  // identical 8,192-token budget stops on a 21-referent window), mostly
+  // comparison rows; the ceiling is sized for a successful first attempt.
+  numPredict: 16_384,
   numContext: 131_072,
   maxRepairs: 2,
   timeoutMs: 30 * 60_000,
