@@ -5,7 +5,6 @@ import type { SourceBlock } from "../epub/contracts";
 import { cachedJsonArtifact } from "../lib/cache";
 import { extractionOutputSchema } from "./contracts";
 import { locateExactEvidenceSpan } from "./evidence";
-import { identityComparisonReviewEnabled } from "./identity-review-comparisons";
 import type {
   assignmentPartitionComponents,
   ChapterAssignmentReviewItem,
@@ -33,7 +32,7 @@ export interface ReviewedObjectNaming extends ObjectNamingDecision {
 }
 
 export function identityObjectNamingEnabled(config: IngestionConfig) {
-  return identityComparisonReviewEnabled(config) && config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0";
+  return config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0";
 }
 
 /** Identity is already fixed. The two small decisions cannot repartition it. */

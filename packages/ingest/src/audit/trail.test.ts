@@ -117,10 +117,11 @@ describe("durable decision trail", { timeout: 30_000 }, () => {
 
   it("keeps incremental work and final tool results even when the chapter fails", async () => {
     const f = await fixture();
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: { role: "assistant", tool_calls: [{ function: { name: "source", arguments: { id: "b7" } } }] } }))));
+    let call = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: { role: "assistant", tool_calls: [{ function: { name: "source", arguments: { id: `b${7 + call++}` } } }] } }))));
     await expect(auditScope(f.scope, () => auditOperation("chapter", {}, async () => {
       completedCoverageWorkItem({ windowIndex: 0, protocol: "semantic_validation", targetBlockIds: ["b7"], contextBlockIds: [], request: { ids: ["c1"] }, output: { decision: "accepted" }, cacheHit: false, candidateCount: 1, acceptedCount: 1 });
-      await structuredAgentChat(config, schema, [{ role: "user", content: "Inspect source" }], [{ type: "function", function: { name: "source", parameters: { type: "object" } } }], async () => ({ text: "Exact source." }), { maxTurns: 4, statefulToolNames: ["source"], finalReadiness: () => ({ ready: false, feedback: "Not complete" }) });
+      await structuredAgentChat(config, schema, [{ role: "user", content: "Inspect source" }], [{ type: "function", function: { name: "source", parameters: { type: "object" } } }], async () => ({ text: "Exact source." }), { maxTurns: 4, finalReadiness: () => ({ ready: false, feedback: "Not complete" }) });
     }))).rejects.toThrow("TURN_BUDGET_EXHAUSTED");
     const records = await events(f.directory);
     expect(records.some((r) => r.type === "coverage_work_completed")).toBe(true);

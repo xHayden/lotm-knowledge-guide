@@ -48,13 +48,6 @@ type Candidate = {
 type Trace = { toolName: string; arguments: unknown; result: unknown };
 const designationTextSchema = z.string().trim().min(1).max(160).nullable();
 
-export function identityComparisonReviewEnabled(config: IngestionConfig) {
-  return (
-    config.IDENTITY_REVIEW_COMPARISONS !== "0" &&
-    config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0"
-  );
-}
-
 const identityPrompt = (referentScope: boolean) => `You resolve source mentions to their story entities in a private fiction chapter, before claims or publication. Earlier source-local assignments are proposals, not authority.
 Which entity does currentReferent.text refer to in this occurrence? Describe THAT ENTITY in currentMeaning, then compare it with the entities denoted by plausible supplied candidates. This is mention coreference, not creating objects for words or names. same_object means the two mentions refer to the same entity; different_objects means different entities; uncertain means the supplied evidence does not establish either.
 A person's name, new code name, title addressed to them, or description can all refer to that one person. If Lina says "My designation shall be North Star", the mention North Star refers to Lina, NOT a separate designation object and NOT the astronomical star. Compare with Lina even if the initial resolver proposed something else. A named physical star remains a different entity from a person borrowing its name. Likewise, in "he wanted the recipe for ember tea", the mention "ember tea" refers to the drink, whereas the full mention "the recipe for ember tea" would refer to its recipe. Resolve the supplied mention, not a larger phrase around it.

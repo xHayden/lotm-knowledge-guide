@@ -74,9 +74,6 @@ const environmentSchema = z.object({
   // One prior-object handle across the chapter review. "0" restores scoped
   // pN cards plus separate hashed prior roots, without changing candidate sets.
   IDENTITY_REVIEW_SHARED_PRIOR_HANDLES: z.enum(["0", "1"]).optional(),
-  // Review one referent through explicit same-object comparisons. "0" restores
-  // the whole-chapter mutable-partition review and its original model requests.
-  IDENTITY_REVIEW_COMPARISONS: z.enum(["0", "1"]).optional(),
   // Experimental, default OFF: decide each chapter's referents in v8 windows
   // over one shared chapter prefix instead of the per-referent resolver and
   // comparison conversations (docs/identity-batched-windows-design-2026-12-02.md).

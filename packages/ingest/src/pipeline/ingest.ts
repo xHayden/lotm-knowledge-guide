@@ -42,7 +42,6 @@ import {
 import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { moduleSourceFingerprint, sha256 } from "../lib/hash";
-import { identityComparisonReviewEnabled } from "./identity-review-comparisons";
 import { batchedWindowSettings, identityBatchedPriorDuplicatesEnabled, identityBatchedWindowsEnabled, identityBatchedWindowsModel } from "./identity-batched-windows";
 import { BATCHED_PROMPT_VERSION } from "./identity-batched-core";
 import { identityObjectNamingEnabled } from "./identity-review-naming";
@@ -507,7 +506,6 @@ export async function ensureProvenanceVersions(
     identityOwnsMentions: config.IDENTITY_OWNS_MENTIONS !== "0",
     selfRelationshipAsObservation: config.SELF_RELATIONSHIP_AS_OBSERVATION !== "0",
     identityReviewSharedPriorHandles: config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES !== "0",
-    identityReviewComparisons: identityComparisonReviewEnabled(config),
     ...(identityBatchedWindowsEnabled(config) ? {
       identityBatchedWindows: {
         promptVersion: BATCHED_PROMPT_VERSION,
@@ -518,10 +516,8 @@ export async function ensureProvenanceVersions(
         priorDuplicates: identityBatchedPriorDuplicatesEnabled(config),
       },
     } : {}),
-    identityReviewReferentScope: identityComparisonReviewEnabled(config) &&
-      config.IDENTITY_REVIEW_REFERENT_SCOPE !== "0",
-    identityReviewReconsideration: identityComparisonReviewEnabled(config) &&
-      config.IDENTITY_REVIEW_RECONSIDERATION !== "0",
+    identityReviewReferentScope: config.IDENTITY_REVIEW_REFERENT_SCOPE !== "0",
+    identityReviewReconsideration: config.IDENTITY_REVIEW_RECONSIDERATION !== "0",
     identityReviewToolScopes: config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
     identityReviewExactWordComparisons: config.IDENTITY_REVIEW_EXACT_WORD_COMPARISONS !== "0",
     identityReviewCompactDifferences: config.IDENTITY_REVIEW_COMPACT_DIFFERENCES !== "0",
@@ -536,18 +532,16 @@ export async function ensureProvenanceVersions(
     componentKindAcceptedMeaning: config.COMPONENT_KIND_REVIEW !== "0" &&
       config.COMPONENT_KIND_ACCEPTED_MEANING !== "0",
     agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
-    ...(identityComparisonReviewEnabled(config) ? {
-      identityReviewComparisonsFingerprint: await moduleSourceFingerprint(
-        new URL("./identity-review-comparisons.ts", import.meta.url),
+    identityReviewComparisonsFingerprint: await moduleSourceFingerprint(
+      new URL("./identity-review-comparisons.ts", import.meta.url),
+    ),
+    identityReviewComparisonTransportFingerprint: await moduleSourceFingerprint(
+      import.meta.resolve("@lotm/llm"),
+    ),
+    ...(config.IDENTITY_REVIEW_RECONSIDERATION !== "0" ? {
+      identityReviewReconsiderationFingerprint: await moduleSourceFingerprint(
+        new URL("./identity-review-reconsideration.ts", import.meta.url),
       ),
-      identityReviewComparisonTransportFingerprint: await moduleSourceFingerprint(
-        import.meta.resolve("@lotm/llm"),
-      ),
-      ...(config.IDENTITY_REVIEW_RECONSIDERATION !== "0" ? {
-        identityReviewReconsiderationFingerprint: await moduleSourceFingerprint(
-          new URL("./identity-review-reconsideration.ts", import.meta.url),
-        ),
-      } : {}),
     } : {}),
     // Deterministic safety-net flags: both change what a chapter
     // adjudicates/publishes and neither is hashed by any extraction cache key,
@@ -964,7 +958,6 @@ export async function publishChapter(input: {
 
   const identityContextActive =
     input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0" &&
-    identityComparisonReviewEnabled(input.config) &&
     input.config.IDENTITY_OWNS_MENTIONS !== "0";
   if (identityContextActive && !input.reviewedIdentityContext)
     throw new Error("INGEST_IDENTITY_CONTEXT_HANDOFF_MISSING");

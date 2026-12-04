@@ -74,7 +74,6 @@ import {
   type ResolutionReviewAssignment,
 } from "./identity-resolution";
 import { reviewChapterAssignments, type ReviewedMentionBinding } from "./identity-review";
-import { identityComparisonReviewEnabled } from "./identity-review-comparisons";
 import { identityOwnsMentions, reviewExtractionComponents } from "./component-review";
 
 const extractionContract = {
@@ -3259,8 +3258,7 @@ export async function extractChapter(input: {
     exactSourceHash: string;
   }>>();
   const persistentReviewContext =
-    input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0" &&
-    identityComparisonReviewEnabled(input.config);
+    input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0";
   if (persistentReviewContext) {
     const comparisonByHandle = new Map(identityReview.acceptedComparisons.map(
       (comparison) => [comparison.referentHandle, comparison],
@@ -4052,7 +4050,6 @@ export async function extractChapter(input: {
     mentionBindings: identityReview.mentionBindings,
     reviewedIdentityContext:
       input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0" &&
-      identityComparisonReviewEnabled(input.config) &&
       input.config.IDENTITY_OWNS_MENTIONS !== "0"
         ? {
             finalDecisions: identityReview.review.decisions,

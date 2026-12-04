@@ -129,7 +129,7 @@ through that later referent's own candidate set. The controller assembles only
 model-declared equivalence, preserves unresolved referents, and never decides
 identity from prose. Full chapter completion is required before downstream
 materialization; partial progress is private and auditable. The executable
-contract, retries and rollback arm are documented in [Stage 4](./pipeline.md#4-complete-pre-claim-assignment-review).
+contract and retries are documented in [Stage 4](./pipeline.md#4-complete-pre-claim-assignment-review).
 Every published designation, including a new root, is classified before
 claims are authored. Within an already-reviewed new-object component, trusted
 code folds one non-generic kind over `unknown`/`other` and falls back to

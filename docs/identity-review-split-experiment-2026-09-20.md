@@ -21,8 +21,8 @@ is checkpointed as `61044a4`; it passes all 27 implemented-arm checks and the
 corrects a shared 26B/31B kind error; neither that fix nor the teacher's naming
 results certifies the complete comparison owner.
 The [pipeline map](./pipeline.md#4-complete-pre-claim-assignment-review) owns
-the executable contract, retries, and `IDENTITY_REVIEW_COMPARISONS=0`
-rollback. The experiments below used `gemma4:26b-mlx` unless labeled teacher.
+the executable contract and retries. The `IDENTITY_REVIEW_COMPARISONS=0`
+rollback was removed in December 2026; see the final section. The experiments below used `gemma4:26b-mlx` unless labeled teacher.
 Hayden subsequently approved 31B for local pipeline generation; the separate
 [31B validation record](./local-31b-validation-2026-09-21.md) tracks that
 configuration and its new gates without relabeling historical results.
@@ -671,3 +671,122 @@ No extra production Jev call or confidence-based automatic merge was added.
 Database migrations, destructive recovery, UI changes, and GitHub actions are
 N/A. A fresh bounded ingestion and Hayden's visual reader pass remain necessary
 even after replay gates pass.
+
+## December 2026: working-partition controller removed
+
+The `IDENTITY_REVIEW_COMPARISONS=0` arm and the identity degradation that
+`SEMANTIC_REVIEW_FAIL_CLOSED=0` used to select were deleted on December 4,
+2026. No launch used them after the comparison owner became the default, and
+the batched-windows arm already required the comparison owner. The identity
+cache key had hashed this controller's prompt, schemas and initial request on
+every arm, so removing it rotated identity-review cache keys. The
+`structuredAgentChat` `statefulToolNames` option, used only by this
+controller, was removed with it. The contract below is the pipeline map's
+description as it stood at removal, kept for reading historical traces
+(`inspect_chapter_referents`, `review_identity_draft`,
+`revise_identity_components`, `accept_identity_partition`).
+
+With `IDENTITY_REVIEW_COMPARISONS=0`, the previous workflow is retained:
+
+One chapter-level tool-bound semantic reviewer receives every original source
+referent, including every independently inventoried designation and any
+referents the local resolver joined, split, or deferred. The reviewer does not
+return the substantive assignments in its final response. It pages through the
+chapter and reviews the controller-owned working partition. It accepts a
+correct draft directly or revises only the complete components affected by a
+semantic correction. The paged catalog lists each Chapter N referent exactly
+once with a short invocation-local handle. Every listed handle can be grouped
+with every other referent.
+Only mention-bound prior targets live on an individual catalog item. For each
+referent, the reviewer can compare and group:
+
+- every other Chapter N referent, in either source direction and without a
+  lexical filter;
+- that referent's own bounded prior-corpus candidate set, preserving the exact
+  Historian search and mention provenance; and
+- prior facts and typed neighbors through scoped tools.
+
+An earlier vague referent and a later named referent can therefore be placed
+directly in one object group, and that complete group can continue a
+prior-corpus target supplied on its anchor. Prior candidates are not copied
+across mention-bound candidate sets. When separate candidate-set handles
+resolve to the same persistent prior object, the controller groups them under
+one opaque root in the review projection—the same grouping materialization
+will use—without exposing a database ID to the model.
+
+The exact workflow is:
+
+1. `inspect_chapter_referents` pages through every compact manifest, exact
+   draft assignment, evidence span, and bounded source context.
+2. `review_identity_draft({})` exposes the exact current object components,
+   selected targets, designations, and evidence spans. If they are correct,
+   the reviewer calls `accept_identity_partition({})` on the next turn; it does not
+   copy the draft back to trusted code.
+3. For a false join, false split, or unresolved referent,
+   `revise_identity_components` selects at least one short handle from every
+   affected current component and supplies replacement `newObjects`,
+   `priorObjects`, and `unresolved` only for that component union.
+4. The controller expands the selection to complete current components,
+   requires exact replacement coverage with no outsiders, preserves every
+   unselected decision byte-for-byte, applies the revision atomically, and
+   returns the normalized changed components for semantic review.
+5. The reviewer calls `accept_identity_partition({})` by itself on a later turn. Any
+   revision attempt, including malformed or rejected arguments, revokes stale
+   acceptance. Recoverable affected-component scopes accumulate until one valid
+   atomic revision covers them; an unrelated no-op cannot clear the gate. A
+   valid no-op over the pending scope is the explicit way to withdraw a
+   mistaken correction.
+6. Only after acceptance may the reviewer return the tiny exact final response
+   `{"status":"complete"}`. The controller constructs the typed assignment set
+   from its accepted working partition.
+
+Controller readiness keeps tools enabled when the model attempts a premature
+final answer. The final response is completion acknowledgement, not a second
+copy of the object partition.
+
+`IDENTITY_REVIEW_SHARED_PRIOR_HANDLES` (default on) gives each persistent prior
+entity one chapter-wide `pN` handle, shared by its candidate cards and draft
+root. The namespace explanation is supplied only when prior candidates exist;
+chapters with none keep their original model requests. Previously `p0` could
+mean a different entity on every referent card while
+the draft used another opaque handle. This changes representation, not candidate
+retrieval or semantic authority: each anchor remains limited to its original
+candidate set, and receipts retain that set's original candidate handle.
+`0` restores per-referent handles and the previous prompt. The prompt/card cache
+key and publication provenance distinguish these arms.
+
+This working-partition review is the only normal Chapter N identity
+freeze. It can:
+
+- extend a vague description with a later proper name;
+- keep short/full names, aliases, titles, cards, roles, and personas on one
+  continuing object when the story establishes continuity;
+- reverse an earlier false split such as two names for one consciousness; and
+- reverse an earlier false join such as relational apposition naming another
+  person.
+
+It must not collapse relatives, owners and possessions, organizations and
+members, successors, class/instance pairs, or homonyms.
+
+Trusted code checks only protocol:
+
+- every referent page was inspected before draft review;
+- the exact current partition was projected before revision or acceptance;
+- selected handles expand to complete current components;
+- replacement handles cover that affected union exactly once with no outsiders;
+- each object anchor is one of its members;
+- every prior target belongs to its anchor referent;
+- a prior-object revision cannot implicitly absorb an unselected current
+  component rooted at that persistent object;
+- designation kinds and unresolved nullability are exact;
+- semantic state-changing tools are isolated across assistant turns;
+- completion refers to the latest explicitly accepted revision, never an older
+  partition superseded by a rejected correction; and
+- the completion final matches its tiny exact schema.
+
+Trusted code normalizes every revised group to one direct object root before it
+emits objects or designations. Within each already-reviewed new-object
+component, one specific kind refines `unknown`/`other`; conflicting specific
+kinds remain `unknown`. Root direction therefore cannot alter object
+classification. The final assignments are materialized before claims exist.
+There is therefore no downstream merge cleanup or second identity authority.
