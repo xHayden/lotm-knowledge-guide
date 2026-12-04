@@ -10,6 +10,7 @@ import {
   assembleBatchedReview,
   buildBatchedChapterInput,
   identityBatchedPriorDuplicatesEnabled,
+  identityBatchedRequestArm,
   identityBatchedWindowsEnabled,
   signalToReviewHandles,
   toReviewHandles,
@@ -118,9 +119,16 @@ describe("batched identity windows", () => {
     expect(() => identityBatchedWindowsEnabled({
       ...identityReviewTestConfig, IDENTITY_BATCHED_WINDOWS: "1", IDENTITY_REVIEW_SHARED_PRIOR_HANDLES: "0",
     })).toThrow("IDENTITY_BATCHED_WINDOWS_REQUIRES_SHARED_PRIOR_HANDLES");
-    expect(() => identityBatchedWindowsEnabled({
+    // The window model picks its own transport, so a Gateway pipeline is valid.
+    expect(identityBatchedWindowsEnabled({
       ...identityReviewTestConfig, IDENTITY_BATCHED_WINDOWS: "1", LLM_CHAT_PROVIDER: "vercel-ai-gateway",
-    })).toThrow("IDENTITY_BATCHED_WINDOWS_REQUIRES_LOCAL_MODEL");
+    })).toBe(true);
+  });
+
+  it("maps IDENTITY_BATCHED_REQUEST to the offline request arms", () => {
+    expect(identityBatchedRequestArm(identityReviewTestConfig)).toEqual({});
+    expect(identityBatchedRequestArm({ ...identityReviewTestConfig, IDENTITY_BATCHED_REQUEST: "decided" })).toEqual({ decidedList: true });
+    expect(identityBatchedRequestArm({ ...identityReviewTestConfig, IDENTITY_BATCHED_REQUEST: "compact" })).toEqual({ compact: true });
   });
 
   it("renders review items as the validated window input with a handle bijection", () => {

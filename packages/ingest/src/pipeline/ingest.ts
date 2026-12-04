@@ -43,7 +43,7 @@ import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { moduleSourceFingerprint, sha256 } from "../lib/hash";
 import { identityComparisonReviewEnabled } from "./identity-review-comparisons";
-import { batchedWindowSettings, identityBatchedPriorDuplicatesEnabled, identityBatchedWindowsEnabled, identityBatchedWindowsModel } from "./identity-batched-windows";
+import { batchedWindowSettings, identityBatchedPriorDuplicatesEnabled, identityBatchedRequestArm, identityBatchedWindowsEnabled, identityBatchedWindowsModel } from "./identity-batched-windows";
 import { BATCHED_PROMPT_VERSION } from "./identity-batched-core";
 import { identityObjectNamingEnabled } from "./identity-review-naming";
 import { spoilerNeutralSeriesPrimer } from "../prompts/series-primer";
@@ -530,6 +530,7 @@ export async function ensureProvenanceVersions(
         promptVersion: BATCHED_PROMPT_VERSION,
         model: identityBatchedWindowsModel(config),
         settings: batchedWindowSettings,
+        requestArm: identityBatchedRequestArm(config),
         coreFingerprint: await moduleSourceFingerprint(new URL("./identity-batched-core.ts", import.meta.url).href),
         runnerFingerprint: await moduleSourceFingerprint(new URL("./identity-batched-windows.ts", import.meta.url).href),
         priorDuplicates: identityBatchedPriorDuplicatesEnabled(config),

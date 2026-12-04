@@ -495,17 +495,26 @@ conversations, and the per-referent resolver call in stage 3, with the v8
 window design in
 [identity-batched-windows-design-2026-12-02.md](./identity-batched-windows-design-2026-12-02.md).
 It is the same identity owner, not a second authority. It requires the
-comparison owner, fail-closed review, shared prior handles, and the local
-(Ollama) transport. Any other combination throws at provenance setup instead
-of falling back. `IDENTITY_BATCHED_WINDOWS_MODEL` selects the window model; it
-defaults to `OLLAMA_EXTRACTION_MODEL`.
+comparison owner, fail-closed review and shared prior handles. Any other
+combination throws at provenance setup instead of falling back.
+`IDENTITY_BATCHED_WINDOWS_MODEL` selects the window model; it defaults to
+`OLLAMA_EXTRACTION_MODEL`. A provider/model id (containing `/`) runs the
+windows through the Gateway transport; anything else through local Ollama.
 
 The chapter's source blocks and referent inventory form one shared, cacheable
 prefix. The referents are decided in windows of about 20, cut only between
 source blocks. Each current window carries its own referents' retrieved and
 exact-name prior cards and the historical distinctions among them. Accepted
 windows stay in the conversation without their cards, so a request's size does
-not grow with the corpus. Window handles are request-local (`r1..`, `p1..`)
+not grow with the corpus. It does grow within a chapter: each accepted answer,
+comparison rows included, stays in the conversation (run e reached 84–88k
+prompt tokens by window 6 of 131k). `IDENTITY_BATCHED_REQUEST` (experimental,
+default `full`) selects the request shape: `decided` sends each window as one
+user turn carrying a compact `decided` list (`[handle, meaning, same handles]`)
+of earlier decisions instead of the earlier answers, so the prompt is bounded
+by the chapter; `compact` also asks for `cmp` rows only for `same`/`uncertain`
+candidates and `mustCompare` handles. The arm is part of the cache key and
+provenance. Window handles are request-local (`r1..`, `p1..`)
 and map one-to-one onto the review's `rN` and shared `pN` handles.
 
 The model writes every meaning, comparison verdict and new/unresolved choice.

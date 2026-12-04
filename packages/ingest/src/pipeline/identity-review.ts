@@ -12,6 +12,7 @@ import { acceptedIdentityComparisonSchema, priorDuplicateSignalSchema, type Prio
 import { identityComparisonReviewEnabled, reviewIdentityComparisons } from "./identity-review-comparisons";
 import {
   batchedWindowSettings,
+  identityBatchedRequestArm,
   identityBatchedWindowsEnabled,
   identityBatchedWindowsModel,
   reviewIdentityBatchedWindows,
@@ -1658,6 +1659,7 @@ export async function reviewChapterAssignments(input: {
           inputFormat: BATCHED_INPUT_FORMAT,
           model: identityBatchedWindowsModel(input.config),
           settings: batchedWindowSettings,
+          requestArm: identityBatchedRequestArm(input.config),
           coreFingerprint: await moduleSourceFingerprint(
             new URL("./identity-batched-core.ts", import.meta.url).href,
           ),

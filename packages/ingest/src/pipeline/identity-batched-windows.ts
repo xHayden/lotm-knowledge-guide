@@ -28,6 +28,7 @@ import {
   sameOf,
   windowIssues,
   type BatchedDecision,
+  type RequestArm,
   type BatchedWindowOutput,
   type FrozenChapter,
   type FrozenDistinction,
@@ -75,18 +76,30 @@ export function identityBatchedWindowsModel(config: IngestionConfig) {
   return config.IDENTITY_BATCHED_WINDOWS_MODEL ?? config.OLLAMA_EXTRACTION_MODEL;
 }
 
+/** The window request arm (IDENTITY_BATCHED_REQUEST); "full" is the v8 conversation. */
+export function identityBatchedRequestArm(config: IngestionConfig): RequestArm {
+  const value = config.IDENTITY_BATCHED_REQUEST ?? "full";
+  return value === "compact" ? { compact: true } : value === "decided" ? { decidedList: true } : {};
+}
+
+/** Local Ollama, or the Gateway when the window model is a provider/model id. */
+function windowChatConfig(config: IngestionConfig, model: string) {
+  return model.includes("/")
+    ? { ...config, LLM_CHAT_PROVIDER: "vercel-ai-gateway" as const, AI_GATEWAY_MODEL: model }
+    : { ...config, LLM_CHAT_PROVIDER: "ollama" as const, OLLAMA_EXTRACTION_MODEL: model };
+}
+
 /**
  * The flag replaces the comparison owner's per-referent conversation, so it is
- * only defined on top of that owner with shared prior handles and the local
- * transport. Any other combination is a configuration error, not a fallback.
+ * only defined on top of that owner with shared prior handles. Any other
+ * combination is a configuration error, not a fallback. The window model picks
+ * its own transport (windowChatConfig): a provider/model id uses the Gateway.
  */
 export function assertIdentityBatchedWindowsConfiguration(config: IngestionConfig) {
   if (config.IDENTITY_REVIEW_COMPARISONS === "0" || config.SEMANTIC_REVIEW_FAIL_CLOSED === "0")
     throw new Error("IDENTITY_BATCHED_WINDOWS_REQUIRES_COMPARISON_OWNER");
   if (config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES === "0")
     throw new Error("IDENTITY_BATCHED_WINDOWS_REQUIRES_SHARED_PRIOR_HANDLES");
-  if ((config.LLM_CHAT_PROVIDER ?? "ollama") !== "ollama")
-    throw new Error("IDENTITY_BATCHED_WINDOWS_REQUIRES_LOCAL_MODEL");
 }
 
 type PriorTargetOf<T> = T extends { kind: "prior_candidate" } ? T : never;
@@ -312,21 +325,22 @@ export async function reviewIdentityBatchedWindows(input: {
   const { chapter } = binding;
   const windows = planWindows(chapter.referents, batchedWindowSettings.windowSize);
   const model = identityBatchedWindowsModel(input.config);
-  const config = { ...input.config, LLM_CHAT_PROVIDER: "ollama" as const, OLLAMA_EXTRACTION_MODEL: model };
+  const config = windowChatConfig(input.config, model);
+  const arm = identityBatchedRequestArm(input.config);
   const history: Array<{ index: number; content: string }> = [];
   const accepted: BatchedDecision[] = [];
   const priorDuplicateSignals: PriorDuplicateSignal[] = [];
   const toolTrace: Array<{ toolName: string; arguments: unknown; result: unknown }> = [{
     // Window handles are request-local; this is the bijection to review handles.
     toolName: "identity_batched_handles",
-    arguments: { promptVersion: BATCHED_PROMPT_VERSION, inputFormat: BATCHED_INPUT_FORMAT, model },
+    arguments: { promptVersion: BATCHED_PROMPT_VERSION, inputFormat: BATCHED_INPUT_FORMAT, model, arm },
     result: {
       referents: Object.fromEntries([...binding.itemByReferent].map(([r, item]) => [r, item.handle])),
       priors: Object.fromEntries(binding.reviewPriorByWindowPrior),
     },
   }];
   for (let index = 0; index < windows.length; index += 1) {
-    const messages = buildWindowMessages(chapter, windows, index, history);
+    const messages = buildWindowMessages(chapter, windows, index, history, arm);
     const request = JSON.stringify(messages);
     if (opaqueIdentifiersIn(request).length > 0) throw new Error("IDENTITY_BATCHED_REQUEST_OPAQUE_ID");
     const invalid: Array<{ repairAttempt: number; content: string; error: string }> = [];
@@ -362,6 +376,7 @@ export async function reviewIdentityBatchedWindows(input: {
       arguments: {
         promptVersion: BATCHED_PROMPT_VERSION,
         model,
+        arm,
         window: `${index + 1} of ${windows.length}`,
         referents: windows[index],
         requestSha256: sha256(request),
