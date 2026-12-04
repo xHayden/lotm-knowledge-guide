@@ -533,6 +533,7 @@ export async function ensureProvenanceVersions(
     componentKindAcceptedMeaning: config.COMPONENT_KIND_REVIEW !== "0" &&
       config.COMPONENT_KIND_ACCEPTED_MEANING !== "0",
     agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
+    structuredRejectRepeatedFragments: process.env.STRUCTURED_REJECT_REPEATED_FRAGMENTS !== "0",
     identityReviewComparisonsFingerprint: await moduleSourceFingerprint(
       new URL("./identity-review-comparisons.ts", import.meta.url),
     ),

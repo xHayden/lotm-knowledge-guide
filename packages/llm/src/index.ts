@@ -1374,6 +1374,24 @@ function recoverArrayEnvelope(
     );
   });
   if (fragmentedEnvelopes) {
+    // Fragments partition one envelope's items. An item that is byte-identical
+    // to an item of an EARLIER fragment means the answer was repeated (jsonrepair
+    // turns '{...}\n{...}' into a two-element array), not fragmented: merging
+    // would silently duplicate every repeated item. Refuse that root so the
+    // existing schema repair/retry path asks for one JSON object. Exact
+    // equality only; duplicates inside one fragment are the model's own array
+    // and pass through unchanged. STRUCTURED_REJECT_REPEATED_FRAGMENTS=0
+    // restores concatenation.
+    if (process.env.STRUCTURED_REJECT_REPEATED_FRAGMENTS !== "0") {
+      const earlierItems = new Set<string>();
+      for (const value of values as Array<Record<string, unknown[]>>) {
+        const fragmentItems = Object.entries(value).flatMap(([name, items]) =>
+          items.map((item) => `${name}\u0000${JSON.stringify(item)}`),
+        );
+        if (fragmentItems.some((item) => earlierItems.has(item))) return null;
+        for (const item of fragmentItems) earlierItems.add(item);
+      }
+    }
     for (const value of values as Array<Record<string, unknown[]>>) {
       for (const [name, items] of Object.entries(value)) {
         (envelope[name] as unknown[]).push(...items);

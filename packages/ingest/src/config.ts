@@ -127,6 +127,12 @@ const environmentSchema = z.object({
   CONTENT_FINAL_PHASE_RESERVE: z.enum(["0", "1"]).optional(),
   // One argument-repair opportunity per assistant batch, not per parallel call.
   AGENT_TOOL_BATCH_REPAIR: z.enum(["0", "1"]).optional(),
+  // Read by @lotm/llm parseStructuredContent: a root array of envelope
+  // fragments that repeats an earlier fragment's item byte for byte (an answer
+  // emitted twice) is refused as schema-invalid and enters the existing
+  // repair/retry path instead of being concatenated with every item
+  // duplicated. Only that case changes; "0" restores concatenation.
+  STRUCTURED_REJECT_REPEATED_FRAGMENTS: z.enum(["0", "1"]).optional(),
   // Editorial optimization feature flag. Default ON (undefined -> enabled) so the
   // new implementation is exercised during testing; set to "0" to fall back to
   // the prior per-sentence implementation for a head-to-head comparison before we

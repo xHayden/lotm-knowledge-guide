@@ -6,7 +6,7 @@
  * drop nor duplicate items.
  */
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { parseStructuredContent } from "./index";
 
@@ -91,14 +91,15 @@ describe("parseStructuredContent", () => {
     }), runs);
   });
 
-  // An answer emitted twice (whitespace between) is turned into an array by
-  // jsonrepair, then accepted as "fragmented envelopes" and concatenated, so
-  // every item is silently duplicated. Downstream, duplicate candidateIds make
-  // extraction reject every candidate of that phase (candidateHasUniqueId).
-  // Minimal counterexample: '{"items":[x],"note":null}\n{"items":[x],"note":null}'
-  // decodes to items [x, x]. Reachability is low: grammar-constrained calls
-  // cannot emit two values; only unconstrained agent turns parsed here can.
-  it.fails("KNOWN COUNTEREXAMPLE: never duplicates items when an answer is repeated", () => {
+  // Regression (fixed December 4, STRUCTURED_REJECT_REPEATED_FRAGMENTS): an
+  // answer emitted twice (whitespace between) is turned into an array by
+  // jsonrepair and used to be accepted as "fragmented envelopes" and
+  // concatenated, silently duplicating every item; downstream, duplicate
+  // candidateIds make extraction reject every candidate of that phase
+  // (candidateHasUniqueId). Minimal counterexample:
+  // '{"items":[x]}\n{"items":[x]}' decoded to items [x, x]. Only unconstrained
+  // agent turns can emit two values; grammar-constrained calls cannot.
+  it("never duplicates items when an answer is repeated", () => {
     const arrayOnly = z.object({ items: z.array(itemSchema) });
     fc.assert(fc.property(fc.array(item, { minLength: 1, maxLength: 4 }), (items) => {
       const once = JSON.stringify({ items });
@@ -110,5 +111,28 @@ describe("parseStructuredContent", () => {
       }
       expect(decoded!.items).toHaveLength(items.length);
     }), { ...runs, examples: [[[{ id: "", n: 0, tags: [] }]]] });
+  });
+
+  it("refuses a repeated answer through the schema-invalid repair path, and =0 restores concatenation", () => {
+    const arrayOnly = z.object({ items: z.array(itemSchema) });
+    const x = { id: "x", n: 1, tags: [] };
+    const repeated = `${JSON.stringify({ items: [x] })}\n${JSON.stringify({ items: [x] })}`;
+    expect(() => parseStructuredContent(arrayOnly, repeated)).toThrow(/^OLLAMA_STRUCTURED_SCHEMA_INVALID:/);
+    vi.stubEnv("STRUCTURED_REJECT_REPEATED_FRAGMENTS", "0");
+    try {
+      expect(parseStructuredContent(arrayOnly, repeated)).toEqual({ items: [x, x] });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("still merges distinct fragments, and keeps duplicates inside one fragment", () => {
+    const twoArrays = z.object({ lefts: z.array(z.object({ a: z.number() })), rights: z.array(z.object({ b: z.number() })) });
+    expect(parseStructuredContent(twoArrays, JSON.stringify([{ lefts: [{ a: 1 }, { a: 1 }] }, { rights: [{ b: 1 }] }, { lefts: [] }])))
+      .toEqual({ lefts: [{ a: 1 }, { a: 1 }], rights: [{ b: 1 }] });
+    // Equal JSON under different properties is not a repeat.
+    const sameShape = z.object({ lefts: z.array(z.object({ a: z.number() })), rights: z.array(z.object({ a: z.number() })) });
+    expect(parseStructuredContent(sameShape, JSON.stringify([{ lefts: [{ a: 1 }] }, { rights: [{ a: 1 }] }])))
+      .toEqual({ lefts: [{ a: 1 }], rights: [{ a: 1 }] });
   });
 });
