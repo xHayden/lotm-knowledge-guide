@@ -270,21 +270,38 @@ describe("namespaceSplitCandidates", () => {
     }), runs);
   });
 
-  // Reference fields fall back to the candidate-ID map, so an external
-  // registry ref that happens to equal any candidateId in the same packet is
-  // rewritten to a split-scoped ID that no registry entry has. Needs a model
-  // to reuse a registry ref ("current:3") as a candidateId: a model error, so
-  // reachability is low, but the rewrite then silently re-targets every claim
-  // on that ref.
-  it.fails("KNOWN COUNTEREXAMPLE: leaves an external ref unchanged when a candidateId spells it", () => {
-    fc.assert(fc.property(fc.constantFrom("current:0", "current:3"), (ref) => {
-      const output = { observations: [
-        { candidateId: ref, entityRef: "current:9", readerText: "x" },
-        { candidateId: "obs-2", entityRef: ref, readerText: "y" },
+  // Regression (fixed December 4, EXTRACT_SCOPED_ENTITY_CANDIDATE_REFS):
+  // reference fields fell back to the map of EVERY candidate ID, so an
+  // external registry ref that happened to equal an observation's candidateId
+  // in the same packet was rewritten to a split-scoped ID that no registry
+  // entry has, and every claim on that ref failed referenceIsKnown. Needs a
+  // model to reuse a registry ref ("current:3") as a candidateId. Only an
+  // entity's candidateId is now a referable intra-packet reference.
+  it("leaves an external ref unchanged when a non-entity candidateId spells it", () => {
+    fc.assert(fc.property(fc.constantFrom("current:0", "current:3"), fc.constantFrom("observations", "relationships", "details"), (ref, key) => {
+      const output = { [key]: [
+        { candidateId: ref, entityRef: "current:9", subjectRef: "current:9", readerText: "x" },
+        { candidateId: "obs-2", entityRef: ref, subjectRef: ref, readerText: "y" },
       ] };
       const scoped = namespaceSplitCandidates(output, "splita") as typeof output;
-      expect(scoped.observations[1]!.entityRef).toBe(ref);
+      expect(scoped[key]![1]!.entityRef).toBe(ref);
+      expect(scoped[key]![1]!.subjectRef).toBe(ref);
+      expect(scoped[key]![0]!.candidateId).toBe(`splita:${ref}`);
+      // "0" restores the former rewrite.
+      const legacy = namespaceSplitCandidates(output, "splita", true, false) as typeof output;
+      expect(legacy[key]![1]!.entityRef).toBe(`splita:${ref}`);
     }));
+  });
+
+  it("still scopes a reference that spells an entity's candidateId, exactly as an unsplit normalizer resolves it", () => {
+    fc.assert(fc.property(fc.uniqueArray(handle, { minLength: 1, maxLength: 4 }), fc.boolean(), (ids, flag) => {
+      const output = {
+        entities: ids.map((id) => ({ candidateId: `entity-${id}`, ref: `new:${id}` })),
+        aliases: ids.map((id) => ({ candidateId: `alias-${id}`, entityRef: `entity-${id}` })),
+      };
+      const scoped = namespaceSplitCandidates(output, "recall", true, flag) as typeof output;
+      scoped.aliases.forEach((alias, index) => expect(alias.entityRef).toBe(scoped.entities[index]!.candidateId));
+    }), runs);
   });
 });
 

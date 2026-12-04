@@ -283,6 +283,15 @@ const environmentSchema = z.object({
   // Invocation-local handles from independent inventory passes/splits cannot
   // collide before identity review. "0" restores legacy ref reuse/filtering.
   EXTRACT_SCOPED_INVENTORY_REFS: z.enum(["0", "1"]).optional(),
+  // Split/phase namespacing (extract.ts namespaceSplitCandidates): a reference
+  // field that spells a candidate ID is scoped as an intra-packet reference
+  // only when that ID belongs to an ENTITY in the packet (the only candidate
+  // IDs any wire normalizer resolves a reference to). A registry ref such as
+  // "current:3" that a model also reused as an observation/relationship/detail
+  // candidateId stays unchanged instead of being rewritten to a split-scoped
+  // ID no registry entry has. Exact string equality only; changes nothing
+  // without such a collision. "0" restores the fallback to every candidate ID.
+  EXTRACT_SCOPED_ENTITY_CANDIDATE_REFS: z.enum(["0", "1"]).optional(),
   // An extraction output-budget stop goes straight to its fallback (target
   // split or larger budget) instead of three identical re-rolls; a stop with
   // no fallback keeps its retries. Recovery path only: requests are unchanged.

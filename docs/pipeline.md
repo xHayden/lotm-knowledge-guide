@@ -98,6 +98,16 @@ Duplicate handles within a single invocation remain ambiguous and still reach
 the existing structural filtering. `0` restores the observed cross-pass loss.
 The flag participates in adaptive extraction cache identity and publication
 provenance. See the [Ch62 reproduction](./jev-audit-findings-2026-09-19.md).
+With default-on `EXTRACT_SCOPED_ENTITY_CANDIDATE_REFS`, that scoping treats a
+reference field that spells a candidate ID as an intra-packet reference only
+when the ID belongs to an entity in the same packet, the only candidate IDs a
+wire normalizer resolves a reference to. A registry ref that a model also
+reused as an observation, relationship or detail `candidateId` therefore
+stays the registry ref; before, it became a split-scoped ID that no registry
+entry has, so every claim on that ref was lost. Exact string equality only:
+without such a collision the output is unchanged. The flag joins the same
+cache identity and provenance; `0` restores the fallback to every candidate
+ID in the packet.
 Extraction fails closed. Exhausted generated-output failures
 stop the private chapter rather than substituting an empty pass. Blocking
 timeouts receive the full initial-plus-three retry budget; valid empty model

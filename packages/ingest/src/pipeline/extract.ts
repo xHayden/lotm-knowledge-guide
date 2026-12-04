@@ -231,6 +231,7 @@ async function cachedPhaseExtraction<Output>(
       formatSchema: z.toJSONSchema(formatSchema),
       generation: generationContract,
       scopeInventoryRefs: config.EXTRACT_SCOPED_INVENTORY_REFS !== "0",
+      scopeEntityCandidateRefs: config.EXTRACT_SCOPED_ENTITY_CANDIDATE_REFS !== "0",
       requestPacket,
     },
     schema: cacheSchema,
@@ -1993,10 +1994,29 @@ export function namespaceSplitCandidates(
   value: unknown,
   splitPath: string,
   scopeEntityRefs = true,
+  entityCandidateRefsOnly = true,
 ): unknown {
   if (!value || typeof value !== "object") return value;
   const record = value as Record<string, unknown>;
   const candidateIds = new Map<string, string>();
+  // Reference fields name entities, so a reference that spells a candidate ID
+  // is an intra-packet reference only when that ID belongs to an entity (the
+  // wire normalizers resolve exactly alias entityRef -> entity candidateId).
+  // EXTRACT_SCOPED_ENTITY_CANDIDATE_REFS (entityCandidateRefsOnly): a registry
+  // ref that merely equals an observation/relationship/detail candidateId
+  // stays unchanged instead of becoming a split-scoped ID no registry entry
+  // has. "0" restores the fallback to every candidate ID in the packet.
+  const referableCandidateIds = entityCandidateRefsOnly
+    ? new Map<string, string>()
+    : candidateIds;
+  if (entityCandidateRefsOnly && Array.isArray(record.entities)) {
+    for (const entity of record.entities) {
+      const candidateId = entity?.candidateId;
+      if (typeof candidateId === "string") {
+        referableCandidateIds.set(candidateId, `${splitPath}:${candidateId}`);
+      }
+    }
+  }
   // Handles are local to the model invocation, not to a spelling or a person.
   // Scope only refs DECLARED by this packet; registry/prior refs in claim-only
   // packets must remain unchanged. Repeated refs inside ONE packet remain
@@ -2053,7 +2073,7 @@ export function namespaceSplitCandidates(
                   ) {
                     return [
                       field,
-                      entityRefs.get(fieldValue) ?? entityRefs.get(fieldValue.trim()) ?? candidateIds.get(fieldValue) ?? fieldValue,
+                      entityRefs.get(fieldValue) ?? entityRefs.get(fieldValue.trim()) ?? referableCandidateIds.get(fieldValue) ?? fieldValue,
                     ];
                   }
                   return [field, fieldValue];
@@ -2453,8 +2473,8 @@ export async function extractChapter(input: {
             );
             return schemasForPacket(packet).tolerantSchema.parse(
               mergeSplitPhaseOutputs(
-                namespaceSplitCandidates(left, `${splitPath}a`, inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0"),
-                namespaceSplitCandidates(right, `${splitPath}b`, inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0"),
+                namespaceSplitCandidates(left, `${splitPath}a`, inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0", inputConfig.EXTRACT_SCOPED_ENTITY_CANDIDATE_REFS !== "0"),
+                namespaceSplitCandidates(right, `${splitPath}b`, inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0", inputConfig.EXTRACT_SCOPED_ENTITY_CANDIDATE_REFS !== "0"),
               ),
             );
           };
@@ -2589,8 +2609,8 @@ export async function extractChapter(input: {
     const combinedEntityPhase = tolerantEntityAliasOutputSchema.parse(
       mergeSplitPhaseOutputs(
         mergeSplitPhaseOutputs(
-          namespaceSplitCandidates(entityPhase.output, "primary", inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0"),
-          namespaceSplitCandidates(entityRecallPhase.output, "recall", inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0"),
+          namespaceSplitCandidates(entityPhase.output, "primary", inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0", inputConfig.EXTRACT_SCOPED_ENTITY_CANDIDATE_REFS !== "0"),
+          namespaceSplitCandidates(entityRecallPhase.output, "recall", inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0", inputConfig.EXTRACT_SCOPED_ENTITY_CANDIDATE_REFS !== "0"),
         ),
         namespaceSplitCandidates(
           {
@@ -2603,6 +2623,7 @@ export async function extractChapter(input: {
           },
           "typed",
           inputConfig.EXTRACT_SCOPED_INVENTORY_REFS !== "0",
+          inputConfig.EXTRACT_SCOPED_ENTITY_CANDIDATE_REFS !== "0",
         ),
       ),
     );
