@@ -65,6 +65,7 @@ const environmentSchema = z.object({
   // channel under think:false and can loop to the output budget; set "low"
   // for that model (see docs/pipeline.md, component review).
   COMPONENT_REVIEW_THINK: z.enum(["0", "low", "medium", "high"]).optional(),
+  COMPONENT_REVIEW_TURN_BUDGET: z.enum(["0", "1"]).optional(),
   // Experimental, default off. "1" reviews each component in one
   // schema-constrained call (think:false) with every candidate's source
   // supplied in the request instead of a get_component_source tool turn and

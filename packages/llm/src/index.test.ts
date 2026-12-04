@@ -994,6 +994,39 @@ describe("structured agent tool calls", () => {
     vi.unstubAllEnvs();
   });
 
+  it("an unconstrained-turn ceiling changes only the working turns, never the forced final request", async () => {
+    const run = async (ceiling: number | undefined) => {
+      const bodies: Array<Record<string, unknown>> = [];
+      const responses = [
+        { message: { role: "assistant", content: "", tool_calls: [{ function: { name: "inspect", arguments: {} } }] } },
+        { message: { role: "assistant", content: "" }, done_reason: "length" },
+        { message: { role: "assistant", content: '{"decision":"same"}' }, done_reason: "stop" },
+      ];
+      vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return { ok: true, json: async () => responses.shift() };
+      }));
+      await expect(structuredAgentChat(
+        { OLLAMA_BASE_URL: "http://ollama.invalid", OLLAMA_EXTRACTION_MODEL: "test-model",
+          OLLAMA_VISION_MODEL: "test-vision", OLLAMA_EMBEDDING_MODEL: "test-embedding", OLLAMA_EMBEDDING_DIMENSIONS: 8 },
+        z.object({ decision: z.enum(["same", "different"]) }),
+        [{ role: "user", content: "Compare the supplied objects." }],
+        [{ type: "function", function: { name: "inspect", parameters: { type: "object", properties: {} } } }],
+        vi.fn(async () => ({ source: "Exact source." })),
+        { unconstrainedTurnThink: "low", unconstrainedTurnNumPredict: ceiling, finalReadiness: () => ({ ready: true }) },
+      )).resolves.toEqual({ decision: "same" });
+      return bodies;
+    };
+    const capped = await run(6_144);
+    const former = await run(undefined);
+    const predict = (body: Record<string, unknown>) => (body.options as { num_predict: number }).num_predict;
+    expect(capped.slice(0, 2).map(predict)).toEqual([6_144, 6_144]);
+    expect(former.slice(0, 2).map(predict)).toEqual([12_288, 12_288]);
+    expect(capped).toHaveLength(3);
+    expect(JSON.stringify(capped[2])).toBe(JSON.stringify(former[2]));
+    expect(predict(capped[2]!)).toBe(12_288);
+  });
+
   it("applies unconstrainedTurnThink only to turns sent without a format", async () => {
     const bodies: Array<Record<string, unknown>> = [];
     const responses = [

@@ -1669,6 +1669,14 @@ export async function structuredAgentChat<Output>(
      * Constrained turns keep think:false.
      */
     unconstrainedTurnThink?: false | "low" | "medium" | "high";
+    /**
+     * Output ceiling for those unconstrained working turns (default 12,288;
+     * schema-constrained turns keep 12,288). A stop at this ceiling after the
+     * required work is done gets the forced final turn below, whose request
+     * does not include the stopped turn, so the ceiling changes only how long
+     * a stopped turn runs, never what the final turn sees.
+     */
+    unconstrainedTurnNumPredict?: number;
   } = {},
 ): Promise<Output> {
   // Preserve controller events as they occur, including the final tool before a crash.
@@ -1817,7 +1825,9 @@ export async function structuredAgentChat<Output>(
       think: constrained
         ? false
         : (options.unconstrainedTurnThink ?? false),
-      numPredict: 12_288,
+      numPredict: constrained
+        ? 12_288
+        : (options.unconstrainedTurnNumPredict ?? 12_288),
       numContext:
         options.numContext ?? structuredAgentContextWindow,
       seed: options.seed,

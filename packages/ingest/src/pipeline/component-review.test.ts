@@ -10,6 +10,7 @@ import {
   componentReviewSingleCallSystemPrompt,
   componentReviewSystemPromptFor,
   componentReviewThink,
+  componentReviewTurnBudget,
   componentReviewUsesSingleCall,
   componentReviewDecisionSchema,
   componentReviewWireOutputSchema,
@@ -226,6 +227,11 @@ describe("terminal component review structure", () => {
     expect(componentReviewThink(config)).toBe(false);
     expect(componentReviewThink({ ...config, COMPONENT_REVIEW_THINK: "0" })).toBe(false);
     expect(componentReviewThink({ ...config, COMPONENT_REVIEW_THINK: "low" })).toBe("low");
+    // The working-turn ceiling applies only at the measured think level.
+    expect(componentReviewTurnBudget(config)).toBeUndefined();
+    expect(componentReviewTurnBudget({ ...config, COMPONENT_REVIEW_THINK: "low" })).toBe(6_144);
+    expect(componentReviewTurnBudget({ ...config, COMPONENT_REVIEW_THINK: "medium" })).toBeUndefined();
+    expect(componentReviewTurnBudget({ ...config, COMPONENT_REVIEW_THINK: "low", COMPONENT_REVIEW_TURN_BUDGET: "0" })).toBeUndefined();
   });
 
   it("reviews every proposed relationship as its own edge component", () => {

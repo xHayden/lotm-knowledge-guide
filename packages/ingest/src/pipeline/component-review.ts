@@ -635,6 +635,25 @@ export function componentReviewThink(
 }
 
 /**
+ * Output ceiling for the reviewer's tool-enabled working turns at the measured
+ * think level. Measured (inkling, think:low, 2,433 working turns in 14
+ * sessions): legitimate turns peak at 3,049 tokens (p99 1,955); every one of
+ * the 14 turns that reached 12,288 was an exact periodic loop in the thinking
+ * channel that began within the first 13% of its output, followed by the
+ * agent's forced final turn. That final request excludes the stopped turn, so
+ * a 6,144 ceiling only ends a loop sooner. Other think levels were not
+ * measured and keep 12,288; COMPONENT_REVIEW_TURN_BUDGET=0 restores it.
+ */
+export function componentReviewTurnBudget(
+  config: IngestionConfig,
+): number | undefined {
+  return config.COMPONENT_REVIEW_TURN_BUDGET !== "0" &&
+    componentReviewThink(config) === "low"
+    ? 6_144
+    : undefined;
+}
+
+/**
  * Bound one review request. A component longer than `maxCandidates` is
  * reviewed as consecutive, source-ordered parts of balanced size, each with
  * its own handle. Every decision is per candidate (its own source, the frozen
@@ -1010,7 +1029,12 @@ async function reviewOneComponent(input: {
           ...(chapterLayout ? { chapterSource: componentReviewChapterSourceMessage(input.chapter, input.blocks) } : {}),
         } }
         : componentReviewThink(input.config)
-        ? { unconstrainedTurnThink: componentReviewThink(input.config) }
+        ? {
+          unconstrainedTurnThink: componentReviewThink(input.config),
+          ...(componentReviewTurnBudget(input.config)
+            ? { unconstrainedTurnNumPredict: componentReviewTurnBudget(input.config) }
+            : {}),
+        }
         : {}),
       compilerFingerprint: await moduleSourceFingerprint(import.meta.url),
       structuredOutputProtocolVersion,
@@ -1283,6 +1307,7 @@ async function reviewOneComponent(input: {
                 onTrace: (event) => agentTrace.push(event),
                 finalReadiness,
                 unconstrainedTurnThink: componentReviewThink(input.config),
+                unconstrainedTurnNumPredict: componentReviewTurnBudget(input.config),
               },
             );
             if (

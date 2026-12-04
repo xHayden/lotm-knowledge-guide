@@ -1190,6 +1190,19 @@ looped each time, recovered once, and returned a unanimous decision. Each
 loop still costs about 2–3 minutes before recovery. Component review cache
 entries do not key on this flag: an A/B of `0` needs a cold component review
 cache.
+Component review at `COMPONENT_REVIEW_THINK=low` caps its tool-enabled
+working turns at 6,144 output tokens instead of 12,288
+(`COMPONENT_REVIEW_TURN_BUDGET=0` restores 12,288; other think levels keep
+12,288 because they were not measured; schema-constrained turns, including the
+recovery turn, keep 12,288). Measured over 2,433 inkling think:low working
+turns in 14 sessions: legitimate turns peak at 3,049 tokens (p99 1,955). All 14
+turns that reached 12,288 were exact periodic loops in the thinking channel
+(period 166–931 characters) that began within the first 13% of the output;
+run e lost 17.9 minutes to five of them. The recovery request excludes the
+stopped turn, so it is byte-identical under either ceiling (unit-tested); the
+cap changes only how long a loop runs, roughly halving its cost. A turn that
+would have ended legitimately between 6,144 and 12,288 tokens would instead
+take the recovery path; none was observed.
 Content-final agents also have one final-schema repair; when their
 controller supplies required-work feedback with a changed progress key, that
 answer phase receives a fresh schema-repair opportunity. Repeating the same
