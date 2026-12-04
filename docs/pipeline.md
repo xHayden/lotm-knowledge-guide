@@ -106,6 +106,18 @@ outputs remain valid. Successful cached passes remain available for resume,
 and the original error is retained as the phase error's cause. `0` restores
 the uncached legacy empty-pass fallback and shorter timeout cap. The flag is
 part of proposal-cache identity and publication provenance.
+An extraction pass that stops on its output budget (16,384 tokens) splits its
+target blocks and extracts each half, down to depth 3. With default-on
+`EXTRACT_SPLIT_BEFORE_RETRY`, a budget stop that still has that fallback (a
+split, or a larger budget) goes to it at once instead of first taking three
+whole-operation retries. At temperature 0 the retries repeat the stop byte for
+byte: in the Chapter 3 closed loop on inkling, one `relationships_details`
+window repeated one relationship with incrementing IDs to 16,384 tokens on all
+four attempts (about 15 minutes), and then the split succeeded. Requests are
+unchanged; only the recovery order changes. A budget stop with no fallback left,
+and every other retryable failure, keep the three retries. The flag is not in
+the cache key, because a cached pass is a successful output of the same
+request. `0` restores retry-then-split.
 `normalizeWireOutput` also currently applies lexical name-kind and entity-kind
 corrections; those semantic overrides are under audit, not model-emitted enums.
 

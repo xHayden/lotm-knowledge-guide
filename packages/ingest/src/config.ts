@@ -334,6 +334,11 @@ const environmentSchema = z.object({
   // Invocation-local handles from independent inventory passes/splits cannot
   // collide before identity review. "0" restores legacy ref reuse/filtering.
   EXTRACT_SCOPED_INVENTORY_REFS: z.enum(["0", "1"]).optional(),
+  // An extraction output-budget stop goes straight to its fallback (target
+  // split or larger budget) instead of three identical re-rolls; a stop with
+  // no fallback keeps its retries. Recovery path only: requests are unchanged.
+  // "0" restores retry-then-split.
+  EXTRACT_SPLIT_BEFORE_RETRY: z.enum(["0", "1"]).optional(),
   // Coverage adjudication designation check (coverage.ts): a mention is
   // covered by MATCHED_ACCEPTED_CLAIM only when the mention text is an exact
   // normalized designation of an entity the claim is actually bound to.

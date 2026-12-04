@@ -14,6 +14,7 @@ import {
   deduplicateValidatedClaims,
   deterministicEntityFilterOptions,
   expandContiguousEvidenceQuote,
+  extractionBudgetRetryPolicy,
   extractionPacketComponentCharacters,
   extractionPhaseTasks,
   relationshipsDetailsPersonaTask,
@@ -605,6 +606,22 @@ describe("bounded claim recall", () => {
 describe("adaptive extraction windows", () => {
   it("uses a corpus-scale normal window before adaptive subdivision", () => {
     expect(extractionTargetCharacters).toBe(6_000);
+  });
+
+  it("sends a budget stop with a fallback straight to it unless EXTRACT_SPLIT_BEFORE_RETRY=0", () => {
+    const budget = new Error("OLLAMA_STRUCTURED_OUTPUT_BUDGET_EXHAUSTED");
+    const transport = new Error("OLLAMA_CHAT_TIMEOUT");
+    const invalid = new Error("OLLAMA_STRUCTURED_JSON_INVALID");
+    const policy = extractionBudgetRetryPolicy({}, true);
+    expect(policy?.(budget)).toBe(false);
+    // Every other retryable failure keeps its whole-operation retries.
+    expect(policy?.(transport)).toBe(true);
+    expect(policy?.(invalid)).toBe(true);
+    expect(policy?.(new Error("EXTRACT_EVIDENCE_NOT_EXACT"))).toBe(false);
+    // No fallback (last budget, no split): the default classifier, retries kept.
+    expect(extractionBudgetRetryPolicy({}, false)).toBeUndefined();
+    // Rollback restores retry-then-split.
+    expect(extractionBudgetRetryPolicy({ EXTRACT_SPLIT_BEFORE_RETRY: "0" }, true)).toBeUndefined();
   });
 
   it("balances multiple blocks without changing their IDs", () => {

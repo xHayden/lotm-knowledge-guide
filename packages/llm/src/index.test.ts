@@ -1968,6 +1968,45 @@ describe("blocking model-operation retries", () => {
     expect(attempts).toBe(1);
   });
 
+  it("passes a caller's isRetryable through structuredChat", async () => {
+    const run = async (isRetryable?: (error: unknown) => boolean) => {
+      let attempts = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          attempts += 1;
+          return {
+            ok: true,
+            json: async () => ({
+              message: { role: "assistant", content: "{\"items\":[" },
+              done_reason: "length",
+            }),
+          };
+        }),
+      );
+      await expect(
+        structuredChat(
+          {
+            OLLAMA_BASE_URL: "http://ollama.invalid",
+            OLLAMA_EXTRACTION_MODEL: "test-model",
+            OLLAMA_VISION_MODEL: "test-vision",
+            OLLAMA_EMBEDDING_MODEL: "test-embedding",
+            OLLAMA_EMBEDDING_DIMENSIONS: 8,
+          },
+          packetSchema,
+          [{ role: "user", content: "Extract this." }],
+          { think: false, numPredict: 128, maxRepairs: 0, isRetryable },
+        ),
+      ).rejects.toThrow("OLLAMA_STRUCTURED_OUTPUT_BUDGET_EXHAUSTED");
+      return attempts;
+    };
+    // Default classifier: the initial attempt plus three whole-operation retries.
+    expect(await run()).toBe(4);
+    // A caller with a cheaper fallback excludes the budget stop.
+    expect(await run((error) =>
+      !(error instanceof Error && error.message === "OLLAMA_STRUCTURED_OUTPUT_BUDGET_EXHAUSTED"))).toBe(1);
+  });
+
   it("retries a transient failure three times before succeeding", async () => {
     const attempts: number[] = [];
     const result = await retryTransientModelOperation(

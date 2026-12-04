@@ -1435,6 +1435,12 @@ export interface StructuredChatOptions<Output = unknown> {
   /** Blocking owners can request the full whole-operation timeout budget. */
   timeoutMaxRetries?: number;
   /**
+   * Narrows which failures get whole-operation retries, as in
+   * `retryTransientModelOperation`. A caller with a cheaper fallback than a
+   * re-roll excludes that failure so it falls through at once.
+   */
+  isRetryable?: (error: unknown) => boolean;
+  /**
    * Per-call seed override. When absent, each whole-operation retry keeps the
    * default deterministic ladder (42 + retryIndex). A caller that owns its own
    * retry group (the focused component-kind review) supplies the ladder itself
@@ -1597,6 +1603,7 @@ export async function structuredChat<Output>(
       operation: options.operation ?? "structured_chat",
       maxRetries: options.maxRetries,
       timeoutMaxRetries: options.timeoutMaxRetries,
+      isRetryable: options.isRetryable,
     },
   );
 }

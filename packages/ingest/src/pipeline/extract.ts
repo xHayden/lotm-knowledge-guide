@@ -51,6 +51,7 @@ import {
 } from "./evidence";
 import {
   chatModelIdentity,
+  isRetryableModelFailure,
   structuredChat,
   structuredOutputProtocolVersion,
 } from "./ollama";
@@ -370,6 +371,25 @@ export function isAdaptiveExtractionFailure(error: unknown) {
     error instanceof Error &&
     error.message === "OLLAMA_STRUCTURED_OUTPUT_BUDGET_EXHAUSTED"
   );
+}
+
+/**
+ * EXTRACT_SPLIT_BEFORE_RETRY (default on): an output-budget stop that still
+ * has a fallback (a larger budget or a target split) is not re-rolled; the
+ * fallback is cheaper. At temperature 0 a re-roll repeats the stop byte for
+ * byte (Chapter 3, December 3: four 16,384-token stops, then the split
+ * succeeded). Without a fallback the stop keeps its whole-operation retries.
+ * Undefined keeps the default retry classifier.
+ */
+export function extractionBudgetRetryPolicy(
+  config: Pick<IngestionConfig, "EXTRACT_SPLIT_BEFORE_RETRY">,
+  budgetHasFallback: boolean,
+) {
+  if (!budgetHasFallback || config.EXTRACT_SPLIT_BEFORE_RETRY === "0") {
+    return undefined;
+  }
+  return (error: unknown) =>
+    !isAdaptiveExtractionFailure(error) && isRetryableModelFailure(error);
 }
 
 // A terminal EXTRACT_PHASE_<PHASE>:<reason> whose reason is a structured-output
@@ -2736,6 +2756,7 @@ export async function extractChapter(input: {
           const extractWithBudget = (
             packet: typeof requestPacket,
             numPredict: number,
+            budgetHasFallback: boolean,
           ) => {
             const packetSchemas = schemasForPacket(packet);
             return structuredChat(
@@ -2767,9 +2788,26 @@ export async function extractChapter(input: {
                 maxRepairs:
                   extractionGenerationContract.structuredRepairAttempts,
                 timeoutMaxRetries: inputConfig.EXTRACT_FAIL_CLOSED !== "0" ? 3 : undefined,
+                isRetryable: extractionBudgetRetryPolicy(
+                  inputConfig,
+                  budgetHasFallback,
+                ),
                 formatSchema: packetSchemas.wireSchema,
               },
             );
+          };
+          const splitPacketsFor = (
+            packet: typeof requestPacket,
+            depth: number,
+          ) => {
+            const split =
+              depth <
+              extractionGenerationContract.adaptiveTargetSplitDepth
+                ? splitExtractionTargetBlocks(packet.targetBlocks)
+                : null;
+            return split
+              ? partitionExtractionRequestForSplit(packet, split)
+              : null;
           };
           const extractAdaptively = async (
             packet: typeof requestPacket,
@@ -2777,10 +2815,15 @@ export async function extractChapter(input: {
             depth: number,
           ): Promise<Output> => {
             let lastError: unknown;
-            for (const budget of
-              extractionGenerationContract.structuredOutputBudgets) {
+            const splitPackets = splitPacketsFor(packet, depth);
+            const budgets = extractionGenerationContract.structuredOutputBudgets;
+            for (const [budgetIndex, budget] of budgets.entries()) {
               try {
-                return await extractWithBudget(packet, budget);
+                return await extractWithBudget(
+                  packet,
+                  budget,
+                  budgetIndex < budgets.length - 1 || splitPackets !== null,
+                );
               } catch (error) {
                 lastError = error;
                 if (!isAdaptiveExtractionFailure(error)) {
@@ -2795,14 +2838,6 @@ export async function extractChapter(input: {
                 }
               }
             }
-            const split =
-              depth <
-              extractionGenerationContract.adaptiveTargetSplitDepth
-                ? splitExtractionTargetBlocks(packet.targetBlocks)
-                : null;
-            const splitPackets = split
-              ? partitionExtractionRequestForSplit(packet, split)
-              : null;
             if (!splitPackets) throw lastError;
             const left = await extractAdaptively(
               splitPackets[0],
