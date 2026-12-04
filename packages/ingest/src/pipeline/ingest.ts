@@ -47,14 +47,8 @@ import { batchedWindowSettings, identityBatchedPriorDuplicatesEnabled, identityB
 import { BATCHED_PROMPT_VERSION } from "./identity-batched-core";
 import { identityObjectNamingEnabled } from "./identity-review-naming";
 import { spoilerNeutralSeriesPrimer } from "../prompts/series-primer";
-import {
-  applyClaimGroundingGate,
-  claimGroundingGateEnabled,
-  claimGroundingModuleFingerprint,
-  type ClaimGroundingAudit,
-} from "./claim-grounding";
 import type { ExtractionOutput } from "./contracts";
-import { componentReviewMaxCandidates, componentReviewThink, reviewClaimRevisions } from "./component-review";
+import { componentReviewMaxCandidates, componentReviewThink } from "./component-review";
 import { locateExactEvidenceSpan } from "./evidence";
 import {
   extractChapter,
@@ -497,22 +491,12 @@ export async function ensureProvenanceVersions(
       extractionGenerationContract.structuredOutputBudgets,
     adaptiveTargetSplitDepth:
       extractionGenerationContract.adaptiveTargetSplitDepth,
-    // The claim-grounding gate rewrites or confidence-clamps publishable claim
-    // prose between extraction and publication, so its flag state and module
-    // fingerprint are provenance for what a chapter published. Recorded here in
-    // ingest.ts (which no extraction cache key hashes) rather than in
-    // getExtractionPipelineFingerprint, so the proposal/review caches stay
-    // byte-for-byte valid.
-    componentReviewOwnsGrounding: config.COMPONENT_REVIEW_OWNS_GROUNDING !== "0",
     componentReviewKeyedDecisions: config.COMPONENT_REVIEW_KEYED_DECISIONS !== "0",
     componentReviewIdentityContext: config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0",
     componentReviewMaxCandidates: componentReviewMaxCandidates(config),
     componentReviewThink: componentReviewThink(config),
     componentReviewIdentityEndpoints: config.COMPONENT_REVIEW_PERSONA_CONTRACT !== "0" &&
       config.COMPONENT_REVIEW_IDENTITY_ENDPOINTS !== "0",
-    claimGroundingGate: claimGroundingGateEnabled(config),
-    claimGroundingBlockUnresolved: config.CLAIM_GROUNDING_BLOCK_UNRESOLVED !== "0",
-    claimGroundingVerifyRevisions: config.CLAIM_GROUNDING_VERIFY_REVISIONS !== "0",
     scopedInventoryRefs: config.EXTRACT_SCOPED_INVENTORY_REFS !== "0",
     extractionFailClosed: config.EXTRACT_FAIL_CLOSED !== "0",
     extractionSplitBeforeRetry: config.EXTRACT_SPLIT_BEFORE_RETRY !== "0",
@@ -565,11 +549,9 @@ export async function ensureProvenanceVersions(
         ),
       } : {}),
     } : {}),
-    claimGroundingFingerprint: await claimGroundingModuleFingerprint(),
-    // Deterministic safety-net flags recorded on the same precedent as
-    // claimGroundingGate: both change what a chapter adjudicates/publishes and
-    // neither is hashed by any extraction cache key, so their state is chapter
-    // provenance rather than cache identity.
+    // Deterministic safety-net flags: both change what a chapter
+    // adjudicates/publishes and neither is hashed by any extraction cache key,
+    // so their state is chapter provenance rather than cache identity.
     coverageClaimDesignationMatch: coverageClaimDesignationMatchEnabled(
       config as { COVERAGE_CLAIM_DESIGNATION_MATCH?: string },
     ),
@@ -926,77 +908,6 @@ function resolveEvidenceSpans(input: {
   return { rows, spansByCandidate };
 }
 
-/**
- * Prior-chapter attested designations for every prior entity a claim cites,
- * keyed by the claim's reference string, for the claim-grounding gate.
- * References resolve through the historian's receipts (the only trusted
- * prior-reference authority) and the name query enforces the same spoiler-safe
- * N-1 boundary publishChapter itself uses. An unresolvable reference is
- * skipped here — the gate has zero authority and must not pre-empt
- * publishChapter's INGEST_PRIOR_RECEIPT_INVALID.
- */
-async function loadPriorAttestedNamesByRef(input: {
-  db: ReturnType<typeof createDatabase>["db"];
-  historian: Historian;
-  bookId: string;
-  chapter: number;
-  output: ExtractionOutput;
-}): Promise<Map<string, readonly string[]>> {
-  const entityIdByRef = new Map<string, string>();
-  for (const reference of [
-    ...input.output.observations.map((claim) => claim.entityRef),
-    ...input.output.relationships.flatMap((claim) => [
-      claim.subjectRef,
-      claim.objectRef,
-    ]),
-    ...input.output.details.flatMap((claim) =>
-      claim.relatedRef
-        ? [claim.subjectRef, claim.relatedRef]
-        : [claim.subjectRef],
-    ),
-  ]) {
-    if (reference.startsWith("new:") || entityIdByRef.has(reference)) {
-      continue;
-    }
-    const entityId = input.historian.resolveReference(reference);
-    if (entityId) entityIdByRef.set(reference, entityId);
-  }
-  if (entityIdByRef.size === 0) return new Map();
-  const priorNames = await input.db
-    .select({
-      entityId: entityNames.entityId,
-      text: entityNames.displayName,
-    })
-    .from(entityNames)
-    .where(
-      and(
-        eq(entityNames.bookId, input.bookId),
-        inArray(entityNames.entityId, [
-          ...new Set(entityIdByRef.values()),
-        ]),
-        eq(entityNames.publicationState, "published"),
-        lte(entityNames.visibleFromChapter, input.chapter - 1),
-        activeClaimSql("entity_name", entityNames.id),
-      ),
-    )
-    // Deterministic row order: subjectNames ordering is embedded in both the
-    // model packets and the gate's cache key, so an unordered scan would make
-    // cache hits and weak-model inputs nondeterministic across runs.
-    .orderBy(asc(entityNames.entityId), asc(entityNames.id));
-  const namesByEntity = new Map<string, string[]>();
-  for (const name of priorNames) {
-    const names = namesByEntity.get(name.entityId) ?? [];
-    names.push(name.text);
-    namesByEntity.set(name.entityId, names);
-  }
-  return new Map(
-    [...entityIdByRef].map(([reference, entityId]) => [
-      reference,
-      namesByEntity.get(entityId) ?? [],
-    ]),
-  );
-}
-
 export async function publishChapter(input: {
   db: ReturnType<typeof createDatabase>["db"];
   config: IngestionConfig;
@@ -1017,7 +928,6 @@ export async function publishChapter(input: {
     reviewInputHash: string;
     priorDuplicateSignals?: readonly PriorDuplicateSignal[];
   } | null;
-  claimGroundingAudits: readonly ClaimGroundingAudit[];
   historian: Historian;
 }) {
   const refToEntityId = new Map<string, string>();
@@ -1172,9 +1082,6 @@ export async function publishChapter(input: {
       })
     : { output: input.output, skipped: [] };
   const publishableOutput = duplicateSkip.output;
-  const skippedDuplicateCandidateIds = new Set(
-    duplicateSkip.skipped.map((skip) => skip.skippedCandidateId),
-  );
   for (const skip of duplicateSkip.skipped) {
     process.stdout.write(
       `${JSON.stringify({
@@ -1690,29 +1597,6 @@ export async function publishChapter(input: {
       }));
     }
 
-    // Claim-grounding audit trail: a revised or confidence-clamped claim gets
-    // a second publish adjudication carrying the gate's reason code. The
-    // latest action stays "publish", so claim activeness is unchanged; the
-    // rows exist for the audit/repair passes.
-    for (const audit of input.claimGroundingAudits) {
-      // A grounding audit for a claim skipped as a byte-identical duplicate
-      // has no published claim row to adjudicate. Scoped to the actually
-      // skipped candidates so any OTHER unknown candidateId still fails the
-      // publication with INGEST_CLAIM_ID_MISSING exactly as before; under
-      // PUBLISH_DUPLICATE_SKIP "0" nothing is skipped and this never fires.
-      if (skippedDuplicateCandidateIds.has(audit.candidateId)) continue;
-      publicationEvents.push(
-        publicationEvent({
-          bookId: input.bookId,
-          claimKind: audit.claimKind,
-          claimId: claimId(audit.candidateId),
-          action: "publish",
-          reasonCode: audit.reasonCode,
-          ingestionRunId: input.runId,
-        }),
-      );
-    }
-
     if (searchable.length > 0) {
       await transaction
         .insert(searchDocuments)
@@ -1927,52 +1811,6 @@ export async function ingestChapterRange(
             acceptedCount: extracted.acceptedCount,
           })
           .where(eq(ingestionRuns.id, run.id));
-        // The component owner already reviewed these claims with source tools.
-        // Only the explicit rollback arm runs the legacy second judgment.
-        // Do not load its prior names or read its cached verdicts by default.
-        const grounded =
-          claimGroundingGateEnabled(config)
-            ? await modelUsageLedger.scopeChapter(chapter, async () =>
-                applyClaimGroundingGate({
-                  config,
-                  chapter,
-                  output: extracted.output,
-                  priorNamesByRef: await loadPriorAttestedNamesByRef({
-                    db,
-                    historian,
-                    bookId: book.id,
-                    chapter,
-                    output: extracted.output,
-                  }),
-                }),
-              )
-            : {
-                output: extracted.output,
-                audits: [] as ClaimGroundingAudit[],
-              };
-        auditRecord("grounding_output", grounded);
-        const revisionReview = await modelUsageLedger.scopeChapter(chapter, () =>
-          reviewClaimRevisions({
-            config, historian, chapter, blocks: persistedBlocks,
-            originalOutput: extracted.output, output: grounded.output,
-            registry: extracted.componentRegistry,
-          }),
-        );
-        if (revisionReview) {
-          // Persist both wordings and complete tool judgments before rejecting
-          // a repair. Do not publish a rejected revision, fall back to the
-          // rejected original, or delete a genuine claim to advance the cursor.
-          await persistChapterCoverage({
-            db, runId: run.id, bookId: book.id, documentId: document.id,
-            chapter, blocks: persistedBlocks,
-            coverage: { chapter, workItems: [revisionReview.workItem], mentions: [] },
-          });
-          if (revisionReview.rejectedCandidateIds.length > 0) {
-            throw new Error("CLAIM_GROUNDING_REVISION_REVIEW_REQUIRED", {
-              cause: { chapter, candidateIds: revisionReview.rejectedCandidateIds },
-            });
-          }
-        }
         await modelUsageLedger.scopeChapter(chapter, () =>
           publishChapter({
             db,
@@ -1985,11 +1823,10 @@ export async function ingestChapterRange(
             embeddingModelVersionId: versions.embeddingModelVersionId,
             documentContentHash: document.contentHash,
             blocks: persistedBlocks,
-            output: grounded.output,
+            output: extracted.output,
             kindAssignments: extracted.kindAssignments,
             mentionBindings: extracted.mentionBindings,
             reviewedIdentityContext: extracted.reviewedIdentityContext,
-            claimGroundingAudits: grounded.audits,
             historian,
           }),
         );

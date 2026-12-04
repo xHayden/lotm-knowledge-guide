@@ -94,17 +94,11 @@ Selected-entity details also expose the original stored identity's occurrence
 and nonidentity history, separately from the reader's canonical page ID.
 Follow its coverage/provenance gaps and the [audit route](./docs/pipeline.md#audit-route);
 this is not a complete claim-remapping inventory or semantic certificate.
-The resolution command's `--tools` output also includes `claimRevisionReviews`
-for the selected run, including blocked chapters: original/proposed wording,
-the frozen registry, reviewer dispositions, and complete source/prior tools.
-Revisions return to the existing claim owner; Jev remains an independent
-read-only diagnostic, not a second publication authority.
-`COMPONENT_REVIEW_OWNS_GROUNDING` now defaults on: the source-aware component
-review owns claim support and ownership, with its subject card beside the
-evidence. There is no later fragment-only verifier or lexical repair veto in
-that path. An empty grounding-audit list is intentional, not missing review;
-follow the component decisions and complete source-tool trace. `0` restores
-the former requests and post-review gate for A/B; see the pipeline map.
+The source-aware component review owns claim support and ownership, with its
+subject card beside the evidence. There is no later fragment-only verifier or
+lexical repair veto; follow the component decisions and complete source-tool
+trace. Jev remains an independent read-only diagnostic, not a second
+publication authority.
 For new default-on runs, accepted entity/designation mentions belong to the
 identity review, not the downstream fact review. Its handoff IDs are recorded
 as `identityOwnedCandidateIds` in the private semantic-validation trail. An

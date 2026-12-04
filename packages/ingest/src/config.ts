@@ -50,10 +50,6 @@ const environmentSchema = z.object({
   // Cache every bounded source block the component owner may inspect, including
   // adjacent context. "0" restores the legacy target-block-only cache inputs.
   COMPONENT_REVIEW_CONTEXT_CACHE: z.enum(["0", "1"]).optional(),
-  // Component review is the sole claim owner, with the bound subject kept
-  // beside evidence. "0" restores its old request and the legacy post-review
-  // grounding verifier, repair and lexical veto for A/B.
-  COMPONENT_REVIEW_OWNS_GROUNDING: z.enum(["0", "1"]).optional(),
   // Generate multi-candidate decisions keyed by their indexes, with exact
   // coverage. Singletons stay unchanged. "0" restores the named-object array.
   COMPONENT_REVIEW_KEYED_DECISIONS: z.enum(["0", "1"]).optional(),
@@ -123,12 +119,6 @@ const environmentSchema = z.object({
   // A failed proposal pass is not an empty successful inventory. "0" restores
   // the legacy empty-pass fallback and shorter timeout retry cap.
   EXTRACT_FAIL_CLOSED: z.enum(["0", "1"]).optional(),
-  // A valid unresolved grounding rejection blocks private-chapter publication;
-  // "0" restores publishing the original claim with reduced confidence.
-  CLAIM_GROUNDING_BLOCK_UNRESOLVED: z.enum(["0", "1"]).optional(),
-  // Changed wording returns to the existing component owner before publication.
-  // "0" restores unverified grounding revisions for A/B.
-  CLAIM_GROUNDING_VERIFY_REVISIONS: z.enum(["0", "1"]).optional(),
   // Editorial optimization feature flag. Default ON (undefined -> enabled) so the
   // new implementation is exercised during testing; set to "0" to fall back to
   // the prior per-sentence implementation for a head-to-head comparison before we
@@ -237,26 +227,9 @@ const environmentSchema = z.object({
   // durability field.
   RELATIONSHIP_MATRIX_DEMOTION: z.enum(["0", "1"]).optional(),
   RELATIONSHIP_DURABILITY_DEMOTION: z.enum(["0", "1"]).optional(),
-  // Legacy gate, used only with COMPONENT_REVIEW_OWNS_GROUNDING=0:
-  // a deterministic capitalized-phrase detector routes
-  // publishable claims whose reader_text carries designations attested neither
-  // by their own evidence quote nor by their cited subjects to a batched model
-  // adjudication + repair pass (claim-grounding.ts). Never drops a claim:
-  // rejected claims take an eligible model revision or block publication
-  // (confidence-clamping requires its separate explicit rollback flag).
-  // "0" bypasses this legacy gate even in the rollback arm.
-  CLAIM_GROUNDING_GATE: z.enum(["0", "1"]).optional(),
-  // Inverse-binding arm of the grounding gate (claim-grounding.ts): the
-  // forward detector is structurally blind to a claim whose readerText is
-  // fully covered by its own quote but filed under the WRONG entity (the
-  // audited ch3 Melissa class published at confidence 1 with no
-  // adjudication). A second deterministic router flags claims whose
-  // readerText leads with another registry entity's exact attested
-  // designation while never naming the bound entity and routes them to a
-  // neutral subject-binding model verdict; a misbound verdict clamps
-  // confidence and records an audit adjudication — never a drop, never a
-  // deterministic rebinding. "0" restores the pre-subject-check gate
-  // byte-for-byte.
+  // Subject-binding sentence in the component-review system prompt
+  // (component-review.ts): observation and structured-detail subject
+  // correctness is the reviewer's to judge. "0" removes only that sentence.
   CLAIM_GROUNDING_SUBJECT_CHECK: z.enum(["0", "1"]).optional(),
   // Persona-adoption identity contract: teaches the claims phase that an
   // in-scene adoption ("Call me X") IS the confirmation same_identity_as

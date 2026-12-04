@@ -74,8 +74,7 @@ designations must pass the same semantic identity review.
 
 The active wire schema is also the generation schema. It requires semantic
 enums, references, evidence, and nullable fields. It does not ask the model for
-publication confidence because reviewed candidates initially receive confidence 1
-(the legacy grounding rollback may clamp it).
+publication confidence because reviewed candidates receive confidence 1.
 Narrow lossless numeric spellings are normalized for structured quantities.
 The contract forbids silently dropping an accepted record.
 
@@ -819,14 +818,13 @@ The semantic outcomes are `accept`, `reject`, and `defer`. The reviewer owns:
 - relationship endpoints;
 - epistemic fit.
 
-`COMPONENT_REVIEW_OWNS_GROUNDING` defaults on. For observations and structured
+Component review is the sole claim owner. For observations and structured
 details, the source tool repeats the existing bound-subject card beside the
 exact quote; the request explicitly includes appositive names/titles in what
 must be supported. These are the same frozen registry values, not inferred
-owners. This flag alone does not change relationship requests or tools. The
-existing source cache includes this payload. No new call, response field, repair loop, or
-lexical exception is added. `0` restores the previous review request and the
-legacy post-review gate described below.
+owners. Relationship requests and tools do not change. The existing source
+cache includes this payload. There is no later fragment-only verifier, repair
+loop or lexical veto.
 
 `COMPONENT_REVIEW_IDENTITY_CONTEXT` defaults on. Endpoint cards retain the
 frozen registry's designation strings and a stable invocation-local opaque
@@ -1015,69 +1013,16 @@ cursor advancement. It does not backfill legacy chapters, publish rejected or
 unresolved comparisons, or change an earlier binding. Operational records
 remain independent of optional model-audit files.
 
-With default `COMPONENT_REVIEW_OWNS_GROUNDING`, reviewed claims proceed to
-publication without another semantic judgment, wording rewrite, or confidence
-clamp. The legacy grounding cache and its prior-name lookup are not consulted.
-The normal source/evidence/provenance checks, rejection/deferral handling and
-fail-closed model retry policy are unchanged. Private `grounding_output` records
-the unchanged handoff with an empty audit list, not a fabricated model verdict.
-Publication provenance records the owner flag and effective legacy-gate state.
+Reviewed claims proceed to publication without another semantic judgment,
+wording rewrite, or confidence clamp. The normal source/evidence/provenance
+checks, rejection/deferral handling and fail-closed model retry policy apply.
 Historical audit records and cached rejected work remain intact.
 
-#### Legacy post-review gate (explicit rollback only)
-
-Only with `COMPONENT_REVIEW_OWNS_GROUNDING=0`, `ingest.ts` runs
-`applyClaimGroundingGate` on the post-review/post-cleanup extraction output
-unless `CLAIM_GROUNDING_GATE=0`.
-The gate routes selected claims to batched model judgments and possible model
-revisions. A rejected claim takes an eligible revision or blocks publication
-with `CLAIM_GROUNDING_REVIEW_REQUIRED`. This valid unresolved decision receives
-no transport retry; source, proposals, cached verdicts and candidate-specific
-diagnostics remain available for repair. `CLAIM_GROUNDING_BLOCK_UNRESOLVED=0`
-restores the legacy original-text/confidence-0.4 publication path. No published
-claim is retracted or deleted by this gate. Grounding audits are stored at
-successful publication. This is an additional
-semantic path after component review, not a trusted structural check, and is
-one of the ownership conflicts identified by the September Jev investigation.
-With default `SEMANTIC_REVIEW_FAIL_CLOSED`, generated verdict/revision index
-sets must cover the requested batch exactly inside the generation retry
-boundary. Missing/duplicate/foreign indexes are protocol failures, never
-fabricated all-false semantic answers. The parser uses the same strict schema
-as generation; an unknown string such as `uncertain` cannot become boolean
-false through legacy coercion. Exhausted transport, empty, or generated
-protocol failures stop rather than producing accept-all; timeout retries use
-the full three-retry budget. Successful grounding cache entries are separated
-by the flag. `0` restores legacy protocol/failure handling.
-
-`CLAIM_GROUNDING_VERIFY_REVISIONS` (default on) returns changed `readerText`
-values to the **existing component reviewer**, using the same frozen registry,
-source tools, optional N−1 historian, schema and retry boundary. Only changed
-claims are reviewed; unchanged claims incur no additional model work. A
-repair-specific instruction contrasts complete claims with source fragments.
-The original wording stays in private audit, not model context: a tested
-before/after manifest made the reviewer confuse the original with the repair.
-Mechanical checks forbid revisions from changing IDs, endpoints, evidence or
-typed fields. No entity dependency pruning is repeated on the changed subset.
-
-Completed repair reviews are persisted before any publication decision in a
-`claim_ownership` work item with purpose `grounding_revision`: original and
-proposed claims, registry, dispositions, complete tool payloads and cache status.
-Any valid `reject`/`defer` blocks the chapter with
-`CLAIM_GROUNDING_REVISION_REVIEW_REQUIRED`, without retrying the verdict,
-deleting the claim, or silently restoring the rejected original. Successful
-reviews are cached; malformed/transport failures use the normal review retry
-policy. `0` restores unchecked revisions. The chapter error preserves its
-private cause chain. Inspect completed reviews, including blocked runs, with
-`pnpm audit:resolutions -- --chapter N --tools` (`claimRevisionReviews`).
-
-The rollback retains the old ownership conflict: its grounding selector,
-lexical eligibility and separate judgments remain. Rejected work still needs
-a bounded correction workflow;
-there is no automatic historical repair or guarantee that every model verdict
-is correct. Production does not perform the offline three-repeat battery.
-The opt-in Jev shadow still observes the original proposal review, not this
-repair re-entry; offline Jev repair experiments do not imply a second runtime
-check or silently increase the production shadow's chapter traffic cap.
+The legacy post-review grounding gate (the former
+`COMPONENT_REVIEW_OWNS_GROUNDING=0` rollback with its capitalized-phrase
+selector, batched verifier/repair, `CLAIM_GROUNDING_*` switches and
+changed-wording re-review) was removed in December 2026. Its measured record
+stays in [pipeline remediation](./pipeline-remediation.md#changed-wording-returns-to-its-owner).
 
 ### 9. Reader projections
 
@@ -1186,8 +1131,7 @@ compiler assumption.
 
 The configured semantic chat model owns extraction and review. The intended
 controller boundary is mechanical verification. Current exceptions include the
-inventory normalization overrides, rollback-only post-review grounding gate,
-and lexical reader behavior described above and in the Jev findings; they must not be
+inventory normalization overrides and lexical reader behavior described above and in the Jev findings; they must not be
 mistaken for validated examples of that intended boundary.
 
 Every structured call receives the exact final JSON Schema in the system prompt
@@ -1296,8 +1240,8 @@ is classified as a timeout if encountered. Gateway requests do not use this
 dispatcher; model payloads, seeds, and retry implementation are unchanged.
 An error classified as a timeout uses its caller's existing timeout retry cap;
 authoritative identity review retains its three whole-operation retries.
-`SEMANTIC_REVIEW_FAIL_CLOSED` defaults on for identity, component, component-kind
-and grounding operations, including three
+`SEMANTIC_REVIEW_FAIL_CLOSED` defaults on for identity, component and
+component-kind operations, including three
 whole-operation timeout retries. Cache identity and publication provenance
 include the flag. `0` restores the legacy unsafe fallbacks (component
 accept-all / identity resolver draft) and identity's shorter non-convergence

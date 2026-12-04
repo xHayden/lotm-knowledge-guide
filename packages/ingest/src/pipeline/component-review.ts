@@ -4,12 +4,10 @@ import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { cachedJsonArtifact } from "../lib/cache";
 import { moduleSourceFingerprint, sha256 } from "../lib/hash";
-import { claimGroundingSubjectCheckEnabled } from "./claim-grounding";
 import {
   extractionOutputSchema,
   type ExtractionOutput,
 } from "./contracts";
-import { completedCoverageWorkItem } from "./coverage";
 import { locateExactEvidenceSpan } from "./evidence";
 import { type Historian, type ReviewedIdentityCardContext } from "./historian";
 import type { ReviewedIdentityOccurrenceRow } from "./identity-context-data";
@@ -296,6 +294,19 @@ in rationale. Use defer when local evidence cannot safely resolve the
 candidate. Do not use story memory or invent IDs, candidates, names, facts, or
 source text. Rationale is audit metadata and may be concise.
 `.trim();
+
+/**
+ * CLAIM_GROUNDING_SUBJECT_CHECK (default on): "0" removes only the
+ * subject-binding sentence below from the component-review system prompt.
+ */
+export function claimGroundingSubjectCheckEnabled(
+  config: IngestionConfig,
+): boolean {
+  return (
+    (config as Record<string, unknown>)
+      .CLAIM_GROUNDING_SUBJECT_CHECK !== "0"
+  );
+}
 
 /**
  * Observation/structured-detail mirror of the relationship endpoint clause
@@ -699,9 +710,7 @@ async function reviewOneComponent(input: {
   blocks: readonly SourceBlock[];
   component: ReviewComponent;
   registry: ReadonlyMap<string, ComponentReviewRegistryEntry>;
-  reviewingRevisions?: boolean;
 }) {
-  const ownsGrounding = input.config.COMPONENT_REVIEW_OWNS_GROUNDING !== "0";
   const keyedDecisions = input.config.COMPONENT_REVIEW_KEYED_DECISIONS !== "0" &&
     input.component.candidates.length > 1;
   const identityContext = input.config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0";
@@ -817,7 +826,7 @@ async function reviewOneComponent(input: {
           candidateIndex, targetBlockId: candidate.blockId, evidenceQuote: candidate.evidenceQuote,
           // Keep the existing page owner beside its evidence, not just in the
           // earlier manifest. These are registry values, not inferred subjects.
-          ...(identityContext || (ownsGrounding && ["observation", "structured_detail"].includes(candidate.candidateKind))
+          ...(identityContext || ["observation", "structured_detail"].includes(candidate.candidateKind)
             ? { subject: endpointSummary(candidate.primaryRef, input.registry, identityContext, persistentContext) }
             : {}),
           ...(identityContext && candidate.candidateKind === "relationship"
@@ -858,14 +867,9 @@ async function reviewOneComponent(input: {
       (keyedDecisions
         ? "Inspect every candidate's source with the scoped tool, then return one decision per candidate index, keyed by that index inside the decisions object."
         : "Inspect every candidate's source with the scoped tool, then return one exact named decision object per candidate index inside the decisions array.") +
-      (ownsGrounding && input.component.candidates.some((candidate) =>
+      (input.component.candidates.some((candidate) =>
         candidate.candidateKind === "observation" || candidate.candidateKind === "structured_detail")
         ? " Check every assertion in readerText, including appositive names and titles. Membership, belief, service, or ownership is not identity with the organization, deity, or possession."
-        : "") +
-      (input.reviewingRevisions
-        ? ' These readerText values are proposed wording repairs. Before checking quotation overlap, judge each readerText as a standalone statement: its subject card and source paragraph are not part of that statement. For example, "toward the northern bridge" and "the courier she hired" are fragments even when copied exactly from evidence; reject them. "The estate includes an orchard" and "Mara believes her health will improve" are complete statements, but still require exact source support, correct ownership, and epistemic fit.' + (keyedDecisions
-          ? ' Return the same keyed JSON decision format, for example {"decisions":{"0":["reject","Incomplete statement."]}}; choose the actual disposition independently for every candidate.'
-          : ' Return the same named JSON decision format, for example {"decisions":[{"candidateIndex":0,"disposition":"reject","rationale":"Incomplete statement."}]}; choose the actual disposition independently for every candidate.')
         : ""),
   };
   const cacheSchema = z.object({
@@ -1281,7 +1285,6 @@ async function reviewComponents(input: {
   blocks: readonly SourceBlock[];
   components: readonly ReviewComponent[];
   registry: ReadonlyMap<string, ComponentReviewRegistryEntry>;
-  reviewingRevisions?: boolean;
 }) {
   const acceptedCandidateIds = new Set<string>();
   const reviews: Array<{
@@ -1334,106 +1337,6 @@ async function reviewComponents(input: {
     });
   }
   return { reviews, acceptedCandidateIds, cacheHit: allCacheHits };
-}
-
-/**
- * Revisions have not inherited the original claim's semantic acceptance.
- * Re-enter the SAME source/tool-bound owner only for changed readerText. Do
- * not re-review unchanged claims, repartition identities, or prune new refs:
- * all of those candidates already survived the original component review.
- * The caller persists the returned private audit BEFORE blocking publication.
- */
-export async function reviewClaimRevisions(input: {
-  config: IngestionConfig;
-  historian: Historian;
-  chapter: number;
-  blocks: readonly SourceBlock[];
-  originalOutput: ExtractionOutput;
-  output: ExtractionOutput;
-  registry: readonly ComponentReviewRegistryEntry[];
-}) {
-  if (input.config.CLAIM_GROUNDING_VERIFY_REVISIONS === "0") return null;
-  const before = reviewCandidates(input.originalOutput);
-  const after = reviewCandidates(input.output);
-  // Grounding owns wording, never identity, source, or claim structure. The
-  // explicit legacy unresolved arm may also lower confidence; that alone is
-  // not a wording revision and grants no new semantic authority here.
-  const binding = (candidate: ReviewCandidate) => {
-    const { readerText: _text, confidence: _confidence, ...value } = candidate.value;
-    return { ...candidate, value };
-  };
-  if (!isDeepStrictEqual(before.map(binding), after.map(binding))) {
-    throw new Error("CLAIM_REVISION_BINDING_CHANGED");
-  }
-  const revisions = after.flatMap((candidate, index) =>
-    candidate.value.readerText !== before[index]!.value.readerText
-      ? [{
-          candidateId: candidate.candidateId,
-          candidateKind: candidate.candidateKind,
-          before: before[index]!.value,
-          after: candidate.value,
-        }]
-      : [],
-  );
-  if (revisions.length === 0) return null;
-  const changedIds = new Set(revisions.map((revision) => revision.candidateId));
-  const components = buildReviewComponents(input.output, input.blocks)
-    .map((component) => ({
-      ...component,
-      candidates: component.candidates.filter((candidate) =>
-        changedIds.has(candidate.candidateId),
-      ),
-    }))
-    .filter((component) => component.candidates.length > 0);
-  const reviewed = await reviewComponents({
-    ...input,
-    components,
-    registry: componentRegistry(input),
-    reviewingRevisions: true,
-  });
-  const rejectedCandidateIds = [...changedIds].filter((id) =>
-    !reviewed.acceptedCandidateIds.has(id),
-  );
-  const targetBlockIds = [...new Set(components.flatMap((component) =>
-    component.candidates.map((candidate) => candidate.blockId),
-  ))];
-  const inspectedBlockIds = new Set(reviewed.reviews.flatMap((review) =>
-    review.toolTrace
-      .filter((trace) => trace.toolName === "get_component_source")
-      .flatMap((trace) =>
-        (trace.result as { sourceBlocks: Array<{ blockId: string }> })
-          .sourceBlocks.map((block) => block.blockId),
-      ),
-  ));
-  const workItem = completedCoverageWorkItem({
-    windowIndex: 0,
-    protocol: "claim_ownership",
-    targetBlockIds,
-    contextBlockIds: input.blocks
-      .filter((block) => inspectedBlockIds.has(block.id) && !targetBlockIds.includes(block.id))
-      .map((block) => block.id),
-    request: { revisions, registry: input.registry },
-    output: reviewed.reviews,
-    cacheHit: reviewed.cacheHit,
-    candidateCount: revisions.length,
-    acceptedCount: reviewed.acceptedCandidateIds.size,
-    auditPayload: {
-      purpose: "grounding_revision",
-      revisions,
-      registry: input.registry,
-      reviews: reviewed.reviews,
-      rejectedCandidateIds,
-    },
-  });
-  process.stdout.write(`${JSON.stringify({
-    stage: "claim_revision_review",
-    chapter: input.chapter,
-    candidates: revisions.length,
-    accepted: reviewed.acceptedCandidateIds.size,
-    cacheHit: reviewed.cacheHit,
-    reviewRequired: rejectedCandidateIds.length > 0,
-  })}\n`);
-  return { workItem, rejectedCandidateIds };
 }
 
 export async function reviewExtractionComponents(input: {

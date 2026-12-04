@@ -49,7 +49,7 @@ describe.skipIf(process.env.NAMING_DB_TEST !== "1")("reviewed naming SQL publica
           modelVersionId: modelId, embeddingModelVersionId: embeddingId, documentContentHash: sha256(source),
           blocks: [{ databaseId: blockId, id: "b0", order: 0, kind: "paragraph", text: source, textHash: sha256(source), startCodePoint: 0, endCodePoint: source.length }],
           output, kindAssignments: [], mentionBindings: [], reviewedIdentityContext: null,
-          claimGroundingAudits: [], historian: {} as Historian });
+          historian: {} as Historian });
         await transaction.execute(sql`set constraints all immediate`);
         const rows = await transaction.select({ name: entityNames.displayName, kind: entityNames.nameKind, entityId: entityNames.entityId, reviewed: reviewedDesignationSql(), quoteHash: evidenceSpans.exactTextHash })
           .from(entityNames).innerJoin(evidenceSpans, eq(evidenceSpans.id, entityNames.evidenceSpanId)).where(eq(entityNames.bookId, bookId));
