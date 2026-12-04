@@ -1,11 +1,8 @@
 ---
 import {
   getEntityPage,
-  getMentionedReaderTopics,
   getReaderImages,
-  isDescriptorDesignation,
   isIdentityPredicate,
-  loadEntityDesignationNames,
   loadVisibleReaderTopics,
   normalizeReaderTopicKey,
   readerEntityPath,
@@ -15,7 +12,6 @@ import Citation from "@/components/Citation.astro";
 import ChapterSwitcher from "@/components/ChapterSwitcher.astro";
 import { articleMilestones as computeMilestones, getEntityDigest } from "@/lib/entity-digest";
 import ReportMistake from "@/components/ReportMistake.astro";
-import LinkedText from "@/components/LinkedText.astro";
 import {
   buildReaderArticle,
   buildReaderChapterTimeline,
@@ -153,52 +149,6 @@ const chapterTimeline =
     ? buildReaderChapterTimeline(entity, article)
     : [];
 const kindLabel = entity?.topic.kind?.replaceAll("_", " ") ?? "topic";
-const articleTexts =
-  entity && article
-    ? (
-        [
-          article.lead,
-          ...article.sections.flatMap((section) =>
-            section.facts.map((fact) => fact.text),
-          ),
-          ...entity.chapterUpdates.flatMap((group) =>
-            group.items.map((item) => item.text),
-          ),
-          digest?.status ?? null,
-          digest?.portrait ?? null,
-        ] as Array<string | null>
-      ).filter((text): text is string => Boolean(text))
-    : [];
-const mentionedTopics = entity
-  ? await getMentionedReaderTopics(
-      db,
-      scope,
-      articleTexts,
-      entity.topic.entityId,
-    )
-  : [];
-// Self-links are suppressed against the article's FULL designation set (not the
-// reader-visible `entity.aliases`, which now excludes descriptors): the page
-// must still recognise its own anaphora like "the mysterious man" so that prose
-// never links a page to itself.
-const selfDesignationRows = entity
-  ? await loadEntityDesignationNames(db, scope, [entity.topic.entityId])
-  : [];
-const selfNames = new Set(
-  entity
-    ? [
-        entity.topic.name,
-        ...selfDesignationRows.map((row) => row.name),
-      ].map(normalizeReaderTopicKey)
-    : [],
-);
-// The same designation strings, unnormalized, feed LinkedText's shield: they
-// participate in the longest-first match alternation as non-linking segments,
-// so a shorter linked designation (Aguesid's "Lord") can never hyperlink part
-// of this page's own longer name ("Lord of Storms").
-const selfShieldNames = entity
-  ? [entity.topic.name, ...selfDesignationRows.map((row) => row.name)]
-  : [];
 const articleRelationships = entity
   ? entity.relationships.filter(
       (relationship) =>
@@ -208,69 +158,6 @@ const articleRelationships = entity
 const articleConnections = buildReaderConnections(articleRelationships, {
   structuredConnections: entity?.structuredConnections ?? [],
 });
-const canonicalLinkedTopics = entity
-  ? [
-      ...new Map(
-        [
-          ...articleRelationships.map(
-            (relationship) => relationship.relatedTopic,
-          ),
-          ...entity.structuredConnections.map(
-            (connection) => connection.relatedTopic,
-          ),
-          ...entity.contextualMentions.map((mention) => mention.sourceTopic),
-          ...mentionedTopics,
-        ]
-          .filter(
-            (topic) =>
-              !selfNames.has(normalizeReaderTopicKey(topic.name)),
-          )
-          .map((topic) => [
-            normalizeReaderTopicKey(topic.name),
-            topic,
-          ]),
-      ).values(),
-    ]
-  : [];
-// Legacy link candidates for READER_BOUND_MENTIONS_ONLY=0. Designation
-// equality does not establish an occurrence's identity. LinkedText therefore
-// preserves prose as plain text by default; structured connections above keep
-// their explicit entity-bound navigation on both arms.
-const canonicalByEntity = new Map(
-  canonicalLinkedTopics.map((topic) => [topic.entityId, topic]),
-);
-// entityId -> current boundary heading for canonical mention rendering
-// (READER_CANONICAL_MENTIONS): frozen prose displays each linked entity by
-// its CURRENT heading instead of whatever naming the writer froze in.
-const canonicalHeadingByEntity = new Map(
-  canonicalLinkedTopics.map((topic) => [topic.entityId, topic.name]),
-);
-const linkedDesignationRows = entity
-  ? await loadEntityDesignationNames(db, scope, [
-      ...canonicalByEntity.keys(),
-    ])
-  : [];
-const linkedTopics = [
-  ...canonicalLinkedTopics,
-  ...linkedDesignationRows.flatMap((row) => {
-    const base = canonicalByEntity.get(row.entityId);
-    if (!base) return [];
-    // Never link another entity by a descriptive/anaphoric name: hyperlinking
-    // "the mysterious man" to a page titled with the revealed identity unmasks
-    // an in-scene concealment regardless of chapter gating.
-    if (isDescriptorDesignation(row.name, row.nameKind)) return [];
-    const key = normalizeReaderTopicKey(row.name);
-    // Skip the canonical name (already present) and any of this article's own
-    // designations (never link a page to itself).
-    if (
-      key === normalizeReaderTopicKey(base.name) ||
-      selfNames.has(key)
-    ) {
-      return [];
-    }
-    return [{ ...base, name: row.name }];
-  }),
-];
 const otherNames = entity
   ? [
       ...new Map(
@@ -327,12 +214,7 @@ const claimsById = entity
               the chapter timeline. */}
           {article?.lead && !digest && (
             <p class="article-lead">
-              <LinkedText
-                text={article.lead}
-                topics={linkedTopics}
-                selfNames={selfShieldNames}
-                canonicalNames={canonicalHeadingByEntity}
-              />
+              {article.lead}
             </p>
           )}
         </header>
@@ -346,12 +228,7 @@ const claimsById = entity
               </span>
             </h2>
             <p>
-              <LinkedText
-                text={digest.status}
-                topics={linkedTopics}
-                selfNames={selfShieldNames}
-                canonicalNames={canonicalHeadingByEntity}
-              />
+              {digest.status}
             </p>
           </aside>
         )}
@@ -368,12 +245,7 @@ const claimsById = entity
               .filter(Boolean)
               .map((paragraph) => (
                 <p>
-                  <LinkedText
-                    text={paragraph}
-                    topics={linkedTopics}
-                    selfNames={selfShieldNames}
-                    canonicalNames={canonicalHeadingByEntity}
-                  />
+                  {paragraph}
                 </p>
               ))}
           </section>
@@ -401,12 +273,7 @@ const claimsById = entity
                         {/* One element child: the marker sits in column 1 and
                             the prose must stay a single grid item. */}
                         <span>
-                          <LinkedText
-                            text={point}
-                            topics={linkedTopics}
-                            selfNames={selfShieldNames}
-                canonicalNames={canonicalHeadingByEntity}
-                          />
+                          {point}
                         </span>
                       </li>
                     ))}
@@ -424,12 +291,7 @@ const claimsById = entity
                     <div class="article-prose">
                       {section.facts.map((fact) => (
                         <p>
-                          <LinkedText
-                            text={fact.text}
-                            topics={linkedTopics}
-                            selfNames={selfShieldNames}
-                canonicalNames={canonicalHeadingByEntity}
-                          />
+                          {fact.text}
                           {!["observed", "confirmed"].includes(fact.status) && (
                             <small class="epistemic-label">{fact.status}</small>
                           )}
@@ -479,15 +341,10 @@ const claimsById = entity
                           return (
                             <li>
                               <span>
-                                <LinkedText
-                                  text={item.text.replace(
-                                    /^chapter\s+\d+\s*:\s*/i,
-                                    "",
-                                  )}
-                                  topics={linkedTopics}
-                                  selfNames={selfShieldNames}
-                canonicalNames={canonicalHeadingByEntity}
-                                />
+                                {item.text.replace(
+                                  /^chapter\s+\d+\s*:\s*/i,
+                                  "",
+                                )}
                                 {itemSources.length > 0 && (
                                   <Citation
                                     index={itemIndex + 1}

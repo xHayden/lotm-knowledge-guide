@@ -13,17 +13,17 @@ pnpm audit:jev -- --controls
 pnpm audit:jev -- --reported --query formula --sample 24 --out reader-scan
 pnpm audit:jev -- --entity revolver-6941032b-422e002d --to 50 --out revolver-history
 pnpm audit:jev -- --source-chapter 107 --out chapter-107
-pnpm audit:jev -- --reported --inspect-only --trace-chapter 285 --projection-chapter 290 --out inspection
+pnpm audit:jev -- --reported --inspect-only --trace-chapter 285 --out inspection
 pnpm audit:jev -- --replay .data/jev-audit/reader-scan --failed-only --out retry
 pnpm audit:jev -- --all-entities --source-range 1:290 --page-oversized --concurrency 12 --out full-prefix
 pnpm audit:jev -- --cases .data/jev-audit/design-cases.json --repeats 10 --out decision-tests
 ```
 
-Entity, query, kind, source-chapter, trace-chapter, and projection-chapter
-options are repeatable. `--kind` routes by the stored creation-kind enum.
+Entity, query, kind, source-chapter, and trace-chapter options are
+repeatable. `--kind` routes by the stored creation-kind enum.
 `--sample` selects by stable UUID-hash order independently of suspected errors.
 `--from`, `--packet`, and `--max-packets` explicitly narrow the work.
-`--inspect-only` selects only requested traces/projections. `--dry-run` exports
+`--inspect-only` selects only requested traces. `--dry-run` exports
 without model calls. Output is always a new directory inside the private,
 ignored `.data/jev-audit/`; existing runs are never overwritten.
 `--all-entities` selects the whole prefix, and `--source-range START:END`
@@ -63,14 +63,10 @@ persistent entity do not automatically become Jev trace packets. They remain
 in the complete private chapter export; use source-coverage packets and the
 typed resolution audit to investigate new or unresolved objects.
 
-Projection packets use the reader repository, cached digests, and production
-article/linker functions to compare stored and rendered strings under current
-reader flags. The default preserves prose unchanged. Use
-`READER_BOUND_MENTIONS_ONLY=0` to reproduce the old corruption explicitly;
-`READER_CANONICAL_MENTIONS=0` additionally disables legacy heading replacement.
-They never invoke lazy generation. The audit mirrors the
-page's caller assembly; update it if the page's linker inputs change. It is
-an observational reproduction, not a historical HTML capture.
+Projection packets (`--projection-chapter`) compared stored and rendered
+reader prose through the lexical linker. The linker and the option were
+removed in December 2026: prose now renders exactly as stored, so there is
+nothing to compare. Earlier projection runs remain replayable with `--replay`.
 
 | Category | Failure shape |
 | --- | --- |

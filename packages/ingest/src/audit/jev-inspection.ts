@@ -1,13 +1,3 @@
-import {
-  createDatabase, entityDigests, getEntityPage, getMentionedReaderTopics,
-  loadEntityDesignationNames, normalizeReaderTopicKey, isIdentityPredicate,
-  isDescriptorDesignation, resolveReaderScope,
-  type Database,
-} from "@lotm/db";
-import { and, desc, eq, lte } from "drizzle-orm";
-import { buildReaderArticle } from "../../../../src/lib/article";
-import { buildProseSegments } from "../../../../src/lib/prose-links";
-import type { IngestionConfig } from "../config";
 import type { JevCorpus, loadJevChapterTrace } from "./jev-corpus";
 import type { JevPacket } from "./jev-packets";
 
@@ -87,65 +77,4 @@ export function buildJevTracePackets(corpus: JevCorpus, trace: Awaited<ReturnTyp
         ...(reconsiderationEvents.length ? ["Reconsideration events are attached only by explicit affected referent handles at this source occurrence. Their complete recorded response and tool trace are included, but the dedicated prompt/packet is not; use audit:trail for exact request reconstruction. They are model proposals/evidence, not an independent correction or publication authority; use the final identity-review decision to see what was accepted."] : [])],
     };
   });
-}
-
-/** Observe the existing article/linker functions, without invoking lazy prose generation. */
-export async function loadJevProjectionPackets(config: IngestionConfig, corpus: JevCorpus, entityIds: string[], chapter: number): Promise<JevPacket[]> {
-  const { db, connection } = createDatabase(config.DATABASE_URL);
-  try {
-    return await db.transaction(async (tx) => {
-      // Reader APIs accept Database although they only use query methods, not
-      // its pool-only $client. Keep their reads on this enforced read-only tx.
-      const readerDb = tx as unknown as Database;
-      const scope = await resolveReaderScope(readerDb, config.BOOK_SLUG, chapter);
-      if (!scope || scope.chapter !== chapter) throw new Error("JEV_PROJECTION_BOUNDARY_UNAVAILABLE");
-      const packets: JevPacket[] = [];
-      for (const entityId of entityIds) {
-        const designation = corpus.names.find((n) => n.entityId === entityId && n.visibleFromChapter <= chapter);
-        if (!designation) continue;
-        const page = await getEntityPage(readerDb, scope, designation.slug);
-        if (!page) continue;
-        const article = buildReaderArticle(page);
-        const [digest] = await tx.select().from(entityDigests).where(and(eq(entityDigests.entityId, page.topic.entityId), lte(entityDigests.asOfChapter, chapter))).orderBy(desc(entityDigests.asOfChapter)).limit(1);
-        const texts = [article.lead, ...article.sections.flatMap((s) => s.facts.map((f) => f.text)), ...page.chapterUpdates.flatMap((g) => g.items.map((i) => i.text)), digest?.status, digest?.portrait].filter((t): t is string => !!t);
-        const own = await loadEntityDesignationNames(readerDb, scope, [page.topic.entityId]);
-        const selfNames = [page.topic.name, ...own.map((n) => n.name)];
-        const selfKeys = new Set(selfNames.map(normalizeReaderTopicKey));
-        const mentioned = await getMentionedReaderTopics(readerDb, scope, texts, page.topic.entityId);
-        // Match src/pages/e/[slug].astro's current caller assembly. The linker
-        // itself remains the production function; this audit has no UI authority.
-        const canonical = [...new Map([
-          ...page.relationships.filter((r) => !isIdentityPredicate(r.predicate)).map((r) => r.relatedTopic),
-          ...page.structuredConnections.map((r) => r.relatedTopic), ...page.contextualMentions.map((r) => r.sourceTopic), ...mentioned,
-        ].filter((t) => !selfKeys.has(normalizeReaderTopicKey(t.name))).map((t) => [normalizeReaderTopicKey(t.name), t])).values()];
-        const byId = new Map(canonical.map((t) => [t.entityId, t]));
-        const linkedNames = await loadEntityDesignationNames(readerDb, scope, [...byId.keys()]);
-        const topics = [...canonical, ...linkedNames.flatMap((n) => {
-          const base = byId.get(n.entityId);
-          if (!base || isDescriptorDesignation(n.name, n.nameKind) || selfKeys.has(normalizeReaderTopicKey(n.name)) || normalizeReaderTopicKey(n.name) === normalizeReaderTopicKey(base.name)) return [];
-          return [{ ...base, name: n.name }];
-        })];
-        const headings = new Map(canonical.map((t) => [t.entityId, t.name]));
-        const records = [...new Set(texts)].flatMap((storedText, index) => {
-          const segments = buildProseSegments(storedText, topics, selfNames,
-            process.env.READER_CANONICAL_MENTIONS === "0" ? null : headings,
-            process.env.READER_BOUND_MENTIONS_ONLY === "0");
-          const renderedText = segments.map((s) => s.text).join("");
-          if (storedText === renderedText) return [];
-          return [{ id: `projection:${page.topic.entityId}:${chapter}:${index}`, type: "reader_projection", chapter, entityIds: [page.topic.entityId], text: renderedText, runId: null,
-            data: { storedText, renderedText, segments: segments.map((s) => ({ text: s.text, linkedEntityId: s.topic?.entityId ?? null })) } }];
-        });
-        for (let offset = 0; offset < records.length; offset += 5) {
-          const chunk = records.slice(offset, offset + 5);
-          const linkedIds = new Set(chunk.flatMap((r) => r.data.segments.flatMap((s) => s.linkedEntityId ? [s.linkedEntityId] : [])));
-          const designations = [...new Map(linkedNames.filter((n) => linkedIds.has(n.entityId)).map((n) => [`${n.entityId}:${n.name}:${n.nameKind}`, { entityId: n.entityId, name: n.name, nameKind: n.nameKind }])).values()];
-          packets.push({ id: `projection-${entityId}-ch${chapter}-${offset}`, mode: "projection", chapter, entityIds: [page.topic.entityId],
-            focus: "Compare storedText to renderedText. Determine whether each exact linked-name replacement preserves its referent and grammar, especially common roles such as doctor or Nighthawk. A current alias must not overwrite a common noun merely because the strings match.",
-            records: chunk, context: { subject: page.topic, linkedDesignations: designations, headings: Object.fromEntries([...headings].filter(([id]) => linkedIds.has(id))), ownNames: [...new Set(selfNames)] },
-            limitations: [`Read-only reproduction of the page's current linker inputs and production segmentation function. Unbound legacy mentions: ${process.env.READER_BOUND_MENTIONS_ONLY === "0"}; canonical mentions: ${process.env.READER_CANONICAL_MENTIONS !== "0"}. Only cached digests are read. No browser or original historical HTML capture. Missing surrounding source requires abstention about earlier identity causes.`] });
-        }
-      }
-      return packets;
-    }, { isolationLevel: "repeatable read", accessMode: "read only" });
-  } finally { await connection.end(); }
 }

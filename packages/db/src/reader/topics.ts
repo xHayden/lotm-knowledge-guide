@@ -26,13 +26,8 @@ export interface VisibleReaderNameRow extends ReaderTopic {
 /**
  * Every published, chapter-visible designation name for the given entities,
  * one row per name (NOT collapsed to a single canonical heading the way
- * loadVisiblePreferredNameRows is). Used to link prose that refers to a related
- * entity by any of its attested names — e.g. "Wendy Smyrin" when that entity's
- * reader heading is "Mrs. Smyrin" — instead of only the one selected heading.
- *
- * Returns the FULL set (including descriptors/provisional): the article's own
- * self-names use it to suppress self-links, so it must not be pre-filtered.
- * Callers linking OTHER entities drop descriptor names via isDescriptorDesignation.
+ * loadVisiblePreferredNameRows is), including descriptors and provisional
+ * headings.
  */
 export async function loadEntityDesignationNames(
   db: Database,

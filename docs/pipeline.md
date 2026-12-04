@@ -937,15 +937,15 @@ stays in [pipeline remediation](./pipeline-remediation.md#changed-wording-return
 
 ### 9. Reader projections
 
-`READER_LEDGER_IDENTITY_ONLY` defaults on: reader components join only through
-active, published, confirmed identity edges visible at the requested chapter.
-Equal names or kinds do not establish identity. The shared projection also
-supplies historian search/neighbor cards; fact lookup and editorial page inputs
-already explicitly excluded name-based unions. No entity, name, or claim is
-deleted by this change. Genuine duplicates without an identity edge remain
-separate until semantically reviewed. Setting the flag to `0` restores the
-legacy `READER_NAME_UNION` / `nameUnion` option behavior, including its lexical
-guards and future-row-dependent suppression; that arm is not spoiler-safe.
+Reader components join only through active, published, confirmed identity
+edges visible at the requested chapter. Equal names or kinds do not establish
+identity. The shared projection also supplies historian search/neighbor cards,
+fact lookup and editorial page inputs. No entity, name, or claim is deleted by
+this policy. Genuine duplicates without an identity edge remain separate until
+semantically reviewed. The legacy lexical name union
+(`READER_LEDGER_IDENTITY_ONLY=0`, `READER_NAME_UNION`, the `nameUnion` page
+option), which was not spoiler-safe, was removed in December 2026; see the
+[reader identity authority record](./reader-identity-authority-2026-09-21.md).
 
 The identity owner's reviewed duplicate pairs (`reviewed_identity_duplicates`,
 see the batched windows arm) also join components. A pair joins from its
@@ -965,9 +965,8 @@ Names from runs whose stored model configuration has
 `identityReviewObjectNaming=true` keep the owner's name kind at publication.
 The shared reader selector recognizes this provenance through the name's
 extraction run and does not lexically downgrade its primary names.
-`READER_REVIEWED_DESIGNATIONS=0` restores the former read-side preference.
-Legacy/missing-provenance rows retain that preference for non-descriptor primary
-names, with the previous fallback; existing corpus rows are not rewritten.
+Legacy/missing-provenance rows retain the former read-side preference for
+non-descriptor primary names, with the previous fallback; existing corpus rows are not rewritten.
 No new column, migration, mutable canonical-name flag, or name-based union is
 introduced. Search keeps the independently admitted names on their entity IDs.
 
@@ -980,12 +979,12 @@ graph and graph audit. Article/focused connections read the same endpoint
 families and group by canonical entity ID. Equal display names never merge
 homonyms, and generated article prose never creates an edge.
 
-`READER_BOUND_MENTIONS_ONLY` defaults on. Current prose producers supply no
-occurrence-to-entity bindings, so prose renders unchanged as plain text.
-Neither a lexical hyperlink nor current-heading substitution is authorized by
-a designation string match. Explicit typed connections keep their links.
-`0` restores the legacy lexical linker and its optional
-`READER_CANONICAL_MENTIONS` substitution. This corrects Fors's rendered
+Current prose producers supply no occurrence-to-entity bindings, so prose
+renders unchanged as plain text. Neither a lexical hyperlink nor
+current-heading substitution is authorized by a designation string match.
+Explicit typed connections keep their links. The legacy lexical linker
+(`READER_BOUND_MENTIONS_ONLY=0`, with its `READER_CANONICAL_MENTIONS`
+substitution) was removed in December 2026. This corrects Fors's rendered
 "doctor" corruption without changing her valid stored claim.
 
 ## Model transport boundary

@@ -3672,14 +3672,7 @@ export async function backfillPublishedSnapshots(
       for (const entityId of entityIds) {
         const name = selectedNameByEntity.get(entityId);
         if (!name) continue;
-        // Write-time consumer: the reader-side name union must not silently
-        // change the editorial model's input (names, claims, previousSummary)
-        // or the projection cache keys with the env flag. Promoting the union
-        // into editorial is a separately flagged decision (EDITORIAL_NAME_UNION),
-        // mirroring the historian pin.
-        const page = await getEntityPage(db, scope, name.slug, {
-          nameUnion: false,
-        });
+        const page = await getEntityPage(db, scope, name.slug);
         if (!page) continue;
         if (
           requestedEntitySlugs &&
@@ -3764,9 +3757,7 @@ export async function backfillPublishedSnapshots(
               })
             : null;
         const previousPage = previousScope
-          ? await getEntityPage(db, previousScope, name.slug, {
-              nameUnion: false,
-            })
+          ? await getEntityPage(db, previousScope, name.slug)
           : null;
         // The previous summary's cited claim ids anchor the bounded planning
         // slate (the planner's own prior salience selections; see

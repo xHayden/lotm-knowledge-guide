@@ -155,7 +155,7 @@ or otherwise change corpus state.
 Start with `pnpm audit:jev -- --controls`. Use `--reported --query formula`
 for Hayden's September 2026 examples, `--sample N` for discovery, and
 `--source-chapter N` for source-first omission checks. Follow leads with
-`--inspect-only --trace-chapter N` and `--projection-chapter N`, retaining
+`--inspect-only --trace-chapter N`, retaining
 complete private traces. A full trace export and its smaller model packet have
 different coverage: only the supplied packet was inspected by Jev.
 

@@ -180,8 +180,7 @@ const environmentSchema = z.object({
   // unioned ahead of the chapter-ordered substring window (whose LIMIT junk
   // matches like "the" hitting "norTHErn" permanently crowded out the audited
   // ch13 "The Hanged Man" prior), and stopword tokens are dropped from
-  // substring recall (mirroring the read-side NAME_UNION_STOPWORDS
-  // precedent). Strictly recall-adding retrieval mechanics; the exact-first
+  // substring recall. Strictly recall-adding retrieval mechanics; the exact-first
   // candidate sort is unchanged. Replay-validated to flip the audited ch13
   // fragmentation. "0" restores the previous lexical-only recall for A/B.
   HISTORIAN_EXACT_DESIGNATION_LANE: z.enum(["0", "1"]).optional(),

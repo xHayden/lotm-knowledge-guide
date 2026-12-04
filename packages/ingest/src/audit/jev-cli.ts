@@ -10,7 +10,7 @@ import { getConfig } from "../config";
 import { loadJevCorpus, loadJevChapterTrace } from "./jev-corpus";
 import { buildJevComparison, buildJevPackets, hashAuditValue, hashAuditValues, pageJevPacket, selectJevEntities, type JevPacket } from "./jev-packets";
 import { buildJevControls, jevControls } from "./jev-controls";
-import { buildJevTracePackets, loadJevProjectionPackets } from "./jev-inspection";
+import { buildJevTracePackets } from "./jev-inspection";
 import { evaluateJevPacket, JEV_AUDIT_VERSION, JEV_MAX_REQUEST_BYTES, JEV_MODEL, jevQuestions, jevRequestBytes, summarizeJevRun, type JevSummary } from "./jev";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -19,7 +19,7 @@ async function main() {
   const { values } = parseArgs({ args: process.argv.slice(2).filter((x) => x !== "--"), options: {
     entity: { type: "string", multiple: true }, query: { type: "string", multiple: true }, kind: { type: "string", multiple: true },
     "source-chapter": { type: "string", multiple: true }, "source-range": { type: "string" }, "all-entities": { type: "boolean" }, "trace-chapter": { type: "string", multiple: true },
-    "projection-chapter": { type: "string", multiple: true }, "inspect-only": { type: "boolean" }, "failed-only": { type: "boolean" },
+    "inspect-only": { type: "boolean" }, "failed-only": { type: "boolean" },
     to: { type: "string" }, from: { type: "string" }, sample: { type: "string" }, repeats: { type: "string" }, concurrency: { type: "string" },
     "max-packets": { type: "string" }, packet: { type: "string" }, out: { type: "string" }, replay: { type: "string" },
     cases: { type: "string" },
@@ -27,7 +27,7 @@ async function main() {
     controls: { type: "boolean" }, reported: { type: "boolean" }, "dry-run": { type: "boolean" }, help: { type: "boolean" },
   } });
   if (values.help) {
-    console.log("Read-only Jev audit: --reported | --entity SLUG (repeatable) | --query TEXT | --kind KIND | --sample N | --all-entities | --controls\n--to N --from N --source-chapter N --source-range START:END --trace-chapter N --projection-chapter N --inspect-only\n--cases FILE evaluates private bounded-decision fixtures; expected answers stay out of model state.\n--repeats N (3–10) --concurrency N (1–32, default 4)\n--dry-run exports only; --replay RUN_DIR reuses exact packets; --failed-only retries failed/unfinished packets.\n--page-oversized repacks context into explicitly partial pages; --oversized-only selects large parents.\n--packet SUBSTRING --max-packets N select explicitly. --out NAME creates a new private .data/jev-audit/NAME directory.\nResults are diagnostic leads, never repairs."); return;
+    console.log("Read-only Jev audit: --reported | --entity SLUG (repeatable) | --query TEXT | --kind KIND | --sample N | --all-entities | --controls\n--to N --from N --source-chapter N --source-range START:END --trace-chapter N --inspect-only\n--cases FILE evaluates private bounded-decision fixtures; expected answers stay out of model state.\n--repeats N (3–10) --concurrency N (1–32, default 4)\n--dry-run exports only; --replay RUN_DIR reuses exact packets; --failed-only retries failed/unfinished packets.\n--page-oversized repacks context into explicitly partial pages; --oversized-only selects large parents.\n--packet SUBSTRING --max-packets N select explicitly. --out NAME creates a new private .data/jev-audit/NAME directory.\nResults are diagnostic leads, never repairs."); return;
   }
   const integer = (value: string | undefined, fallback: number, min = 1, max = 10000) => {
     const n = value === undefined ? fallback : Number(value);
@@ -135,11 +135,6 @@ async function main() {
       const trace = await loadJevChapterTrace(config, corpus.book.id, chapter);
       await save(`trace-ch${chapter}.json`, trace);
       packets.push(...buildJevTracePackets(corpus, trace, ids));
-    }
-    for (const ch of values["projection-chapter"] ?? []) {
-      const chapter = integer(ch, 1);
-      if (chapter > corpus.book.chapter) throw new Error("JEV_PROJECTION_OUTSIDE_BOUNDARY");
-      packets.push(...await loadJevProjectionPackets(config, corpus, ids, chapter));
     }
     provenance = { book: corpus.book, entities: corpus.entities.length, records: corpus.records.length, selectedEntityIds: ids,
       selectedNames: corpus.names.filter((n) => ids.includes(n.entityId)).map((n) => ({ entityId: n.entityId, chapter: n.visibleFromChapter, name: n.displayName, slug: n.slug })),
