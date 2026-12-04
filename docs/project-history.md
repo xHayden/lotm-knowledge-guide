@@ -379,3 +379,26 @@ inputs:
   enumerate…" coverage instruction. Inkling extraction arms are queued for
   removing it and for adding a binding sentence. Luna is not representative
   here: it writes 36 observations where inkling writes 84.
+- **Thinking-loop stops** (`COMPONENT_REVIEW_TURN_BUDGET`, on by default under
+  `COMPONENT_REVIEW_THINK=low`). Every one of the 14 component-review working
+  turns that reached 12,288 tokens (of 2,433 in 14 inkling sessions) was an
+  exact periodic loop in the thinking channel. Each loop began within the
+  first 13% of its output and cost about three minutes; legitimate turns peak
+  at 3,049 tokens. Working turns now stop at 6,144. The forced final request
+  never includes the stopped turn, so it is byte-identical under either
+  ceiling. Detecting the repetition while streaming would save the other
+  half, but it needs Ollama streaming; it is deferred.
+- **Extraction budget stops are not all loops.** Of the
+  `relationships_details` stops, run e's Chapter 3 output was genuinely long
+  (116 of 120 items distinct), which the split-before-retry path handles. An
+  earlier run's stops repeated items (39 of 120 distinct).
+- **Investigated, unchanged: cross-referent exact-name routing.**
+  `exactPriorsFor` also selects a prior that was retrieved only for another
+  referent with the same name. That prior is then a required row whose `same`
+  answer the retrieval check (3c) rejects. Restricting the selection was
+  byte-identical on all 41 frozen chapters (3,602 referents; the case never
+  occurs because retrieval returns exact matches), and fast-check found the
+  minimal counterexample in seconds. It was reverted all the same. The routing
+  is a deliberate recall feature from the validated prototype, encoded in
+  tests, and the rejection leaves a repair path: a later referent that did
+  retrieve the prior can join both.
