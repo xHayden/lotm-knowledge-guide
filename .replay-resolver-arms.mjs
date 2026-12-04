@@ -56,7 +56,7 @@ import {
 import { sha256Json } from "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/packages/ingest/src/lib/hash.ts";
 
 const REPO = "/Users/haydencarpenter/Books/LOTM/knowledge-tracker";
-const FIXTURE = `${REPO}/.replay-resolver-arms-cases.json`;
+const FIXTURE = `${REPO}/.data/replay-fixtures/.replay-resolver-arms-cases.json`;
 const RESOLUTION_CACHE = `${REPO}/.data/identity-resolution-cache`;
 const DB_URL = "postgresql://postgres:postgres@127.0.0.1:55322/postgres";
 const OLLAMA = "http://127.0.0.1:11434";

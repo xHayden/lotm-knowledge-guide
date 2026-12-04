@@ -54,7 +54,9 @@ the combined default-on configuration caught it, one prompt clause fixed it,
 and the rebuild would otherwise have shipped the regression. Before any run
 that depends on layered flags, run the standing joint gate
 (`.replay-joint-gate.mjs`, frozen fixture with its own DB provenance because
-rebuilds wipe the audit rows it was built from) and converge it first.
+rebuilds wipe the audit rows it was built from) and converge it first. Its
+fixture carries source excerpts, so it lives in the private, git-ignored
+`.data/replay-fixtures/` directory, never in the tree.
 
 The combined gate uses the production request builder, including response-enum
 ordering before display-card sorting. Include the private item-continuity

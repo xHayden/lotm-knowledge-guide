@@ -6,7 +6,7 @@ import { createDatabase } from "/Users/haydencarpenter/Books/LOTM/knowledge-trac
 
 const CASES = JSON.parse(
   readFileSync(
-    "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/.replay-subject-binding-cases.json",
+    "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/.data/replay-fixtures/.replay-subject-binding-cases.json",
     "utf8",
   ),
 );

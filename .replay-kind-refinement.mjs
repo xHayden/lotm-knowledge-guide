@@ -49,7 +49,7 @@ import {
 import { pathToFileURL } from "node:url";
 
 const REPO = "/Users/haydencarpenter/Books/LOTM/knowledge-tracker";
-const CASES = `${REPO}/.replay-kind-refinement-cases.json`;
+const CASES = `${REPO}/.data/replay-fixtures/.replay-kind-refinement-cases.json`;
 const WORKDIR = `${REPO}/.data/kind-refinement-replay`;
 const DB_URL = "postgresql://postgres:postgres@127.0.0.1:55322/postgres";
 const OLLAMA_CONFIG = {

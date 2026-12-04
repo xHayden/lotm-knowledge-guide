@@ -88,7 +88,7 @@ import {
 const REPO = "/Users/haydencarpenter/Books/LOTM/knowledge-tracker";
 const WORKTREE = "/Users/haydencarpenter/Books/LOTM/kt-provisional-title";
 const CACHE_DIR = `${REPO}/.data/ingest-cache`;
-const CASES_PATH = `${REPO}/.replay-recall-proposal-cases.json`;
+const CASES_PATH = `${REPO}/.data/replay-fixtures/.replay-recall-proposal-cases.json`;
 const MODEL = "gemma4:26b-mlx";
 const { connection } = createDatabase(
   "postgresql://postgres:postgres@127.0.0.1:55322/postgres",
