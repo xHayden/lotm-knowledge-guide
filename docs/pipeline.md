@@ -1027,6 +1027,13 @@ All requests disallow prompt training; this does not guarantee zero retention.
 ### 8. Trusted cleanup and atomic publication
 
 Final cleanup removes duplicate fact realizations and resolved self-edges.
+With default-on `CLAIM_DEDUPE_BEFORE_REVIEW`, the same exact key (resolved refs,
+epistemic status and normalized wording) already collapses same-chapter copies
+before component review, keeping the first emission, so each distinct claim is
+reviewed once (gate `same_chapter_claim_identity_before_review`). In run e about
+19% of review slots were such copies, mostly `claim_recall` re-emissions, and
+the reviewer gave identical copies different verdicts in 11 of 432 groups. `0`
+reviews every copy and collapses only afterwards.
 With `IDENTITY_OWNS_MENTIONS`, there is no post-freeze entity canonicalization,
 designation deduplication, or orphan pruning: the identity owner's exact
 mentions survive even when all fact proposals are rejected. This includes

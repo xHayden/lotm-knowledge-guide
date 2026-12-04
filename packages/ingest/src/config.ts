@@ -343,6 +343,10 @@ const environmentSchema = z.object({
   // no fallback keeps its retries. Recovery path only: requests are unchanged.
   // "0" restores retry-then-split.
   EXTRACT_SPLIT_BEFORE_RETRY: z.enum(["0", "1"]).optional(),
+  // Exact same-chapter claim duplicates collapse before component review
+  // (same key as the post-review cleanup), so each distinct claim is reviewed
+  // once. "0" restores reviewing every copy.
+  CLAIM_DEDUPE_BEFORE_REVIEW: z.enum(["0", "1"]).optional(),
   // Coverage adjudication designation check (coverage.ts): a mention is
   // covered by MATCHED_ACCEPTED_CLAIM only when the mention text is an exact
   // normalized designation of an entity the claim is actually bound to.

@@ -3899,9 +3899,31 @@ export async function extractChapter(input: {
   deterministicRejectedCount +=
     candidates(canonicalized).length -
     candidates(resolvedSelfFiltered).length;
-  const allSurvivingCandidates = candidates(resolvedSelfFiltered);
+  // Exact same-chapter claim duplicates (the post-review key below: resolved
+  // refs, status and normalized wording) collapse before review, so each
+  // distinct claim is reviewed once. The first emission survives. Measured in
+  // run e: ~19% of review slots were such copies, mostly claim_recall
+  // re-emissions. CLAIM_DEDUPE_BEFORE_REVIEW=0 reviews every copy again.
+  const reviewInput = input.config.CLAIM_DEDUPE_BEFORE_REVIEW !== "0"
+    ? deduplicateValidatedClaims(
+        resolvedSelfFiltered,
+        (reference) => input.historian.resolveReference(reference),
+        preserveReviewedMentions,
+      )
+    : resolvedSelfFiltered;
+  const preReviewDuplicateIds = removedCandidateIds(resolvedSelfFiltered, reviewInput);
+  if (preReviewDuplicateIds.length > 0) {
+    reportProgress({
+      chapter: input.chapter,
+      stage: "validate",
+      gate: "same_chapter_claim_identity_before_review",
+      removedCandidateIds: JSON.stringify(preReviewDuplicateIds),
+    });
+  }
+  deterministicRejectedCount += preReviewDuplicateIds.length;
+  const allSurvivingCandidates = candidates(reviewInput);
   auditRecord("component_review_input", {
-    output: resolvedSelfFiltered,
+    output: reviewInput,
     registry: chapterComponentRegistry,
     standaloneObservationCandidateIds: [...standaloneObservationCandidateIds],
   });
@@ -3913,7 +3935,7 @@ export async function extractChapter(input: {
     historian: input.historian,
     chapter: input.chapter,
     blocks: input.blocks,
-    output: resolvedSelfFiltered,
+    output: reviewInput,
     registry: chapterComponentRegistry,
     reviewedIdentity: identityReview.output,
     standaloneObservationCandidateIds,
@@ -3921,7 +3943,7 @@ export async function extractChapter(input: {
   const reviewed = componentReview.output;
   auditRecord("component_review_output", componentReview);
   const componentRejectedCandidateIds = removedCandidateIds(
-    resolvedSelfFiltered,
+    reviewInput,
     reviewed,
   );
   if (componentRejectedCandidateIds.length > 0) {
