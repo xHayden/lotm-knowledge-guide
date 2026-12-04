@@ -414,44 +414,12 @@ historical correction is follow-on
 work. See the [reconsideration plan](./identity-reconsideration-plan-2026-09-30.md)
 for the recorded failure and validation status.
 
-A separate judgment-delta schema/compiler has an explicit audit-only call arm
-(`reconsiderIdentityComponents`' fourth argument, `delta`). It asks for row
-retentions/replacements, additional identity judgments, occurrence meanings
-and new/unresolved choices; code derives the groups from those judgments rather
-than a second model-authored partition. It shares the existing tools and
-controller limits. Fresh affected judgments use the selected current meaning;
-retained rows keep their historical meaning and source exposure. No production
-caller selects this arm: the operation above still emits `objects[]` and row
-actions. Its failure/control experiment and remaining release gates belong in
-the [offline replay record](./identity-reconsideration-offline-replay.md), not
-active pipeline behavior.
-
-The separate audit-only `partition_supported` call arm keeps that existing
-partition request byte-for-byte. After the normal row/provenance checks, it
-requires each proposed affected class to have a surviving explicit
-`same_object` path. Only active positive judgments and frozen unaffected groups
-connect nodes; proposed membership and affected old groups do not. A missing
-path returns the planned class and its disconnected positive components to
-the same owner, which can supply a source-backed judgment or revise its plan.
-This checks mechanical consistency, not whether the model's labels or prose
-are true. Production does not select this arm.
-An audit-only `partition_supported_chapter_evidence` arm uses the same schema,
-packet, tools, limits and support check, changing only the prompt's identity sentence to direct
-judgment from all supplied or inspected source through the current chapter,
-including later source that identifies an earlier occurrence. It has no
-production caller.
-
-An optional audit-only fifth `reconsiderIdentityComponents` argument,
-`row_coordinates`, changes only feedback after an existing mechanical row
-rejection. It reports the frozen row ID, judgment label and binding receipt,
-the proposed subject/endpoint assignments, and any uncovered original endpoint.
-When the existing check reaches a retained composite binding conflict, it
-reports all broken retained rows together. The same row/partition checks still
-decide acceptance, and the existing failure codes, progress keys, retry limits,
-schema, packet, prompt, tools and healthy requests are unchanged. The default
-`existing` feedback keeps the previous bytes; no production caller selects
-`row_coordinates`. The coordinates do not decide identity or supply a new
-judgment label.
+October experiments with other call, presentation and feedback contracts for
+this owner (a judgment-delta compiler, a positive-support partition check, a
+chapter-evidence identity sentence, row-coordinate feedback and shared
+reviewed-history presentation) were not adopted. Their code was removed; the
+[offline replay record](./identity-reconsideration-offline-replay.md) keeps
+the measured results.
 
 The one-hop closure bounds which components enter the packet, not its token
 size. A large component can still bring enough source or row actions to exceed

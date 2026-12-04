@@ -256,29 +256,13 @@ Jev. Empty expectations permit unscored probes. Replay retains expectations
 and scores unanimous outcomes. Use source questions and legitimate controls,
 not questions asking Jev merely to endorse a proposed fix.
 
-The audit-only `src/audit/identity-reconsideration-prose-jev-cases.ts` exporter
-prepares the frozen October 2 comparison-prose leads and adjacent valid rows
-for this existing interface. Run it from the ingest package with
-`node --import tsx`; preparation forbids network dispatch and performs no
-database reads. It requires the private original archives and writes a new
-private directory, preserving exact original/selected endpoint receipts,
-complete frozen chapter source, inspected prior results and retrieval gaps.
-Its three shared questions distinguish source assertions, endpoint coverage
-wording and other defects. The immutable cases have empty expected fields;
-manual pre-call expectations and ambiguous unscored questions stay in a
-separate private file that is never sent. This is an observational experiment,
-not identity gold, training approval or a production repair stage. See the
-[measured continuation and prose tests](./identity-reconsideration-offline-replay.md#live-paired-continuation-result-targeted-recovery-semantic-gate-held).
-
-The separate `src/audit/identity-reconsideration-prose-jev-focus.ts` exporter
-mechanically projects those immutable packets into one focused presentation
-arm. Exact selected wording appears first, with its subject, endpoint and all
-sibling endpoint coverage; complete source, inspected prior results and gaps
-remain. Unrelated historical model interpretations are omitted from model
-state, not erased from the original archive. Preparation is also no-send and
-private. Both measured presentations failed source/endpoint discrimination;
-neither is a production gate or training-label authority. Keep their results
-and the unchanged pre-call expectations rather than rerunning until green.
+October 2026 audit-only exporters prepared the frozen comparison-prose leads
+and a focused presentation of them for this interface. Both measured
+presentations failed source/endpoint discrimination and were neither a
+production gate nor training-label authority. The exporters were removed in
+December 2026 (see git history); the results, unchanged pre-call expectations
+and the [measured continuation and prose tests](./identity-reconsideration-offline-replay.md#live-paired-continuation-result-targeted-recovery-semantic-gate-held)
+remain the record.
 
 Diagnostic IDs and case-specific question wording can still cue answers.
 Blinded comparisons should use opaque IDs, omit correctness/counterfactual

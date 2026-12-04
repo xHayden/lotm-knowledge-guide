@@ -1,5 +1,14 @@
 # Private identity reconsideration: offline replay evidence
 
+> **December 2026:** the audit-only code this record describes was removed
+> after none of its arms was adopted: the `src/audit/identity-reconsideration-*`
+> modules and tests, the judgment-delta compiler
+> (`identity-review-reconsideration-delta.ts`), and the `bounded`,
+> `shared_history`, `partition_supported*`, `delta` and `row_coordinates`
+> arguments of `reconsiderIdentityComponents`. Commands below that name them
+> need the code from git history. The production reconsideration request is
+> unchanged. The measured results stay here as the decision record.
+
 The Chapter 19 archive was frozen before this implementation from decision-trail
 session `cb68fa15-933e-40b3-a48d-d21895d9c709`. The ignored private bundle is
 `.data/identity-reconsideration-20260930/ch19-archived-trail`; the derived
