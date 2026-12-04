@@ -104,6 +104,51 @@ pointer-output design.
 | Collapse exact duplicate claims before review | `CLAIM_DEDUPE_BEFORE_REVIEW`, default on (phase3 branch) |
 | Bounded identity window request | `IDENTITY_BATCHED_REQUEST=decided` on Gateway models; inkling test queued |
 | Reader prose after ingestion | existing `READER_BOUNDARY_CONTENT=0` plus backfill |
-| Single-call component review | `COMPONENT_REVIEW_SINGLE_CALL=1` / `chapter`, replay queued on dev Ch 6 and 3 |
+| Single-call component review | measured on Ch 6: 2–3× cheaper, but accepts wrong-owner claims; not a replacement (below) |
+| Blind ownership question as a review router | measured on Ch 6 (Luna): no variant routes well; parked (below) |
+| Edge components by ordered endpoint pair | `COMPONENT_REVIEW_EDGE_GROUPS=1`, default off; replay pending |
+| mustCompare capped at the cmp row limit | `IDENTITY_MUST_COMPARE_CAP`, default on (liveness fix; byte-identical below the cap) |
 | Chapter-prefix layout for naming | not started |
-| Evidence pointers / compact extraction output | not started (contract change across extraction, review and publication) |
+| Evidence pointers / compact extraction output | re-serialization bound measured (below); not started |
+
+## Measurements after the first levers (December 4, evening)
+
+**Single-call review, run e Ch 6 (339 candidates, inkling).**
+
+| | recorded agent | `1` (source per request) | `chapter` (shared prefix) |
+|---|---|---|---|
+| minutes | 49.9 | 24.2 | 16.4 |
+| prompt tokens | 1.42M | 702k | 813k (42% reused) |
+| output tokens | 72.3k | 13.8k | 11.9k |
+| agreement with recorded | — | 80.2% | 77.9% |
+
+About two thirds of the disagreements are ownership. The reviewer's reasoning
+turn is what checks whose page a claim belongs on; without it, "a long bronze
+table appears" is accepted under the protagonist.
+
+**What a review costs.** Fitted over run e Chs 3, 4, 6 and 7 (404 reviews):
+about 310 output tokens and 7 seconds per review, plus 96 tokens and 6 seconds
+per candidate. A single-candidate review averages 417 tokens. In reviews of
+five or more, each candidate costs about 113. Fewer, larger review units are
+the cheap direction; dropping the reasoning is not.
+
+**Blind ownership routing.** The question was "which listed entity is this fact
+about?", with the proposed owner hidden. Its wording sets an ownership policy
+for reported speech and for multi-party facts, and the recorded reviewer
+applies that policy inconsistently. On every wording, recall on the
+ownership flips traded directly against the share of claims routed to the full
+reviewer (30/40 at 32% routed; 11/40 at 14%).
+
+**Compact extraction output (zero-cost re-serialization of run e Chs 6–7).**
+The figures below are output characters relative to the recorded JSON:
+
+| Variant | Share of recorded output |
+|---|---|
+| Drop candidate IDs and default or null fields | 86% |
+| Plus short keys | 70% |
+| Plus no evidence quote (block ID only) | 50% |
+| Positional arrays | 44% |
+
+readerText is the product and stays. Extraction is roughly 40% of output, so
+even the most compact encoding saves at most about a quarter of a chapter's
+output.
