@@ -294,6 +294,12 @@ calls per resolved object: occurrence-level reusable-name admission, then
 identifying-heading selection. The second receives the first's decisions but
 cannot overwrite them. Neither changes identity decisions, references, receipts
 or kind assignments. Unresolved objects do not receive naming calls.
+`IDENTITY_NAMING_CHAPTER_PREFIX=1` (experimental, default off) changes only
+the layout and the call order. The whole chapter source follows the constant
+task prompt, packets drop their per-object `sourceBlocks` and keep the exact
+evidence pointers, and every admission runs before every heading. Consecutive
+requests then share one prefix that the runtime can reuse. Each heading still
+receives only its own object's admissions. Not yet replay-validated.
 
 Packets retain exact member evidence, adjacent source, same-word current
 objects, the prior heading's stored kind/chapter/matched designation/excerpt,

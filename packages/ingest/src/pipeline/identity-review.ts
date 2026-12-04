@@ -18,7 +18,7 @@ import {
   reviewIdentityBatchedWindows,
 } from "./identity-batched-windows";
 import { BATCHED_INPUT_FORMAT, BATCHED_PROMPT_VERSION } from "./identity-batched-core";
-import { buildObjectNamingRequest, identityObjectNamingEnabled, materializeReviewedObjectNames, reviewObjectNaming, type ReviewedObjectNaming } from "./identity-review-naming";
+import { buildObjectNamingRequest, identityNamingChapterPrefix, identityObjectNamingEnabled, materializeReviewedObjectNames, reviewObjectNaming, reviewObjectNamingAdmission, reviewObjectNamingHeading, type ReviewedObjectNaming } from "./identity-review-naming";
 import {
   resolvedDesignationKindSchema,
   type ResolvedDesignationKind,
@@ -1282,8 +1282,23 @@ export async function reviewChapterAssignments(input: {
   let namingCacheHit = true;
   const namingComponents = identityObjectNamingEnabled(input.config)
     ? assignmentPartitionComponents(items, cached.value.review.decisions, priorObjectReviewHandle, undefined, true) : [];
-  for (const component of namingComponents) {
-    if (component.root.source !== "new" && component.root.source !== "prior_corpus") continue;
+  const namedComponents = namingComponents.filter((component) =>
+    component.root.source === "new" || component.root.source === "prior_corpus");
+  if (identityNamingChapterPrefix(input.config)) {
+    // Chapter-prefix layout: every admission, then every heading, so
+    // consecutive requests share one prefix. Each heading still sees only its
+    // own component's admission; the decisions are the same two judgments.
+    const requests = namedComponents.map((component) => buildObjectNamingRequest({
+      chapter: input.chapter, component, components: namingComponents, blocks: input.blocks, items, chapterPrefix: true,
+    }));
+    const admissions = [];
+    for (const request of requests) admissions.push(await reviewObjectNamingAdmission(input.config, request));
+    for (const [index, component] of namedComponents.entries()) {
+      const heading = await reviewObjectNamingHeading(input.config, requests[index]!, admissions[index]!.value);
+      namingCacheHit &&= admissions[index]!.cacheHit && heading.cacheHit;
+      namingDecisions.push({ rootHandle: component.root.targetHandle, memberHandles: component.members.map(m => m.referentHandle), admissions: admissions[index]!.value.admissions, primary: heading.value.primary });
+    }
+  } else for (const component of namedComponents) {
     const naming = await reviewObjectNaming(input.config, buildObjectNamingRequest({
       chapter: input.chapter, component, components: namingComponents, blocks: input.blocks, items,
     }));

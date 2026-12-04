@@ -4,7 +4,7 @@ import type { SourceBlock } from "../epub/contracts";
 import type { Historian } from "./historian";
 import type { ResolutionReviewAssignment } from "./identity-resolution";
 import { assignmentPartitionComponents, buildChapterAssignmentReviewItems, materializeChapterAssignments, type ChapterAssignmentDecision } from "./identity-review";
-import { buildObjectNamingRequest, materializeReviewedObjectNames, type ObjectNamingDecision } from "./identity-review-naming";
+import { buildObjectNamingRequest, materializeReviewedObjectNames, namingChapterSource, type ObjectNamingDecision } from "./identity-review-naming";
 
 function fixture(names: string[], source: string[], roots: number[]) {
   const blocks: SourceBlock[] = source.map((text, i) => ({ id: `b${i}`, order: i, kind: "paragraph", text,
@@ -80,6 +80,25 @@ describe("independent identity, admission and heading contracts", () => {
     const request = buildObjectNamingRequest({ chapter: 2, component: components[0]!, components, blocks: f.blocks, items });
     expect(request.packet.object.priorDesignation).toMatchObject({ nameKind: "provisional", firstKnownChapter: 1, excerpt: "Mara has an unnamed mentor." });
     expect(request.headingSchema.safeParse({ primary: null }).success).toBe(true);
+  });
+
+  it("chapter-prefix layout drops per-object source and leaves the default request unchanged", () => {
+    const f = fixture(["captain", "Nera Ives", "Mara"], ["The captain entered.", "The captain was Nera Ives.", "Mara waved."], [0, 0, 2]);
+    const base = { chapter: 4, components: f.components, blocks: f.blocks, items: f.items };
+    const plain = f.components.map((component) => buildObjectNamingRequest({ ...base, component }));
+    const prefixed = f.components.map((component) => buildObjectNamingRequest({ ...base, component, chapterPrefix: true }));
+    for (const request of plain) {
+      expect(request.chapterSource).toBeNull();
+      expect(Object.keys(request.packet).at(-1)).toBe("sourceBlocks");
+    }
+    for (const [index, request] of prefixed.entries()) {
+      expect(request.packet).not.toHaveProperty("sourceBlocks");
+      const { sourceBlocks: _dropped, ...rest } = plain[index]!.packet as typeof plain[number]["packet"] & { sourceBlocks?: unknown };
+      expect(request.packet).toEqual(rest);
+      // One chapter source for every object: the shared prefix.
+      expect(request.chapterSource).toBe(namingChapterSource(4, f.blocks));
+      expect(request.chapterSource).toContain("The captain was Nera Ives.");
+    }
   });
 
   it("rejects missing coverage, foreign headings, changed partitions and invalid source mechanically", async () => {

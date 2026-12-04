@@ -130,6 +130,11 @@ const environmentSchema = z.object({
   // Resolve contextual mentions without admitting them as reusable names.
   // "0" restores the comparison owner's former naming contract.
   IDENTITY_REVIEW_DESIGNATION_SCOPE: z.enum(["0", "1"]).optional(),
+  // Experimental, default off. "1" sends the naming admission and heading
+  // calls with the whole chapter source after the constant task prompt (no
+  // per-object sourceBlocks), every admission before every heading, so the
+  // chapter's naming requests share one reusable prefix.
+  IDENTITY_NAMING_CHAPTER_PREFIX: z.enum(["0", "1"]).optional(),
   // Reserve part of the existing agent turn budget for a content final and
   // required evidence/schema correction. "0" restores optional lookups until
   // the full turn ceiling.
