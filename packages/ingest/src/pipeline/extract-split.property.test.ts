@@ -70,17 +70,33 @@ describe("splitExtractionTargetBlocks", () => {
     }), runs);
   });
 
-  // With no space between 30% and 70% of a >= 240-unit block, the cut falls
-  // at the UTF-16 midpoint, which can sit inside a surrogate pair. Both model
-  // requests then carry a lone surrogate. Minimal counterexample: "a" followed
-  // by 130 copies of an astral character (no spaces). Practically unreachable
-  // for this English source; listed for completeness.
-  it.fails("KNOWN COUNTEREXAMPLE: never cuts inside a surrogate pair", () => {
+  // Regression (fixed December 4, EXTRACT_SPLIT_CODE_POINT_BOUNDARY): with no
+  // space between 30% and 70% of a >= 240-unit block, the cut falls at the
+  // UTF-16 midpoint, which could sit inside a surrogate pair, so both model
+  // requests carried a lone surrogate. Minimal counterexample: "a" followed by
+  // 130 copies of an astral character (no spaces). Practically unreachable for
+  // this English source.
+  it("never cuts inside a surrogate pair, and the two fragments rejoin to the block", () => {
     const astral = fc.constantFrom("😀", "𝔄", "𐍈");
     fc.assert(fc.property(fc.array(fc.oneof(astral, fc.constantFrom("a", "b")), { minLength: 130, maxLength: 200 }), (characters) => {
-      const split = splitExtractionTargetBlocks([{ blockId: "b", kind: "paragraph", text: characters.join("") }]);
+      const text = characters.join("");
+      const split = splitExtractionTargetBlocks([{ blockId: "b", kind: "paragraph", text }]);
       if (!split) return;
       for (const [fragment] of split) expect(fragment!.text.isWellFormed()).toBe(true);
+      expect(split[0][0]!.text + split[1][0]!.text).toBe(text);
+    }), { ...runs, examples: [[["a", ...Array.from({ length: 130 }, () => "😀")]]] });
+  });
+
+  it("changes only a cut that split a pair; =0 restores the raw midpoint", () => {
+    const text = `a${"😀".repeat(130)}`;
+    const raw = splitExtractionTargetBlocks([{ blockId: "b", kind: "paragraph", text }], false)!;
+    expect(raw[0][0]!.text.isWellFormed()).toBe(false);
+    expect(raw[0][0]!.text).toHaveLength(130);
+    const safe = splitExtractionTargetBlocks([{ blockId: "b", kind: "paragraph", text }])!;
+    expect(safe[0][0]!.text).toHaveLength(129);
+    fc.assert(fc.property(fc.array(fc.constantFrom("a", "b", " ", "é"), { minLength: 240, maxLength: 400 }), (characters) => {
+      const block = { blockId: "b", kind: "paragraph" as const, text: characters.join("") };
+      expect(splitExtractionTargetBlocks([block])).toEqual(splitExtractionTargetBlocks([block], false));
     }), runs);
   });
 });

@@ -232,6 +232,7 @@ async function cachedPhaseExtraction<Output>(
       generation: generationContract,
       scopeInventoryRefs: config.EXTRACT_SCOPED_INVENTORY_REFS !== "0",
       scopeEntityCandidateRefs: config.EXTRACT_SCOPED_ENTITY_CANDIDATE_REFS !== "0",
+      splitCodePointBoundary: config.EXTRACT_SPLIT_CODE_POINT_BOUNDARY !== "0",
       requestPacket,
     },
     schema: cacheSchema,
@@ -1872,6 +1873,7 @@ const blockScopedExtractionWorklistKeys = [
 
 export function splitExtractionTargetBlocks(
   blocks: ExtractionPacketBlock[],
+  codePointBoundary = true,
 ): [ExtractionPacketBlock[], ExtractionPacketBlock[]] | null {
   const totalCharacters = blocks.reduce(
     (total, block) => total + block.text.length,
@@ -1884,12 +1886,25 @@ export function splitExtractionTargetBlocks(
     const midpoint = Math.floor(block.text.length / 2);
     const before = block.text.lastIndexOf(" ", midpoint);
     const after = block.text.indexOf(" ", midpoint);
+    // EXTRACT_SPLIT_CODE_POINT_BOUNDARY (codePointBoundary): with no space
+    // between 30% and 70%, the cut falls at the UTF-16 midpoint, which can
+    // sit inside a surrogate pair and send both child requests a lone
+    // surrogate. Move that fallback cut to the start of the code point. Only
+    // a cut that used to split a pair changes; "0" restores the raw midpoint.
+    const high = block.text.charCodeAt(midpoint - 1);
+    const low = block.text.charCodeAt(midpoint);
+    const midpointInsidePair =
+      codePointBoundary &&
+      high >= 0xd800 && high <= 0xdbff &&
+      low >= 0xdc00 && low <= 0xdfff;
     const splitAt =
       before > block.text.length * 0.3
         ? before
         : after > 0 && after < block.text.length * 0.7
           ? after
-          : midpoint;
+          : midpointInsidePair
+            ? midpoint - 1
+            : midpoint;
     const left = block.text.slice(0, splitAt).trim();
     const right = block.text.slice(splitAt).trim();
     if (!left || !right) return null;
@@ -2425,7 +2440,10 @@ export async function extractChapter(input: {
             const split =
               depth <
               extractionGenerationContract.adaptiveTargetSplitDepth
-                ? splitExtractionTargetBlocks(packet.targetBlocks)
+                ? splitExtractionTargetBlocks(
+                    packet.targetBlocks,
+                    inputConfig.EXTRACT_SPLIT_CODE_POINT_BOUNDARY !== "0",
+                  )
                 : null;
             return split
               ? partitionExtractionRequestForSplit(packet, split)

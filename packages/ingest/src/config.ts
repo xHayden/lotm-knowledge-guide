@@ -297,6 +297,12 @@ const environmentSchema = z.object({
   // no fallback keeps its retries. Recovery path only: requests are unchanged.
   // "0" restores retry-then-split.
   EXTRACT_SPLIT_BEFORE_RETRY: z.enum(["0", "1"]).optional(),
+  // Adaptive one-block split (extract.ts splitExtractionTargetBlocks): when
+  // no space lies between 30% and 70% of the block, the fallback cut at the
+  // UTF-16 midpoint moves to the start of a surrogate pair it would split, so
+  // neither child request carries a lone surrogate. Only a cut that split a
+  // pair changes. "0" restores the raw midpoint.
+  EXTRACT_SPLIT_CODE_POINT_BOUNDARY: z.enum(["0", "1"]).optional(),
   // Exact same-chapter claim duplicates collapse before component review
   // (same key as the post-review cleanup), so each distinct claim is reviewed
   // once. "0" restores reviewing every copy.

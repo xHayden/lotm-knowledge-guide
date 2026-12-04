@@ -126,6 +126,12 @@ unchanged; only the recovery order changes. A budget stop with no fallback left,
 and every other retryable failure, keep the three retries. The flag is not in
 the cache key, because a cached pass is a successful output of the same
 request. `0` restores retry-then-split.
+A one-block split cuts at a space between 30% and 70% of the block, else at
+the UTF-16 midpoint. With default-on `EXTRACT_SPLIT_CODE_POINT_BOUNDARY`, a
+midpoint cut that would fall inside a surrogate pair moves to the start of
+that code point, so neither child request carries a lone surrogate. Every
+other split is byte-identical. The flag joins the adaptive extraction cache
+key and provenance; `0` restores the raw midpoint.
 `normalizeWireOutput` also currently applies lexical name-kind and entity-kind
 corrections; those semantic overrides are under audit, not model-emitted enums.
 

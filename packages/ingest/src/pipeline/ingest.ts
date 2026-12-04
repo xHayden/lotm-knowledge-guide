@@ -499,6 +499,7 @@ export async function ensureProvenanceVersions(
     scopedInventoryRefs: config.EXTRACT_SCOPED_INVENTORY_REFS !== "0",
     scopedEntityCandidateRefs: config.EXTRACT_SCOPED_ENTITY_CANDIDATE_REFS !== "0",
     extractionSplitBeforeRetry: config.EXTRACT_SPLIT_BEFORE_RETRY !== "0",
+    extractionSplitCodePointBoundary: config.EXTRACT_SPLIT_CODE_POINT_BOUNDARY !== "0",
     claimDedupeBeforeReview: config.CLAIM_DEDUPE_BEFORE_REVIEW !== "0",
     resolverItemContinuity: config.RESOLVER_ITEM_CONTINUITY !== "0",
     resolverItemSourceEvidence: config.RESOLVER_ITEM_SOURCE_EVIDENCE !== "0",
