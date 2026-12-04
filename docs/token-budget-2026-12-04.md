@@ -108,7 +108,8 @@ pointer-output design.
 | Blind ownership question as a review router | measured on Ch 6 (Luna): no variant routes well; parked (below) |
 | Edge components by ordered endpoint pair | `COMPONENT_REVIEW_EDGE_GROUPS=1`, default off; replay pending |
 | mustCompare capped at the cmp row limit | `IDENTITY_MUST_COMPARE_CAP`, default on (liveness fix; byte-identical below the cap) |
-| Chapter-prefix layout for naming | not started |
+| Chapter-prefix layout for naming | `IDENTITY_NAMING_CHAPTER_PREFIX=1`, default off; Luna changes headings beyond noise both ways; inkling replay queued |
+| Cap component-review working turns under think:low | `COMPONENT_REVIEW_TURN_BUDGET`, default on: 6,144 instead of 12,288; halves each thinking-loop stop (14 of 2,433 turns, all exact loops); recovery request byte-identical |
 | Evidence pointers / compact extraction output | re-serialization bound measured (below); not started |
 
 ## Measurements after the first levers (December 4, evening)
