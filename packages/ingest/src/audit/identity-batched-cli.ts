@@ -11,6 +11,7 @@
  *       [--reuse-windows RUN_ID] (skip window calls whose rebuilt request is
  *                       byte-identical to RUN_ID's; aborts on any mismatch)
  *       [--compact] (offline arm: bounded single-turn windows, sparse cmp rows)
+ *       [--uncapped-must-compare] (IDENTITY_MUST_COMPARE_CAP=0 arm)
  *       Local Ollama, or AI Gateway when MODEL contains "/" (paid: check
  *       scripts/model-spend-ledger.mjs first). Reads NAME/inputs only; writes NAME/runs/<id>/.
  *   score --in NAME --run RUN_ID
@@ -271,7 +272,8 @@ async function run(input: { name: string; chapter: number; model: string; repeat
   if (reuse && (reuse.chapter !== input.chapter || reuse.model !== input.model || reuse.promptVersion !== BATCHED_PROMPT_VERSION
     || reuse.settings.think !== input.think || reuse.settings.windowSize !== input.windowSize)) throw new Error("BATCHED_REUSE_SETTINGS_MISMATCH");
   const consolidateTag = (input.arm.consolidate ? `-consolidate-${CONSOLIDATION_PROMPT_VERSION.replace("identity-consolidation-", "")}` : "")
-    + (input.arm.compact ? "-compact" : "") + (input.arm.decidedList ? "-decided" : "") + (input.arm.sparseCmp ? "-sparse" : "");
+    + (input.arm.compact ? "-compact" : "") + (input.arm.decidedList ? "-decided" : "") + (input.arm.sparseCmp ? "-sparse" : "")
+    + (input.arm.uncappedMustCompare ? "-uncapped" : "");
   const runId = `ch${input.chapter}-${BATCHED_PROMPT_VERSION.replace("identity-batched-prompt-", "")}-${input.model.replace(/[^a-z0-9.-]+/giu, "_")}-think_${input.think}${consolidateTag}-r${input.repeat}-${new Date().toISOString().replace(/[:.]/gu, "-")}`;
   const out = join(dir, "runs", runId);
   await mkdir(join(dir, "runs"), { recursive: true, mode: 0o700 });
@@ -482,7 +484,7 @@ async function main() {
   const { values } = parseArgs({ args, options: {
     chapter: { type: "string", multiple: true }, out: { type: "string" }, in: { type: "string" },
     model: { type: "string" }, repeat: { type: "string" }, "window-size": { type: "string" }, run: { type: "string" },
-    think: { type: "string" }, consolidate: { type: "boolean" }, compact: { type: "boolean" }, "decided-list": { type: "boolean" }, "sparse-cmp": { type: "boolean" }, "reuse-windows": { type: "string" },
+    think: { type: "string" }, consolidate: { type: "boolean" }, compact: { type: "boolean" }, "decided-list": { type: "boolean" }, "sparse-cmp": { type: "boolean" }, "uncapped-must-compare": { type: "boolean" }, "reuse-windows": { type: "string" },
   } });
   const integer = (value: string | undefined, fallback?: number) => {
     const n = value === undefined ? fallback : Number(value);
@@ -499,7 +501,8 @@ async function main() {
       repeat: integer(values.repeat, 1), windowSize: integer(values["window-size"], 20),
       think: thinkOption(values.think),
       arm: { ...(values.consolidate ? { consolidate: true } : {}), ...(values.compact ? { compact: true } : {}),
-        ...(values["decided-list"] ? { decidedList: true } : {}), ...(values["sparse-cmp"] ? { sparseCmp: true } : {}) },
+        ...(values["decided-list"] ? { decidedList: true } : {}), ...(values["sparse-cmp"] ? { sparseCmp: true } : {}),
+        ...(values["uncapped-must-compare"] ? { uncappedMustCompare: true } : {}) },
       reuseWindows: values["reuse-windows"],
     });
   } else if (command === "score") {
