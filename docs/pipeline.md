@@ -886,7 +886,10 @@ agent context setting) and exhausted the 12,288-token output budget on all
 four attempts; the largest earlier request on this stage was about 78k
 (Luna, Ch 4–18). Validation (`.replay-component-bound.mjs`, production
 path, cold cache, 3 runs, local inkling): the 93-candidate failure completes
-in all runs with identical decisions; the harness reproduces the recorded
+in all runs with identical decisions (that replay predates the harness
+registry fix noted below, so its handle numbering may differ from
+production; closed-loop runs c and d then completed the bounded component in
+production); the harness reproduces the recorded
 Ch 1 63-candidate requests byte-for-byte unbounded; bounded, that control is
 unanimous but rejects 8 claims the single request had accepted (it accepted
 63/63). In each, readerText adds a detail ("right" hand, "Hermes language")
@@ -913,8 +916,11 @@ which the server's inkling2 parser discards, so the reasoning is invisible
 emitted 0.48 visible characters per output token (other stages 1.8–4.3):
 most of its generated tokens were discarded reasoning. With `low` the same
 request finishes in 405 tokens. Validation (`.replay-component-bound.mjs`,
-production path, cold cache, 3 runs, inkling): the failure completes in all
-runs (5–9 s, unanimous). Ten Ch 1 entity components (121 candidates) are
+production path, cold cache, 3 runs, inkling). Every replayed request is
+byte-identical to the recorded production request except for `think`;
+`objectHandle` numbering requires the recorded entities in the registry,
+which an earlier version of the harness dropped. The failure completes in
+all runs (10–12 s, unanimous). Ten Ch 1 entity components (121 candidates) are
 unanimous across runs and take about half the time (304 s warm against
 645 s recorded). 25 decisions differ from the recorded `think:false`
 review:
@@ -1213,6 +1219,28 @@ malformed arguments in any later response exhaust the allowance. Trusted
 handler failures still stop immediately. `AGENT_TOOL_BATCH_REPAIR=0` restores
 the old per-call consumption, which could exhaust repair within one response
 before the model saw any feedback.
+With default-on `AGENT_LENGTH_RECOVERY`, an unconstrained working turn of a
+finalReadiness agent gets one recovery turn when both hold: the turn stops on
+`done_reason: length`, and the readiness check reports all required work
+done. The recovery turn is schema-constrained, with no tools and
+`think:false`. It carries feedback that the previous reply reached the output
+limit; the looping reply is not added to history. Recovery happens once per
+attempt. A length stop on any other turn still fails the attempt, and the
+three whole-operation retries are unchanged. The control event and the
+`structured_agent_control` log line use reason
+`unconstrained_output_budget`. `AGENT_LENGTH_RECOVERY=0` restores failing on
+every length stop.
+Measured cause (closed-loop run d, Ch 2, `COMPONENT_REVIEW_THINK=low`):
+inkling's visible reasoning on a one-candidate ownership question repeated
+one 341-character passage until the 12,288-token budget ran out. Its four
+attempts were byte-identical (at temperature 0 the seed has no effect), so
+retrying the operation cannot escape a deterministic loop. The largest
+non-loop component review output in that run was 2,069 tokens. Validation:
+the exact production request was replayed (byte-identical turns) 3 times. It
+looped each time, recovered once, and returned a unanimous decision. Each
+loop still costs about 2–3 minutes before recovery. Component review cache
+entries do not key on this flag: an A/B of `0` needs a cold component review
+cache.
 Content-final agents also have one final-schema repair; when their
 controller supplies required-work feedback with a changed progress key, that
 answer phase receives a fresh schema-repair opportunity. Repeating the same

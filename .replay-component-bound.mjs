@@ -54,9 +54,14 @@ const inputRecord = records.filter((record) => record.type === "component_review
 if (!inputRecord) throw new Error("REPLAY_COMPONENT_INPUT_MISSING");
 const recorded = blobOf(inputRecord);
 const standalone = new Set(recorded.standaloneObservationCandidateIds);
+// Keep the recorded entities/aliases: production builds the review registry
+// from output.entities first, and each card's objectHandle is its position in
+// that registry. Under IDENTITY_OWNS_MENTIONS (default) they are not reviewed
+// here, so they change no request except through that numbering. Dropping them
+// renumbered handles (object:21 -> object:28) and changed a marginal decision.
 const output = {
-  entities: [],
-  aliases: [],
+  entities: recorded.output.entities,
+  aliases: recorded.output.aliases,
   relationships: [],
   observations: recorded.output.observations.filter(
     (candidate) => candidate.entityRef === values.ref && !standalone.has(candidate.candidateId),
@@ -101,7 +106,7 @@ try {
     try {
       result = await reviewExtractionComponents({
         config, historian, chapter, blocks, output, registry: recorded.registry,
-        reviewedIdentity: { entities: [], aliases: [] }, standaloneObservationCandidateIds: standalone,
+        reviewedIdentity: { entities: output.entities, aliases: output.aliases }, standaloneObservationCandidateIds: standalone,
       });
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);

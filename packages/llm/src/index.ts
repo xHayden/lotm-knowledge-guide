@@ -150,7 +150,8 @@ export type StructuredAgentTraceEvent =
         | "turn_ceiling"
         | "repeated_fixed_boundary_call"
         | "model_ended_lookup"
-        | "application_incomplete";
+        | "application_incomplete"
+        | "unconstrained_output_budget";
       feedback?: string;
       progressKey?: string;
     };
@@ -1696,6 +1697,11 @@ export async function structuredAgentChat<Output>(
     "The optional lookup phase is complete. Do not call more tools. Return one final JSON object that satisfies the response schema and includes every required disposition. Preserve uncertainty where the schema allows it. The controller will check required work and provide any corrective feedback before acceptance.";
   const repeatedCallFeedback =
     "You repeated an identical fixed-boundary lookup. Its result cannot change. Do not call more tools; return the best supported final JSON now and omit unresolved mappings.";
+  const lengthRecoveryFeedback =
+    "Your previous reply reached the output limit without returning an answer. The required inspection is complete. Do not call more tools. Return one final JSON object that satisfies the response schema now, with a decision for every required item.";
+  // "0" restores failing the operation on any output-budget stop.
+  const lengthRecovery = process.env.AGENT_LENGTH_RECOVERY !== "0";
+  let lengthRecoveryUsed = false;
   let incompleteProgressKey: string | null = null;
   let incompleteTerminalCount = 0;
   if (maxTurns < 4) {
@@ -1801,7 +1807,21 @@ export async function structuredAgentChat<Output>(
       errorNamespace: "OLLAMA_AGENT",
       operation: options.operation,
     });
-    if (!payload.message) {
+    // An unconstrained turn that spends the whole output budget after the
+    // required work is done gets ONE schema-constrained answer turn (no tools,
+    // no thinking channel) instead of failing the operation. Measured: inkling
+    // reasoning on an undecided component-review candidate repeated a fixed
+    // passage until the budget ended, byte-identically on every whole retry
+    // (seeds have no effect at temperature 0). The model still makes the
+    // decision; the controller only closes the turn shape that looped.
+    const recoverLength =
+      payload.done_reason === "length" &&
+      lengthRecovery &&
+      !lengthRecoveryUsed &&
+      !constrained &&
+      options.finalReadiness !== undefined &&
+      incompleteReadiness() === null;
+    if (!payload.message && !recoverLength) {
       throw new Error(
         payload.done_reason === "length"
           ? "OLLAMA_AGENT_OUTPUT_BUDGET_EXHAUSTED"
@@ -1813,10 +1833,33 @@ export async function structuredAgentChat<Output>(
       turn: turn + 1,
       toolsEnabled,
       doneReason: payload.done_reason ?? null,
-      content: payload.message.content ?? null,
-      toolCalls: payload.message.tool_calls ?? [],
+      content: payload.message?.content ?? null,
+      toolCalls: payload.message?.tool_calls ?? [],
     });
-    if (payload.done_reason === "length") {
+    if (recoverLength) {
+      lengthRecoveryUsed = true;
+      options.onTrace?.({
+        phase: "control",
+        turn: turn + 1,
+        action: "force_final",
+        reason: "unconstrained_output_budget",
+        feedback: lengthRecoveryFeedback,
+      });
+      process.stdout.write(
+        `${JSON.stringify({
+          stage: "structured_agent_control",
+          action: "force_final",
+          reason: "unconstrained_output_budget",
+          operation: options.operation ?? null,
+          turn: turn + 1,
+          at: new Date().toISOString(),
+        })}\n`,
+      );
+      history.push({ role: "user", content: lengthRecoveryFeedback });
+      toolsEnabled = false;
+      continue;
+    }
+    if (payload.done_reason === "length" || !payload.message) {
       throw new Error("OLLAMA_AGENT_OUTPUT_BUDGET_EXHAUSTED");
     }
 

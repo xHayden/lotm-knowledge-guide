@@ -1040,6 +1040,55 @@ describe("structured agent tool calls", () => {
     expect(JSON.stringify(bodies[3]!.messages)).toContain("Additional exact source");
   });
 
+  it.each([
+    ["recovers once with a constrained answer turn", "1", true, 1, "recovered"],
+    ["fails when AGENT_LENGTH_RECOVERY=0", "0", true, 1, "throws"],
+    ["fails when required work is incomplete", "1", false, 1, "throws"],
+    ["fails when the recovery turn also hits the limit", "1", true, 2, "throws"],
+  ] as const)("unconstrained output-budget stop: %s", async (_label, flag, ready, lengthStops, outcome) => {
+    vi.stubEnv("AGENT_LENGTH_RECOVERY", flag);
+    const bodies: Array<Record<string, unknown>> = [];
+    const responses = [
+      { message: { role: "assistant", content: "", tool_calls: [{ function: { name: "inspect", arguments: {} } }] } },
+      ...Array.from({ length: lengthStops }, () => ({ message: { role: "assistant", content: "" }, done_reason: "length" })),
+      { message: { role: "assistant", content: '{"decision":"same"}' }, done_reason: "stop" },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => responses.shift() };
+    }));
+    const events: Array<Record<string, unknown>> = [];
+    const run = structuredAgentChat(
+      { OLLAMA_BASE_URL: "http://ollama.invalid", OLLAMA_EXTRACTION_MODEL: "test-model",
+        OLLAMA_VISION_MODEL: "test-vision", OLLAMA_EMBEDDING_MODEL: "test-embedding", OLLAMA_EMBEDDING_DIMENSIONS: 8 },
+      z.object({ decision: z.enum(["same", "different"]) }),
+      [{ role: "user", content: "Compare the supplied objects." }],
+      [{ type: "function", function: { name: "inspect", parameters: { type: "object", properties: {} } } }],
+      vi.fn(async () => ({ source: "Exact source." })),
+      { unconstrainedTurnThink: "low",
+        onTrace: (event) => events.push(event as Record<string, unknown>),
+        finalReadiness: () => ready ? { ready: true } : { ready: false, feedback: "Inspect first.", progressKey: "pending" } },
+    );
+    if (outcome === "throws") {
+      await expect(run).rejects.toThrow("OLLAMA_AGENT_OUTPUT_BUDGET_EXHAUSTED");
+    } else {
+      await expect(run).resolves.toEqual({ decision: "same" });
+    }
+    if (flag === "1" && ready) {
+      expect(events.filter((event) => event.reason === "unconstrained_output_budget")).toHaveLength(1);
+      const recovery = bodies[2]!;
+      expect(Object.hasOwn(recovery, "tools")).toBe(false);
+      expect(Object.hasOwn(recovery, "format")).toBe(true);
+      expect(recovery.think).toBe(false);
+      expect((recovery.messages as Array<{ content: string }>).at(-1)!.content).toContain("reached the output limit");
+      expect(bodies).toHaveLength(3);
+    } else {
+      expect(events.some((event) => event.reason === "unconstrained_output_budget")).toBe(false);
+      expect(bodies).toHaveLength(2);
+    }
+    vi.unstubAllEnvs();
+  });
+
   it("applies unconstrainedTurnThink only to turns sent without a format", async () => {
     const bodies: Array<Record<string, unknown>> = [];
     const responses = [

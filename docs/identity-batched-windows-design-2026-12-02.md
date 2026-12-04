@@ -678,6 +678,16 @@ loop must start from an empty corpus). Run directories are private under
   controls unanimous, about half the time, and 11 wrongful rejections of
   core facts reversed).
 - **Run d** (`batched-20261203d`): same as c plus `COMPONENT_REVIEW_THINK=low`.
+  Chapter 1 completed in ~19 min (component review 15 min, with its thinking
+  now visible). Chapter 2 stopped on another ONE-candidate ownership
+  question: a Mr. Franky action filed under the walking stick. The visible
+  reasoning repeated one 341-character passage until the budget ran out,
+  byte-identically on all four attempts (the seed has no effect at
+  temperature 0). Fixed by `AGENT_LENGTH_RECOVERY` (one schema-constrained
+  answer turn after an unconstrained length stop once required work is
+  done). The exact production request was replayed 3 times: it looped,
+  recovered and decided unanimously. Run d resumed at Chapter 2 on that
+  commit; every earlier request is unchanged.
 
 Chapter 1 (identical in runs a and b): 3 windows, ~90 s, 0 repairs; 63
 referents, 42 new / 21 existing / 0 unresolved. Against the Luna reference
