@@ -329,6 +329,6 @@ describe("exact evidence location", () => {
       const [start, end] = [a % text.length, b % text.length].sort((x, y) => x - y) as [number, number];
       const quote = text.slice(start, end + 1);
       expect(hasUniqueExactEvidence(text, quote)).toBe(occurrences(text, quote).length === 1);
-    }), runs);
+    }), { ...runs, examples: [["a a a", 0, 2]] });
   });
 });

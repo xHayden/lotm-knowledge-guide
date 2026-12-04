@@ -119,7 +119,7 @@ describe("planWindows properties", () => {
         const b = block.get(windows[index]!.at(-1)!)!;
         if (b === block.get(windows[index + 1]![0]!)) expect(blockSize.get(b)!).toBeGreaterThan(30);
       }
-    }), runs);
+    }), { ...runs, examples: [[[19, 12]]] });
   });
 });
 

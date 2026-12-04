@@ -123,7 +123,7 @@ describe("reader identity index properties", () => {
 
   it("is unchanged at chapter N by any edge, duplicate or name first visible after N", async () => {
     await fc.assert(fc.asyncProperty(corpus, corpus, fc.integer({ min: 1, max: MAX_CHAPTER - 1 }), async (world, later, chapter) => {
-      const future = (row: { chapter: number }) => ({ ...row, chapter: chapter + 1 + (row.chapter % (MAX_CHAPTER - chapter)) });
+      const future = <Row extends { chapter: number }>(row: Row): Row => ({ ...row, chapter: chapter + 1 + (row.chapter % (MAX_CHAPTER - chapter)) });
       const inRange = (row: { left?: number; right?: number; entity?: number }) =>
         [row.left, row.right, row.entity].every((value) => value === undefined || value < world.entityCount);
       const extended: Corpus = {
