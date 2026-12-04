@@ -1619,7 +1619,6 @@ export async function structuredAgentChat<Output>(
   options: {
     maxTurns?: number;
     maxCallsPerToolSignature?: number;
-    statefulToolNames?: readonly string[];
     numContext?: number;
     seed?: number;
     /**
@@ -1682,14 +1681,6 @@ export async function structuredAgentChat<Output>(
         : [];
     }),
   );
-  const statefulToolNames = new Set(
-    options.statefulToolNames ?? [],
-  );
-  for (const name of statefulToolNames) {
-    if (!declaredToolNames.has(name)) {
-      throw new Error("OLLAMA_AGENT_STATEFUL_TOOL_INVALID");
-    }
-  }
   const maxTurns = options.maxTurns ?? 64;
   const maxCallsPerToolSignature =
     options.maxCallsPerToolSignature ?? 2;
@@ -2014,18 +2005,12 @@ export async function structuredAgentChat<Output>(
         });
         continue;
       }
-      const repeatGuarded = !statefulToolNames.has(
+      const signature = structuredAgentToolCallSignature(
         call.function.name,
+        argumentsValue,
       );
-      let callCount = 1;
-      if (repeatGuarded) {
-        const signature = structuredAgentToolCallSignature(
-          call.function.name,
-          argumentsValue,
-        );
-        callCount = (toolCallCounts.get(signature) ?? 0) + 1;
-        toolCallCounts.set(signature, callCount);
-      }
+      const callCount = (toolCallCounts.get(signature) ?? 0) + 1;
+      toolCallCounts.set(signature, callCount);
       let result: unknown;
       try {
         result = await executeTool(
@@ -2081,15 +2066,12 @@ export async function structuredAgentChat<Output>(
         tool_name: call.function.name,
         ...(call.id ? { tool_call_id: call.id } : {}),
         content: JSON.stringify(
-          repeatGuarded && callCount > 1
+          callCount > 1
             ? repeatedToolResult(result, callCount)
             : result,
         ),
       });
-      if (
-        repeatGuarded &&
-        callCount >= maxCallsPerToolSignature
-      ) {
+      if (callCount >= maxCallsPerToolSignature) {
         forceFinalResponse = true;
       }
     }

@@ -54,7 +54,9 @@ the combined default-on configuration caught it, one prompt clause fixed it,
 and the rebuild would otherwise have shipped the regression. Before any run
 that depends on layered flags, run the standing joint gate
 (`.replay-joint-gate.mjs`, frozen fixture with its own DB provenance because
-rebuilds wipe the audit rows it was built from) and converge it first.
+rebuilds wipe the audit rows it was built from) and converge it first. Its
+fixture carries source excerpts, so it lives in the private, git-ignored
+`.data/replay-fixtures/` directory, never in the tree.
 
 The combined gate uses the production request builder, including response-enum
 ordering before display-card sorting. Include the private item-continuity
@@ -92,17 +94,11 @@ Selected-entity details also expose the original stored identity's occurrence
 and nonidentity history, separately from the reader's canonical page ID.
 Follow its coverage/provenance gaps and the [audit route](./docs/pipeline.md#audit-route);
 this is not a complete claim-remapping inventory or semantic certificate.
-The resolution command's `--tools` output also includes `claimRevisionReviews`
-for the selected run, including blocked chapters: original/proposed wording,
-the frozen registry, reviewer dispositions, and complete source/prior tools.
-Revisions return to the existing claim owner; Jev remains an independent
-read-only diagnostic, not a second publication authority.
-`COMPONENT_REVIEW_OWNS_GROUNDING` now defaults on: the source-aware component
-review owns claim support and ownership, with its subject card beside the
-evidence. There is no later fragment-only verifier or lexical repair veto in
-that path. An empty grounding-audit list is intentional, not missing review;
-follow the component decisions and complete source-tool trace. `0` restores
-the former requests and post-review gate for A/B; see the pipeline map.
+The source-aware component review owns claim support and ownership, with its
+subject card beside the evidence. There is no later fragment-only verifier or
+lexical repair veto; follow the component decisions and complete source-tool
+trace. Jev remains an independent read-only diagnostic, not a second
+publication authority.
 For new default-on runs, accepted entity/designation mentions belong to the
 identity review, not the downstream fact review. Its handoff IDs are recorded
 as `identityOwnedCandidateIds` in the private semantic-validation trail. An
@@ -159,7 +155,7 @@ or otherwise change corpus state.
 Start with `pnpm audit:jev -- --controls`. Use `--reported --query formula`
 for Hayden's September 2026 examples, `--sample N` for discovery, and
 `--source-chapter N` for source-first omission checks. Follow leads with
-`--inspect-only --trace-chapter N` and `--projection-chapter N`, retaining
+`--inspect-only --trace-chapter N`, retaining
 complete private traces. A full trace export and its smaller model packet have
 different coverage: only the supplied packet was inspected by Jev.
 

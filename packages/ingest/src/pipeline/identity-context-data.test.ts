@@ -122,7 +122,7 @@ describe.skipIf(process.env.IDENTITY_CONTEXT_DB_TEST !== "1")("reviewed identity
           modelVersionId: ids.model, embeddingModelVersionId: ids.embedding,
           documentContentHash: sha256(source), blocks, output, kindAssignments: [],
           mentionBindings: mentions, reviewedIdentityContext: review,
-          claimGroundingAudits: [], historian: {} as Historian });
+          historian: {} as Historian });
         await publish(ids.run);
         const rows = await tx.select().from(reviewedIdentityOccurrences)
           .where(eq(reviewedIdentityOccurrences.bookId, ids.book));

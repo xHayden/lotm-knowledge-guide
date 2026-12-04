@@ -50,10 +50,6 @@ const environmentSchema = z.object({
   // Cache every bounded source block the component owner may inspect, including
   // adjacent context. "0" restores the legacy target-block-only cache inputs.
   COMPONENT_REVIEW_CONTEXT_CACHE: z.enum(["0", "1"]).optional(),
-  // Component review is the sole claim owner, with the bound subject kept
-  // beside evidence. "0" restores its old request and the legacy post-review
-  // grounding verifier, repair and lexical veto for A/B.
-  COMPONENT_REVIEW_OWNS_GROUNDING: z.enum(["0", "1"]).optional(),
   // Generate multi-candidate decisions keyed by their indexes, with exact
   // coverage. Singletons stay unchanged. "0" restores the named-object array.
   COMPONENT_REVIEW_KEYED_DECISIONS: z.enum(["0", "1"]).optional(),
@@ -78,9 +74,6 @@ const environmentSchema = z.object({
   // One prior-object handle across the chapter review. "0" restores scoped
   // pN cards plus separate hashed prior roots, without changing candidate sets.
   IDENTITY_REVIEW_SHARED_PRIOR_HANDLES: z.enum(["0", "1"]).optional(),
-  // Review one referent through explicit same-object comparisons. "0" restores
-  // the whole-chapter mutable-partition review and its original model requests.
-  IDENTITY_REVIEW_COMPARISONS: z.enum(["0", "1"]).optional(),
   // Experimental, default OFF: decide each chapter's referents in v8 windows
   // over one shared chapter prefix instead of the per-referent resolver and
   // comparison conversations (docs/identity-batched-windows-design-2026-12-02.md).
@@ -125,15 +118,6 @@ const environmentSchema = z.object({
   CONTENT_FINAL_PHASE_RESERVE: z.enum(["0", "1"]).optional(),
   // One argument-repair opportunity per assistant batch, not per parallel call.
   AGENT_TOOL_BATCH_REPAIR: z.enum(["0", "1"]).optional(),
-  // A failed proposal pass is not an empty successful inventory. "0" restores
-  // the legacy empty-pass fallback and shorter timeout retry cap.
-  EXTRACT_FAIL_CLOSED: z.enum(["0", "1"]).optional(),
-  // A valid unresolved grounding rejection blocks private-chapter publication;
-  // "0" restores publishing the original claim with reduced confidence.
-  CLAIM_GROUNDING_BLOCK_UNRESOLVED: z.enum(["0", "1"]).optional(),
-  // Changed wording returns to the existing component owner before publication.
-  // "0" restores unverified grounding revisions for A/B.
-  CLAIM_GROUNDING_VERIFY_REVISIONS: z.enum(["0", "1"]).optional(),
   // Editorial optimization feature flag. Default ON (undefined -> enabled) so the
   // new implementation is exercised during testing; set to "0" to fall back to
   // the prior per-sentence implementation for a head-to-head comparison before we
@@ -198,8 +182,7 @@ const environmentSchema = z.object({
   // unioned ahead of the chapter-ordered substring window (whose LIMIT junk
   // matches like "the" hitting "norTHErn" permanently crowded out the audited
   // ch13 "The Hanged Man" prior), and stopword tokens are dropped from
-  // substring recall (mirroring the read-side NAME_UNION_STOPWORDS
-  // precedent). Strictly recall-adding retrieval mechanics; the exact-first
+  // substring recall. Strictly recall-adding retrieval mechanics; the exact-first
   // candidate sort is unchanged. Replay-validated to flip the audited ch13
   // fragmentation. "0" restores the previous lexical-only recall for A/B.
   HISTORIAN_EXACT_DESIGNATION_LANE: z.enum(["0", "1"]).optional(),
@@ -242,33 +225,10 @@ const environmentSchema = z.object({
   // durability field.
   RELATIONSHIP_MATRIX_DEMOTION: z.enum(["0", "1"]).optional(),
   RELATIONSHIP_DURABILITY_DEMOTION: z.enum(["0", "1"]).optional(),
-  // Legacy gate, used only with COMPONENT_REVIEW_OWNS_GROUNDING=0:
-  // a deterministic capitalized-phrase detector routes
-  // publishable claims whose reader_text carries designations attested neither
-  // by their own evidence quote nor by their cited subjects to a batched model
-  // adjudication + repair pass (claim-grounding.ts). Never drops a claim:
-  // rejected claims take an eligible model revision or block publication
-  // (confidence-clamping requires its separate explicit rollback flag).
-  // "0" bypasses this legacy gate even in the rollback arm.
-  CLAIM_GROUNDING_GATE: z.enum(["0", "1"]).optional(),
-  // Inverse-binding arm of the grounding gate (claim-grounding.ts): the
-  // forward detector is structurally blind to a claim whose readerText is
-  // fully covered by its own quote but filed under the WRONG entity (the
-  // audited ch3 Melissa class published at confidence 1 with no
-  // adjudication). A second deterministic router flags claims whose
-  // readerText leads with another registry entity's exact attested
-  // designation while never naming the bound entity and routes them to a
-  // neutral subject-binding model verdict; a misbound verdict clamps
-  // confidence and records an audit adjudication — never a drop, never a
-  // deterministic rebinding. "0" restores the pre-subject-check gate
-  // byte-for-byte.
+  // Subject-binding sentence in the component-review system prompt
+  // (component-review.ts): observation and structured-detail subject
+  // correctness is the reviewer's to judge. "0" removes only that sentence.
   CLAIM_GROUNDING_SUBJECT_CHECK: z.enum(["0", "1"]).optional(),
-  // Persona-adoption identity contract: teaches the claims phase that an
-  // in-scene adoption ("Call me X") IS the confirmation same_identity_as
-  // requires, banning invented identity predicates. Replay-validated 3/3 on
-  // the real Fool/Hanged Man adoption scenes; epithet controls clean. "0"
-  // restores the prior task+demonstration.
-  EXTRACT_PERSONA_IDENTITY_CONTRACT: z.enum(["0", "1"]).optional(),
   // Includes a naming/adoption contract in terminal review. "0" removes it;
   // IDENTITY_ENDPOINTS below selects the scoped or legacy wording. Earlier
   // adoption-only validation missed a physical-card endpoint; see the
@@ -277,41 +237,6 @@ const environmentSchema = z.object({
   // Require identity of the actual stored endpoints, not merely adoption of
   // their spelling. "0" restores the legacy persona-adoption sentence.
   COMPONENT_REVIEW_IDENTITY_ENDPOINTS: z.enum(["0", "1"]).optional(),
-  // Extraction task-string contract symmetry (extract.ts): mirrors contract
-  // clauses that existed in only one sibling task into the RECALL claim
-  // channels (claim_recall, targeted_gleaning) that emit the same claim
-  // shapes — pronoun/possessive binding, structured-detail participant
-  // endpoints, readerText self-containment, suspected-identity and
-  // persona-adoption identity contracts, durability definitions,
-  // epistemic-uncertainty preservation, undifferentiated-class endpoint and
-  // cause-fusion guards. Scope pruned to the recall lanes by the 2026-08
-  // replay battery: the observations binding-clause arm FAILED 3/3 (the
-  // misbound-Melissa class persists while the referent lacks a registry
-  // handle) and the observations sufficiency/span clauses caused multi-fact
-  // row consolidation (-31% gross count) plus a nondeterministic control
-  // flip, so observations, relationships_details, and entities_recall keep
-  // their production bytes on BOTH arms; the recall-lane clause sets passed
-  // their controls 3/3. Each clause is a separate appended or spliced
-  // sentence for per-clause bisection. "0" restores every task string
-  // byte-identically (pinned against extract-contract-symmetry.frozen.json).
-  EXTRACT_CONTRACT_SYMMETRY: z.enum(["0", "1"]).optional(),
-  // Recall-proposal correspondence TELEMETRY (extract.ts). Demoted from
-  // wire-schema enforcement by the 2026-08 replay battery: enforcement failed
-  // 0/3 (over-captured sentence-initial census gap strings such as "When Zhou
-  // Mingrui" can never be accounted by a well-formed candidate, so the repair
-  // ladder exhausted terminally and the whole recall pass degraded to empty —
-  // strictly worse than production), and the byte-proven ch3 cache
-  // contradicts the enforcement premise: both ch3 recall responses DID emit a
-  // well-formed Melissa candidate; her registry absence was caused downstream
-  // by the two deterministic drops now gated by
-  // EXTRACT_EVIDENCE_FIRST_OCCURRENCE and EXTRACT_REF_COLLISION_KEEP_VALID
-  // below. What remains here is post-parse observability only: one
-  // {stage:"recall_proposal_unaccounted"} log line per referent_proposed gap
-  // whose normalized mention text no emitted candidate accounts for
-  // mechanically (coverage.ts normalizeMention on both sides). It never fails
-  // validation, never repairs, never changes any output. "0" silences the
-  // telemetry.
-  EXTRACT_RECALL_PROPOSAL_VERIFIED: z.enum(["0", "1"]).optional(),
   // Evidence-span ambiguity repair for ENTITY-designation candidates
   // (extract.ts repairContiguousEvidenceQuotes): a designation-attesting
   // quote that occurs MULTIPLE times in its target block used to be rejected
@@ -361,8 +286,8 @@ const environmentSchema = z.object({
   // misbound claims, and a registry-matched mention such a claim used to
   // cover can now surface REQUIRED targeted-gleaning work. It does NOT force
   // the referent-recall lane (that lane is claim-independent and runs before
-  // claims exist); the proposal-side ch3 fix is
-  // EXTRACT_RECALL_PROPOSAL_VERIFIED above. "0" restores the prior
+  // claims exist); the proposal-side ch3 fix is extract.ts's deterministic
+  // filters. "0" restores the prior
   // covered-by-claim adjudication byte-identically.
   COVERAGE_CLAIM_DESIGNATION_MATCH: z.enum(["0", "1"]).optional(),
   // Byte-identical duplicate suppression at the publication boundary
@@ -382,7 +307,8 @@ const environmentSchema = z.object({
   RESOLVER_CONJUNCTION_GUARD: z.enum(["0", "1"]).optional(),
   // TODO(resolver arms, 2026-08-12): three further resolver arms were
   // candidate-built and replay-validated against byte-proven ch1-10 audit
-  // packets (.replay-resolver-arms.mjs, 11-case fixture, all packets cache-
+  // packets (.replay-resolver-arms.mjs, since removed; see git history;
+  // 11-case fixture, all packets cache-
   // HIT the production resolver cache) and NONE converged 3/3 with controls,
   // so no flag is registered and no prompt/demonstration bytes changed:
   // - RESOLVER_TITLE_APPOSITION ("TITLE, ProperName" apposition continues

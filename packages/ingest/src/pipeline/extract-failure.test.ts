@@ -58,18 +58,8 @@ describe("extraction operation failure boundary", () => {
       expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).options.seed)).toEqual([42, 43, 44, 45]);
       expect(cache.writes).toEqual([]);
       expect(cache.keys).toHaveLength(1);
-      expect(cache.keys[0]).toMatchObject({ failClosed: true });
     },
   );
-
-  it("keeps the uncached legacy fallback behind the explicit flag", async () => {
-    fetchMock.mockImplementation(async () => Response.json({ message: { content: "" } }));
-    await expect(extractChapter({ ...input, config: { ...config, EXTRACT_FAIL_CLOSED: "0" } }))
-      .rejects.toThrow("TEST_NEXT_PHASE");
-    expect(fetchMock).toHaveBeenCalledTimes(4);
-    expect(cache.writes).toEqual([]);
-    expect(cache.keys[0]).toMatchObject({ failClosed: false });
-  });
 
   it("allows an actual successful empty inventory and caches it", async () => {
     fetchMock.mockImplementation(async () => Response.json({ message: { content: '{"entities":[],"aliases":[]}' } }));

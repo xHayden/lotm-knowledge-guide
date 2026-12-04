@@ -6,7 +6,7 @@ import {
   componentReviewSubjectBindingSentence,
   componentReviewSystemPromptFor,
 } from "./component-review";
-import { relationshipsDetailsPersonaTask } from "./extract";
+import { extractionPhaseTasks } from "./extract";
 
 const bothOff = {
   CLAIM_GROUNDING_SUBJECT_CHECK: "0",
@@ -22,8 +22,7 @@ const subjectOff = {
 const bothOn = { COMPONENT_REVIEW_IDENTITY_ENDPOINTS: "0" } as IngestionConfig;
 
 // The legacy extraction contract's shared fragments its rollback mirror keeps
-// byte-identical (extract.ts personaAdoptionSentence is module-private, but
-// relationshipsDetailsPersonaTask embeds it verbatim).
+// byte-identical (the relationships_details task embeds them verbatim).
 const adoptionTriggerFragment =
   "when a person adopts, is assigned, or thereafter answers to a code name, card name, title, or persona — call me X, my designation shall be X, you shall be X —";
 const epithetGuardFragment =
@@ -89,10 +88,10 @@ describe("component review persona-adoption contract", () => {
     // list and the epithet/read-out guard are byte-identical between the
     // extraction task and the review sentence, so a rewording on either side
     // fails here and forces a joint revalidation.
-    expect(relationshipsDetailsPersonaTask).toContain(
+    expect(extractionPhaseTasks.relationships_details).toContain(
       adoptionTriggerFragment,
     );
-    expect(relationshipsDetailsPersonaTask).toContain(
+    expect(extractionPhaseTasks.relationships_details).toContain(
       epithetGuardFragment,
     );
     expect(componentReviewPersonaContractSentence).toContain(

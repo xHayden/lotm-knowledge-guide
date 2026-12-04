@@ -76,7 +76,7 @@ export function normalizeReaderDesignationKey(value: string) {
 }
 
 export function readerIdentityPolicyFingerprint(_bookSlug: string) {
-  return process.env.READER_REVIEWED_DESIGNATIONS === "0" ? "designation-hierarchy-v1" : "designation-hierarchy-reviewed-v2";
+  return "designation-hierarchy-reviewed-v2";
 }
 
 /** Only runs that completed the separate naming owner may bypass the legacy
@@ -146,7 +146,7 @@ export function selectReaderDesignation<
   // when every primary name is a descriptor.
   const properPrimary = primary.filter(
     (name) =>
-      (process.env.READER_REVIEWED_DESIGNATIONS !== "0" && name.namingReviewed === true) ||
+      name.namingReviewed === true ||
       (!isDescriptorDesignation(name.text) && !isCollectiveDescriptor(name.text)),
   );
   const pool =

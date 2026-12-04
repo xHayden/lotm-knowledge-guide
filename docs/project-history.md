@@ -302,3 +302,40 @@ accuracy measurement is not the priority.
   become measurable.
 - **Needs Hayden:** the data volume has 99 GB free (95% full). Production
   traces will need the 47 GB archive moved off this machine before a long run.
+
+## December 4: dead-arm deletions (no behavior change on live runs)
+
+Code reachable only through off-arms that no launch used was deleted, one
+commit per candidate so each can be reverted alone. The live configuration
+was the batched-windows closed-loop launch (`IDENTITY_BATCHED_WINDOWS=1`,
+`COMPONENT_KIND_REVIEW=0`, `COMPONENT_REVIEW_THINK=low`) plus defaults.
+
+- **Removed:** source-bearing replay fixtures from Git (now in the private
+  `.data/replay-fixtures/`); 16 finished August replay harnesses; the
+  audit-only reconsideration arms and October experiment modules; the
+  legacy post-review claim-grounding gate; the working-partition identity
+  rollback; extraction task splices and off-arms; the reader name union
+  and lexical prose linker.
+- **Flags retired:** `COMPONENT_REVIEW_OWNS_GROUNDING`, `CLAIM_GROUNDING_GATE`,
+  `CLAIM_GROUNDING_BLOCK_UNRESOLVED`, `CLAIM_GROUNDING_VERIFY_REVISIONS`,
+  `IDENTITY_REVIEW_COMPARISONS`, `EXTRACT_CONTRACT_SYMMETRY`,
+  `EXTRACT_PERSONA_IDENTITY_CONTRACT`, `EXTRACT_RECALL_PROPOSAL_VERIFIED`,
+  `EXTRACT_FAIL_CLOSED`, `READER_LEDGER_IDENTITY_ONLY`, `READER_NAME_UNION`,
+  `READER_BOUND_MENTIONS_ONLY`, `READER_CANONICAL_MENTIONS`,
+  `READER_REVIEWED_DESIGNATIONS`.
+- **Evidence that live requests did not change:** golden captures before
+  and after each step (identity windows, naming and comparison requests;
+  component review on the live and default configurations; reconsideration
+  feedback scenarios; every extraction task string) were byte-identical.
+- **Not behavior-neutral for caches:** identity-review, component-review,
+  extraction-proposal, identity-resolution and editorial article caches
+  rotate, and the extraction model-version configuration hash changes. A
+  fresh run regenerates them.
+- **One semantic change on an unused arm:** `SEMANTIC_REVIEW_FAIL_CLOSED=0`
+  no longer selects a degradable identity controller; identity review
+  always fails closed.
+- **Left for later:** the rest of the long-default off-arms (component-review
+  legacy request variants, `SEMANTIC_REVIEW_FAIL_CLOSED=0` accept-all and
+  kind keep-prior paths, `IDENTITY_OWNS_MENTIONS=0`, editorial, historian,
+  coverage, publish and transport off-arms). Each touches live request
+  construction or the component-kind island and needs its own golden.

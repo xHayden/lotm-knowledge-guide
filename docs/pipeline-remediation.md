@@ -473,7 +473,8 @@ addresses rewrite verification without claiming an automatic correction loop.
 ## Changed wording returns to its owner
 
 Historical checkpoint: default runs now use the single-owner path documented
-below; these repair checks remain available only in the explicit legacy arm.
+below; these repair checks remained available only in the explicit legacy arm,
+which was removed in December 2026 (see git history for the code).
 
 The frozen corpus confirms that grounding—not only extraction—published
 fragments. Ch105's Daffodil Street and pendulum observations and Ch133's

@@ -152,8 +152,7 @@ export async function auditReaderArticles(
       8,
       async (name) => ({
         source: name,
-        // Mirrors the editorial projection's write-time view: name union pinned off.
-        page: await getEntityPage(db, scope, name.slug, { nameUnion: false }),
+        page: await getEntityPage(db, scope, name.slug),
       }),
     );
     const pages = new Map<string, ReaderEntityPage>();
@@ -418,7 +417,6 @@ export async function auditReaderArticles(
           db,
           scope,
           relationship.relatedTopic.slug,
-          { nameUnion: false },
         );
         if (!related) push("BROKEN_RELATED_LINK", page);
       }

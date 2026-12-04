@@ -13,17 +13,17 @@ pnpm audit:jev -- --controls
 pnpm audit:jev -- --reported --query formula --sample 24 --out reader-scan
 pnpm audit:jev -- --entity revolver-6941032b-422e002d --to 50 --out revolver-history
 pnpm audit:jev -- --source-chapter 107 --out chapter-107
-pnpm audit:jev -- --reported --inspect-only --trace-chapter 285 --projection-chapter 290 --out inspection
+pnpm audit:jev -- --reported --inspect-only --trace-chapter 285 --out inspection
 pnpm audit:jev -- --replay .data/jev-audit/reader-scan --failed-only --out retry
 pnpm audit:jev -- --all-entities --source-range 1:290 --page-oversized --concurrency 12 --out full-prefix
 pnpm audit:jev -- --cases .data/jev-audit/design-cases.json --repeats 10 --out decision-tests
 ```
 
-Entity, query, kind, source-chapter, trace-chapter, and projection-chapter
-options are repeatable. `--kind` routes by the stored creation-kind enum.
+Entity, query, kind, source-chapter, and trace-chapter options are
+repeatable. `--kind` routes by the stored creation-kind enum.
 `--sample` selects by stable UUID-hash order independently of suspected errors.
 `--from`, `--packet`, and `--max-packets` explicitly narrow the work.
-`--inspect-only` selects only requested traces/projections. `--dry-run` exports
+`--inspect-only` selects only requested traces. `--dry-run` exports
 without model calls. Output is always a new directory inside the private,
 ignored `.data/jev-audit/`; existing runs are never overwritten.
 `--all-entities` selects the whole prefix, and `--source-range START:END`
@@ -63,14 +63,10 @@ persistent entity do not automatically become Jev trace packets. They remain
 in the complete private chapter export; use source-coverage packets and the
 typed resolution audit to investigate new or unresolved objects.
 
-Projection packets use the reader repository, cached digests, and production
-article/linker functions to compare stored and rendered strings under current
-reader flags. The default preserves prose unchanged. Use
-`READER_BOUND_MENTIONS_ONLY=0` to reproduce the old corruption explicitly;
-`READER_CANONICAL_MENTIONS=0` additionally disables legacy heading replacement.
-They never invoke lazy generation. The audit mirrors the
-page's caller assembly; update it if the page's linker inputs change. It is
-an observational reproduction, not a historical HTML capture.
+Projection packets (`--projection-chapter`) compared stored and rendered
+reader prose through the lexical linker. The linker and the option were
+removed in December 2026: prose now renders exactly as stored, so there is
+nothing to compare. Earlier projection runs remain replayable with `--replay`.
 
 | Category | Failure shape |
 | --- | --- |
@@ -256,29 +252,13 @@ Jev. Empty expectations permit unscored probes. Replay retains expectations
 and scores unanimous outcomes. Use source questions and legitimate controls,
 not questions asking Jev merely to endorse a proposed fix.
 
-The audit-only `src/audit/identity-reconsideration-prose-jev-cases.ts` exporter
-prepares the frozen October 2 comparison-prose leads and adjacent valid rows
-for this existing interface. Run it from the ingest package with
-`node --import tsx`; preparation forbids network dispatch and performs no
-database reads. It requires the private original archives and writes a new
-private directory, preserving exact original/selected endpoint receipts,
-complete frozen chapter source, inspected prior results and retrieval gaps.
-Its three shared questions distinguish source assertions, endpoint coverage
-wording and other defects. The immutable cases have empty expected fields;
-manual pre-call expectations and ambiguous unscored questions stay in a
-separate private file that is never sent. This is an observational experiment,
-not identity gold, training approval or a production repair stage. See the
-[measured continuation and prose tests](./identity-reconsideration-offline-replay.md#live-paired-continuation-result-targeted-recovery-semantic-gate-held).
-
-The separate `src/audit/identity-reconsideration-prose-jev-focus.ts` exporter
-mechanically projects those immutable packets into one focused presentation
-arm. Exact selected wording appears first, with its subject, endpoint and all
-sibling endpoint coverage; complete source, inspected prior results and gaps
-remain. Unrelated historical model interpretations are omitted from model
-state, not erased from the original archive. Preparation is also no-send and
-private. Both measured presentations failed source/endpoint discrimination;
-neither is a production gate or training-label authority. Keep their results
-and the unchanged pre-call expectations rather than rerunning until green.
+October 2026 audit-only exporters prepared the frozen comparison-prose leads
+and a focused presentation of them for this interface. Both measured
+presentations failed source/endpoint discrimination and were neither a
+production gate nor training-label authority. The exporters were removed in
+December 2026 (see git history); the results, unchanged pre-call expectations
+and the [measured continuation and prose tests](./identity-reconsideration-offline-replay.md#live-paired-continuation-result-targeted-recovery-semantic-gate-held)
+remain the record.
 
 Diagnostic IDs and case-specific question wording can still cue answers.
 Blinded comparisons should use opaque IDs, omit correctness/counterfactual

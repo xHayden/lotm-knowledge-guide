@@ -131,8 +131,7 @@ export function selectMatchedPriorDesignation(
 
 // Grammatical tokens whose substring recall matches ("the" hitting
 // "norTHErn", "and" hitting "sANDstone") crowd real designations out of the
-// bounded chapter-ordered lexical window. Mirrors the read-side
-// NAME_UNION_STOPWORDS precedent (packages/db/src/reader/identity.ts).
+// bounded chapter-ordered lexical window.
 const LEXICAL_RECALL_STOPWORDS = new Set(["the", "a", "an", "of", "and"]);
 
 /**
@@ -489,8 +488,6 @@ export class Historian {
         name: seed.name,
         kind: seed.kind ?? "unknown",
       }],
-      // Facts stay ledger-only even during reader name-union rollback.
-      { nameUnion: false },
     );
     const members = identity.resolve(entityId).memberEntityIds;
     for (const member of members) {

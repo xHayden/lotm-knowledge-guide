@@ -35,7 +35,8 @@
 // and computes claim-record salience through the PRODUCTION
 // Historian.claimRecordSalience at each row's boundary chapter (the stored
 // v1-era candidate sets predate the salience fields). Cases are frozen to
-// .replay-joint-gate-cases.json so the battery can be rerun after the rebuild
+// .data/replay-fixtures/.replay-joint-gate-cases.json (private, git-ignored:
+// it carries source excerpts) so the battery can be rerun after the rebuild
 // wipes the knowledge schema.
 //
 // run replays each frozen case against the configured text model, three times
@@ -64,7 +65,7 @@ import {
 } from "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/packages/ingest/src/prompts/demonstrations.ts";
 
 const REPO = "/Users/haydencarpenter/Books/LOTM/knowledge-tracker";
-const FIXTURE = `${REPO}/.replay-joint-gate-cases.json`;
+const FIXTURE = `${REPO}/.data/replay-fixtures/.replay-joint-gate-cases.json`;
 const DB_URL = "postgresql://postgres:postgres@127.0.0.1:55322/postgres";
 const replayConfig = getConfig();
 const OLLAMA = replayConfig.OLLAMA_BASE_URL;

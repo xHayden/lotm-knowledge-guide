@@ -554,15 +554,6 @@ export async function getEntityPage(
   db: Database,
   scope: ReaderScope,
   slug: string,
-  options?: {
-    /**
-     * Legacy rollback option, ignored while READER_LEDGER_IDENTITY_ONLY is on
-     * (the default). With that gate set to 0, this option or READER_NAME_UNION
-     * controls the old name-based union. Editorial projection and audits
-     * mirroring it pin false, including during rollback.
-     */
-    nameUnion?: boolean;
-  },
 ): Promise<ReaderEntityPage | null> {
   const resolved = await resolveReaderPageSourceName(db, scope, slug);
   // A future slug and an unknown slug intentionally share this path.
@@ -572,9 +563,6 @@ export async function getEntityPage(
     db,
     scope,
     [resolved],
-    options?.nameUnion === undefined
-      ? undefined
-      : { nameUnion: options.nameUnion },
   );
   const identityResolution = identityIndex.resolve(resolved.entityId);
   const identityEntityIds = [...identityResolution.memberEntityIds];
@@ -1118,8 +1106,8 @@ export async function getEntityPage(
   }
 
   // V2 keeps the source-attested designation in historical prose. Navigation to
-  // the canonical object is the linking layer's job (entity-ID-keyed
-  // `LinkedText`), not a case-insensitive string rewrite of the prose. The
+  // the canonical object belongs to explicit entity-bound connections, not a
+  // case-insensitive string rewrite of the prose. The
   // former per-article and cross-entity name replacements corrupted reader text
   // (mid-sentence capitalization, "was X … was X" tautologies, and homonym
   // merges such as "Feysac language Empire") and could inject a later canonical

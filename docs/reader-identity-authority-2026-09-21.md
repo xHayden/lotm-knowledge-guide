@@ -69,3 +69,13 @@ contamination. Those require the semantic owner and reversible adjudication,
 not another projection override. The larger identity-review split is still
 under evaluation and is not certified by these passing reader tests. Hayden's
 visual reader pass remains necessary after a meaningful fresh run.
+
+## December 2026: rollback removed
+
+The `READER_LEDGER_IDENTITY_ONLY=0` rollback, `READER_NAME_UNION`, the
+`nameUnion` page option and `computeNameUnionGroups` were deleted on
+December 4, 2026. No launch used them, and the arm was not spoiler-safe.
+The ledger-only behavior described above is now the only reader identity
+policy. The same change removed the lexical prose linker
+(`READER_BOUND_MENTIONS_ONLY=0`, `READER_CANONICAL_MENTIONS`) and the
+`READER_REVIEWED_DESIGNATIONS=0` heading preference.

@@ -792,7 +792,7 @@ const entityResolutionDemonstrationBatch = [
  * front of a one-decision response schema encouraged cross-referent leakage.
  */
 // Replay-validated persona-adoption demonstration variant for the
-// relationships_details phase (EXTRACT_PERSONA_IDENTITY_CONTRACT): extends the
+// relationships_details phase: extends the
 // baseline demo with the one shape it never taught — an in-scene adoption
 // ("Call me Lantern Warden") emitting same_identity_as with confirmed status.
 export const relationshipsDetailsPersonaDemonstration = {

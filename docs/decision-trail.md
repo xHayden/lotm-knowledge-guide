@@ -30,7 +30,7 @@ stored once. This is observation, not another semantic review or database.
   generating operation. A warm run references that original operation; a legacy
   cache without a sidecar explicitly has **unknown generation provenance**.
 - Incremental completed coverage work, pre/post component-review values,
-  structural cleanup snapshots and diagnostics, grounding output, and the
+  structural cleanup snapshots and diagnostics, and the
   publication plan's candidate → claim/entity/evidence mappings. A separate
   event follows transaction commit; a plan alone is not proof of publication.
 - Chapter source blocks, stored provenance version IDs, safe configuration

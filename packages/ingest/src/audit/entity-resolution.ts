@@ -2,7 +2,6 @@ import {
   books,
   createDatabase,
   entityResolutionDecisions,
-  extractionWorkItems,
   historianToolInvocations,
   ingestionRuns,
 } from "@lotm/db";
@@ -64,15 +63,6 @@ interface ToolAuditRow {
   resultCount: number;
   cacheHit: boolean;
   createdAt: Date;
-}
-
-interface ClaimRevisionAuditRow {
-  runId: string;
-  chapter: number;
-  state: string;
-  candidateCount: number;
-  acceptedCount: number;
-  auditPayload: unknown;
 }
 
 export type ResolutionAuditDetailMode =
@@ -158,7 +148,6 @@ export function summarizeEntityResolutionAudit(
   rows: readonly ResolutionAuditRow[],
   tools: readonly ToolAuditRow[],
   view: ResolutionAuditView = {},
-  revisionRows: readonly ClaimRevisionAuditRow[] = [],
 ) {
   const detailMode = view.detailMode ?? "noteworthy";
   const toolsById = new Map(tools.map((tool) => [tool.id, tool]));
@@ -346,9 +335,6 @@ export function summarizeEntityResolutionAudit(
       lookupDecisionDifference:
         toolCount("search_prior_entities") - chapterRows.length,
       details,
-      claimRevisionReviews: view.includeToolPayloads
-        ? revisionRows.filter((row) => row.runId === runId && row.chapter === chapter)
-        : undefined,
     };
   });
   return {
@@ -529,21 +515,6 @@ export async function auditEntityResolution(
                 runIds,
               ),
             );
-    const revisionRows = options.includeToolPayloads && runIds.length > 0
-      ? await db.select({
-          runId: extractionWorkItems.ingestionRunId,
-          chapter: extractionWorkItems.chapter,
-          state: extractionWorkItems.state,
-          candidateCount: extractionWorkItems.candidateCount,
-          acceptedCount: extractionWorkItems.acceptedCount,
-          auditPayload: extractionWorkItems.auditPayload,
-        }).from(extractionWorkItems).where(and(
-          eq(extractionWorkItems.bookId, book.id),
-          eq(extractionWorkItems.chapter, options.chapter!),
-          eq(extractionWorkItems.protocol, "claim_ownership"),
-          inArray(extractionWorkItems.ingestionRunId, runIds),
-        ))
-      : [];
     return summarizeEntityResolutionAudit(
       rows,
       tools,
@@ -554,7 +525,6 @@ export async function auditEntityResolution(
         includeToolPayloads:
           options.includeToolPayloads ?? false,
       },
-      revisionRows,
     );
   } finally {
     await connection.end();

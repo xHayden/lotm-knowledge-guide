@@ -58,10 +58,16 @@ describe.each(["component", "identity"] as const)("%s review failure boundary", 
     await expect(review[owner](config)).rejects.toThrow("SOURCE_PROVENANCE_INVALID");
     expect(structuredAgentChat).toHaveBeenCalledTimes(1);
   });
-  it("keeps the explicit legacy arm in a distinct cache namespace", async () => {
-    vi.mocked(structuredAgentChat).mockRejectedValue(new Error("OLLAMA_STRUCTURED_SCHEMA_INVALID:bad"));
-    const result = await review[owner]({ ...config, SEMANTIC_REVIEW_FAIL_CLOSED: "0" });
-    expect(result.output.entities).toHaveLength(1);
-    expect(cacheKeys[0]).toMatchObject({ failClosed: false });
-  });
+});
+it("keeps the explicit component legacy arm in a distinct cache namespace", async () => {
+  vi.mocked(structuredAgentChat).mockRejectedValue(new Error("OLLAMA_STRUCTURED_SCHEMA_INVALID:bad"));
+  const result = await review.component({ ...config, SEMANTIC_REVIEW_FAIL_CLOSED: "0" });
+  expect(result.output.entities).toHaveLength(1);
+  expect(cacheKeys[0]).toMatchObject({ failClosed: false });
+});
+it("keeps identity review fail-closed without a degradable controller", async () => {
+  vi.mocked(structuredAgentChat).mockRejectedValue(new Error("OLLAMA_STRUCTURED_SCHEMA_INVALID:bad"));
+  await expect(review.identity({ ...config, SEMANTIC_REVIEW_FAIL_CLOSED: "0" }))
+    .rejects.toThrow("OLLAMA_STRUCTURED_SCHEMA_INVALID:bad");
+  expect(structuredAgentChat).toHaveBeenCalledTimes(4);
 });

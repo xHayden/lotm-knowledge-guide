@@ -31,7 +31,7 @@ import {
 } from "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/packages/ingest/src/prompts/demonstrations.ts";
 
 const REPO = "/Users/haydencarpenter/Books/LOTM/knowledge-tracker";
-const FIXTURE = `${REPO}/.replay-title-holder-cases.json`;
+const FIXTURE = `${REPO}/.data/replay-fixtures/.replay-title-holder-cases.json`;
 const DB_URL = "postgresql://postgres:postgres@127.0.0.1:55322/postgres";
 const OLLAMA = "http://127.0.0.1:11434";
 const MODEL = "gemma4:26b-mlx";

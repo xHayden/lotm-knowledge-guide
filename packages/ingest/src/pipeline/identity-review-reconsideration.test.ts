@@ -13,8 +13,6 @@ import {
   buildReconsiderationScope,
   reconsiderIdentityComponents,
   reconsiderationResponseSchema,
-  reconsiderationResponseSchemaForAffectedHandles,
-  shareReconsiderationHistory,
   type ReconsiderationInput,
   type ReconsiderationResponse,
 } from "./identity-review-reconsideration";
@@ -81,42 +79,7 @@ describe("reconsideration response wire", () => {
     vi.mocked(structuredAgentChat).mockReset();
   });
 
-  it.each([
-    ["foreign handle", (answer: ReconsiderationResponse) => {
-      answer.meanings[0]!.referentHandle = "r999";
-    }],
-    ["missing meaning", (answer: ReconsiderationResponse) => {
-      answer.meanings.pop();
-    }],
-  ] as const)("repairs a %s through the bounded schema with the same trace parser", async (_name, alter) => {
-    const { structuredAgentChat: transport } = await vi.importActual<typeof import("./ollama")>("./ollama");
-    vi.mocked(structuredAgentChat).mockImplementation(transport);
-    const invalid = replacement();
-    alter(invalid);
-    const valid = replacement();
-    valid.meanings.reverse();
-    const answers = [invalid, valid];
-    const requests: Array<Record<string, unknown>> = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
-      requests.push(JSON.parse(String(init.body)));
-      return { ok: true, json: async () => ({ message: { role: "assistant", content: JSON.stringify(answers.shift()) } }) };
-    }));
-    const state = input();
-    state.config = parseIngestionConfig({ SUPABASE_SERVICE_ROLE_KEY: "test", OLLAMA_BASE_URL: "http://ollama.invalid" });
-    const result = await reconsiderIdentityComponents(state, "inline", "bounded");
-    expect(result.response.meanings).toEqual(valid.meanings);
-    expect(requests).toHaveLength(2);
-    expect(requests[0]).toHaveProperty("tools");
-    expect(requests[0]).not.toHaveProperty("format");
-    expect(requests[1]).not.toHaveProperty("tools");
-    expect(requests[1]).toHaveProperty("format");
-    expect(JSON.stringify(requests[1]!.format)).toContain('"enum":["r0","r1"]');
-    expect((requests[1]!.messages as Array<{ content: string }>).at(-1)!.content)
-      .toContain("Validation error: OLLAMA_STRUCTURED_SCHEMA_INVALID");
-    expect(result.trace).toContainEqual(expect.objectContaining({ phase: "final_parse_error" }));
-  });
-
-  it.each(["open", "bounded"] as const)("keeps duplicate in-scope handles on the controller feedback path with %s contract", async (meaningContract) => {
+  it("keeps duplicate in-scope handles on the controller feedback path", async () => {
     const { structuredAgentChat: transport } = await vi.importActual<typeof import("./ollama")>("./ollama");
     vi.mocked(structuredAgentChat).mockImplementation(transport);
     const duplicate = replacement();
@@ -129,7 +92,7 @@ describe("reconsideration response wire", () => {
     }));
     const state = input();
     state.config = parseIngestionConfig({ SUPABASE_SERVICE_ROLE_KEY: "test", OLLAMA_BASE_URL: "http://ollama.invalid" });
-    const result = await reconsiderIdentityComponents(state, "inline", meaningContract);
+    const result = await reconsiderIdentityComponents(state);
     expect(result.response).toEqual(replacement());
     expect(requests).toHaveLength(2);
     expect((requests[1]!.messages as Array<{ content: string }>).at(-1)!.content)
@@ -209,86 +172,10 @@ const replacement = (): ReconsiderationResponse => ({
 });
 
 describe("focused private identity reconsideration", () => {
-  it("bounds occurrence meanings without prescribing their order or shared group meaning", () => {
-    const handles = buildReconsiderationScope(input()).affected.map((item) => item.handle);
-    const schema = reconsiderationResponseSchemaForAffectedHandles(handles);
-    const valid = replacement();
-    valid.meanings.reverse();
-    valid.meanings[0]!.currentMeaning = "The named occurrence of the church.";
-    valid.meanings[1]!.currentMeaning = "The earlier occurrence of the church.";
-    expect(schema.parse(valid).meanings).toEqual(valid.meanings);
-    expect(z.toJSONSchema(schema).properties?.meanings).toMatchObject({ minItems: 2, maxItems: 2 });
-    expect(z.toJSONSchema(schema).properties?.meanings).toHaveProperty("items.properties.referentHandle.enum", handles);
-    expect(schema.safeParse({ ...valid, meanings: valid.meanings.slice(0, 1) }).success).toBe(false);
-    expect(schema.safeParse({ ...valid, meanings: valid.meanings.concat(valid.meanings[0]!) }).success).toBe(false);
-    expect(schema.safeParse({ ...valid, meanings: valid.meanings.map((meaning, index) =>
-      index ? { ...meaning, referentHandle: "r999" } : meaning) }).success).toBe(false);
-    const unresolved = replacement();
-    unresolved.objects[0] = { ...unresolved.objects[0]!, assignment: "unresolved",
-      priorKey: null, anchorReferentHandle: null };
-    expect(schema.safeParse(unresolved).success).toBe(true);
-    const duplicated = { ...valid, meanings: valid.meanings.map((meaning) => ({ ...meaning, referentHandle: "r0" })) };
-    expect(schema.safeParse(duplicated).success).toBe(true);
-    expect(() => applyReconsideration(input(), buildReconsiderationScope(input()), duplicated, []))
-      .toThrow("MEANING_COVERAGE");
-  });
-  it("shares only byte-identical whole historical contexts and reverses to the exact inline packet", () => {
-    const sharedContext = { availability: "reviewed", origin: { chapter: 3, labels: ["first", "second"] },
-      distinctions: [{ candidateHandle: "c0", relationship: "different_objects" }] };
-    const differentContext = { availability: "reviewed", origin: { labels: ["first", "second"], chapter: 3 },
-      distinctions: [{ candidateHandle: "c0", relationship: "different_objects" }] };
-    const legacyContext = { availability: "legacy_unavailable", origin: null, latest: null };
-    const packet = {
-      chapter: 19, triggeringReferentHandle: "r1",
-      affectedReferents: [
-        { referentHandle: "r0", originalPriorCandidates: [
-          { priorKey: "p0", name: "first receipt", reviewedIdentityContext: sharedContext },
-          { priorKey: "p1", name: "another root", reviewedIdentityContext: sharedContext },
-          { priorKey: "p0", name: "different history", reviewedIdentityContext: differentContext },
-          { priorKey: "p2", name: "no history", reviewedIdentityContext: null },
-          { priorKey: "p3", name: "legacy history", reviewedIdentityContext: legacyContext },
-        ] },
-        { referentHandle: "r1", originalPriorCandidates: [
-          { priorKey: "p4", name: "third root", reviewedIdentityContext: sharedContext },
-        ] },
-      ],
-      oldComponents: [{ oldComponentId: "old:0", members: ["r0"] }],
-      revisableRows: [{ rowId: "r0:0", subjectMeaning: "Exact old interpretation." }],
-      sourceBlocks: [{ id: "b0", text: "Exact source." }],
-    };
-    const originalBytes = JSON.stringify(packet);
-    const normalized = shareReconsiderationHistory(packet);
-    expect(JSON.stringify(packet)).toBe(originalBytes);
-    expect(normalized.reviewedIdentityContexts).toEqual({
-      "ctx:0": sharedContext, "ctx:1": differentContext, "ctx:2": legacyContext,
-    });
-    expect(normalized.affectedReferents.flatMap((referent) => referent.originalPriorCandidates)
-      .map((candidate) => candidate.reviewedIdentityContextId))
-      .toEqual(["ctx:0", "ctx:0", "ctx:1", null, "ctx:2", "ctx:0"]);
-    expect(normalized.affectedReferents[0]!.originalPriorCandidates[0])
-      .toEqual({ priorKey: "p0", name: "first receipt", reviewedIdentityContextId: "ctx:0" });
-    expect(normalized.revisableRows).toBe(packet.revisableRows);
-    expect(normalized.sourceBlocks).toBe(packet.sourceBlocks);
-
-    const { reviewedIdentityContexts, ...withoutTable } = normalized;
-    const expanded = {
-      ...withoutTable,
-      affectedReferents: normalized.affectedReferents.map((referent) => ({
-        ...referent,
-        originalPriorCandidates: referent.originalPriorCandidates.map((candidate) => {
-          const { reviewedIdentityContextId, ...receipt } = candidate;
-          return { ...receipt, reviewedIdentityContext: reviewedIdentityContextId === null
-            ? null : reviewedIdentityContexts[reviewedIdentityContextId] };
-        }),
-      })),
-    };
-    expect(JSON.stringify(expanded)).toBe(originalBytes);
-  });
-
-  it("leaves default model arguments byte-identical to explicit open/inline and retains the same owner trace", async () => {
-    const calls: Array<{ schema: unknown; messages: unknown; tools: unknown }> = [];
-    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, messages, tools, _execute, options = {}) => {
-      calls.push({ schema: z.toJSONSchema(schema), messages, tools });
+  it("sends the open schema and returns the owner trace without mutating its input", async () => {
+    const calls: Array<{ schema: unknown }> = [];
+    vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, _messages, _tools, _execute, options = {}) => {
+      calls.push({ schema: z.toJSONSchema(schema) });
       const answer = replacement();
       options.onTrace?.({ phase: "assistant", turn: 1, content: JSON.stringify(answer),
         doneReason: "stop", toolCalls: [], toolsEnabled: true });
@@ -298,29 +185,9 @@ describe("focused private identity reconsideration", () => {
     const state = input();
     const originalGroups = state.groups.slice();
     const originalRows = state.comparisons.slice();
-    const defaultResult = await reconsiderIdentityComponents(state);
-    const inlineResult = await reconsiderIdentityComponents(state, "inline");
-    const explicitOpenResult = await reconsiderIdentityComponents(state, "inline", "open");
-    const sharedResult = await reconsiderIdentityComponents(state, "shared_history");
-    expect(calls[0]).toEqual(calls[1]);
-    expect(calls[0]).toEqual(calls[2]);
+    const result = await reconsiderIdentityComponents(state);
     expect(calls[0]!.schema).toEqual(z.toJSONSchema(reconsiderationResponseSchema));
-    expect(calls[3]!.schema).toEqual(calls[0]!.schema);
-    expect(calls[3]!.tools).toEqual(calls[0]!.tools);
-    const inlineMessages = calls[0]!.messages as Array<{ role: string; content: string }>;
-    const sharedMessages = calls[3]!.messages as Array<{ role: string; content: string }>;
-    expect(sharedMessages[0]).toEqual(inlineMessages[0]);
-    const inlinePacket = JSON.parse(inlineMessages[1]!.content);
-    const sharedPacket = JSON.parse(sharedMessages[1]!.content);
-    expect(sharedPacket.reviewedIdentityContexts).toEqual({});
-    expect(sharedPacket.affectedReferents[0].originalPriorCandidates[0])
-      .toHaveProperty("reviewedIdentityContextId", null);
-    expect(sharedPacket.revisableRows).toEqual(inlinePacket.revisableRows);
-    expect(sharedPacket.sourceBlocks).toEqual(inlinePacket.sourceBlocks);
-    expect(defaultResult.trace).toHaveLength(1);
-    expect(inlineResult.trace).toEqual(defaultResult.trace);
-    expect(explicitOpenResult.trace).toEqual(defaultResult.trace);
-    expect(sharedResult.trace).toEqual(defaultResult.trace);
+    expect(result.trace).toHaveLength(1);
     expect(state.groups).toEqual(originalGroups);
     expect(state.comparisons).toEqual(originalRows);
   });

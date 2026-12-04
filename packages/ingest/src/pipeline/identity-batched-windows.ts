@@ -96,7 +96,7 @@ function windowChatConfig(config: IngestionConfig, model: string) {
  * its own transport (windowChatConfig): a provider/model id uses the Gateway.
  */
 export function assertIdentityBatchedWindowsConfiguration(config: IngestionConfig) {
-  if (config.IDENTITY_REVIEW_COMPARISONS === "0" || config.SEMANTIC_REVIEW_FAIL_CLOSED === "0")
+  if (config.SEMANTIC_REVIEW_FAIL_CLOSED === "0")
     throw new Error("IDENTITY_BATCHED_WINDOWS_REQUIRES_COMPARISON_OWNER");
   if (config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES === "0")
     throw new Error("IDENTITY_BATCHED_WINDOWS_REQUIRES_SHARED_PRIOR_HANDLES");

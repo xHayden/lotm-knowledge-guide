@@ -73,32 +73,15 @@ export function selectReaderIdentityPolicyWithinComponent(
   chapter: number,
   memberEntityIds: readonly string[],
   designations: readonly EligibleReaderDesignation[],
-  preferredNormalizedNames?: ReadonlySet<string>,
 ) {
   const memberSet = new Set(memberEntityIds);
   const componentDesignations = designations.filter((name) =>
     memberSet.has(name.entityId),
   );
-  // Legacy name-union rollback only: restrict the heading pool to the SHARED
-  // union-key designation(s). Name equality does not prove identity. Without
-  // this legacy restriction, latest-proper-primary recency
-  // lets a chimera member's foreign designation win the merged heading
-  // ("Unit Five" heading the merged Klein page). Falls back to the full pool
-  // only if no key designation is chapter-visible (cannot happen for a union
-  // that actually fired, but stay safe). Edge-formed components pass no keys
-  // and keep the existing policy byte-identically.
-  const preferredPool =
-    preferredNormalizedNames && preferredNormalizedNames.size > 0
-      ? componentDesignations.filter((designation) =>
-          preferredNormalizedNames.has(designation.normalizedName),
-        )
-      : [];
-  const headingPool =
-    preferredPool.length > 0 ? preferredPool : componentDesignations;
   const selected = selectReaderDesignation(
     bookSlug,
     chapter,
-    headingPool.map((designation) => ({
+    componentDesignations.map((designation) => ({
       ...designation,
       text: designation.displayName,
       chapter: designation.firstKnownChapter,
@@ -196,143 +179,6 @@ async function loadEligibleDesignations(
     );
 }
 
-const NAME_UNION_STOPWORDS = new Set(["the", "a", "an", "of", "and"]);
-
-export interface NameUnionRow {
-  entityId: string;
-  normalizedName: string;
-  displayName: string;
-  visibleFromChapter: number;
-  kind: string | null;
-}
-
-/**
- * Legacy name-union heuristic, retained ONLY for explicit rollback through
- * READER_LEDGER_IDENTITY_ONLY=0. It violates the identity authority boundary:
- * matching names/kinds do not establish a shared referent, and future rows can
- * change an earlier chapter's component membership. These historical guards
- * are not proof of identity or spoiler safety:
- *   G1 no apostrophe — kills possessive descriptors mislabeled as names
- *      ("klein's sister" would fuse the real Melissa into the Klein absorber);
- *   G2 no article lead — kills title-shaped names ("the hanged man": genuine
- *      title-transfer identity stays model territory via identity edges);
- *   G3 anchor guard — a row counts only when it shares a non-stopword token
- *      with the entity's EARLIEST name rows, killing late-arriving poison
- *      ("klein moretti" added at ch20 to an entity born as "Ince Zangwill");
- *   G4 superset guard — a row is void when a sibling row's tokens strictly
- *      contain it ("2 Daffodil Street" blocks the house⊕street merge).
- * Guards are computed over ALL active rows; pair visibility is chapter-gated
- * by the caller, which does not prevent future-dependent suppression.
- * Returns groups of member entity ids with each member's earliest eligible-row
- * chapter (a pair becomes visible at the max of the two).
- */
-export function computeNameUnionGroups(rows: readonly NameUnionRow[]) {
-  const tokens = (value: string) =>
-    value.split(/\s+/u).filter((token) => token.length > 0);
-  const rowsByEntity = new Map<string, NameUnionRow[]>();
-  for (const row of rows) {
-    const list = rowsByEntity.get(row.entityId) ?? [];
-    list.push(row);
-    rowsByEntity.set(row.entityId, list);
-  }
-  const anchorTokensByEntity = new Map<string, Set<string>>();
-  for (const [entityId, entityRows] of rowsByEntity) {
-    const earliest = Math.min(
-      ...entityRows.map((row) => row.visibleFromChapter),
-    );
-    const anchor = new Set<string>();
-    for (const row of entityRows) {
-      if (row.visibleFromChapter !== earliest) continue;
-      for (const token of tokens(row.normalizedName)) {
-        if (!NAME_UNION_STOPWORDS.has(token)) anchor.add(token);
-      }
-    }
-    anchorTokensByEntity.set(entityId, anchor);
-  }
-  const eligible = rows.filter((row) => {
-    const rowTokens = tokens(row.normalizedName);
-    if (rowTokens.length < 2) return false;
-    // G1: possessive descriptors mislabeled as names.
-    if (/['’]/u.test(row.displayName) || /['’]/u.test(row.normalizedName)) {
-      return false;
-    }
-    // G2: article-led title-shaped names.
-    if (/^(?:the|a|an)\s/u.test(row.normalizedName)) return false;
-    // G3: anchor guard.
-    const anchor = anchorTokensByEntity.get(row.entityId) ?? new Set();
-    if (
-      !rowTokens.some(
-        (token) =>
-          !NAME_UNION_STOPWORDS.has(token) && anchor.has(token),
-      )
-    ) {
-      return false;
-    }
-    // G4: superset guard.
-    const rowTokenSet = new Set(rowTokens);
-    const siblings = rowsByEntity.get(row.entityId) ?? [];
-    for (const sibling of siblings) {
-      if (sibling === row) continue;
-      const siblingTokens = new Set(tokens(sibling.normalizedName));
-      if (
-        siblingTokens.size > rowTokenSet.size &&
-        [...rowTokenSet].every((token) => siblingTokens.has(token))
-      ) {
-        return false;
-      }
-    }
-    return true;
-  });
-  const groups = new Map<
-    string,
-    Map<string, number>
-  >();
-  for (const row of eligible) {
-    const key = `${row.normalizedName}\0${row.kind ?? "unknown"}`;
-    const members = groups.get(key) ?? new Map<string, number>();
-    const known = members.get(row.entityId);
-    if (known === undefined || row.visibleFromChapter < known) {
-      members.set(row.entityId, row.visibleFromChapter);
-    }
-    groups.set(key, members);
-  }
-  return [...groups.entries()]
-    .filter(([, members]) => members.size > 1)
-    .map(([key, members]) => ({
-      // Legacy heuristic key, not evidence of identity.
-      normalizedName: key.split("\0")[0]!,
-      members: [...members.entries()]
-        .map(([entityId, chapter]) => ({ entityId, chapter }))
-        .sort((left, right) =>
-          left.entityId.localeCompare(right.entityId),
-        ),
-    }));
-}
-
-async function loadNameUnionRows(
-  db: Database,
-  scope: ReaderScope,
-): Promise<NameUnionRow[]> {
-  return db
-    .select({
-      entityId: entityNames.entityId,
-      normalizedName: entityNames.normalizedName,
-      displayName: entityNames.displayName,
-      visibleFromChapter: entityNames.visibleFromChapter,
-      kind: visibleEntityKindSql(scope),
-    })
-    .from(entityNames)
-    .innerJoin(entities, eq(entities.id, entityNames.entityId))
-    .where(
-      and(
-        eq(entityNames.bookId, scope.bookId),
-        eq(entityNames.publicationState, PUBLISHED),
-        eq(entityNames.nameKind, "name"),
-        activeClaimSql("entity_name", entityNames.id),
-      ),
-    );
-}
-
 /** Reviewed duplicate pairs visible at the scope's chapter (succeeded runs). */
 export async function loadReviewedIdentityDuplicatePairs(
   db: Database,
@@ -368,7 +214,6 @@ export async function resolveReaderIdentityIndex(
   db: Database,
   scope: ReaderScope,
   seeds: readonly ReaderIdentitySeed[],
-  options?: { nameUnion?: boolean },
 ) {
   const identityRows = await db
     .select({
@@ -433,35 +278,9 @@ export async function resolveReaderIdentityIndex(
   }
 
   // The ledger owns identity. Equal designations never authorize a union,
-  // including when this projection supplies historian candidates/neighbors.
-  // The default-on gate also overrides an explicit legacy nameUnion:true.
-  // Its rollback restores the previous option/env behavior without changing
-  // any entity, designation, claim, or confirmed identity edge.
-  const nameUnionEnabled =
-    process.env.READER_LEDGER_IDENTITY_ONLY === "0" &&
-    (options?.nameUnion ?? process.env.READER_NAME_UNION !== "0");
-  const unionKeysByEntity = new Map<string, Set<string>>();
-  if (nameUnionEnabled) {
-    const nameRows = await loadNameUnionRows(db, scope);
-    for (const group of computeNameUnionGroups(nameRows)) {
-      const visible = group.members.filter(
-        (member) => member.chapter <= scope.chapter,
-      );
-      if (visible.length < 2) continue;
-      for (const member of visible) {
-        const keys = unionKeysByEntity.get(member.entityId) ?? new Set();
-        keys.add(group.normalizedName);
-        unionKeysByEntity.set(member.entityId, keys);
-      }
-      for (let index = 1; index < visible.length; index += 1) {
-        union(visible[0]!.entityId, visible[index]!.entityId);
-      }
-    }
-  }
-
-  // With the default ledger-only policy, only source-backed confirmed identity
-  // edges and the identity owner's reviewed duplicate verdicts may form a
-  // reader identity component.
+  // including when this projection supplies historian candidates/neighbors:
+  // only source-backed confirmed identity edges and the identity owner's
+  // reviewed duplicate verdicts may form a reader identity component.
   // Editorial policies choose
   // a preferred designation *within* an established component; they must
   // never reveal that two otherwise disconnected designations are one topic.
@@ -484,19 +303,12 @@ export async function resolveReaderIdentityIndex(
   );
   for (const members of membersByRoot.values()) {
     const memberSet = new Set(members);
-    const componentUnionKeys = new Set<string>();
-    for (const member of members) {
-      for (const key of unionKeysByEntity.get(member) ?? []) {
-        componentUnionKeys.add(key);
-      }
-    }
     const designationResolution =
       selectReaderIdentityPolicyWithinComponent(
         scope.bookSlug,
         scope.chapter,
         members,
         componentDesignations,
-        componentUnionKeys,
       );
     const edgeCanonical = identityRows.find(
       (row) =>

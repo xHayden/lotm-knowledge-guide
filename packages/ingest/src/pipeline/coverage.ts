@@ -641,8 +641,7 @@ export function reconcileMentionCoverage(input: {
   // proposal-side ch3 fix lives in extract.ts's deterministic filters
   // (EXTRACT_EVIDENCE_FIRST_OCCURRENCE / EXTRACT_REF_COLLISION_KEEP_VALID —
   // the byte-proven cache showed the recall responses DID emit the Melissa
-  // candidate and post-processing dropped it; EXTRACT_RECALL_PROPOSAL_VERIFIED
-  // is correspondence telemetry only). Purely mechanical string equality
+  // candidate and post-processing dropped it). Purely mechanical string equality
   // either way: no disposition is invented; a failing mention falls through to
   // the same lanes an unmatched mention uses.
   const claimDesignationMatchEnabled = coverageClaimDesignationMatchEnabled(
