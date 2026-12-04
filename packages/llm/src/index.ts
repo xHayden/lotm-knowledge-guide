@@ -1237,21 +1237,23 @@ export function parseStructuredContent<Output>(
       ? [trimmed.slice(firstBrace, lastBrace + 1)]
       : []),
   ].filter((candidate, index, values) => values.indexOf(candidate) === index);
+  // Every bounded candidate gets an exact JSON.parse before any jsonrepair
+  // rewrite: repairing the whole fenced/prose-wrapped text first could
+  // "succeed" with a schema-valid wrong value (a trailing fence swallowed into
+  // the last string) while the brace-sliced candidate parsed exactly
+  // (parse-structured.property.test.ts).
   let decodeError = true;
-  for (const jsonCandidate of jsonCandidates) {
-    try {
-      decoded = JSON.parse(jsonCandidate);
-      decodeError = false;
-      break;
-    } catch {
+  for (const decode of [JSON.parse, (text: string) => JSON.parse(jsonrepair(text))]) {
+    for (const jsonCandidate of jsonCandidates) {
       try {
-        decoded = JSON.parse(jsonrepair(jsonCandidate));
+        decoded = decode(jsonCandidate);
         decodeError = false;
         break;
       } catch {
         // Try the next bounded candidate.
       }
     }
+    if (!decodeError) break;
   }
   if (decodeError) throw new Error("OLLAMA_STRUCTURED_JSON_INVALID");
   let parsed = schema.safeParse(decoded);

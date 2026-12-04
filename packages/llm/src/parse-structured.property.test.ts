@@ -47,35 +47,23 @@ describe("parseStructuredContent", () => {
     }), runs);
   });
 
-  // Decoding runs jsonrepair on the WHOLE text before it tries the
-  // brace-sliced candidate with plain JSON.parse. A fenced or prose-wrapped
-  // answer fails JSON.parse, and whenever jsonrepair "succeeds" with the wrong
-  // structure the loop stops there; the brace-sliced candidate, which
-  // JSON.parse would decode exactly, is never tried. Two outcomes:
-  //  - SILENT: a fenced answer whose last string holds "{" decodes to a
-  //    schema-valid wrong value: note "a {b" becomes 'a {b"}\n```' (it swallows
-  //    the closing fence) and note "+#{" becomes "".
-  //  - REJECTED: a fenced answer with "[" inside an array string, e.g.
-  //    ```json\n{"items":[{"id":"","n":0,"tags":["["]}],"note":null}\n``` ,
-  //    or comma prose such as 'A, {"items":[],"note":null} A' (read as the
-  //    array ["A", {...}, "A"]) becomes OLLAMA_STRUCTURED_SCHEMA_INVALID: a
-  //    repair turn, or a stop.
-  // Reachable only where content is not grammar-constrained (tool-enabled
-  // agent turns parsed here, and the identity comparison/reconsideration
-  // controllers that parse event content). Each property pins one known
-  // counterexample in `examples` so the expected failure is deterministic.
-
-  it.fails("KNOWN COUNTEREXAMPLE (silent): decodes a fenced answer whose last string holds a brace", () => {
+  // Regression (fixed December 4): decoding used to run jsonrepair on the
+  // WHOLE text before trying the brace-sliced candidate with plain
+  // JSON.parse, so a fenced answer whose last string held "{" decoded to a
+  // schema-valid wrong value (note "a {b" became 'a {b"}\n```'), and a fenced
+  // "[" inside an array string or comma prose ('A, {...} A' read as an array)
+  // was rejected. Exact JSON.parse now runs on every candidate first.
+  it("decodes a fenced answer whose last string holds a brace", () => {
     expect(parseStructuredContent(schema, fenced({ items: [], note: "a {b" }))).toEqual({ items: [], note: "a {b" });
   });
 
-  it.fails("KNOWN COUNTEREXAMPLE: decodes any fenced answer to exactly the value written", () => {
+  it("decodes any fenced answer to exactly the value written", () => {
     fc.assert(fc.property(value, indent, (input, format) => {
       expect(parseStructuredContent(schema, fenced(input, format))).toEqual(input);
     }), { ...runs, examples: [[{ items: [{ id: "", n: 0, tags: ["["] }], note: null }, undefined]] });
   });
 
-  it.fails("KNOWN COUNTEREXAMPLE: decodes an answer wrapped in any brace-free prose to exactly the value written", () => {
+  it("decodes an answer wrapped in any brace-free prose to exactly the value written", () => {
     fc.assert(fc.property(value, prose, prose, (input, before, after) => {
       expect(parseStructuredContent(schema, `${before} ${JSON.stringify(input)} ${after}`)).toEqual(input);
     }), { ...runs, examples: [[{ items: [], note: null }, "A,", "A"]] });
