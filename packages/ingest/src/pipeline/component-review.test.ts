@@ -160,6 +160,30 @@ describe("terminal component review structure", () => {
     ]);
   });
 
+  it("groups relationships by ordered endpoint pair only under COMPONENT_REVIEW_EDGE_GROUPS", () => {
+    const [relationship] = output.relationships;
+    const grouped = {
+      ...output,
+      relationships: [
+        relationship!,
+        { ...relationship!, candidateId: "relationship:same-pair", predicate: "gave_to" },
+        { ...relationship!, candidateId: "relationship:reversed", subjectRef: relationship!.objectRef, objectRef: relationship!.subjectRef },
+        { ...relationship!, candidateId: "relationship:identity", predicate: "same_identity_as" },
+      ],
+    };
+    const edgeIds = (components: ReturnType<typeof buildReviewComponents>) => components
+      .filter((component) => component.componentKind === "edge")
+      .map((component) => component.candidates.map((candidate) => candidate.candidateId));
+    expect(edgeIds(buildReviewComponents(grouped, blocks))).toHaveLength(4);
+    const pairs = edgeIds(buildReviewComponents(grouped, blocks, undefined, { groupEdgesByPair: true }));
+    expect(pairs).toHaveLength(3);
+    expect(pairs).toContainEqual([relationship!.candidateId, "relationship:same-pair"]);
+    expect(pairs).toContainEqual(["relationship:reversed"]);
+    expect(pairs).toContainEqual(["relationship:identity"]);
+    // Every candidate is reviewed exactly once either way.
+    expect(pairs.flat().sort()).toEqual(edgeIds(buildReviewComponents(grouped, blocks)).flat().sort());
+  });
+
   it("bounds a long component into balanced source-ordered parts and leaves short ones unchanged", () => {
     const [entity] = buildReviewComponents(output, blocks).filter(
       (component) => component.componentKind === "entity",

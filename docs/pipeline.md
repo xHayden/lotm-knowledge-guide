@@ -902,7 +902,19 @@ prompt is constant) and only `{candidateIndex, targetBlockId, evidenceQuote}`
 pointers in the request: every review of a chapter then shares one prefix
 that the runtime can reuse, and only the per-request response schema and
 manifest follow it.
-Unvalidated: compare with recorded agent decisions before any default change.
+Measured on run e Ch 6 (339 candidates, inkling): `1` took 24 minutes and
+`chapter` 16, against 50 recorded. Agreement with the recorded decisions was
+80% and 78%. Both arms accept claims filed under the wrong owner (no
+reasoning turn checks ownership), so neither is a replacement.
+
+`COMPONENT_REVIEW_EDGE_GROUPS` (experimental, default off; `1` enables) reviews
+all relationships with the same ordered (subject, object) pair as one edge
+component; `same_identity_as` stays alone. Each candidate's manifest already
+carries its own subject and object cards, and the prior tools' primary and
+secondary endpoints remain the component's own. Motivation: a single-candidate
+review costs about 417 output tokens, while candidates in reviews of five or
+more cost about 113 each (run e Chs 3, 4, 6, 7). Pairing cuts Chapter 4's 57
+edge reviews to 24.
 
 `COMPONENT_REVIEW_CONTEXT_CACHE` (default on) keys the exact ordered source
 payload available to `get_component_source`, including target ±1 adjacent
