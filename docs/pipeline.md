@@ -98,13 +98,12 @@ Duplicate handles within a single invocation remain ambiguous and still reach
 the existing structural filtering. `0` restores the observed cross-pass loss.
 The flag participates in adaptive extraction cache identity and publication
 provenance. See the [Ch62 reproduction](./jev-audit-findings-2026-09-19.md).
-`EXTRACT_FAIL_CLOSED` also defaults on. Exhausted generated-output failures
+Extraction fails closed. Exhausted generated-output failures
 stop the private chapter rather than substituting an empty pass. Blocking
 timeouts receive the full initial-plus-three retry budget; valid empty model
 outputs remain valid. Successful cached passes remain available for resume,
-and the original error is retained as the phase error's cause. `0` restores
-the uncached legacy empty-pass fallback and shorter timeout cap. The flag is
-part of proposal-cache identity and publication provenance.
+and the original error is retained as the phase error's cause. The legacy
+empty-pass fallback (`EXTRACT_FAIL_CLOSED=0`) was removed in December 2026.
 An extraction pass that stops on its output budget (16,384 tokens) splits its
 target blocks and extracts each half, down to depth 3. With default-on
 `EXTRACT_SPLIT_BEFORE_RETRY`, a budget stop that still has that fallback (a
@@ -677,7 +676,7 @@ already published objects may join their reader identity component from that
 chapter onward.
 
 Legacy proposal clauses still encourage identity edges for naming/adoption
-scenes (`EXTRACT_PERSONA_IDENTITY_CONTRACT` and its recall mirrors). They have
+scenes (the persona-adoption contract in the relationships and recall tasks). They have
 no acceptance authority. A Chapter 6 trace shows the former terminal contract
 accepted a person/card join, exposing mixed history in Chapter 7. The endpoint
 contract below addresses that acceptance path; existing rows are not repaired.
@@ -1152,7 +1151,7 @@ retry policy. Failed reviews are not cached on the default path.
 The non-authoritative per-referent resolver's exhausted
 retryable failure degrades that single referent to an unresolved draft the
 authoritative review still adjudicates, so one referent cannot wedge the corpus.
-Extraction also fails closed under its default-on `EXTRACT_FAIL_CLOSED` flag.
+Extraction also fails closed.
 Other transport callers retain the shared shorter timeout cap. These are not
 proof of successful semantic inspection.
 Identical-call suppression applies to every agent tool call. (Its per-tool

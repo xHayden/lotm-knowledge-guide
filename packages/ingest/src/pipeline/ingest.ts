@@ -497,7 +497,6 @@ export async function ensureProvenanceVersions(
     componentReviewIdentityEndpoints: config.COMPONENT_REVIEW_PERSONA_CONTRACT !== "0" &&
       config.COMPONENT_REVIEW_IDENTITY_ENDPOINTS !== "0",
     scopedInventoryRefs: config.EXTRACT_SCOPED_INVENTORY_REFS !== "0",
-    extractionFailClosed: config.EXTRACT_FAIL_CLOSED !== "0",
     extractionSplitBeforeRetry: config.EXTRACT_SPLIT_BEFORE_RETRY !== "0",
     resolverItemContinuity: config.RESOLVER_ITEM_CONTINUITY !== "0",
     resolverItemSourceEvidence: config.RESOLVER_ITEM_SOURCE_EVIDENCE !== "0",

@@ -17,7 +17,6 @@ import {
   extractionBudgetRetryPolicy,
   extractionPacketComponentCharacters,
   extractionPhaseTasks,
-  relationshipsDetailsPersonaTask,
   extractionTargetCharacters,
   filterPriorReferencesForBlocks,
   filterIndependentEntityDiscoveries,
@@ -2384,14 +2383,11 @@ describe("relationship edge demotion", () => {
 });
 
 describe("persona-adoption identity contract", () => {
-  it("splices the adoption sentence into a genuinely different task", () => {
-    expect(relationshipsDetailsPersonaTask).not.toBe(
-      extractionPhaseTasks.relationships_details,
-    );
-    expect(relationshipsDetailsPersonaTask).toContain(
+  it("includes the adoption sentence in the relationships task", () => {
+    expect(extractionPhaseTasks.relationships_details).toContain(
       "An in-scene adoption is such a confirmation",
     );
-    expect(relationshipsDetailsPersonaTask).toContain(
+    expect(extractionPhaseTasks.relationships_details).toContain(
       "never spell identity as has_designation",
     );
   });

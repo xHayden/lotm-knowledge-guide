@@ -30,8 +30,7 @@ import {
  * proposal-side ch3 fix lives in extract.ts's deterministic filters
  * (EXTRACT_EVIDENCE_FIRST_OCCURRENCE / EXTRACT_REF_COLLISION_KEEP_VALID —
  * the byte-proven cache showed the recall responses DID emit the Melissa
- * candidate and post-processing dropped it; EXTRACT_RECALL_PROPOSAL_VERIFIED
- * is correspondence telemetry only, extract-recall-proposal.test.ts).
+ * candidate and post-processing dropped it).
  */
 
 const block = (text: string): SourceBlock => ({

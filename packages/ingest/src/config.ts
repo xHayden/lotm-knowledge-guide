@@ -113,9 +113,6 @@ const environmentSchema = z.object({
   CONTENT_FINAL_PHASE_RESERVE: z.enum(["0", "1"]).optional(),
   // One argument-repair opportunity per assistant batch, not per parallel call.
   AGENT_TOOL_BATCH_REPAIR: z.enum(["0", "1"]).optional(),
-  // A failed proposal pass is not an empty successful inventory. "0" restores
-  // the legacy empty-pass fallback and shorter timeout retry cap.
-  EXTRACT_FAIL_CLOSED: z.enum(["0", "1"]).optional(),
   // Editorial optimization feature flag. Default ON (undefined -> enabled) so the
   // new implementation is exercised during testing; set to "0" to fall back to
   // the prior per-sentence implementation for a head-to-head comparison before we
@@ -227,12 +224,6 @@ const environmentSchema = z.object({
   // (component-review.ts): observation and structured-detail subject
   // correctness is the reviewer's to judge. "0" removes only that sentence.
   CLAIM_GROUNDING_SUBJECT_CHECK: z.enum(["0", "1"]).optional(),
-  // Persona-adoption identity contract: teaches the claims phase that an
-  // in-scene adoption ("Call me X") IS the confirmation same_identity_as
-  // requires, banning invented identity predicates. Replay-validated 3/3 on
-  // the real Fool/Hanged Man adoption scenes; epithet controls clean. "0"
-  // restores the prior task+demonstration.
-  EXTRACT_PERSONA_IDENTITY_CONTRACT: z.enum(["0", "1"]).optional(),
   // Includes a naming/adoption contract in terminal review. "0" removes it;
   // IDENTITY_ENDPOINTS below selects the scoped or legacy wording. Earlier
   // adoption-only validation missed a physical-card endpoint; see the
@@ -241,41 +232,6 @@ const environmentSchema = z.object({
   // Require identity of the actual stored endpoints, not merely adoption of
   // their spelling. "0" restores the legacy persona-adoption sentence.
   COMPONENT_REVIEW_IDENTITY_ENDPOINTS: z.enum(["0", "1"]).optional(),
-  // Extraction task-string contract symmetry (extract.ts): mirrors contract
-  // clauses that existed in only one sibling task into the RECALL claim
-  // channels (claim_recall, targeted_gleaning) that emit the same claim
-  // shapes — pronoun/possessive binding, structured-detail participant
-  // endpoints, readerText self-containment, suspected-identity and
-  // persona-adoption identity contracts, durability definitions,
-  // epistemic-uncertainty preservation, undifferentiated-class endpoint and
-  // cause-fusion guards. Scope pruned to the recall lanes by the 2026-08
-  // replay battery: the observations binding-clause arm FAILED 3/3 (the
-  // misbound-Melissa class persists while the referent lacks a registry
-  // handle) and the observations sufficiency/span clauses caused multi-fact
-  // row consolidation (-31% gross count) plus a nondeterministic control
-  // flip, so observations, relationships_details, and entities_recall keep
-  // their production bytes on BOTH arms; the recall-lane clause sets passed
-  // their controls 3/3. Each clause is a separate appended or spliced
-  // sentence for per-clause bisection. "0" restores every task string
-  // byte-identically (pinned against extract-contract-symmetry.frozen.json).
-  EXTRACT_CONTRACT_SYMMETRY: z.enum(["0", "1"]).optional(),
-  // Recall-proposal correspondence TELEMETRY (extract.ts). Demoted from
-  // wire-schema enforcement by the 2026-08 replay battery: enforcement failed
-  // 0/3 (over-captured sentence-initial census gap strings such as "When Zhou
-  // Mingrui" can never be accounted by a well-formed candidate, so the repair
-  // ladder exhausted terminally and the whole recall pass degraded to empty —
-  // strictly worse than production), and the byte-proven ch3 cache
-  // contradicts the enforcement premise: both ch3 recall responses DID emit a
-  // well-formed Melissa candidate; her registry absence was caused downstream
-  // by the two deterministic drops now gated by
-  // EXTRACT_EVIDENCE_FIRST_OCCURRENCE and EXTRACT_REF_COLLISION_KEEP_VALID
-  // below. What remains here is post-parse observability only: one
-  // {stage:"recall_proposal_unaccounted"} log line per referent_proposed gap
-  // whose normalized mention text no emitted candidate accounts for
-  // mechanically (coverage.ts normalizeMention on both sides). It never fails
-  // validation, never repairs, never changes any output. "0" silences the
-  // telemetry.
-  EXTRACT_RECALL_PROPOSAL_VERIFIED: z.enum(["0", "1"]).optional(),
   // Evidence-span ambiguity repair for ENTITY-designation candidates
   // (extract.ts repairContiguousEvidenceQuotes): a designation-attesting
   // quote that occurs MULTIPLE times in its target block used to be rejected
@@ -321,8 +277,8 @@ const environmentSchema = z.object({
   // misbound claims, and a registry-matched mention such a claim used to
   // cover can now surface REQUIRED targeted-gleaning work. It does NOT force
   // the referent-recall lane (that lane is claim-independent and runs before
-  // claims exist); the proposal-side ch3 fix is
-  // EXTRACT_RECALL_PROPOSAL_VERIFIED above. "0" restores the prior
+  // claims exist); the proposal-side ch3 fix is extract.ts's deterministic
+  // filters. "0" restores the prior
   // covered-by-claim adjudication byte-identically.
   COVERAGE_CLAIM_DESIGNATION_MATCH: z.enum(["0", "1"]).optional(),
   // Byte-identical duplicate suppression at the publication boundary
