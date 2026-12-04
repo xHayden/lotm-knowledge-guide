@@ -403,10 +403,13 @@ Use prior fact or neighbor tools only when prior state is needed to distinguish
 export function componentReviewSingleCallSystemPrompt(
   config: IngestionConfig,
   candidateCount = 1,
+  layout: "request" | "chapter" = "request",
 ): string {
   const agentPrompt = componentReviewSystemPromptFor(
     { ...config, COMPONENT_REVIEW_PERSONA_CONTRACT: "0" } as IngestionConfig,
-    candidateCount,
+    // The chapter layout keeps one system prompt for the whole chapter, so
+    // every request uses the keyed decision contract and its example.
+    layout === "chapter" ? 2 : candidateCount,
   );
   if (!agentPrompt.includes(singleCallToolAnchor) || !agentPrompt.includes(singleCallPriorToolAnchor)) {
     throw new Error("COMPONENT_REVIEW_SINGLE_CALL_PROMPT_ANCHOR_MISSING");
@@ -414,11 +417,28 @@ export function componentReviewSingleCallSystemPrompt(
   return agentPrompt
     .replace(
       singleCallToolAnchor,
-      `The complete compact candidate manifest and the exact evidence with adjacent
+      layout === "chapter"
+        ? `The complete chapter source is supplied once, block by block, before the
+request. The request gives the compact candidate manifest and each candidate's
+target blockId and exact evidenceQuote. Read each candidate's target block and
+its adjacent blocks before deciding it.`
+        : `The complete compact candidate manifest and the exact evidence with adjacent
 source context for every candidate index are supplied in the request. Read each
 candidate's source before deciding it.`,
     )
     .replace(singleCallPriorToolAnchor, "");
+}
+
+/** COMPONENT_REVIEW_SINGLE_CALL=chapter: the chapter source shared by every
+ * review request of the chapter, so the runtime can reuse its prefix. */
+export function componentReviewChapterSourceMessage(
+  chapter: number,
+  blocks: readonly SourceBlock[],
+) {
+  return JSON.stringify({
+    chapter,
+    chapterSource: blocks.map((block) => ({ blockId: block.id, kind: block.kind, text: block.text })),
+  });
 }
 
 /** Output ceiling for one constrained decision set: a keyed
@@ -434,7 +454,8 @@ export function componentReviewUsesSingleCall(
   config: IngestionConfig,
   component: Pick<ReviewComponent, "candidates">,
 ): boolean {
-  return config.COMPONENT_REVIEW_SINGLE_CALL === "1" &&
+  return (config.COMPONENT_REVIEW_SINGLE_CALL === "1" ||
+    config.COMPONENT_REVIEW_SINGLE_CALL === "chapter") &&
     !component.candidates.some((candidate) =>
       candidate.candidateKind === "relationship" &&
       candidate.value.predicate === "same_identity_as");
@@ -766,13 +787,18 @@ async function reviewOneComponent(input: {
   component: ReviewComponent;
   registry: ReadonlyMap<string, ComponentReviewRegistryEntry>;
 }) {
+  const singleCall = componentReviewUsesSingleCall(input.config, input.component);
+  const chapterLayout = singleCall && input.config.COMPONENT_REVIEW_SINGLE_CALL === "chapter";
   const keyedDecisions = input.config.COMPONENT_REVIEW_KEYED_DECISIONS !== "0" &&
-    input.component.candidates.length > 1;
+    (input.component.candidates.length > 1 || chapterLayout);
   const identityContext = input.config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0";
   const persistentContext = input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0";
-  const singleCall = componentReviewUsesSingleCall(input.config, input.component);
   const componentReviewSystemPrompt = singleCall
-    ? componentReviewSingleCallSystemPrompt(input.config, input.component.candidates.length)
+    ? componentReviewSingleCallSystemPrompt(
+      input.config,
+      input.component.candidates.length,
+      chapterLayout ? "chapter" : "request",
+    )
     : componentReviewSystemPromptFor(
       input.config,
       input.component.candidates.length,
@@ -923,11 +949,17 @@ async function reviewOneComponent(input: {
     sourceBlockIds: relevantBlocks.map((block) => block!.id),
     // Single-call arm: exactly what get_component_source would have returned
     // for every candidate index, supplied up front.
-    ...(singleCall
+    ...(chapterLayout
+      ? { evidence: input.component.candidates.map((candidate, candidateIndex) => ({
+        candidateIndex, targetBlockId: candidate.blockId, evidenceQuote: candidate.evidenceQuote,
+      })) }
+      : singleCall
       ? { source: sourceForCandidates(input.component.candidates.map((_, index) => index)) }
       : {}),
     instruction:
-      (singleCall
+      (chapterLayout
+        ? "Judge every candidate against its target block in the chapter source, then return one decision per candidate index, keyed by that index inside the decisions object."
+        : singleCall
         ? keyedDecisions
           ? "Judge every candidate against its supplied source, then return one decision per candidate index, keyed by that index inside the decisions object."
           : "Judge every candidate against its supplied source, then return one exact named decision object per candidate index inside the decisions array."
@@ -951,7 +983,11 @@ async function reviewOneComponent(input: {
       agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
       historianQueryBeforeLimit: input.config.HISTORIAN_QUERY_BEFORE_LIMIT !== "0",
       ...(singleCall
-        ? { singleCall: { think: false, numPredict: componentReviewSingleCallNumPredict(candidateCount) } }
+        ? { singleCall: {
+          think: false,
+          numPredict: componentReviewSingleCallNumPredict(candidateCount),
+          ...(chapterLayout ? { chapterSource: componentReviewChapterSourceMessage(input.chapter, input.blocks) } : {}),
+        } }
         : componentReviewThink(input.config)
         ? { unconstrainedTurnThink: componentReviewThink(input.config) }
         : {}),
@@ -989,7 +1025,13 @@ async function reviewOneComponent(input: {
           input.config,
           wireOutputSchema,
           [
-            { role: "system", content: componentReviewSystemPrompt },
+            // Chapter layout: the chapter source closes the system message, so
+            // the prompt and chapter form one prefix shared by every review of
+            // the chapter; structuredChat appends the per-request response
+            // schema after it.
+            { role: "system", content: chapterLayout
+              ? `${componentReviewSystemPrompt}\n\n${componentReviewChapterSourceMessage(input.chapter, input.blocks)}`
+              : componentReviewSystemPrompt },
             { role: "user", content: JSON.stringify(request) },
           ],
           {

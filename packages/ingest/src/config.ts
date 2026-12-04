@@ -70,7 +70,10 @@ const environmentSchema = z.object({
   // supplied in the request instead of a get_component_source tool turn and
   // no prior-state tools. same_identity_as edges and revision reviews keep
   // the agent path, whose contract needs prior facts for both endpoints.
-  COMPONENT_REVIEW_SINGLE_CALL: z.enum(["0", "1"]).optional(),
+  // "chapter" sends the whole chapter source once as a shared message before
+  // each request (identical prefix for every review of the chapter) and only
+  // the evidence pointers in the request.
+  COMPONENT_REVIEW_SINGLE_CALL: z.enum(["0", "1", "chapter"]).optional(),
   // Accepted identity mentions have one owner. "0" restores the downstream
   // entity/designation review and legacy mention/orphan cleanup for A/B.
   IDENTITY_OWNS_MENTIONS: z.enum(["0", "1"]).optional(),

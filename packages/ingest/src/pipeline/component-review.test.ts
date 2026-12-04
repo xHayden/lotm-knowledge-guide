@@ -560,6 +560,65 @@ describe("terminal component review structure", () => {
     }
   });
 
+  it("single-call chapter layout: one shared chapter prefix, keyed singletons, evidence pointers only", async () => {
+    const config = {
+      BOOK_SLUG: "component-review-test",
+      BOOK_SOURCE: "component-review-test.epub",
+      INGEST_TARGET_CHAPTER: 1,
+      DATABASE_URL: "postgresql://test:test@localhost:5432/test",
+      SUPABASE_URL: "http://localhost:54321",
+      SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
+      OLLAMA_BASE_URL: "http://ollama.invalid",
+      OLLAMA_EXTRACTION_MODEL: "gemma4-test",
+      OLLAMA_VISION_MODEL: "vision-test",
+      OLLAMA_EMBEDDING_MODEL: "embedding-test",
+      OLLAMA_EMBEDDING_DIMENSIONS: 1024 as const,
+      IDENTITY_OWNS_MENTIONS: "0" as const,
+      COMPONENT_REVIEW_SINGLE_CALL: "chapter" as const,
+    };
+    const requests: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      const request = JSON.parse(String(init.body)) as Record<string, unknown>;
+      requests.push(request);
+      const packet = JSON.parse((request.messages as Array<{ content: string }>).at(-1)!.content);
+      const decisions = Object.fromEntries(Array.from({ length: packet.candidateCount }, (_, index) => [String(index), ["accept", "Exact source."]]));
+      return { ok: true, json: async () => ({ message: { role: "assistant", content: JSON.stringify({ decisions }) }, done_reason: "stop" }) };
+    }));
+    try {
+      await reviewExtractionComponents({
+        config,
+        historian: {} as Historian,
+        chapter: 1,
+        blocks,
+        output,
+        registry: [
+          { ref: "new:oren", preferredName: "Mara's elder brother", kind: "person", blockId: "chapter-1:block-1" },
+          { ref: "known:mara", preferredName: "Mara", kind: "person", blockId: "chapter-1:block-2" },
+          { ref: "known:manual", preferredName: "Field Manual", kind: "item", blockId: "chapter-1:block-1" },
+        ],
+      });
+      expect(requests.length).toBeGreaterThanOrEqual(2);
+      // Everything before the per-request response contract is one shared prefix.
+      const prefixes = requests.map((request) => {
+        const system = (request.messages as Array<{ content: string }>)[0]!.content;
+        return system.slice(0, system.indexOf("FINAL RESPONSE CONTRACT:"));
+      });
+      expect(new Set(prefixes).size).toBe(1);
+      expect(prefixes[0]).toContain('"chapterSource"');
+      for (const request of requests) {
+        const messages = request.messages as Array<{ role: string; content: string }>;
+        expect(messages).toHaveLength(2);
+        expect(messages[0]!.content).toContain(blocks[1]!.text);
+        const packet = JSON.parse(messages[1]!.content);
+        expect(packet.source).toBeUndefined();
+        expect(packet.evidence[0]).toHaveProperty("evidenceQuote");
+        expect(JSON.stringify(request.format)).toContain('"0"');
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("cascades a rejected new entity across separately reviewed edges", () => {
     const accepted = enforceAcceptedEntityDependencies(
       output,

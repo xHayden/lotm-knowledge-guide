@@ -873,6 +873,12 @@ trace records the supplied source as a `get_component_source` entry with
 Motivation (run e, Ch 7): review was 45.6 of 97 model-minutes; 83% of its
 output was reasoning (~56k tokens), each review cost about 2.3 calls, and 56%
 of reviews hold one candidate (every relationship is its own component).
+`chapter` is the same single call with the whole chapter source appended to
+the system prompt (the keyed decision contract for every component, so the
+prompt is constant) and only `{candidateIndex, targetBlockId, evidenceQuote}`
+pointers in the request: every review of a chapter then shares one prefix
+that the runtime can reuse, and only the per-request response schema and
+manifest follow it.
 Unvalidated: compare with recorded agent decisions before any default change.
 
 `COMPONENT_REVIEW_CONTEXT_CACHE` (default on) keys the exact ordered source
