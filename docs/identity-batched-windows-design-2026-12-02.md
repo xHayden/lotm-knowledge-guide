@@ -825,8 +825,29 @@ Findings:
   them would save little.
 - **Ollama served one request at a time.** Its MLX runner logged "automatic
   parallelism parallel=1", sized for the model's full 262,144-token context,
-  and the pipeline also issues its calls one at a time. Whether more slots
-  raise total throughput for this sparse model is measured separately.
+  and the pipeline also issues its calls one at a time.
+
+**Runtime probe (December 4, Ollama 0.40.19, inkling, synthetic filler text,
+temperature 0, run between closed-loop runs).**
+
+- **Parallel slots do not help.** A second server with
+  `OLLAMA_NUM_PARALLEL=4` and a 32,768-token context logged `parallel=4`. Four
+  fresh ~5,000-token requests with 300 output tokens took 47.8 s one after
+  another and 46.6 s concurrently (1.03×). Prefill gained nothing, and
+  concurrent decode reached about 80 tokens/s in total against about 70 for
+  one stream (about 1.2×). Pipeline concurrency is therefore not worth
+  building on this runtime.
+- **Shared prefixes are reused only from 2,048-token checkpoints.** With a
+  ~3,900-token shared system prompt and a new user message, the second request
+  reused 0 tokens. With a ~16,000-token shared prefix it reused 14,336
+  (7 × 2,048). An exact repeat reused everything. This is consistent with the
+  Phase 0 result (a 39,340-token prefix with a new final question was warm),
+  and with the pipeline's 0% reuse on short per-entity prompts. A stage gains
+  from cross-call reuse only when calls share a long prefix and vary in a short
+  tail; extending one conversation remains the dependable shape.
+
+Remaining levers are therefore fewer or cheaper calls, avoided waste such as
+runaway outputs, and a smaller or faster model.
 
 ## Offline evaluation
 
