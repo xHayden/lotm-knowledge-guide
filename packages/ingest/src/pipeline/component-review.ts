@@ -17,6 +17,7 @@ import {
   retryTransientModelOperation,
   structuredAgentChat,
   structuredAgentContextWindow,
+  structuredChat,
   structuredOutputProtocolVersion,
 } from "./ollama";
 
@@ -385,6 +386,60 @@ export function componentReviewSystemPromptFor(
   );
 }
 
+const singleCallToolAnchor = `The complete compact candidate manifest is supplied in the request. You must
+call get_component_source for every candidate index before returning a
+decision.`;
+const singleCallPriorToolAnchor = `
+Use prior fact or neighbor tools only when prior state is needed to distinguish
+   continuity, ownership, or endpoints.`;
+
+/**
+ * COMPONENT_REVIEW_SINGLE_CALL prompt: the agent prompt with its two tool
+ * instructions replaced, because the request already carries the source the
+ * tool returned and no tools are offered. The persona/identity-endpoint
+ * sentence is omitted: it governs only same_identity_as edges, which this arm
+ * routes to the agent path.
+ */
+export function componentReviewSingleCallSystemPrompt(
+  config: IngestionConfig,
+  candidateCount = 1,
+): string {
+  const agentPrompt = componentReviewSystemPromptFor(
+    { ...config, COMPONENT_REVIEW_PERSONA_CONTRACT: "0" } as IngestionConfig,
+    candidateCount,
+  );
+  if (!agentPrompt.includes(singleCallToolAnchor) || !agentPrompt.includes(singleCallPriorToolAnchor)) {
+    throw new Error("COMPONENT_REVIEW_SINGLE_CALL_PROMPT_ANCHOR_MISSING");
+  }
+  return agentPrompt
+    .replace(
+      singleCallToolAnchor,
+      `The complete compact candidate manifest and the exact evidence with adjacent
+source context for every candidate index are supplied in the request. Read each
+candidate's source before deciding it.`,
+    )
+    .replace(singleCallPriorToolAnchor, "");
+}
+
+/** Output ceiling for one constrained decision set: a keyed
+ * [disposition, rationale] pair is ~40-60 tokens; sized for a first-attempt
+ * success with room for long rationales. */
+export function componentReviewSingleCallNumPredict(candidateCount: number) {
+  return Math.max(1_024, 160 * candidateCount);
+}
+
+/** Mechanical routing only: the arm flag and the model-emitted predicate
+ * label. */
+export function componentReviewUsesSingleCall(
+  config: IngestionConfig,
+  component: Pick<ReviewComponent, "candidates">,
+): boolean {
+  return config.COMPONENT_REVIEW_SINGLE_CALL === "1" &&
+    !component.candidates.some((candidate) =>
+      candidate.candidateKind === "relationship" &&
+      candidate.value.predicate === "same_identity_as");
+}
+
 function jsonSchemaParameters(schema: z.ZodType) {
   const { $schema: _schema, ...parameters } = z.toJSONSchema(schema);
   return parameters;
@@ -715,10 +770,13 @@ async function reviewOneComponent(input: {
     input.component.candidates.length > 1;
   const identityContext = input.config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0";
   const persistentContext = input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0";
-  const componentReviewSystemPrompt = componentReviewSystemPromptFor(
-    input.config,
-    input.component.candidates.length,
-  );
+  const singleCall = componentReviewUsesSingleCall(input.config, input.component);
+  const componentReviewSystemPrompt = singleCall
+    ? componentReviewSingleCallSystemPrompt(input.config, input.component.candidates.length)
+    : componentReviewSystemPromptFor(
+      input.config,
+      input.component.candidates.length,
+    );
   const cacheOutputSchema = componentReviewOutputSchema(
     input.component.candidates.length,
   );
@@ -863,8 +921,17 @@ async function reviewOneComponent(input: {
       safeCandidateManifest(candidate, index, input.registry, identityContext, persistentContext),
     ),
     sourceBlockIds: relevantBlocks.map((block) => block!.id),
+    // Single-call arm: exactly what get_component_source would have returned
+    // for every candidate index, supplied up front.
+    ...(singleCall
+      ? { source: sourceForCandidates(input.component.candidates.map((_, index) => index)) }
+      : {}),
     instruction:
-      (keyedDecisions
+      (singleCall
+        ? keyedDecisions
+          ? "Judge every candidate against its supplied source, then return one decision per candidate index, keyed by that index inside the decisions object."
+          : "Judge every candidate against its supplied source, then return one exact named decision object per candidate index inside the decisions array."
+        : keyedDecisions
         ? "Inspect every candidate's source with the scoped tool, then return one decision per candidate index, keyed by that index inside the decisions object."
         : "Inspect every candidate's source with the scoped tool, then return one exact named decision object per candidate index inside the decisions array.") +
       (input.component.candidates.some((candidate) =>
@@ -883,7 +950,9 @@ async function reviewOneComponent(input: {
       failClosed: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
       agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
       historianQueryBeforeLimit: input.config.HISTORIAN_QUERY_BEFORE_LIMIT !== "0",
-      ...(componentReviewThink(input.config)
+      ...(singleCall
+        ? { singleCall: { think: false, numPredict: componentReviewSingleCallNumPredict(candidateCount) } }
+        : componentReviewThink(input.config)
         ? { unconstrainedTurnThink: componentReviewThink(input.config) }
         : {}),
       compilerFingerprint: await moduleSourceFingerprint(import.meta.url),
@@ -910,6 +979,36 @@ async function reviewOneComponent(input: {
     },
     schema: cacheSchema,
     generate: async () => {
+      if (singleCall) {
+        // One constrained answer; structuredChat owns transport retries and
+        // schema repair. The trace records the supplied source in the shape
+        // of the tool result it replaces, so source-coverage and shadow
+        // consumers read it unchanged.
+        const allIndexes = input.component.candidates.map((_, index) => index);
+        const wireReview = await structuredChat(
+          input.config,
+          wireOutputSchema,
+          [
+            { role: "system", content: componentReviewSystemPrompt },
+            { role: "user", content: JSON.stringify(request) },
+          ],
+          {
+            operation: "component_review",
+            think: false,
+            numPredict: componentReviewSingleCallNumPredict(candidateCount),
+            numContext: structuredAgentContextWindow,
+            timeoutMaxRetries: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0" ? 3 : undefined,
+          },
+        );
+        return {
+          review: normalizeComponentReviewOutput(candidateCount, wireReview, keyedDecisions),
+          toolTrace: [{
+            toolName: "get_component_source",
+            arguments: { candidateIndexes: allIndexes, suppliedInRequest: true },
+            result: sourceForCandidates(allIndexes),
+          }],
+        };
+      }
       try {
         return await retryTransientModelOperation(
         async (retryIndex) => {

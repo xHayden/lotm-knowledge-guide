@@ -862,6 +862,19 @@ review:
 The thinking text is kept in the raw response of the private model audit;
 it is not added to later turns.
 
+`COMPONENT_REVIEW_SINGLE_CALL` (experimental, default off; `1` enables)
+reviews a component in one schema-constrained `think:false` call. The request
+carries, under `source`, exactly what `get_component_source` returns for
+every candidate index; no tools are offered and the prompt's two tool clauses
+are replaced. Components holding a `same_identity_as` edge keep the agent path,
+because its endpoint contract requires prior facts for both endpoints. The
+trace records the supplied source as a `get_component_source` entry with
+`suppliedInRequest: true`, so coverage and shadow consumers read it unchanged.
+Motivation (run e, Ch 7): review was 45.6 of 97 model-minutes; 83% of its
+output was reasoning (~56k tokens), each review cost about 2.3 calls, and 56%
+of reviews hold one candidate (every relationship is its own component).
+Unvalidated: compare with recorded agent decisions before any default change.
+
 `COMPONENT_REVIEW_CONTEXT_CACHE` (default on) keys the exact ordered source
 payload available to `get_component_source`, including target ±1 adjacent
 blocks. Changing exposed context invalidates the verdict; changing an

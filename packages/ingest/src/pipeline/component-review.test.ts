@@ -7,7 +7,10 @@ import {
   boundReviewComponents,
   buildReviewComponents,
   componentReviewMaxCandidates,
+  componentReviewSingleCallSystemPrompt,
+  componentReviewSystemPromptFor,
   componentReviewThink,
+  componentReviewUsesSingleCall,
   componentReviewDecisionSchema,
   componentReviewWireOutputSchema,
   componentReviewKeyedOutputSchema,
@@ -469,6 +472,89 @@ describe("terminal component review structure", () => {
       );
       const toolMessages = requests[2]!.messages as Array<{ role: string; content?: string }>;
       expect(toolMessages.at(-1)?.content).toContain("Mara's brother Oren.");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("single-call arm: source in the request, no tools, one constrained think:false call", async () => {
+    const config = {
+      BOOK_SLUG: "component-review-test",
+      BOOK_SOURCE: "component-review-test.epub",
+      INGEST_TARGET_CHAPTER: 1,
+      DATABASE_URL: "postgresql://test:test@localhost:5432/test",
+      SUPABASE_URL: "http://localhost:54321",
+      SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
+      OLLAMA_BASE_URL: "http://ollama.invalid",
+      OLLAMA_EXTRACTION_MODEL: "gemma4-test",
+      OLLAMA_VISION_MODEL: "vision-test",
+      OLLAMA_EMBEDDING_MODEL: "embedding-test",
+      OLLAMA_EMBEDDING_DIMENSIONS: 1024 as const,
+    };
+    // The default prompt is untouched; the arm replaces only its tool clauses.
+    const agentPrompt = componentReviewSystemPromptFor(config, 2);
+    expect(agentPrompt).toContain("call get_component_source for every candidate index");
+    const singlePrompt = componentReviewSingleCallSystemPrompt(config, 2);
+    expect(singlePrompt).not.toMatch(/get_component_source|get_prior_component|prior fact or neighbor tools/);
+    expect(singlePrompt).toContain("supplied in the request");
+    const sameIdentity = { candidates: [{ candidateKind: "relationship", value: { predicate: "same_identity_as" } }] } as never;
+    const ordinaryEdge = { candidates: [{ candidateKind: "relationship", value: { predicate: "member_of" } }] } as never;
+    expect(componentReviewUsesSingleCall(config, ordinaryEdge)).toBe(false);
+    expect(componentReviewUsesSingleCall({ ...config, COMPONENT_REVIEW_SINGLE_CALL: "1" }, ordinaryEdge)).toBe(true);
+    expect(componentReviewUsesSingleCall({ ...config, COMPONENT_REVIEW_SINGLE_CALL: "1" }, sameIdentity)).toBe(false);
+
+    const requests: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return {
+        ok: true,
+        json: async () => ({
+          message: {
+            role: "assistant",
+            content: JSON.stringify({ decisions: { "0": ["accept", "Exact source."], "1": ["reject", "Wrong owner."] } }),
+          },
+          done_reason: "stop",
+        }),
+      };
+    }));
+    try {
+      const reviewed = await reviewExtractionComponents({
+        config: { ...config, IDENTITY_OWNS_MENTIONS: "0", COMPONENT_REVIEW_SINGLE_CALL: "1" },
+        historian: {} as Historian,
+        chapter: 1,
+        blocks,
+        output: {
+          entities: [{
+            candidateId: "entity:oren-single", ref: "new:oren-single", preferredName: "Oren",
+            kind: "person", nameKind: "provisional", blockId: "chapter-1:block-1", evidenceQuote: "Oren",
+          }],
+          aliases: [],
+          observations: [{
+            candidateId: "observation:oren-single-opened", entityRef: "new:oren-single",
+            readerText: "Oren opened the Field Manual.", importance: "context",
+            epistemicStatus: "confirmed", confidence: 1, blockId: "chapter-1:block-1",
+            evidenceQuote: "Oren, opened the Field Manual",
+          }],
+          relationships: [],
+          details: [],
+        },
+        registry: [{ ref: "new:oren-single", preferredName: "Oren", kind: "person", blockId: "chapter-1:block-1" }],
+      });
+      expect(requests).toHaveLength(1);
+      const request = requests[0]!;
+      expect(request.tools).toBeUndefined();
+      expect(request.format).toBeDefined();
+      expect(request.think).toBe(false);
+      const messages = request.messages as Array<{ role: string; content: string }>;
+      expect(messages[0]!.content).not.toContain("get_component_source");
+      const packet = JSON.parse(messages[1]!.content);
+      expect(packet.source.sourceBlocks.map((block: { blockId: string }) => block.blockId)).toContain("chapter-1:block-1");
+      expect(packet.instruction).toContain("against its supplied source");
+      expect(reviewed.output.observations).toHaveLength(0);
+      expect(reviewed.reviews[0]?.toolTrace[0]).toMatchObject({
+        toolName: "get_component_source",
+        arguments: { candidateIndexes: [0, 1], suppliedInRequest: true },
+      });
     } finally {
       vi.unstubAllGlobals();
     }

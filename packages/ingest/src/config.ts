@@ -65,6 +65,12 @@ const environmentSchema = z.object({
   // channel under think:false and can loop to the output budget; set "low"
   // for that model (see docs/pipeline.md, component review).
   COMPONENT_REVIEW_THINK: z.enum(["0", "low", "medium", "high"]).optional(),
+  // Experimental, default off. "1" reviews each component in one
+  // schema-constrained call (think:false) with every candidate's source
+  // supplied in the request instead of a get_component_source tool turn and
+  // no prior-state tools. same_identity_as edges and revision reviews keep
+  // the agent path, whose contract needs prior facts for both endpoints.
+  COMPONENT_REVIEW_SINGLE_CALL: z.enum(["0", "1"]).optional(),
   // Accepted identity mentions have one owner. "0" restores the downstream
   // entity/designation review and legacy mention/orphan cleanup for A/B.
   IDENTITY_OWNS_MENTIONS: z.enum(["0", "1"]).optional(),
