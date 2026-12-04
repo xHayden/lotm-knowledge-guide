@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reviewedIdentityDistinctions, reviewedIdentityOccurrences, type ReaderEntityPage } from "@lotm/db";
+import { reviewedIdentityDistinctions, reviewedIdentityDuplicates, reviewedIdentityOccurrences, type ReaderEntityPage } from "@lotm/db";
 import { sha256 } from "../lib/hash";
 import { projectEntityPageAudit, projectReviewedIdentityHistory,
   reviewedIdentitySourceIntegrity } from "./database-inspector";
@@ -58,6 +58,7 @@ describe("read-only entity audit projection", () => {
 
 type Occurrence = typeof reviewedIdentityOccurrences.$inferSelect;
 type Distinction = typeof reviewedIdentityDistinctions.$inferSelect;
+type Duplicate = typeof reviewedIdentityDuplicates.$inferSelect;
 const occurrence = (overrides: Partial<Occurrence> = {}): Occurrence => ({
   id: "occ-1", bookId: "book-1", entityId: "raw-entity", ingestionRunId: "run-1",
   sourceDocumentId: "doc-1", sourceBlockId: "block-1", modelVersionId: "model-1",
@@ -80,6 +81,19 @@ const distinction = (overrides: Partial<Distinction> = {}): Distinction => ({
   priorCandidateProvenance: null, candidateMeaning: "The other church.",
   rationale: "The source separates them.", createdAt: new Date("2026-01-01T00:00:00Z"),
   ...overrides,
+});
+const priorReceipt = (candidateHandle: string, entityId: string) => ({
+  candidateSetId: "set-1", candidateHandle, entityId, bookId: "book-1", boundaryChapter: 2 });
+const duplicate = (overrides: Partial<Duplicate> = {}): Duplicate => ({
+  id: "duplicate-1", bookId: "book-1", ingestionRunId: "run-1", originOccurrenceId: "occ-1",
+  keptEntityId: "raw-entity", otherEntityId: "second-page", leftEntityId: "raw-entity",
+  rightEntityId: "second-page", visibleFromChapter: 3, referentHandle: "r1",
+  keptCandidateHandle: "p1", otherCandidateHandle: "p2",
+  keptPriorProvenance: priorReceipt("p1", "raw-entity"),
+  otherPriorProvenance: priorReceipt("p2", "second-page"),
+  currentMeaning: "The church again.", keptCandidateMeaning: "The church.",
+  otherCandidateMeaning: "A second page for the church.", rationale: "Both priors are the church.",
+  createdAt: new Date("2026-01-01T00:00:00Z"), ...overrides,
 });
 const validIntegrity = { valid: true, gaps: [] as string[] };
 
@@ -112,7 +126,7 @@ describe("stored identity history audit projection", () => {
       candidateBinding: revised.candidateBinding });
     expect(result.distinctions[2]).toMatchObject({ id: "difference-2", candidateBinding: priorBound.candidateBinding });
     expect(result.coverage).toMatchObject({ incomplete: true, sourceOrReceiptGaps: true,
-      occurrenceToClaimLineage: "not_recorded", comparisons: "stored_different_objects_only" });
+      occurrenceToClaimLineage: "not_recorded", comparisons: "stored_different_objects_and_reviewed_duplicates_only" });
   });
 
   it("withholds source prose for a future or stale source and a mismatched distinction origin", () => {
@@ -143,6 +157,21 @@ describe("stored identity history audit projection", () => {
         valid: false, gaps: ["document_boundary_or_hash_mismatch", "distinction_origin_binding_mismatch"],
       } });
     expect(result.distinctions[0]!.candidateBinding.judgmentContext).toBeUndefined();
+  });
+
+  it("lists reviewed duplicate pairs and withholds prose when the origin binding does not agree", () => {
+    const original = occurrence();
+    const result = projectReviewedIdentityHistory({ rawEntityId: "raw-entity", boundaryChapter: 3,
+      occurrences: [original], originOccurrences: [], distinctions: [],
+      duplicates: [duplicate(), duplicate({ id: "duplicate-2", keptEntityId: "second-page" })],
+      sourceIntegrityByOccurrenceId: new Map([[original.id, validIntegrity]]),
+    });
+    expect(result.duplicates[0]).toMatchObject({ id: "duplicate-1", sourceIntegrity: validIntegrity,
+      rationale: "Both priors are the church.", otherPriorProvenance: { entityId: "second-page" } });
+    expect(result.duplicates[1]).toMatchObject({ id: "duplicate-2", rationale: null, currentMeaning: null,
+      sourceIntegrity: { valid: false, gaps: ["duplicate_origin_binding_mismatch"] } });
+    expect(result.coverage).toMatchObject({ duplicateCountShown: 2, duplicatesTruncated: false,
+      sourceOrReceiptGaps: true, comparisons: "stored_different_objects_and_reviewed_duplicates_only" });
   });
 
   it("never reports a capped or legacy-empty history as complete", () => {

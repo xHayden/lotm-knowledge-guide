@@ -170,11 +170,14 @@ describe("ledger-only reader identity authority", () => {
   // The supplied edge rows represent the result of the eligibility query,
   // whose book/chapter/status/adjudication predicates are asserted below.
   function fixture(
-    options: { confirmedEdge?: boolean; futureName?: boolean } = {},
+    options: { confirmedEdge?: boolean; futureName?: boolean; duplicate?: boolean } = {},
   ) {
     const queries: Array<{ sql: string; params: unknown[] }> = [];
     const db = drizzle(async (sql, params) => {
       queries.push({ sql, params });
+      if (sql.includes('from "knowledge"."reviewed_identity_duplicates"')) {
+        return { rows: options.duplicate ? [["first", "second"]] : [] };
+      }
       if (sql.includes('from "knowledge"."relationship_observations"')) {
         return {
           rows: options.confirmedEdge
@@ -219,7 +222,8 @@ describe("ledger-only reader identity authority", () => {
     expect(index.resolve("first").canonicalName?.id).toBe("first-name");
     expect(index.resolve("second").canonicalName?.id).toBe("second-name");
     // No unbounded name-union query, even with an explicit legacy opt-in.
-    expect(queries).toHaveLength(2);
+    // (edges, reviewed duplicates, designations)
+    expect(queries).toHaveLength(3);
   });
 
   it("still collapses a confirmed ledger identity with scoped active evidence", async () => {
@@ -239,8 +243,35 @@ describe("ledger-only reader identity authority", () => {
       "book-id", "published", 4, "is_identity_of", "same_identity_as",
       "is_same_as", "confirmed", "relationship",
     ]);
-    expect(queries[1]!.sql).toContain('"visible_from_chapter" <= $');
-    expect(queries[1]!.params).toContain(4);
+    expect(queries[2]!.sql).toContain('"visible_from_chapter" <= $');
+    expect(queries[2]!.params).toContain(4);
+  });
+
+  it("collapses a reviewed duplicate pair from a succeeded run at its chapter", async () => {
+    vi.stubEnv("READER_LEDGER_IDENTITY_ONLY", "1");
+    const { db, queries } = fixture({ duplicate: true });
+    const index = await resolveReaderIdentityIndex(db, scope, seeds);
+
+    expect(index.resolve("first").memberEntityIds).toEqual(["first", "second"]);
+    expect(index.resolve("first")).toEqual(index.resolve("second"));
+    const duplicateQuery = queries.find((query) =>
+      query.sql.includes('from "knowledge"."reviewed_identity_duplicates"'))!;
+    expect(duplicateQuery.sql).toContain('inner join "knowledge"."ingestion_runs"');
+    expect(duplicateQuery.sql).toContain('"visible_from_chapter" <= $');
+    expect(duplicateQuery.sql).toContain('"state" = $');
+    expect(duplicateQuery.params).toEqual(["book-id", 4, "book-id", "succeeded"]);
+  });
+
+  it("ignores reviewed duplicates when READER_IDENTITY_DUPLICATES=0", async () => {
+    vi.stubEnv("READER_LEDGER_IDENTITY_ONLY", "1");
+    vi.stubEnv("READER_IDENTITY_DUPLICATES", "0");
+    const { db, queries } = fixture({ duplicate: true });
+    const index = await resolveReaderIdentityIndex(db, scope, seeds);
+
+    expect(index.resolve("first").memberEntityIds).toEqual(["first"]);
+    expect(index.resolve("second").memberEntityIds).toEqual(["second"]);
+    expect(queries.some((query) =>
+      query.sql.includes('"reviewed_identity_duplicates"'))).toBe(false);
   });
 
   it("does not let future name rows change earlier component membership", async () => {
@@ -253,7 +284,7 @@ describe("ledger-only reader identity authority", () => {
       expect(right.resolve(seed.entityId)).toEqual(left.resolve(seed.entityId));
     }
     expect(after.queries).toEqual(before.queries);
-    expect(after.queries).toHaveLength(2);
+    expect(after.queries).toHaveLength(3);
   });
 
   it("restores the old name-union behavior only through explicit rollback", async () => {
@@ -262,7 +293,7 @@ describe("ledger-only reader identity authority", () => {
     const { db, queries } = fixture();
     const index = await resolveReaderIdentityIndex(db, scope, seeds);
     expect(index.resolve("first").memberEntityIds).toEqual(["first", "second"]);
-    expect(queries).toHaveLength(3);
+    expect(queries).toHaveLength(4);
     // Reproduce the old future-row suppression at the same Chapter 4 boundary.
     // This behavior is retained for rollback, not endorsed as spoiler-safe.
     const future = fixture({ futureName: true });
@@ -278,7 +309,7 @@ describe("ledger-only reader identity authority", () => {
       db, scope, seeds, optOut === "caller" ? { nameUnion: false } : undefined,
     );
     expect(index.resolve("first").memberEntityIds).toEqual(["first"]);
-    expect(queries).toHaveLength(2);
+    expect(queries).toHaveLength(3);
   });
 });
 

@@ -312,3 +312,111 @@ describe("reviewed identity context mapping", () => {
       .toThrow("IDENTITY_CONTEXT_CANDIDATE_REFERENT_UNKNOWN");
   });
 });
+
+describe("reviewed duplicate-prior signals", () => {
+  const duplicateId = randomUUID();
+  // r0 is bound to prior candidate:0 (same) and shown a second prior,
+  // candidate:1, which it marks uncertain: the shape the window prompt asks
+  // for when it reports the two priors as one entity.
+  function duplicateFixture(
+    rows: { c1: "same_object" | "uncertain" | "different_objects"; c1Target?: string | null } = { c1: "uncertain" },
+  ): ReviewedIdentityContextInput {
+    const input = fixture();
+    const c1Target = rows.c1Target === undefined ? "candidate:1" : rows.c1Target;
+    input.priorCandidateBindings = [...input.priorCandidateBindings,
+      { candidateSetId: "set:1", candidateHandle: "candidate:1", entityId: duplicateId, bookId, boundaryChapter: 1 },
+      { candidateSetId: "set:1", candidateHandle: "candidate:2", entityId: continuingId, bookId, boundaryChapter: 1 }];
+    input.acceptedComparisons = [{
+      ...input.acceptedComparisons[0]!,
+      candidateBindings: [
+        { candidateHandle: "c0", referentHandles: [], priorTarget: { candidateSetId: "set:1", candidateHandle: "candidate:0" } },
+        { candidateHandle: "c1", referentHandles: c1Target ? [] : ["r1"],
+          priorTarget: c1Target ? { candidateSetId: "set:1", candidateHandle: c1Target } : null },
+      ],
+      comparisons: [
+        { candidateHandle: "c0", candidateMeaning: "The continuing actor.", rationale: "Same actor.", relationship: "same_object" },
+        { candidateHandle: "c1", candidateMeaning: "A second page for the actor.", rationale: "Possibly the same actor.", relationship: rows.c1 },
+      ],
+    }, ...input.acceptedComparisons.slice(1)];
+    return input;
+  }
+  const signal = { referentHandle: "r0", priorHandles: ["c1", "c0"] as [string, string], rationale: "Both priors are the actor." };
+
+  it("records a consistent signal as a kept/other pair with mechanical ID order", () => {
+    const input = duplicateFixture();
+    input.priorDuplicateSignals = [signal];
+    const output = buildReviewedIdentityContext(input);
+    expect(output.duplicatesSkipped).toEqual([]);
+    expect(output.duplicates).toHaveLength(1);
+    expect(output.duplicates[0]).toMatchObject({
+      referentHandle: "r0",
+      keptCandidateHandle: "c0",
+      otherCandidateHandle: "c1",
+      keptEntityId: continuingId,
+      otherEntityId: duplicateId,
+      keptPriorProvenance: { candidateHandle: "candidate:0", entityId: continuingId },
+      otherPriorProvenance: { candidateHandle: "candidate:1", entityId: duplicateId },
+      currentMeaning: "The continuing actor.",
+      keptCandidateMeaning: "The continuing actor.",
+      otherCandidateMeaning: "A second page for the actor.",
+      rationale: "Both priors are the actor.",
+    });
+    expect([output.duplicates[0]!.leftEntityId, output.duplicates[0]!.rightEntityId])
+      .toEqual([continuingId, duplicateId].sort());
+    // A duplicate is not a distinction, and the existing distinction stays.
+    expect(output.distinctions).toHaveLength(1);
+  });
+
+  it("records nothing without signals", () => {
+    const output = buildReviewedIdentityContext(duplicateFixture());
+    expect(output.duplicates).toEqual([]);
+    expect(output.duplicatesSkipped).toEqual([]);
+  });
+
+  it("skips signals whose rows do not carry the stated judgment, with the mechanical reason", () => {
+    const cases: [ReviewedIdentityContextInput, string][] = [];
+    const unknownVia = duplicateFixture();
+    unknownVia.priorDuplicateSignals = [{ ...signal, referentHandle: "r9" }];
+    cases.push([unknownVia, "via_unresolved"]);
+    const unresolvedVia = duplicateFixture();
+    unresolvedVia.priorDuplicateSignals = [{ ...signal, referentHandle: "r3" }];
+    cases.push([unresolvedVia, "via_unresolved"]);
+    const missingRow = duplicateFixture();
+    missingRow.priorDuplicateSignals = [{ ...signal, priorHandles: ["c0", "c9"] }];
+    cases.push([missingRow, "row_missing"]);
+    const bothUncertain = duplicateFixture();
+    bothUncertain.acceptedComparisons = [{
+      ...bothUncertain.acceptedComparisons[0]!,
+      comparisons: bothUncertain.acceptedComparisons[0]!.comparisons.map((row) => ({ ...row, relationship: "uncertain" as const })),
+    }, ...bothUncertain.acceptedComparisons.slice(1)];
+    bothUncertain.priorDuplicateSignals = [signal];
+    cases.push([bothUncertain, "rows_inconsistent"]);
+    const distinct = duplicateFixture({ c1: "different_objects" });
+    distinct.priorDuplicateSignals = [signal];
+    cases.push([distinct, "rows_inconsistent"]);
+    const currentChapter = duplicateFixture({ c1: "uncertain", c1Target: null });
+    currentChapter.priorDuplicateSignals = [signal];
+    cases.push([currentChapter, "prior_unbound"]);
+    const alias = duplicateFixture({ c1: "uncertain", c1Target: "candidate:2" });
+    alias.priorDuplicateSignals = [signal];
+    cases.push([alias, "same_entity"]);
+    for (const [input, reason] of cases) {
+      const output = buildReviewedIdentityContext(input);
+      expect(output.duplicates, reason).toEqual([]);
+      expect(output.duplicatesSkipped, reason).toEqual([
+        { referentHandle: input.priorDuplicateSignals![0]!.referentHandle,
+          priorHandles: input.priorDuplicateSignals![0]!.priorHandles, reason },
+      ]);
+    }
+  });
+
+  it("records a repeated pair once", () => {
+    const input = duplicateFixture();
+    input.priorDuplicateSignals = [signal, { ...signal, priorHandles: ["c0", "c1"], rationale: "Again." }];
+    const output = buildReviewedIdentityContext(input);
+    expect(output.duplicates).toHaveLength(1);
+    expect(output.duplicatesSkipped).toEqual([
+      { referentHandle: "r0", priorHandles: ["c0", "c1"], reason: "pair_repeated" },
+    ]);
+  });
+});

@@ -44,6 +44,18 @@ export const acceptedIdentityComparisonSchema = z.object({
 });
 export type AcceptedIdentityComparison = z.infer<typeof acceptedIdentityComparisonSchema>;
 
+/**
+ * The identity owner's judgment that two published priors denote one entity,
+ * made while deciding `referentHandle` (review handles). Batched windows emit
+ * it as `priorDuplicates`; it is the "same" counterpart of a distinction.
+ */
+export const priorDuplicateSignalSchema = z.object({
+  referentHandle: z.string().min(1),
+  priorHandles: z.tuple([z.string().min(1), z.string().min(1)]),
+  rationale: z.string().trim().min(1),
+});
+export type PriorDuplicateSignal = z.infer<typeof priorDuplicateSignalSchema>;
+
 export interface BoundPriorIdentityCandidate {
   candidateSetId: string;
   candidateHandle: string;
@@ -121,6 +133,39 @@ export interface ReviewedIdentityDistinctionRecord {
   inspectedCompleteCurrentSources: ReviewedIdentityOccurrenceRecord["inspectedCompleteCurrentSources"];
 }
 
+/**
+ * The identity owner's explicit "same" verdict about two published priors,
+ * made while deciding one current occurrence. Not a fact claim: the reader
+ * identity index unions the pair from this chapter on.
+ */
+export interface ReviewedIdentityDuplicateRecord {
+  bookId: string;
+  chapter: number;
+  runId: string;
+  referentHandle: string;
+  /** The prior the via referent was bound to (its same row). */
+  keptCandidateHandle: string;
+  /** The prior it marked uncertain and reported as the duplicate. */
+  otherCandidateHandle: string;
+  keptPriorProvenance: BoundPriorIdentityCandidate;
+  otherPriorProvenance: BoundPriorIdentityCandidate;
+  keptEntityId: string;
+  otherEntityId: string;
+  /** Mechanical ID order for pair lookup; not a semantic direction. */
+  leftEntityId: string;
+  rightEntityId: string;
+  currentMeaning: string;
+  keptCandidateMeaning: string;
+  otherCandidateMeaning: string;
+  rationale: string;
+}
+
+export interface PriorDuplicateSkip {
+  referentHandle: string;
+  priorHandles: readonly [string, string];
+  reason: "via_unresolved" | "row_missing" | "rows_inconsistent" | "prior_unbound" | "same_entity" | "subject_mismatch" | "pair_repeated";
+}
+
 export interface ReviewedIdentityContextInput {
   bookId: string;
   chapter: number;
@@ -135,6 +180,8 @@ export interface ReviewedIdentityContextInput {
   finalEntityIdByRef: ReadonlyMap<string, string>;
   acceptedComparisons: readonly AcceptedIdentityComparison[];
   priorCandidateBindings: readonly BoundPriorIdentityCandidate[];
+  /** IDENTITY_BATCHED_PRIOR_DUPLICATES; absent or empty records none. */
+  priorDuplicateSignals?: readonly PriorDuplicateSignal[];
 }
 
 export interface IdentityComparisonWithoutPublishedPair {
@@ -167,6 +214,8 @@ export function buildReviewedIdentityContext(input: ReviewedIdentityContextInput
   occurrences: ReviewedIdentityOccurrenceRecord[];
   distinctions: ReviewedIdentityDistinctionRecord[];
   withoutPublishedPair: IdentityComparisonWithoutPublishedPair[];
+  duplicates: ReviewedIdentityDuplicateRecord[];
+  duplicatesSkipped: PriorDuplicateSkip[];
 } {
   if (!Number.isInteger(input.chapter) || input.chapter < 1)
     throw new Error("IDENTITY_CONTEXT_CHAPTER_INVALID");
@@ -415,5 +464,60 @@ export function buildReviewedIdentityContext(input: ReviewedIdentityContextInput
       });
     }
   }
-  return { occurrences, distinctions, withoutPublishedPair };
+
+  // Duplicate-prior signals: kept only when the via referent's own rows say
+  // what the window prompt asks for (one prior same, the other uncertain) and
+  // both priors resolve to different published entities. This selects the
+  // model's consistent output; it never judges identity. Others are returned
+  // as skipped, with the mechanical reason.
+  const duplicates: ReviewedIdentityDuplicateRecord[] = [];
+  const duplicatesSkipped: PriorDuplicateSkip[] = [];
+  const seenPairs = new Set<string>();
+  for (const signal of input.priorDuplicateSignals ?? []) {
+    const skip = (reason: PriorDuplicateSkip["reason"]) =>
+      duplicatesSkipped.push({ referentHandle: signal.referentHandle, priorHandles: signal.priorHandles, reason });
+    const comparison = comparisons.get(signal.referentHandle);
+    const subjectId = comparison ? finalIdForHandle(signal.referentHandle) : null;
+    if (!comparison || !subjectId) { skip("via_unresolved"); continue; }
+    const rows = signal.priorHandles.map((handle) => {
+      const index = comparison.comparisons.findIndex((row) => row.candidateHandle === handle);
+      const binding = comparison.candidateBindings.find((row) => row.candidateHandle === handle);
+      return index < 0 || !binding ? null : { index, row: comparison.comparisons[index]!, binding };
+    });
+    if (rows.some((row) => !row)) { skip("row_missing"); continue; }
+    const same = rows.filter((row) => row!.row.relationship === "same_object");
+    const uncertain = rows.filter((row) => row!.row.relationship === "uncertain");
+    if (same.length !== 1 || uncertain.length !== 1) { skip("rows_inconsistent"); continue; }
+    const kept = same[0]!, other = uncertain[0]!;
+    const provenance = (target: typeof kept.binding.priorTarget) =>
+      target ? prior.get(priorKey(target.candidateSetId, target.candidateHandle)) ?? null : null;
+    const keptPrior = provenance(kept.binding.priorTarget);
+    const otherPrior = provenance(other.binding.priorTarget);
+    if (!keptPrior || !otherPrior) { skip("prior_unbound"); continue; }
+    if (keptPrior.entityId === otherPrior.entityId) { skip("same_entity"); continue; }
+    if (keptPrior.entityId !== subjectId) { skip("subject_mismatch"); continue; }
+    const [leftEntityId, rightEntityId] = [keptPrior.entityId, otherPrior.entityId].sort();
+    const pair = `${leftEntityId}\0${rightEntityId}`;
+    if (seenPairs.has(pair)) { skip("pair_repeated"); continue; }
+    seenPairs.add(pair);
+    duplicates.push({
+      bookId: input.bookId,
+      chapter: input.chapter,
+      runId: input.runId,
+      referentHandle: signal.referentHandle,
+      keptCandidateHandle: kept.row.candidateHandle,
+      otherCandidateHandle: other.row.candidateHandle,
+      keptPriorProvenance: keptPrior,
+      otherPriorProvenance: otherPrior,
+      keptEntityId: keptPrior.entityId,
+      otherEntityId: otherPrior.entityId,
+      leftEntityId: leftEntityId!,
+      rightEntityId: rightEntityId!,
+      currentMeaning: comparison.currentMeaning,
+      keptCandidateMeaning: kept.row.candidateMeaning,
+      otherCandidateMeaning: other.row.candidateMeaning,
+      rationale: signal.rationale,
+    });
+  }
+  return { occurrences, distinctions, withoutPublishedPair, duplicates, duplicatesSkipped };
 }

@@ -13,6 +13,7 @@ import {
   resolveReaderPageSourceName,
   resolveReaderScope,
   reviewedIdentityDistinctions,
+  reviewedIdentityDuplicates,
   reviewedIdentityOccurrences,
   sourceBlocks,
   type Database,
@@ -51,6 +52,7 @@ function objectRecord(value: unknown) {
 const identityHistoryDisplayLimit = 100;
 type IdentityOccurrence = typeof reviewedIdentityOccurrences.$inferSelect;
 type IdentityDistinction = typeof reviewedIdentityDistinctions.$inferSelect;
+type IdentityDuplicate = typeof reviewedIdentityDuplicates.$inferSelect;
 type SourceIntegrity = { valid: boolean; gaps: string[] };
 
 export function reviewedIdentitySourceIntegrity(input: {
@@ -85,10 +87,14 @@ export function projectReviewedIdentityHistory(input: {
   occurrences: readonly IdentityOccurrence[];
   originOccurrences: readonly IdentityOccurrence[];
   distinctions: readonly IdentityDistinction[];
+  /** Reviewed duplicate-prior pairs touching the entity (batched windows arm). */
+  duplicates?: readonly IdentityDuplicate[];
   sourceIntegrityByOccurrenceId: ReadonlyMap<string, SourceIntegrity>;
 }) {
   const occurrenceRows = input.occurrences.slice(0, identityHistoryDisplayLimit);
   const distinctionRows = input.distinctions.slice(0, identityHistoryDisplayLimit);
+  const duplicates = input.duplicates ?? [];
+  const duplicateRows = duplicates.slice(0, identityHistoryDisplayLimit);
   const occurrenceById = new Map(input.occurrences.concat(input.originOccurrences)
     .map((row) => [row.id, row]));
   const integrity = (id: string) => input.sourceIntegrityByOccurrenceId.get(id) ??
@@ -104,11 +110,23 @@ export function projectReviewedIdentityHistory(input: {
         ? ["distinction_origin_binding_mismatch"] : [])];
     return { valid: gaps.length === 0, gaps };
   };
+  const duplicateIntegrity = (row: IdentityDuplicate) => {
+    const origin = occurrenceById.get(row.originOccurrenceId);
+    const gaps = [...integrity(row.originOccurrenceId).gaps,
+      ...(!origin || origin.bookId !== row.bookId ||
+        origin.ingestionRunId !== row.ingestionRunId ||
+        origin.visibleFromChapter !== row.visibleFromChapter ||
+        origin.entityId !== row.keptEntityId
+        ? ["duplicate_origin_binding_mismatch"] : [])];
+    return { valid: gaps.length === 0, gaps };
+  };
   const displayTruncated = input.occurrences.length > identityHistoryDisplayLimit ||
-    input.distinctions.length > identityHistoryDisplayLimit;
+    input.distinctions.length > identityHistoryDisplayLimit ||
+    duplicates.length > identityHistoryDisplayLimit;
   const sourceOrReceiptGaps = occurrenceRows.some((row) => !integrity(row.id).valid) ||
     distinctionRows.some((row) => !distinctionIntegrity(row).valid ||
-      (row.candidateBinding.priorTarget !== null && row.priorCandidateProvenance === null));
+      (row.candidateBinding.priorTarget !== null && row.priorCandidateProvenance === null)) ||
+    duplicateRows.some((row) => !duplicateIntegrity(row).valid);
   return {
     rawEntityId: input.rawEntityId,
     boundaryChapter: input.boundaryChapter,
@@ -117,11 +135,13 @@ export function projectReviewedIdentityHistory(input: {
       distinctionCountShown: distinctionRows.length,
       occurrencesTruncated: input.occurrences.length > identityHistoryDisplayLimit,
       distinctionsTruncated: input.distinctions.length > identityHistoryDisplayLimit,
+      duplicateCountShown: duplicateRows.length,
+      duplicatesTruncated: duplicates.length > identityHistoryDisplayLimit,
       displayTruncated,
       sourceOrReceiptGaps,
       incomplete: displayTruncated || sourceOrReceiptGaps || occurrenceRows.length === 0,
       emptyOccurrenceHistory: occurrenceRows.length === 0 ? "legacy_or_unrecorded_unknown" : null,
-      comparisons: "stored_different_objects_only",
+      comparisons: "stored_different_objects_and_reviewed_duplicates_only",
       occurrenceToClaimLineage: "not_recorded",
     },
     occurrences: occurrenceRows.map((row) => {
@@ -141,11 +161,17 @@ export function projectReviewedIdentityHistory(input: {
         ...(!status.valid ? { candidateMeaning: null, rationale: null,
           candidateBinding: { ...row.candidateBinding, judgmentContext: undefined } } : {}) };
     }),
+    duplicates: duplicateRows.map((row) => {
+      const status = duplicateIntegrity(row);
+      return { ...row, sourceIntegrity: status,
+        ...(!status.valid ? { currentMeaning: null, keptCandidateMeaning: null,
+          otherCandidateMeaning: null, rationale: null } : {}) };
+    }),
   };
 }
 
 async function loadReviewedIdentityHistory(db: Database, scope: ReaderScope, rawEntityId: string) {
-  const [occurrences, distinctions] = await Promise.all([
+  const [occurrences, distinctions, duplicates] = await Promise.all([
     db.select().from(reviewedIdentityOccurrences).where(and(
       eq(reviewedIdentityOccurrences.bookId, scope.bookId),
       eq(reviewedIdentityOccurrences.entityId, rawEntityId),
@@ -161,8 +187,16 @@ async function loadReviewedIdentityHistory(db: Database, scope: ReaderScope, raw
     )).orderBy(asc(reviewedIdentityDistinctions.visibleFromChapter),
       asc(reviewedIdentityDistinctions.comparisonIndex), asc(reviewedIdentityDistinctions.id))
       .limit(identityHistoryDisplayLimit + 1),
+    db.select().from(reviewedIdentityDuplicates).where(and(
+      eq(reviewedIdentityDuplicates.bookId, scope.bookId),
+      lte(reviewedIdentityDuplicates.visibleFromChapter, scope.chapter),
+      or(eq(reviewedIdentityDuplicates.leftEntityId, rawEntityId),
+        eq(reviewedIdentityDuplicates.rightEntityId, rawEntityId)),
+    )).orderBy(asc(reviewedIdentityDuplicates.visibleFromChapter), asc(reviewedIdentityDuplicates.id))
+      .limit(identityHistoryDisplayLimit + 1),
   ]);
-  const originIds = distinctions.slice(0, identityHistoryDisplayLimit).map((row) => row.originOccurrenceId);
+  const originIds = [...distinctions.slice(0, identityHistoryDisplayLimit),
+    ...duplicates.slice(0, identityHistoryDisplayLimit)].map((row) => row.originOccurrenceId);
   const missingOriginIds = originIds.filter((id) => !occurrences.some((row) => row.id === id));
   const origins = missingOriginIds.length ? await db.select().from(reviewedIdentityOccurrences).where(and(
     eq(reviewedIdentityOccurrences.bookId, scope.bookId),
@@ -194,7 +228,7 @@ async function loadReviewedIdentityHistory(db: Database, scope: ReaderScope, raw
       document: documentById.get(row.sourceDocumentId), block: blockById.get(row.sourceBlockId),
       run: runById.get(row.ingestionRunId) })]));
   return projectReviewedIdentityHistory({ rawEntityId, boundaryChapter: scope.chapter,
-    occurrences, originOccurrences: origins, distinctions, sourceIntegrityByOccurrenceId });
+    occurrences, originOccurrences: origins, distinctions, duplicates, sourceIntegrityByOccurrenceId });
 }
 
 /** Project the already chapter-gated reader page; never re-judge its claims. */

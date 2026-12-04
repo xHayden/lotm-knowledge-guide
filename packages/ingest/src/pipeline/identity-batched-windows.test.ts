@@ -9,7 +9,9 @@ import { buildChapterAssignmentReviewItems, reviewChapterAssignments } from "./i
 import {
   assembleBatchedReview,
   buildBatchedChapterInput,
+  identityBatchedPriorDuplicatesEnabled,
   identityBatchedWindowsEnabled,
+  signalToReviewHandles,
   toReviewHandles,
 } from "./identity-batched-windows";
 import { objectNamingAdmissionPrompt, objectNamingHeadingPrompt } from "./identity-review-naming";
@@ -162,6 +164,23 @@ describe("batched identity windows", () => {
     expect(klein.comparisons.map((row) => row.relationship)).toEqual(["same_object", "different_objects"]);
     expect(assembled.acceptedComparisons.map((record) => record.currentMeaning)).toEqual(
       windowOutput.decisions.map((decision) => decision.m));
+  });
+
+  it("maps a duplicate-prior signal onto review handles and drops one naming an unknown handle", () => {
+    const items = buildChapterAssignmentReviewItems(assignments, blocks, sharedPrior);
+    const binding = buildBatchedChapterInput({ chapter: 2, blocks, items });
+    expect(signalToReviewHandles({ via: "r2", priors: ["p2", "p1"], why: "Same keeper." }, binding))
+      .toEqual({ referentHandle: "r1", priorHandles: ["p1", "p0"], rationale: "Same keeper." });
+    expect(signalToReviewHandles({ via: "r9", priors: ["p2", "p1"], why: "x" }, binding)).toBeNull();
+    expect(signalToReviewHandles({ via: "r2", priors: ["p2", "p9"], why: "x" }, binding)).toBeNull();
+  });
+
+  it("records duplicate-prior signals only under the batched windows flag, with a 0 opt-out", () => {
+    expect(identityBatchedPriorDuplicatesEnabled(identityReviewTestConfig)).toBe(false);
+    expect(identityBatchedPriorDuplicatesEnabled({ ...identityReviewTestConfig, IDENTITY_BATCHED_WINDOWS: "1" })).toBe(true);
+    expect(identityBatchedPriorDuplicatesEnabled({
+      ...identityReviewTestConfig, IDENTITY_BATCHED_WINDOWS: "1", IDENTITY_BATCHED_PRIOR_DUPLICATES: "0",
+    })).toBe(false);
   });
 
   it("leaves a component unresolved when no member chose new and none continues a prior", () => {

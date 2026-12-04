@@ -8,7 +8,7 @@ import {
   type ExtractionOutput,
 } from "./contracts";
 import type { Historian, ReviewedIdentityCardContext } from "./historian";
-import { acceptedIdentityComparisonSchema } from "./identity-context";
+import { acceptedIdentityComparisonSchema, priorDuplicateSignalSchema, type PriorDuplicateSignal } from "./identity-context";
 import { identityComparisonReviewEnabled, reviewIdentityComparisons } from "./identity-review-comparisons";
 import {
   batchedWindowSettings,
@@ -1244,6 +1244,7 @@ export async function reviewChapterAssignments(input: {
       review: { decisions: [] as ChapterAssignmentDecision[] },
       toolTrace: [],
       acceptedComparisons: [],
+      priorDuplicateSignals: [] as PriorDuplicateSignal[],
       reviewInputHash: sha256("empty_identity_review"),
       cacheHit: false,
       referentCount: 0,
@@ -1614,6 +1615,9 @@ export async function reviewChapterAssignments(input: {
     toolTrace: z.array(identityReviewTraceSchema),
     acceptedComparisons: z.array(acceptedIdentityComparisonSchema).optional(),
     revisionRoutedReferentHandles: z.array(z.string().min(1)).optional(),
+    // IDENTITY_BATCHED_WINDOWS: the model's duplicate-prior signals, in
+    // review handles. Absent in caches written before they were returned.
+    priorDuplicateSignals: z.array(priorDuplicateSignalSchema).optional(),
   }).superRefine((value, ctx) => {
     if (persistentContextEnabled && !value.acceptedComparisons)
       ctx.addIssue({ code: "custom", path: ["acceptedComparisons"], message: "IDENTITY_REVIEW_CONTEXT_CACHE_MISSING" });
@@ -2721,6 +2725,7 @@ export async function reviewChapterAssignments(input: {
     review: cached.value.review,
     toolTrace: cached.value.toolTrace,
     acceptedComparisons: cached.value.acceptedComparisons ?? [],
+    priorDuplicateSignals: cached.value.priorDuplicateSignals ?? [],
     reviewInputHash: sha256(JSON.stringify(cacheKey)),
     cacheHit: cached.cacheHit && kindReviewCacheHit && namingCacheHit,
     referentCount: items.length,

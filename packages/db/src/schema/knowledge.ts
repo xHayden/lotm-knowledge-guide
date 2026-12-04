@@ -705,6 +705,56 @@ export const reviewedIdentityDistinctions = knowledgeSchema.table(
 );
 
 /**
+ * The identity owner's explicit judgment that two published entities are one
+ * (batched windows' duplicate-prior signal), recorded while it decided one
+ * current occurrence. The counterpart of a distinction, not a fact claim: the
+ * reader identity index unions the pair from `visibleFromChapter` on, for
+ * runs that succeeded. Nothing is deleted or renamed.
+ */
+export const reviewedIdentityDuplicates = knowledgeSchema.table(
+  "reviewed_identity_duplicates",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    bookId: uuid("book_id").notNull().references(() => books.id, { onDelete: "cascade" }),
+    ingestionRunId: uuid("ingestion_run_id").notNull().references(() => ingestionRuns.id, { onDelete: "cascade" }),
+    originOccurrenceId: uuid("origin_occurrence_id").notNull().references(() => reviewedIdentityOccurrences.id, { onDelete: "cascade" }),
+    keptEntityId: uuid("kept_entity_id").notNull().references(() => entities.id, { onDelete: "cascade" }),
+    otherEntityId: uuid("other_entity_id").notNull().references(() => entities.id, { onDelete: "cascade" }),
+    leftEntityId: uuid("left_entity_id").notNull().references(() => entities.id, { onDelete: "cascade" }),
+    rightEntityId: uuid("right_entity_id").notNull().references(() => entities.id, { onDelete: "cascade" }),
+    visibleFromChapter: integer("visible_from_chapter").notNull(),
+    referentHandle: text("referent_handle").notNull(),
+    keptCandidateHandle: text("kept_candidate_handle").notNull(),
+    otherCandidateHandle: text("other_candidate_handle").notNull(),
+    keptPriorProvenance: jsonb("kept_prior_provenance").$type<{
+      candidateSetId: string;
+      candidateHandle: string;
+      entityId: string;
+      bookId: string;
+      boundaryChapter: number;
+    }>().notNull(),
+    otherPriorProvenance: jsonb("other_prior_provenance").$type<{
+      candidateSetId: string;
+      candidateHandle: string;
+      entityId: string;
+      bookId: string;
+      boundaryChapter: number;
+    }>().notNull(),
+    currentMeaning: text("current_meaning").notNull(),
+    keptCandidateMeaning: text("kept_candidate_meaning").notNull(),
+    otherCandidateMeaning: text("other_candidate_meaning").notNull(),
+    rationale: text("rationale").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("reviewed_identity_duplicates_run_pair_idx").on(table.ingestionRunId, table.leftEntityId, table.rightEntityId),
+    index("reviewed_identity_duplicates_book_chapter_idx").on(table.bookId, table.visibleFromChapter),
+    check("reviewed_identity_duplicates_pair_valid", sql`${table.keptEntityId} <> ${table.otherEntityId} and ${table.leftEntityId} = least(${table.keptEntityId}, ${table.otherEntityId}) and ${table.rightEntityId} = greatest(${table.keptEntityId}, ${table.otherEntityId})`),
+    check("reviewed_identity_duplicates_chapter_positive", sql`${table.visibleFromChapter} > 0`),
+  ],
+);
+
+/**
  * Append-only, chapter-stamped object classifications.
  *
  * `entities.internal_kind_hint` remains the immutable creation-time fallback;

@@ -4058,6 +4058,7 @@ export async function extractChapter(input: {
             finalDecisions: identityReview.review.decisions,
             acceptedComparisons: identityReview.acceptedComparisons,
             reviewInputHash: identityReview.reviewInputHash,
+            priorDuplicateSignals: identityReview.priorDuplicateSignals,
           }
         : null,
     // Evidence-backed reviewed kind changes for publication. A new-object

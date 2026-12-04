@@ -16,7 +16,9 @@ import {
   entityNames,
   entityPresentations,
   evidenceSpans,
+  ingestionRuns,
   relationshipObservations,
+  reviewedIdentityDuplicates,
   sourceBlocks,
 } from "../schema";
 import type { ReaderTopic } from "./contracts";
@@ -331,6 +333,37 @@ async function loadNameUnionRows(
     );
 }
 
+/** Reviewed duplicate pairs visible at the scope's chapter (succeeded runs). */
+export async function loadReviewedIdentityDuplicatePairs(
+  db: Database,
+  scope: ReaderScope,
+) {
+  return db
+    .select({
+      leftEntityId: reviewedIdentityDuplicates.leftEntityId,
+      rightEntityId: reviewedIdentityDuplicates.rightEntityId,
+    })
+    .from(reviewedIdentityDuplicates)
+    .innerJoin(
+      ingestionRuns,
+      eq(ingestionRuns.id, reviewedIdentityDuplicates.ingestionRunId),
+    )
+    .where(
+      and(
+        eq(reviewedIdentityDuplicates.bookId, scope.bookId),
+        lte(reviewedIdentityDuplicates.visibleFromChapter, scope.chapter),
+        eq(ingestionRuns.bookId, scope.bookId),
+        eq(ingestionRuns.chapter, reviewedIdentityDuplicates.visibleFromChapter),
+        eq(ingestionRuns.state, "succeeded"),
+      ),
+    )
+    .orderBy(
+      asc(reviewedIdentityDuplicates.visibleFromChapter),
+      asc(reviewedIdentityDuplicates.leftEntityId),
+      asc(reviewedIdentityDuplicates.rightEntityId),
+    );
+}
+
 export async function resolveReaderIdentityIndex(
   db: Database,
   scope: ReaderScope,
@@ -389,6 +422,15 @@ export async function resolveReaderIdentityIndex(
   for (const row of identityRows) {
     union(row.subjectEntityId, row.objectEntityId);
   }
+  // The identity owner's reviewed duplicate verdicts (two published priors
+  // judged one entity) union like confirmed identity claims, from their
+  // chapter on, for runs that succeeded. Equal names still never union.
+  // READER_IDENTITY_DUPLICATES=0 ignores them for A/B.
+  if (process.env.READER_IDENTITY_DUPLICATES !== "0") {
+    for (const row of await loadReviewedIdentityDuplicatePairs(db, scope)) {
+      union(row.leftEntityId, row.rightEntityId);
+    }
+  }
 
   // The ledger owns identity. Equal designations never authorize a union,
   // including when this projection supplies historian candidates/neighbors.
@@ -418,7 +460,8 @@ export async function resolveReaderIdentityIndex(
   }
 
   // With the default ledger-only policy, only source-backed confirmed identity
-  // edges may form a reader identity component.
+  // edges and the identity owner's reviewed duplicate verdicts may form a
+  // reader identity component.
   // Editorial policies choose
   // a preferred designation *within* an established component; they must
   // never reveal that two otherwise disconnected designations are one topic.

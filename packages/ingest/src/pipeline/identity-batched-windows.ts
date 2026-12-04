@@ -33,7 +33,7 @@ import {
   type FrozenDistinction,
   type FrozenPrior,
 } from "./identity-batched-core";
-import type { AcceptedIdentityComparison } from "./identity-context";
+import type { AcceptedIdentityComparison, PriorDuplicateSignal } from "./identity-context";
 import type { ChapterAssignmentDecision, ChapterAssignmentReviewItem } from "./identity-review";
 import { structuredChat } from "./ollama";
 
@@ -56,6 +56,15 @@ export function identityBatchedWindowsEnabled(config: IngestionConfig) {
   if (config.IDENTITY_BATCHED_WINDOWS !== "1") return false;
   assertIdentityBatchedWindowsConfiguration(config);
   return true;
+}
+
+/**
+ * IDENTITY_BATCHED_PRIOR_DUPLICATES (default on inside batched mode): persist
+ * the windows' consistent duplicate-prior signals as reviewed duplicates,
+ * which the reader identity index unions. "0" records none.
+ */
+export function identityBatchedPriorDuplicatesEnabled(config: IngestionConfig) {
+  return identityBatchedWindowsEnabled(config) && config.IDENTITY_BATCHED_PRIOR_DUPLICATES !== "0";
 }
 
 /** The window model. Defaults to the pipeline's local text model. */
@@ -174,6 +183,21 @@ export function toReviewHandles(
   return { ...decision, r: map(decision.r), cmp: decision.cmp.map((row) => ({ ...row, h: map(row.h) })) };
 }
 
+/**
+ * Rewrites one window signal from window handles to review handles. The window
+ * checks only that its priors were supplied, so a `via` that names no chapter
+ * referent maps to null: the signal is kept as a trace, never guessed.
+ */
+export function signalToReviewHandles(
+  signal: BatchedWindowOutput["priorDuplicates"][number],
+  binding: Pick<ReturnType<typeof buildBatchedChapterInput>, "itemByReferent" | "reviewPriorByWindowPrior">,
+): PriorDuplicateSignal | null {
+  const referentHandle = binding.itemByReferent.get(signal.via)?.handle;
+  const [left, right] = signal.priors.map((handle) => binding.reviewPriorByWindowPrior.get(handle));
+  if (!referentHandle || !left || !right) return null;
+  return { referentHandle, priorHandles: [left, right], rationale: signal.why };
+}
+
 const relationship = { same: "same_object", different: "different_objects", uncertain: "uncertain" } as const;
 
 /**
@@ -288,6 +312,7 @@ export async function reviewIdentityBatchedWindows(input: {
   const config = { ...input.config, LLM_CHAT_PROVIDER: "ollama" as const, OLLAMA_EXTRACTION_MODEL: model };
   const history: Array<{ index: number; content: string }> = [];
   const accepted: BatchedDecision[] = [];
+  const priorDuplicateSignals: PriorDuplicateSignal[] = [];
   const toolTrace: Array<{ toolName: string; arguments: unknown; result: unknown }> = [{
     // Window handles are request-local; this is the bijection to review handles.
     toolName: "identity_batched_handles",
@@ -324,6 +349,10 @@ export async function reviewIdentityBatchedWindows(input: {
       }),
     });
     accepted.push(...output.decisions);
+    for (const signal of output.priorDuplicates) {
+      const mapped = signalToReviewHandles(signal, binding);
+      if (mapped) priorDuplicateSignals.push(mapped);
+    }
     history.push({ index, content: JSON.stringify(output) });
     toolTrace.push({
       toolName: "identity_batched_window",
@@ -355,5 +384,6 @@ export async function reviewIdentityBatchedWindows(input: {
     review: { decisions: assembled.decisions },
     toolTrace,
     acceptedComparisons: assembled.acceptedComparisons,
+    priorDuplicateSignals,
   };
 }

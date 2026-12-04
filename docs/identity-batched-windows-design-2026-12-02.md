@@ -705,6 +705,94 @@ Side effects measured so far:
   per-referent chapters. Relevant to throughput once kind review is on.
 - **Embedding degenerate.** One historian semantic probe in Chapter 1 fell
   back to lexical-only after a degenerate embedding.
+- **Identity cache and the llm package.** The identity review cache key
+  includes the llm package fingerprint, so b8e2346 (an llm change) re-ran
+  Chapter 2's windows on resume (~8 min). The decisions were byte-identical.
+
+### Run d, Chapters 1–3 (frozen `closed-loop-20261203d-ch1-3`)
+
+Scored against the Luna reference by block and mention text (126 matched
+referents). Chapters 1 and 2 are unseen and Chapter 3 is dev: these numbers
+are measurement, and the window prompt is not changed because of them.
+
+| Chapter | Referents (ref / loop) | Matched | P | R | F1 | Windows | Repairs | Wall |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 41 / 63 | 30 | 1.000 | 0.538 | 0.700 | 3 | 0 | ~19 min |
+| 2 | 53 / 104 | 34 | 1.000 | 0.364 | 0.533 | 5 | 1 | ~127 min (incl. failed attempt) |
+| 3 | 78 / 144 | 62 | 1.000 | 0.667 | 0.800 | 7 | 3 | ~119 min |
+| Across 1–3 | | 126 | 1.000 | 0.541 | 0.702 | | | |
+
+- **No false joins; recall is lost to duplicates.** Eight reference entities
+  are split. The protagonist split (Zhou Mingrui / Klein, from Chapter 1)
+  accounts for 64 of the 85 missed pairs. The others are cross-chapter
+  duplicates minted when a later mention did not link to its prior:
+  "Tingen City" vs "City of Tingen", "revolver" (three entities), the moon
+  (crimson / sanguine / red), "Benson" vs "Klein's elder brother", and
+  "Melissa" vs "Klein's younger sister".
+- **Retrieval showed the right prior every time.** It was the first
+  candidate for "Tingen City", "revolver" and "sanguine moon", and in the
+  shortlist for Benson and Melissa. The model's decision had an empty `cmp`:
+  it wrote a correct meaning ("Benson, Klein's elder brother.") and compared
+  nothing. Empty `cmp` with candidates: 44 of 104 decisions in Chapter 2,
+  32 of 144 in Chapter 3 (open loop measured 18%). This is the Phase 1
+  omission failure; in a closed loop each omission becomes a permanent
+  duplicate. v7 (forced rows) and the consolidation turn were both measured
+  against it and rejected.
+- **Wrong kinds feed identity.** With `COMPONENT_KIND_REVIEW=0`, "crimson
+  moon" is carded as a mythical figure; Chapter 3's "red moon" compared it
+  and the sanguine moon as uncertain and became new.
+
+**The model flags its own duplicates.** `priorDuplicates` signals so far:
+
+| Chapter | Pair (both published priors) | Model's reason |
+| --- | --- | --- |
+| 2 | Klein Moretti / Klein Moretti (from "medium-built figure") | same person |
+| 3 | Klein's elder brother / Benson | "Klein's elder brother is Benson." |
+| 3 | Klein's younger sister / Melissa | "Klein's younger sister is Melissa." |
+| 4 | Klein Moretti / Klein Moretti | same, better-supported named prior |
+| 4 | City of Tingen / City of Tingen | same |
+| 4 | Zhou Mingrui's sister / Melissa | same |
+| 4 | copper penny / copper penny | same (one began as a specific coin: doubtful) |
+
+All but the copper penny are correct, and the same pairs recur in every later
+chapter, each time through a "same as both" repair turn (40–90 s). Nothing
+consumes the signal: by design no stage merges two published entities, and
+the reader unions only confirmed identity-predicate claims ("the ledger owns
+identity"). The duplicates are therefore permanent, and their cost (reader
+pages, repairs, harder later decisions) grows with the corpus.
+
+**Decision: a reviewed-duplicate record (`IDENTITY_BATCHED_PRIOR_DUPLICATES`).**
+
+- **Options weighed:**
+  - *A confirmed `same_identity_as` claim through claim review.* It fits a
+    naming event ("Klein's elder brother is Benson"), but it is a story
+    claim: it needs reader prose and a source sentence. Two "City of Tingen"
+    records have no such sentence, and claim review's identity contract
+    rightly rejects a name merely displayed. It also needs new model output
+    or a new authoring pass.
+  - *A reviewed-duplicate record owned by the identity stage* (chosen). The
+    identity owner already persists its explicit "different" verdicts as
+    `reviewed_identity_distinctions`. A duplicate signal is its explicit
+    "same" verdict about two published priors. It is persisted the same way
+    and is not a reader-visible fact.
+- **What is recorded.** A signal is kept only when the via referent's own
+  comparison rows mark one of the pair same and the other uncertain, as the
+  prompt instructs. That check is selection of the model's own output, not a
+  judgment. The record holds both entity IDs (resolved from those rows'
+  candidate bindings), the via occurrence, the chapter and the model's reason.
+- **What it changes.** The reader identity index unions the pair from that
+  chapter on, as it unions confirmed identity claims. Historian candidates,
+  claim salience and reader pages all go through that index, so the next
+  chapter sees one candidate card instead of two. No entity, claim or name is
+  removed. Rows are run-scoped like distinctions, and `READER_IDENTITY_DUPLICATES=0`
+  ignores them for A/B.
+- **Changed invariant.** Until now only a source-confirmed identity claim could
+  collapse reader pages. A reviewed duplicate verdict from the identity owner
+  now can too. Equal names still never union anything by themselves.
+- **Not model-facing.** Window requests are unchanged, so no window replay is
+  needed. Validation is the closed loop: duplicates and F1 against run d, and
+  no union across reference-distinct controls (Klein vs Benson, Original
+  Klein vs Klein at Chapter 10).
 
 ## Offline evaluation
 

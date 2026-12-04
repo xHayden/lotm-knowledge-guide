@@ -23,6 +23,7 @@ import {
   readerEmbeddingContract,
   relationshipObservations,
   reviewedIdentityDistinctions,
+  reviewedIdentityDuplicates,
   reviewedIdentityOccurrences,
   searchDocuments,
   selectReaderDesignation,
@@ -42,7 +43,7 @@ import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { moduleSourceFingerprint, sha256 } from "../lib/hash";
 import { identityComparisonReviewEnabled } from "./identity-review-comparisons";
-import { batchedWindowSettings, identityBatchedWindowsEnabled, identityBatchedWindowsModel } from "./identity-batched-windows";
+import { batchedWindowSettings, identityBatchedPriorDuplicatesEnabled, identityBatchedWindowsEnabled, identityBatchedWindowsModel } from "./identity-batched-windows";
 import { BATCHED_PROMPT_VERSION } from "./identity-batched-core";
 import { identityObjectNamingEnabled } from "./identity-review-naming";
 import { spoilerNeutralSeriesPrimer } from "../prompts/series-primer";
@@ -70,7 +71,7 @@ import { Historian } from "./historian";
 import type { ReviewedEntityKindAssignment } from "./identity-review-kind";
 import type { ReviewedMentionBinding } from "./identity-review";
 import type { ChapterAssignmentDecision } from "./identity-review";
-import { buildReviewedIdentityContext, type AcceptedIdentityComparison } from "./identity-context";
+import { buildReviewedIdentityContext, type AcceptedIdentityComparison, type PriorDuplicateSignal } from "./identity-context";
 import { publishChapterImages } from "./images";
 import { modelUsageLedger } from "./model-usage";
 import {
@@ -530,6 +531,7 @@ export async function ensureProvenanceVersions(
         settings: batchedWindowSettings,
         coreFingerprint: await moduleSourceFingerprint(new URL("./identity-batched-core.ts", import.meta.url).href),
         runnerFingerprint: await moduleSourceFingerprint(new URL("./identity-batched-windows.ts", import.meta.url).href),
+        priorDuplicates: identityBatchedPriorDuplicatesEnabled(config),
       },
     } : {}),
     identityReviewReferentScope: identityComparisonReviewEnabled(config) &&
@@ -1013,6 +1015,7 @@ export async function publishChapter(input: {
     finalDecisions: readonly ChapterAssignmentDecision[];
     acceptedComparisons: readonly AcceptedIdentityComparison[];
     reviewInputHash: string;
+    priorDuplicateSignals?: readonly PriorDuplicateSignal[];
   } | null;
   claimGroundingAudits: readonly ClaimGroundingAudit[];
   historian: Historian;
@@ -1084,8 +1087,24 @@ export async function publishChapter(input: {
               return [[`${target.candidateSetId}\0${target.candidateHandle}`, binding] as const];
             }))).values(),
         ],
+        priorDuplicateSignals: identityBatchedPriorDuplicatesEnabled(input.config)
+          ? input.reviewedIdentityContext.priorDuplicateSignals ?? []
+          : [],
       })
     : null;
+  if (reviewedIdentityContext && (reviewedIdentityContext.duplicates.length > 0 ||
+    reviewedIdentityContext.duplicatesSkipped.length > 0)) {
+    process.stdout.write(`${JSON.stringify({
+      stage: "identity_prior_duplicates",
+      chapter: input.chapter,
+      recorded: reviewedIdentityContext.duplicates.map((record) => ({
+        referentHandle: record.referentHandle,
+        kept: record.keptCandidateHandle,
+        other: record.otherCandidateHandle,
+      })),
+      skipped: reviewedIdentityContext.duplicatesSkipped,
+    })}\n`);
+  }
 
   type PriorNameRow = {
     id: string;
@@ -1436,6 +1455,32 @@ export async function publishChapter(input: {
               candidateBinding: record.candidateBinding,
               priorCandidateProvenance: record.priorCandidateProvenance,
               candidateMeaning: record.candidateMeaning,
+              rationale: record.rationale,
+            };
+          }),
+        );
+      if (reviewedIdentityContext.duplicates.length > 0)
+        await transaction.insert(reviewedIdentityDuplicates).values(
+          reviewedIdentityContext.duplicates.map((record) => {
+            const originOccurrenceId = occurrenceIds.get(record.referentHandle);
+            if (!originOccurrenceId) throw new Error("INGEST_IDENTITY_DUPLICATE_ORIGIN_MISSING");
+            return {
+              bookId: record.bookId,
+              ingestionRunId: record.runId,
+              originOccurrenceId,
+              keptEntityId: record.keptEntityId,
+              otherEntityId: record.otherEntityId,
+              leftEntityId: record.leftEntityId,
+              rightEntityId: record.rightEntityId,
+              visibleFromChapter: record.chapter,
+              referentHandle: record.referentHandle,
+              keptCandidateHandle: record.keptCandidateHandle,
+              otherCandidateHandle: record.otherCandidateHandle,
+              keptPriorProvenance: record.keptPriorProvenance,
+              otherPriorProvenance: record.otherPriorProvenance,
+              currentMeaning: record.currentMeaning,
+              keptCandidateMeaning: record.keptCandidateMeaning,
+              otherCandidateMeaning: record.otherCandidateMeaning,
               rationale: record.rationale,
             };
           }),

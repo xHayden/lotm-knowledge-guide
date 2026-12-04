@@ -88,6 +88,10 @@ const environmentSchema = z.object({
   IDENTITY_BATCHED_WINDOWS: z.enum(["0", "1"]).optional(),
   // Local model for the windows; defaults to OLLAMA_EXTRACTION_MODEL.
   IDENTITY_BATCHED_WINDOWS_MODEL: z.string().trim().min(1).optional(),
+  // Inside batched mode, default on: persist the windows' consistent
+  // duplicate-prior signals (reviewed_identity_duplicates), which the reader
+  // identity index unions. "0" records none.
+  IDENTITY_BATCHED_PRIOR_DUPLICATES: z.enum(["0", "1"]).optional(),
   // Contrast the exact supplied mention with a rank held by a person. "0"
   // restores the previous comparison system prompt byte-for-byte for A/B.
   IDENTITY_REVIEW_REFERENT_SCOPE: z.enum(["0", "1"]).optional(),

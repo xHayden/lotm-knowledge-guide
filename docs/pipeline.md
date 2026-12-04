@@ -546,6 +546,33 @@ replays per-referent resolver requests, which this arm does not make, so it
 does not validate this arm. Validation is the offline battery in the design
 document plus closed-loop scratch-database runs.
 
+##### Reviewed duplicate priors (`IDENTITY_BATCHED_PRIOR_DUPLICATES`)
+
+When the window model sees two published priors that denote one entity, its
+`priorDuplicates` output names the pair and the referent that showed it
+(`via`). Without a record, nothing stops the same duplicate from being
+re-flagged every chapter, and no stage merges published entities.
+
+Under the batched windows arm this flag defaults on. Publication keeps a signal
+only when the `via` referent's own accepted rows match the prompt's contract:
+
+- one prior is `same`, and it is the referent's final entity;
+- the other prior is `uncertain`;
+- both priors resolve to different, exposed, published entities;
+- the pair has not already been recorded in this chapter.
+
+These checks pick out consistent model output and never judge identity. Other
+signals are logged with a mechanical reason on the `identity_prior_duplicates`
+stage line. Kept signals are written in the publication transaction to
+`reviewed_identity_duplicates`, beside the distinctions. Each row holds the
+origin occurrence, both prior candidate receipts, the meanings and the model's
+rationale.
+
+A signal that contradicts a recorded distinction for the same pair is not
+blocked. The window shows the model that distinction, so the signal is its
+reconsideration (see the closed-loop controls in the design document). `0`
+records no rows. Existing rows stay; the reader flag below ignores them.
+
 #### Working-partition rollback arm
 
 With `IDENTITY_REVIEW_COMPARISONS=0`, the previous workflow is retained:
@@ -1014,7 +1041,8 @@ designations, facts, typed edges, search inputs, adjudication events, and the
 published cursor `C=N`. The chapter publishes completely or not at all.
 When persistent identity context is enabled, that same transaction also maps
 the identity owner's accepted occurrence meanings and explicit distinctions
-to final entity IDs and stores their exact source/provenance references before
+(and, under the batched windows arm, its reviewed duplicate pairs) to final
+entity IDs and stores their exact source/provenance references before
 cursor advancement. It does not backfill legacy chapters, publish rejected or
 unresolved comparisons, or change an earlier binding. Operational records
 remain independent of optional model-audit files.
@@ -1094,6 +1122,15 @@ deleted by this change. Genuine duplicates without an identity edge remain
 separate until semantically reviewed. Setting the flag to `0` restores the
 legacy `READER_NAME_UNION` / `nameUnion` option behavior, including its lexical
 guards and future-row-dependent suppression; that arm is not spoiler-safe.
+
+The identity owner's reviewed duplicate pairs (`reviewed_identity_duplicates`,
+see the batched windows arm) also join components. A pair joins from its
+recorded chapter onward, and only when the run that wrote it is a succeeded
+run of that chapter. This is the one reader union that is not a published
+claim: it is an identity-owner verdict with its own receipts, as a distinction
+is. It deletes or rewrites no entity, designation or claim, and historian
+candidate cards use the same projection. `READER_IDENTITY_DUPLICATES=0`
+ignores every row for A/B.
 
 Reader headings use this chapter-gated hierarchy:
 
@@ -1529,7 +1566,8 @@ their diagnostic IDs but withhold source-bearing prose. These checks are
 mechanical provenance checks, not semantic support or identity verdicts.
 Same-object and uncertain comparisons are not stored in the distinction
 ledger; use `audit:resolutions --tools` and the private trail for those and
-exact ordered requests. Occurrence-to-claim lineage is explicitly unrecorded:
+exact ordered requests. The one exception is a reviewed duplicate-prior pair
+(batched windows arm), listed under `duplicates` with its origin binding check. Occurrence-to-claim lineage is explicitly unrecorded:
 even clean, untruncated history is not a correction-ready impact inventory.
 This view has no model call, publication, repair or reader authority.
 
