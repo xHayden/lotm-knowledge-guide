@@ -7,6 +7,7 @@ import {
   buildConsolidationMessages,
   buildWindowMessages,
   batchedSystemPrompt,
+  systemPromptFor,
   windowPriorsFor,
   chapterRoster,
   consolidationIssues,
@@ -76,6 +77,23 @@ describe("request building", () => {
     expect(decide.decide.map((entry: { r: string }) => entry.r)).toEqual(["r3"]);
     expect(Object.keys(decide.decide[0])).toEqual(["r", "text", "kind", "b", "quote", "candidates", "earlierMentions", "mustCompare"]);
     expect(JSON.parse(first[2]!.content).decide[1].mustCompare).toEqual(["p1"]);
+  });
+
+  it("compact arm: one bounded user turn with earlier decisions, default arm unchanged", () => {
+    expect(systemPromptFor({})).toBe(batchedSystemPrompt);
+    const compact = systemPromptFor({ compact: true });
+    expect(compact).not.toBe(batchedSystemPrompt);
+    expect(compact).toContain("leave out candidates that are clearly different");
+    expect(compact).not.toContain("Compass Guild");
+    const earlier = output([decision("r1", ["p1"]), decision("r2", ["r1"], "new", [{ h: "p2", hm: "x", rel: "different" }])]);
+    const messages = buildWindowMessages(ch, windows, 1, [{ index: 0, content: JSON.stringify(earlier) }], { compact: true });
+    expect(messages.map((m) => m.role)).toEqual(["system", "user", "user"]);
+    expect(messages[0]!.content).toBe(compact);
+    expect(messages[1]).toEqual(buildWindowMessages(ch, windows, 0, [])[1]);
+    const decide = JSON.parse(messages[2]!.content);
+    expect(Object.keys(decide)).toEqual(["window", "decided", "priors", "priorDistinctions", "decide"]);
+    expect(decide.decided).toEqual([["r1", "meaning of r1", ["p1"]], ["r2", "meaning of r2", ["r1"]]]);
+    expect(JSON.parse(buildWindowMessages(ch, windows, 0, [], { compact: true })[2]!.content).decided).toEqual([]);
   });
 
   it("uses a fixed key order for the prefix", () => {
