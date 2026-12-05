@@ -77,6 +77,21 @@ hand-written July data migration.
 snapshot chain is intact; a future `drizzle-kit` operation that walks every
 snapshot may complain.
 
+**Extraction drops both candidates that share a model-written
+`candidateId`.** `candidateHasUniqueId` (extract.ts) requires a count of 1, so
+two different claims the model happened to give one ID are both discarded.
+Run e Chapters 1–7: 4 candidates, all in Chapter 6's targeted_gleaning (two
+pairs with different content). `exp/extract-code-ids` removes the class by
+assigning IDs in code; it is not yet replayed against the model.
+
+**Naming packets carry database identifiers.** About 26% of the characters in
+naming admission/heading packets are UUIDs and hex hashes, mostly inside
+`otherPriorObjects` and their `reviewedIdentityContext`, and each packet is
+sent twice (admission, then heading). The identity windows refuse such
+identifiers (`opaqueIdentifiersIn`); naming does not. Removing them changes
+what the model sees, so it needs a naming replay (see `exp/naming-batched`'s
+harness).
+
 ## Recently closed (context for the next reader)
 
 - Slug projection now runs inside ingestion (`projectReaderSlugBoundary` in

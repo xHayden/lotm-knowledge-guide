@@ -402,3 +402,37 @@ inputs:
   is a deliberate recall feature from the validated prototype, encoded in
   tests, and the rejection leaves a repair path: a later referent that did
   retrieve the prior can join both.
+
+## December 5, early: refactor branches
+
+Three larger refactors were built on their own branches off
+`phase3-scale-fixes`, each behind an off-by-default flag. Each pins the
+default request bytes with digests from the parent commit and ships a dry-run
+harness that rebuilds the recorded run e requests byte-for-byte before
+measuring. None is validated against the model yet; their replays are queued
+(`gpu-queue-5`).
+
+- **`exp/review-prefix-agent`** (`COMPONENT_REVIEW_PREFIX_AGENT`). Ollama's
+  inkling2 renderer declares tools before the system message. The source
+  tool's schema carries each component's index bounds, so consecutive
+  component reviews share a median 277 bytes (Chapter 3) of prompt: review
+  gets essentially no prefix reuse today. The arm closes the system message
+  with the chapter source, drops the source tool (coverage holds by layout)
+  and keeps the prior tools, so a chapter's reviews share about 7.9k tokens.
+  The projection, not yet measured: Chapter 3 review falls from about 42 to
+  about 31 model-minutes, mostly by removing the second call. About 15 minutes
+  of reasoning decode is a floor this layout cannot remove.
+- **`exp/naming-batched`** (`IDENTITY_NAMING_BATCHED`). Admission and heading
+  stay separate decisions, batched up to 24 objects (64k characters) per
+  request on the chapter-prefix layout: 96–152 calls per chapter become 10–22.
+  Estimated prompt tokens fall 28–32% with prefix reuse. Most of each packet
+  is other prior objects' context, about a quarter of it database identifiers
+  (follow-up register).
+- **`exp/extract-code-ids`** (`EXTRACTION_CODE_IDS`). The model stops writing
+  `candidateId`; code assigns IDs right after parsing. Candidate IDs are about
+  11.6% of extraction output characters, roughly 1.5–2.5 decode-minutes per
+  chapter. The change also removes a rare silent drop (follow-up register).
+- **Fixed on phase3:** the opt-in Jev claim shadow paired unbounded components
+  with bound-part reviews by position, so once a component exceeded 32
+  candidates its claims got another part's evidence (`95adbf5`). Acceptance was
+  never affected.
