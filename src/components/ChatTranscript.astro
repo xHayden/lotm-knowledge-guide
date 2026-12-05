@@ -55,7 +55,7 @@ const trailing = pending ? messages.at(-1) : undefined;
               </summary>
               <ul class="ask-steps">
                 {message.steps.map((step) => (
-                  <li class="ask-step">{stepLabel(step.tool, step.detail)}</li>
+                  <li class="ask-step">{stepLabel(step.tool, step.detail, step.scoped === true)}</li>
                 ))}
               </ul>
             </details>

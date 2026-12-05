@@ -150,7 +150,7 @@ const openers = [
   } from "@/lib/ask-format";
 
   type AskEvent =
-    | { type: "step"; tool: string; detail: string }
+    | { type: "step"; tool: string; detail: string; scoped?: boolean }
     | {
         type: "answer";
         answer: string;
@@ -434,7 +434,7 @@ const openers = [
         let delivered = false;
         const apply = async (event: AskEvent) => {
           if (event.type === "step") {
-            working.addStep(stepLabel(event.tool, event.detail));
+            working.addStep(stepLabel(event.tool, event.detail, event.scoped === true));
             return;
           }
           if (event.type === "error") {

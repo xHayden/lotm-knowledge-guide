@@ -6,6 +6,7 @@ import {
   searchReaderKnowledge,
 } from "@lotm/db";
 import { structuredAgentChat } from "@lotm/llm";
+import { scopedStepDetail, type AskStep } from "./ask-format";
 import { db } from "./database";
 import { embedSearchQuery } from "./embedding";
 import { factsWindow } from "./facts-window";
@@ -92,7 +93,7 @@ const systemPrompt = [
   "If the lookups turn up nothing, say plainly that the guide has nothing on it through the reader's current chapter. That is a complete answer; do not pad it, and offer no follow-ups.",
 ].join("\n");
 
-export type AskStep = { tool: string; detail: string };
+export type { AskStep } from "./ask-format";
 
 export interface AskAnswer {
   answer: string;
@@ -172,7 +173,20 @@ export async function askGuide(
     }
   }
 
+  // Each lookup is shown to the reader after it runs, labelled only with what
+  // the reader's scope returned: the model's own query or guessed slug can
+  // carry names it remembers from later in the book.
   const executeTool = async (name: string, rawArguments: unknown) => {
+    let result: unknown;
+    try {
+      result = await runTool(name, rawArguments);
+      return result;
+    } finally {
+      onStep({ tool: name, detail: scopedStepDetail(name, result), scoped: true });
+    }
+  };
+
+  const runTool = async (name: string, rawArguments: unknown) => {
     if (name === "search_guide") {
       const { query } = searchArgumentsSchema.parse(rawArguments);
       const embedding = await embedSearchQuery(query);
@@ -328,15 +342,6 @@ export async function askGuide(
       maxTurns: 10,
       timeoutMs: 90_000,
       operation: "reader_ask",
-      onTrace: (event) => {
-        if (event.phase !== "assistant") return;
-        for (const call of event.toolCalls) {
-          onStep({
-            tool: call.function.name,
-            detail: toolCallDetail(call.function.name, call.function.arguments),
-          });
-        }
-      },
     },
   );
 
@@ -355,17 +360,3 @@ export async function askGuide(
 }
 
 /** The human-readable half of a step chip: what the agent is looking up. */
-function toolCallDetail(name: string, rawArguments: unknown): string {
-  let parsed: unknown = rawArguments;
-  if (typeof rawArguments === "string") {
-    try {
-      parsed = JSON.parse(rawArguments);
-    } catch {
-      return "";
-    }
-  }
-  if (!parsed || typeof parsed !== "object") return "";
-  const record = parsed as Record<string, unknown>;
-  const value = name === "search_guide" ? record.query : record.slug;
-  return typeof value === "string" ? value.slice(0, 120) : "";
-}

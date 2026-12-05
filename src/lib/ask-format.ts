@@ -65,7 +65,36 @@ export function traceSummary(steps: number, seconds?: number) {
   return `${steps} ${steps === 1 ? "lookup" : "lookups"}${elapsed}`;
 }
 
-export function stepLabel(tool: string, detail: string) {
-  const verb = tool === "read_article" ? "Read" : "Searched";
-  return detail ? `${verb} “${detail}”` : verb;
+/**
+ * A lookup step as shown to the reader. `scoped` marks a detail taken from what
+ * the reader's own chapter scope returned (article names, a recap's chapter).
+ * Steps stored before December 5, 2026 carry the model's raw search query or
+ * guessed slug instead, which can hold names the model remembers from later in
+ * the book; they render as the bare verb.
+ */
+export type AskStep = { tool: string; detail: string; scoped?: boolean };
+
+export function stepLabel(tool: string, detail: string, scoped = true) {
+  if (tool === "search_guide") return scoped && detail ? `Found ${detail}` : "Searched";
+  const verb = "Read";
+  return scoped && detail ? `${verb} ${detail}` : verb;
+}
+
+/**
+ * The step detail for a tool result: only names and chapters the reader's own
+ * scope returned, never the model's arguments. Mechanical copying.
+ */
+export function scopedStepDetail(tool: string, result: unknown): string {
+  if (!result || typeof result !== "object") return "";
+  const record = result as Record<string, unknown>;
+  if (tool === "search_guide" && Array.isArray(record.results)) {
+    const names = record.results
+      .map((match) => (match && typeof match === "object" ? (match as { name?: unknown }).name : null))
+      .filter((name): name is string => typeof name === "string");
+    return names.length === 0 ? "" : names.slice(0, 3).join(", ") + (names.length > 3 ? ", …" : "");
+  }
+  if (tool === "read_article" && record.found === true && typeof record.name === "string") return record.name;
+  if (tool === "read_chapter_recap" && record.available === true && typeof record.chapter === "number")
+    return `the Chapter ${record.chapter} recap`;
+  return "";
 }

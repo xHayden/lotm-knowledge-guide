@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   answerParagraphs,
+  scopedStepDetail,
   stepLabel,
   traceSummary,
   type AnswerSource,
@@ -82,14 +83,37 @@ describe("traceSummary", () => {
 });
 
 describe("stepLabel", () => {
-  it("names what the agent did with what", () => {
-    expect(stepLabel("search_guide", "Klein")).toBe("Searched “Klein”");
-    expect(stepLabel("read_article", "klein-moretti")).toBe(
-      "Read “klein-moretti”",
-    );
+  it("names what the reader's scope returned", () => {
+    expect(stepLabel("search_guide", "Klein Moretti, Melissa")).toBe("Found Klein Moretti, Melissa");
+    expect(stepLabel("read_article", "Klein Moretti")).toBe("Read Klein Moretti");
+    expect(stepLabel("read_chapter_recap", "the Chapter 5 recap")).toBe("Read the Chapter 5 recap");
   });
 
-  it("degrades to the verb when arguments could not be read", () => {
+  it("degrades to the verb when nothing was found", () => {
     expect(stepLabel("search_guide", "")).toBe("Searched");
+    expect(stepLabel("read_article", "")).toBe("Read");
+  });
+
+  // Steps stored before the fix carry the model's raw query or guessed slug,
+  // which can name later-book material the model remembers.
+  it("never shows the detail of a step not taken from the reader's scope", () => {
+    expect(stepLabel("search_guide", "a later alias", false)).toBe("Searched");
+    expect(stepLabel("read_article", "a-guessed-slug", false)).toBe("Read");
+  });
+});
+
+describe("scopedStepDetail", () => {
+  it("copies only names and chapters from a tool result", () => {
+    expect(scopedStepDetail("search_guide", { results: [{ name: "A" }, { name: "B" }, { name: "C" }, { name: "D" }] }))
+      .toBe("A, B, C, …");
+    expect(scopedStepDetail("search_guide", { results: [] })).toBe("");
+    expect(scopedStepDetail("read_article", { found: true, name: "Melissa", slug: "melissa" })).toBe("Melissa");
+    expect(scopedStepDetail("read_article", { found: false, note: "No such article" })).toBe("");
+    expect(scopedStepDetail("read_chapter_recap", { available: true, chapter: 5 })).toBe("the Chapter 5 recap");
+    expect(scopedStepDetail("read_chapter_recap", { available: false, note: "x" })).toBe("");
+  });
+
+  it("has no access to the model's arguments: a failed call shows nothing", () => {
+    expect(scopedStepDetail("search_guide", undefined)).toBe("");
   });
 });
