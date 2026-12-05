@@ -517,3 +517,52 @@ run e's earlier hand-made score exactly:
   already distinguished; brass revolver is not selected.
 - Next: make `decided` the default after queue 7, whose Chapter 3 window step
   still replays run e's `full` requests.
+
+## December 5, afternoon: queue 7 replays of the refactor branches
+
+All replays use run e's recorded Chapter 3 and 6 inputs on inkling. Every
+control arm reproduced the recorded run: 339/339 component-review decisions,
+56/56 extraction responses byte for byte, and naming headings 100% on both
+chapters. With deterministic controls, every difference in an arm comes from
+the change itself, so one repeat was enough to reject an arm. Adopting one
+still needs the three-repeat battery.
+
+| arm (branch or flag) | time | output change | verdict |
+|---|---|---|---|
+| component-review turn cap (`554de8e`), Ch 6 | force_final loops 7.1 / 4.6 min (run e 8.4 / 5.9) | none (339/339) | kept |
+| review prefix agent, Ch 6 | 32.2 model-min against 49.9 recorded (−35%) | 46 of 339 flip: 29 reject→accept, 3 defer→accept, 14 accept→reject | open |
+| code-assigned extraction IDs, Ch 6 | −10% output tokens, −9.5% decode | relationships 93 vs 133, claim recall 148 vs 108, observations 100 vs 84 | rejected |
+| positional tuple extraction, Chs 3 + 6 | −19% output tokens, −13% decode (1,898 vs 2,188 s) | aliases 289 vs 140, relationships 174 vs 229, claim recall 366 vs 284; one call ran to the 16,384-token ceiling (control stopped at 5,660) | rejected |
+| batched naming, Chs 6 + 3 | 9.2 / 17.7 min vs 10.3 / 20.3 (10 / 22 calls vs 96 / 168) | headings 81% / 80% equal to recorded, stable over 3 repeats | rejected |
+| naming chapter prefix, Ch 6 | 10.7 min vs 10.4 | headings 71% equal to recorded | rejected |
+| component-review edge groups, Ch 6 | about 46.0 model-min vs 47.5 | 3 accept→reject; 82 review requests become 69 | rejected |
+| `mustCompare` cap, Ch 3 windows | — | same partition | kept |
+
+- **A shorter output format changes what the model extracts.** Both
+  extraction formats move content out of relationships and into claim recall.
+  The positional saving measured on recorded content (64% of the tokens) did
+  not hold, because the model writes different content in the new format, and
+  more of it (1,272 candidates against 1,027). Output-format compression is
+  closed for extraction. The remaining speed lever is prompt reuse.
+- **Batched naming would have avoided run e's duplicate Benson and Melissa
+  headings.** It headed the new "elder brother" and "sister" mentions by
+  description, not by the prior's name. Elsewhere its headings lost
+  qualification ("mother", "months", "notebook"), so this is not a fix.
+  Heading collisions are the heading-collision router's job (run g).
+- **The prefix agent is the one open arm.** The flips run both ways when
+  judged by rationale. It needs two more repeats and a claim-level review of
+  the flips before adoption.
+- **The artifact cache spans replay sessions.** The edge-group replay finished
+  in 5 minutes because 56 of its 69 reviews were served from the base replay's
+  cache. Only 13 reviews called the model. Its model-time figure is the base
+  cost of the reused groups plus the new calls. Read a second arm's wall time
+  only after checking `cache_hit` records.
+- **The cap is a no-op on Chapter 3.** Windows 1–5 had byte-identical requests
+  and outputs. In windows 6–7 the cap changed which 16 earlier Klein mentions
+  were listed, and every row stayed "same" with him. The identical windows
+  still timed 15–20% apart between the two runs, so one run's timing is noise
+  at that scale.
+- Two redundant repeats were skipped: positional extraction repeats 2–3 (the
+  control was byte-deterministic) and naming-prefix Chapter 3 (no time gain on
+  Chapter 6, and Chapter 3's plain arm was already measured). This saved about
+  4.5 GPU-hours.
