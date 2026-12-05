@@ -610,9 +610,11 @@ A pair the windows already marked `different` is not asked; it is listed as
 `distinguished` in the trace. Every other pair of the chapter goes to the
 window model in one request: the pairs, the window meanings of up to six
 occurrences per side, the prior card, and the source blocks within three of
-each shown occurrence. The model answers `same`, `different` or `uncertain`
-with a reason for each pair. Only `same` adds a cmp row (marked with the
-heading-collision rationale) to the accepted window decisions. A row that
+each shown occurrence. The heading that selected a pair is not shown. For each
+pair the model describes what each side denotes, then answers `same`,
+`different` or `uncertain`. Only `same` adds a cmp row (marked with the
+heading-collision rationale, the side's description as its meaning) to the
+accepted window decisions. A row that
 would give one entity two priors, or put a `different` pair inside one entity,
 is not applied and is reported as a conflict. The window assembly then rebuilds
 the partition and accepted comparisons, and only components whose members
