@@ -595,6 +595,32 @@ blocked. The window shows the model that distinction, so the signal is its
 reconsideration (see the closed-loop controls in the design document). `0`
 records no rows. Existing rows stay; the reader flag below ignores them.
 
+##### Heading-collision review (`IDENTITY_HEADING_COLLISION_REVIEW`, experimental, default off)
+
+Inside the batched windows arm, with `COMPONENT_KIND_REVIEW=0` (any other
+combination throws). After naming, `identity-heading-collision.ts` selects
+pairs by exact heading equality (`identityText` normalization) and nothing
+else:
+
+- a new object whose heading equals the name of a prior one of its members
+  retrieved;
+- two objects of the chapter with equal headings, at least one of them new.
+
+A pair the windows already marked `different` is not asked; it is listed as
+`distinguished` in the trace. Every other pair of the chapter goes to the
+window model in one request: the pairs, the window meanings of up to six
+occurrences per side, the prior card, and the source blocks within three of
+each shown occurrence. The model answers `same`, `different` or `uncertain`
+with a reason for each pair. Only `same` adds a cmp row (marked with the
+heading-collision rationale) to the accepted window decisions. A row that
+would give one entity two priors, or put a `different` pair inside one entity,
+is not applied and is reported as a conflict. The window assembly then rebuilds
+the partition and accepted comparisons, and only components whose members
+changed are named again. The request, verdicts, joins and conflicts are an
+`identity_heading_collision` tool-trace entry. The verdicts are cached under
+`.data/identity-heading-collision-cache/`. With the flag off nothing runs; the
+identity-review module fingerprint still changes the review cache key.
+
 #### Component-kind review (`COMPONENT_KIND_REVIEW`, default on)
 
 `COMPONENT_KIND_POTION_SCOPE` defaults on. Only an accepted

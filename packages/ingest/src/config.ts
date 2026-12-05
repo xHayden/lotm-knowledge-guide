@@ -99,6 +99,11 @@ const environmentSchema = z.object({
   // duplicate-prior signals (reviewed_identity_duplicates), which the reader
   // identity index unions. "0" records none.
   IDENTITY_BATCHED_PRIOR_DUPLICATES: z.enum(["0", "1"]).optional(),
+  // Inside batched mode, experimental, default off: after naming, ask the
+  // window model about each pair of entities whose headings are exactly equal
+  // (or a new entity named like a prior it retrieved); only its same verdict
+  // joins them (identity-heading-collision.ts). Requires COMPONENT_KIND_REVIEW=0.
+  IDENTITY_HEADING_COLLISION_REVIEW: z.enum(["0", "1"]).optional(),
   // Inside batched mode: the window request shape. "full" (default) keeps the
   // growing conversation; "decided" sends each window as one turn with a
   // compact list of earlier decisions (bounded prompt); "compact" also asks

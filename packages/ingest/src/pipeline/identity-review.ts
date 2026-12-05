@@ -18,6 +18,7 @@ import {
   reviewIdentityBatchedWindows,
 } from "./identity-batched-windows";
 import { BATCHED_INPUT_FORMAT, BATCHED_PROMPT_VERSION } from "./identity-batched-core";
+import { identityHeadingCollisionReviewEnabled, reviewHeadingCollisions } from "./identity-heading-collision";
 import { buildObjectNamingRequest, identityNamingChapterPrefix, identityObjectNamingEnabled, materializeReviewedObjectNames, reviewObjectNaming, reviewObjectNamingAdmission, reviewObjectNamingHeading, type ReviewedObjectNaming } from "./identity-review-naming";
 import {
   resolvedDesignationKindSchema,
@@ -1278,36 +1279,70 @@ export async function reviewChapterAssignments(input: {
       decisions: reviewedKindDecisions,
     });
   }
-  const namingDecisions: ReviewedObjectNaming[] = [];
   let namingCacheHit = true;
-  const namingComponents = identityObjectNamingEnabled(input.config)
-    ? assignmentPartitionComponents(items, cached.value.review.decisions, priorObjectReviewHandle, undefined, true) : [];
-  const namedComponents = namingComponents.filter((component) =>
-    component.root.source === "new" || component.root.source === "prior_corpus");
-  if (identityNamingChapterPrefix(input.config)) {
-    // Chapter-prefix layout: every admission, then every heading, so
-    // consecutive requests share one prefix. Each heading still sees only its
-    // own component's admission; the decisions are the same two judgments.
-    const requests = namedComponents.map((component) => buildObjectNamingRequest({
-      chapter: input.chapter, component, components: namingComponents, blocks: input.blocks, items, chapterPrefix: true,
-    }));
-    const admissions = [];
-    for (const request of requests) admissions.push(await reviewObjectNamingAdmission(input.config, request));
-    for (const [index, component] of namedComponents.entries()) {
-      const heading = await reviewObjectNamingHeading(input.config, requests[index]!, admissions[index]!.value);
-      namingCacheHit &&= admissions[index]!.cacheHit && heading.cacheHit;
-      namingDecisions.push({ rootHandle: component.root.targetHandle, memberHandles: component.members.map(m => m.referentHandle), admissions: admissions[index]!.value.admissions, primary: heading.value.primary });
+  type NamingComponent = ReturnType<typeof assignmentPartitionComponents>[number];
+  const isNamed = (component: NamingComponent) =>
+    component.root.source === "new" || component.root.source === "prior_corpus";
+  const nameComponents = async (namedComponents: readonly NamingComponent[], namingComponents: readonly NamingComponent[]) => {
+    const namingDecisions: ReviewedObjectNaming[] = [];
+    if (identityNamingChapterPrefix(input.config)) {
+      // Chapter-prefix layout: every admission, then every heading, so
+      // consecutive requests share one prefix. Each heading still sees only its
+      // own component's admission; the decisions are the same two judgments.
+      const requests = namedComponents.map((component) => buildObjectNamingRequest({
+        chapter: input.chapter, component, components: namingComponents, blocks: input.blocks, items, chapterPrefix: true,
+      }));
+      const admissions = [];
+      for (const request of requests) admissions.push(await reviewObjectNamingAdmission(input.config, request));
+      for (const [index, component] of namedComponents.entries()) {
+        const heading = await reviewObjectNamingHeading(input.config, requests[index]!, admissions[index]!.value);
+        namingCacheHit &&= admissions[index]!.cacheHit && heading.cacheHit;
+        namingDecisions.push({ rootHandle: component.root.targetHandle, memberHandles: component.members.map(m => m.referentHandle), admissions: admissions[index]!.value.admissions, primary: heading.value.primary });
+      }
+    } else for (const component of namedComponents) {
+      const naming = await reviewObjectNaming(input.config, buildObjectNamingRequest({
+        chapter: input.chapter, component, components: namingComponents, blocks: input.blocks, items,
+      }));
+      namingCacheHit &&= naming.cacheHit;
+      namingDecisions.push({ rootHandle: component.root.targetHandle, memberHandles: component.members.map(m => m.referentHandle), admissions: naming.admissions, primary: naming.primary });
     }
-  } else for (const component of namedComponents) {
-    const naming = await reviewObjectNaming(input.config, buildObjectNamingRequest({
-      chapter: input.chapter, component, components: namingComponents, blocks: input.blocks, items,
-    }));
-    namingCacheHit &&= naming.cacheHit;
-    namingDecisions.push({ rootHandle: component.root.targetHandle, memberHandles: component.members.map(m => m.referentHandle), admissions: naming.admissions, primary: naming.primary });
+    return namingDecisions;
+  };
+  let review = cached.value.review;
+  let acceptedComparisons = cached.value.acceptedComparisons ?? [];
+  let toolTrace = cached.value.toolTrace;
+  let namingComponents = identityObjectNamingEnabled(input.config)
+    ? assignmentPartitionComponents(items, review.decisions, priorObjectReviewHandle, undefined, true) : [];
+  let namingDecisions = await nameComponents(namingComponents.filter(isNamed), namingComponents);
+  // IDENTITY_HEADING_COLLISION_REVIEW: equal headings select pairs for the
+  // window model; its same verdicts re-assemble the partition, and only the
+  // components that changed are named again.
+  let collisionCacheHit = true;
+  if (batchedWindows && identityObjectNamingEnabled(input.config) && identityHeadingCollisionReviewEnabled(input.config)) {
+    if (componentKindReviewEnabled) throw new Error("IDENTITY_HEADING_COLLISION_REQUIRES_KIND_REVIEW_OFF");
+    const collision = await reviewHeadingCollisions({
+      config: input.config, chapter: input.chapter, blocks: input.blocks, items, toolTrace,
+      components: namingComponents, naming: namingDecisions,
+    });
+    collisionCacheHit = collision.cacheHit;
+    toolTrace = [...toolTrace, ...collision.trace];
+    if (collision.assembled) {
+      review = { ...review, decisions: collision.assembled.decisions };
+      acceptedComparisons = collision.assembled.acceptedComparisons;
+      const joined = assignmentPartitionComponents(items, review.decisions, priorObjectReviewHandle, undefined, true);
+      const key = (rootHandle: string, members: readonly string[]) => `${rootHandle}|${[...members].sort().join(",")}`;
+      const kept = new Map(namingDecisions.map((naming) => [key(naming.rootHandle, naming.memberHandles), naming]));
+      const keyOf = (component: NamingComponent) => key(component.root.targetHandle, component.members.map((m) => m.referentHandle));
+      const named = joined.filter(isNamed);
+      const fresh = await nameComponents(named.filter((component) => !kept.has(keyOf(component))), joined);
+      namingDecisions = named.map((component) => kept.get(keyOf(component)) ??
+        fresh.find((naming) => naming.rootHandle === component.root.targetHandle)!);
+      namingComponents = joined;
+    }
   }
   let materialized = await materializeChapterAssignments({
     items,
-    decisions: cached.value.review.decisions,
+    decisions: review.decisions,
     blocks: input.blocks,
     historian: input.historian,
     priorReferenceOffset: input.priorReferenceOffset,
@@ -1335,30 +1370,30 @@ export async function reviewChapterAssignments(input: {
       stage: "chapter_identity_review",
       chapter: input.chapter,
       referents: items.length,
-      existing: cached.value.review.decisions.filter(
+      existing: review.decisions.filter(
         (decision) => decision.decision === "existing",
       ).length,
-      created: cached.value.review.decisions.filter(
+      created: review.decisions.filter(
         (decision) => decision.decision === "new",
       ).length,
-      unresolved: cached.value.review.decisions.filter(
+      unresolved: review.decisions.filter(
         (decision) => decision.decision === "unresolved",
       ).length,
       cacheHit: cached.cacheHit,
       decisionHash: sha256(
-        JSON.stringify(cached.value.review.decisions),
+        JSON.stringify(review.decisions),
       ),
     })}\n`,
   );
   return {
     output: materialized.output,
     priorReferences: materialized.priorReferences,
-    review: cached.value.review,
-    toolTrace: cached.value.toolTrace,
-    acceptedComparisons: cached.value.acceptedComparisons ?? [],
+    review,
+    toolTrace,
+    acceptedComparisons,
     priorDuplicateSignals: cached.value.priorDuplicateSignals ?? [],
     reviewInputHash: sha256(JSON.stringify(cacheKey)),
-    cacheHit: cached.cacheHit && kindReviewCacheHit && namingCacheHit,
+    cacheHit: cached.cacheHit && kindReviewCacheHit && namingCacheHit && collisionCacheHit,
     referentCount: items.length,
     referenceMap: materialized.referenceMap,
     mentionBindings: materialized.mentionBindings,

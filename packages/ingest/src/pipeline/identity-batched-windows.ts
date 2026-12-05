@@ -84,7 +84,7 @@ export function identityBatchedRequestArm(config: IngestionConfig): RequestArm {
 }
 
 /** Local Ollama, or the Gateway when the window model is a provider/model id. */
-function windowChatConfig(config: IngestionConfig, model: string) {
+export function windowChatConfig(config: IngestionConfig, model: string) {
   return model.includes("/")
     ? { ...config, LLM_CHAT_PROVIDER: "vercel-ai-gateway" as const, AI_GATEWAY_MODEL: model }
     : { ...config, LLM_CHAT_PROVIDER: "ollama" as const, OLLAMA_EXTRACTION_MODEL: model };
