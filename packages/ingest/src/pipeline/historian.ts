@@ -1049,10 +1049,14 @@ export class Historian {
         // per-search cost from O(corpus) into ~O(log corpus + N). The inner
         // probe over-fetches (annProbeLimit >> candidateLimit) so the
         // per-entity dedup and any post-filter attrition still yield enough
-        // distinct candidates; recall is verified identical to the full scan at
-        // the current corpus. At large corpus, restrictive post-filters can make
-        // HNSW under-return — raise hnsw.ef_search or enable pgvector>=0.8
-        // iterative index scan if candidate recall drops. This candidate set is
+        // distinct candidates. Measured December 5, 2026 on pgvector 0.8.0: the
+        // planner still seq-scans this query at 290 chapters (18k documents),
+        // so recall equals the exact scan. If it ever routes to HNSW, the
+        // post-filters (entity_name excluded, chapter, adjudication) can make
+        // the default ef_search=40 under-return; set hnsw.iterative_scan =
+        // strict_order for the query. Raising ef_search alone is not a fix: on
+        // a simplified probe it made the planner pick the index and return 34
+        // of 200 rows. This candidate set is
         // non-authoritative (the chapter identity reviewer adjudicates it) and
         // the lexical name path below is a recall backstop.
         let semantic: Array<{

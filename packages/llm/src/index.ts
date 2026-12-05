@@ -1545,9 +1545,11 @@ async function structuredChatAttempt<Output>(
       think: options.think ?? "low",
       numPredict: options.numPredict ?? 8_192,
       ...(options.numContext ? { numContext: options.numContext } : {}),
-      // Temperature remains zero for stable structured output, while each
-      // whole-operation retry gets a distinct deterministic path instead of
-      // reproducing the same exhausted response.
+      // Temperature remains zero for stable structured output. Each
+      // whole-operation retry sends a different seed, but at temperature 0
+      // that does not guarantee a different generation: identical content
+      // across six reseeded retries has been recorded. A retry is a fresh
+      // attempt, not a different decoding path.
       seed: options.seed ?? 42 + retryIndex,
       timeoutMs: options.timeoutMs,
       errorNamespace: "OLLAMA_STRUCTURED",
