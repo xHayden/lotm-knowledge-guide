@@ -478,3 +478,42 @@ measuring. None is validated against the model yet; their replays are queued
   The prior corpus already holds those duplicates, and the window cannot merge
   them (each entity continues at most one prior), so the repair recurs in
   later chapters.
+
+## December 5, morning: run f finishes Chapters 1–8
+
+Run f (`ce3c0c5`, `IDENTITY_BATCHED_REQUEST=decided`, otherwise run e's flags)
+finished all eight chapters at 09:24Z with no failure. Run e had stopped in
+Chapter 8 on an exhausted window output budget at an 84k-token prompt and
+needed a resume. Run f's largest Chapter 8 window prompt averaged 33k tokens.
+Scored against the same frozen reference (`ch1-21-20261203`, not human gold)
+with one script, `.data/closed-loop-runs/tools/report.sh`, which reproduces
+run e's earlier hand-made score exactly:
+
+| Chs 1–8 | run e | run f |
+|---|---|---|
+| cross-chapter P / R / F1 | 0.964 / 0.446 / 0.610 | 0.963 / 0.471 / 0.633 |
+| same, with the reader's duplicate union | 0.961 / 0.496 / 0.655 | 0.956 / 0.530 / 0.682 |
+| F1 without the protagonist (union) | 0.829 | 0.880 |
+| mean within-chapter F1 | 0.699 | 0.728 |
+| reference entities split / joined | 22 / 6 | 20 / 6 |
+| duplicate published titles | 13 | 10 |
+| model minutes, Chs 1–7 | 610.7 | 594.6 |
+| model minutes, Ch 8 | 220.6 (incl. failed attempt) | 106.4 |
+| window repairs | 8 | 18 |
+
+- Precision is unchanged and recall is up. This is one closed-loop run per
+  arm, so the recall gain is within run-to-run noise until repeated; the
+  result is "no regression, bounded prompt, no Chapter 8 failure".
+- Repairs are the cost. 13 of run f's 18 are one mention marked as continuing
+  two published pages that are really one entity. The same pair repeats in
+  each window of a chapter that meets it (Zhou Mingrui three times in
+  Chapter 6), because a duplicate recorded by an earlier window does not reach
+  the later windows' validation. Fewer duplicate pages should remove most of
+  these repairs; run g tests that.
+- The heading-collision selection on run f (no model call) picks 12 pairs in
+  7 chapters, covering 8 of the 10 duplicate title groups: Klein Moretti,
+  copper penny, Benson, the siblings' father, Zhou Mingrui, Annie, Susie and
+  the Admiral. Cabinet (government vs a cabinet) is correctly left out as
+  already distinguished; brass revolver is not selected.
+- Next: make `decided` the default after queue 7, whose Chapter 3 window step
+  still replays run e's `full` requests.
