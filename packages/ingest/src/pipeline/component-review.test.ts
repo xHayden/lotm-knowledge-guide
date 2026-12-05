@@ -7,6 +7,7 @@ import {
   boundReviewComponents,
   buildReviewComponents,
   componentReviewMaxCandidates,
+  componentReviewShadowClaims,
   componentReviewSingleCallSystemPrompt,
   componentReviewSystemPromptFor,
   componentReviewThink,
@@ -232,6 +233,43 @@ describe("terminal component review structure", () => {
     expect(componentReviewTurnBudget({ ...config, COMPONENT_REVIEW_THINK: "low" })).toBe(6_144);
     expect(componentReviewTurnBudget({ ...config, COMPONENT_REVIEW_THINK: "medium" })).toBeUndefined();
     expect(componentReviewTurnBudget({ ...config, COMPONENT_REVIEW_THINK: "low", COMPONENT_REVIEW_TURN_BUDGET: "0" })).toBeUndefined();
+  });
+
+  it("pairs each Jev shadow claim with its own bound part's review trace", () => {
+    const [entity] = buildReviewComponents(output, blocks).filter(
+      (component) => component.componentKind === "entity",
+    );
+    const observation = entity!.candidates.find((candidate) => candidate.candidateKind === "observation")!;
+    const long = {
+      ...entity!,
+      candidates: Array.from({ length: 40 }, (_, index) => ({ ...observation, candidateId: `o${index}` })),
+    };
+    // Formerly the shadow walked the unbounded components and took
+    // reviews[index]: here the 40-candidate component and the short one would
+    // have read the first and second parts' traces.
+    const parts = boundReviewComponents([long, entity!], 32);
+    expect(parts).toHaveLength(3);
+    const reviews = [...parts].reverse().map((part) => ({
+      componentHandle: part.handle,
+      toolTrace: [{ toolName: "get_component_source", arguments: {}, result: {
+        sourceBlocks: [{ blockId: part.handle, kind: "paragraph", text: `source of ${part.handle}` }],
+      } }],
+    }));
+    const claims = componentReviewShadowClaims({
+      parts, reviews, registry: new Map(), identityContext: true, persistentContext: true,
+    });
+    const partOf = new Map(parts.flatMap((part) => part.candidates.map((candidate, index) =>
+      [`${part.handle}/${candidate.candidateId}`, index] as const)));
+    for (const claim of claims) {
+      expect(claim.sourceBlocks.map((block) => block.blockId)).toEqual([claim.componentHandle]);
+      expect(partOf.has(`${claim.componentHandle}/${claim.candidateId}`)).toBe(true);
+    }
+    // Every claim candidate appears once; entity and designation stay out.
+    expect(claims.filter((claim) => /^o\d+$/u.test(claim.candidateId)).map((claim) => claim.candidateId).sort())
+      .toEqual(long.candidates.map((candidate) => candidate.candidateId).sort());
+    expect(() => componentReviewShadowClaims({
+      parts, reviews: reviews.slice(1), registry: new Map(), identityContext: true, persistentContext: true,
+    })).toThrow("COMPONENT_REVIEW_SHADOW_REVIEW_MISSING");
   });
 
   it("reviews every proposed relationship as its own edge component", () => {

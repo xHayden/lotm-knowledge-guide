@@ -1465,6 +1465,58 @@ function componentRegistry(input: {
   );
 }
 
+/**
+ * Jev shadow packets: each reviewed part with its own review's source and
+ * prior-tool trace, paired by component handle. Reviews run over the bound
+ * parts (boundReviewComponents), so pairing the unbounded components with
+ * reviews by position gave a split component's claims another part's trace
+ * and indexes. Observational only: it cannot change any acceptance.
+ */
+export function componentReviewShadowClaims(input: {
+  parts: readonly ReviewComponent[];
+  reviews: ReadonlyArray<{
+    componentHandle: string;
+    toolTrace: ReadonlyArray<{ toolName: string; arguments: unknown; result: unknown }>;
+  }>;
+  registry: ReadonlyMap<string, ComponentReviewRegistryEntry>;
+  identityContext: boolean;
+  persistentContext: boolean;
+}): JevShadowClaim[] {
+  const reviewByHandle = new Map(input.reviews.map((review) => [review.componentHandle, review]));
+  const claims: JevShadowClaim[] = [];
+  for (const component of input.parts) {
+    const review = reviewByHandle.get(component.handle);
+    if (!review) throw new Error("COMPONENT_REVIEW_SHADOW_REVIEW_MISSING");
+    const sourceBlocks = review.toolTrace
+      .filter((t) => t.toolName === "get_component_source")
+      .flatMap((t) =>
+        (t.result as { sourceBlocks: JevShadowClaim["sourceBlocks"] }).sourceBlocks,
+      )
+      .map(({ blockId, kind, text }) => ({ blockId, kind, text }));
+    const priorContext = review.toolTrace.filter((t) =>
+      t.toolName.startsWith("get_prior_component_"),
+    );
+    for (const [candidateIndex, candidate] of component.candidates.entries()) {
+      if (
+        candidate.candidateKind === "entity" ||
+        candidate.candidateKind === "designation" ||
+        (candidate.candidateKind === "relationship" &&
+          candidate.value.predicate === "same_identity_as")
+      ) continue;
+      claims.push({
+        candidateId: candidate.candidateId,
+        componentHandle: component.handle,
+        manifest: safeCandidateManifest(candidate, candidateIndex, input.registry,
+          input.identityContext, input.persistentContext),
+        evidenceQuote: candidate.evidenceQuote,
+        sourceBlocks,
+        priorContext,
+      });
+    }
+  }
+  return claims;
+}
+
 async function reviewComponents(input: {
   config: IngestionConfig;
   historian: Historian;
@@ -1582,39 +1634,15 @@ export async function reviewExtractionComponents(input: {
   // verdict in its model state. It cannot change finalAcceptedCandidateIds.
   let jevShadow: Awaited<ReturnType<typeof runJevClaimShadow>>;
   try {
-    const shadowClaims: JevShadowClaim[] = [];
-    if (input.config.JEV_CLAIM_SHADOW === "1") {
-      for (const [index, component] of components.entries()) {
-        const trace = reviews[index]!.toolTrace;
-        const sourceBlocks = trace
-          .filter((t) => t.toolName === "get_component_source")
-          .flatMap((t) =>
-            (t.result as { sourceBlocks: JevShadowClaim["sourceBlocks"] }).sourceBlocks,
-          )
-          .map(({ blockId, kind, text }) => ({ blockId, kind, text }));
-        const priorContext = trace.filter((t) =>
-          t.toolName.startsWith("get_prior_component_"),
-        );
-        for (const [candidateIndex, candidate] of component.candidates.entries()) {
-          if (
-            candidate.candidateKind === "entity" ||
-            candidate.candidateKind === "designation" ||
-            (candidate.candidateKind === "relationship" &&
-              candidate.value.predicate === "same_identity_as")
-          ) continue;
-          shadowClaims.push({
-            candidateId: candidate.candidateId,
-            componentHandle: component.handle,
-            manifest: safeCandidateManifest(candidate, candidateIndex, registry,
-              input.config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0",
-              input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0"),
-            evidenceQuote: candidate.evidenceQuote,
-            sourceBlocks,
-            priorContext,
-          });
-        }
-      }
-    }
+    const shadowClaims = input.config.JEV_CLAIM_SHADOW === "1"
+      ? componentReviewShadowClaims({
+        parts: boundReviewComponents(components, componentReviewMaxCandidates(input.config)),
+        reviews,
+        registry,
+        identityContext: input.config.COMPONENT_REVIEW_IDENTITY_CONTEXT !== "0",
+        persistentContext: input.config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0",
+      })
+      : [];
     jevShadow = await runJevClaimShadow({
       config: input.config,
       chapter: input.chapter,
