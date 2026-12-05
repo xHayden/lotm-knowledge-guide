@@ -478,3 +478,40 @@ measuring. None is validated against the model yet; their replays are queued
   The prior corpus already holds those duplicates, and the window cannot merge
   them (each entity continues at most one prior), so the repair recurs in
   later chapters.
+
+## December 5, morning: heading collisions as an identity router (exp/heading-collision)
+
+- **Where run e's duplicate pages come from.** The window decides a
+  description ("elder brother", "medium-built figure", "golden retriever")
+  `new` with an empty `cmp`, although its own meaning names the entity
+  ("Klein's elder brother, Benson."). Naming then heads the new object with
+  that name. Run e's 13 duplicate-title groups by Chapter 8 (two Klein
+  Moretti, two Benson, three Melissa, Roselle Gustav, Annie, Susie, the Prime
+  Minister) all have this shape except one real namesake (Cabinet the
+  government vs a cabinet). The reviewed-duplicate record catches about half,
+  one chapter late, through a repair turn each time.
+- **Router.** Equal headings after naming (`identityText` equality) select a
+  pair; the window model answers same/different/uncertain; only same adds a
+  cmp row and the window assembly rebuilds the partition. Pairs the windows
+  already marked different are never asked. Flag
+  `IDENTITY_HEADING_COLLISION_REVIEW`, default off.
+- **Replay on run e (13 production pairs, 3 runs each, all unanimous).**
+  - v1 showed the shared heading. Every pair came back same, and so did 6 of 7
+    pairs the windows had kept apart, including a daughter's "Father" joined
+    to the Moretti siblings' father with an invented reason.
+  - v2 hides the heading and asks for each side's description before the
+    verdict. Production pairs: 10 correct joins (Klein, Benson, Melissa x3,
+    the notebook, the mirror persona, Annie, Susie, the Prime Minister), the
+    second notebook prior uncertain (one entity cannot continue two priors),
+    Roselle Gustav vs "the Consul of that era" now different (a miss: the
+    windows' own meaning called the Consul "the title Roselle held"), and the
+    specific coin joined to the copper-penny currency (doubtful by the scope
+    rules, though the windows later reported the same pair as a duplicate).
+  - Negatives: 22 window-different pairs sharing a word and a kind (brother
+    vs Klein, Southern vs Northern Continent, one- vs five-soli notes, two
+    revolver priors, district vs city, hats, lamps): 20 different, 2
+    uncertain, no join. Cabinet vs cabinet stayed different. The "Father"
+    pair still joins under v2; production never asks it because the windows
+    marked it different.
+- **Status.** Not adopted. Validation is a closed-loop run against run f:
+  duplicate titles, identity F1 against the frozen labels, and repairs.

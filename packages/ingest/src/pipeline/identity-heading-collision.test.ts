@@ -76,7 +76,7 @@ describe("selectHeadingCollisions", () => {
 
 describe("applyHeadingCollisionVerdicts", () => {
   const { collisions } = selectHeadingCollisions(chapter, decisions, components);
-  const verdict = (rel: "same" | "different" | "uncertain") => ({ why: "The source calls him Benson.", rel });
+  const verdict = (rel: "same" | "different" | "uncertain") => ({ a: "a person: Klein's elder brother", b: "a person: Benson, Klein's elder brother", rel });
 
   it("changes nothing without a same verdict", () => {
     const verdicts = Object.fromEntries(collisions.map((c) => [c.key, verdict("uncertain")]));
@@ -133,7 +133,9 @@ describe("buildHeadingCollisionMessages", () => {
   const [system, user] = buildHeadingCollisionMessages(chapter, decisions, collisions.slice(0, 1));
   const packet = JSON.parse(user!.content);
 
-  it("shows the pair with the owner's meanings, the prior card and nearby source only", () => {
+  it("shows the pair with the owner's meanings, the prior card and nearby source only, never the heading", () => {
+    expect(packet.pairs[0].heading).toBeUndefined();
+    expect(user!.content).not.toContain("\"heading\"");
     expect(system!.content).toBe(headingCollisionPrompt);
     expect(headingCollisionPrompt).toContain("Preserve referent scope.");
     expect(packet.pairs[0].a.occurrences).toEqual([{ r: "r2", text: "elder brother", b: "b6", quote: "elder brother", m: "Klein's elder brother, Benson." }]);
@@ -145,8 +147,8 @@ describe("buildHeadingCollisionMessages", () => {
 
   it("requires exactly one verdict per pair", () => {
     const schema = headingCollisionOutputSchema(collisions.slice(0, 2));
-    expect(schema.safeParse({ k1: { why: "x", rel: "same" } }).success).toBe(false);
-    expect(schema.safeParse({ k1: { why: "x", rel: "same" }, k2: { why: "y", rel: "different" } }).success).toBe(true);
-    expect(schema.safeParse({ k1: { why: "x", rel: "same" }, k2: { why: "y", rel: "different" }, k3: { why: "z", rel: "same" } }).success).toBe(false);
+    expect(schema.safeParse({ k1: { a: "x", b: "x", rel: "same" } }).success).toBe(false);
+    expect(schema.safeParse({ k1: { a: "x", b: "x", rel: "same" }, k2: { a: "y", b: "y", rel: "different" } }).success).toBe(true);
+    expect(schema.safeParse({ k1: { a: "x", b: "x", rel: "same" }, k2: { a: "y", b: "y", rel: "different" }, k3: { a: "z", b: "z", rel: "same" } }).success).toBe(false);
   });
 });

@@ -62,7 +62,7 @@ async function review(collisionVerdict: "same" | "uncertain", flag: "0" | "1" = 
     const system = request.messages[0]!.content;
     if (system.startsWith(headingCollisionPrompt)) {
       const pairs = JSON.parse(request.messages[1]!.content).pairs as Array<{ pair: string }>;
-      return Object.fromEntries(pairs.map((p) => [p.pair, { why: "The elder brother is named Benson.", rel: collisionVerdict }]));
+      return Object.fromEntries(pairs.map((p) => [p.pair, { a: "a person: Klein's elder brother", b: "a person: Benson", rel: collisionVerdict }]));
     }
     const admission = system.startsWith(objectNamingAdmissionPrompt);
     if (admission || system.startsWith(objectNamingHeadingPrompt)) {

@@ -18,6 +18,9 @@
 //             local window model with the production options; --controls
 //             also asks the windows' already-distinguished pairs, which must
 //             come back different (they are never asked in production).
+//             --negatives N adds up to N pairs per chapter that the windows
+//             marked different and whose texts share a word and a kind
+//             (offline control selection only), asked the same way.
 //             Private output goes to --out (must not exist).
 //
 // Run from packages/ingest:
@@ -33,6 +36,7 @@ const { values } = parseArgs({ options: {
   export: { type: "string" }, sessions: { type: "string" }, chapters: { type: "string" },
   from: { type: "string" }, to: { type: "string" }, arm: { type: "string", default: "" },
   send: { type: "boolean" }, controls: { type: "boolean" }, repeats: { type: "string", default: "3" },
+  negatives: { type: "string", default: "0" },
   out: { type: "string" }, model: { type: "string", default: "inkling-2-mini:26b-a5b-nvfp4" },
 } });
 if (!values.export || !values.sessions || !values.chapters || !values.from || !values.to)
@@ -149,10 +153,36 @@ for (const n of chapters) {
   const { collisions, distinguished } = hc.selectHeadingCollisions(chapter, decisions, components);
   const messages = collisions.length ? hc.buildHeadingCollisionMessages(chapter, decisions, collisions) : null;
   const controlPairs = distinguished.map((d, i) => ({ ...d, key: `k${i + 1}` }));
+  // Offline negatives: window different rows between same-kind sides sharing a word.
+  if (Number(values.negatives) > 0) {
+    const componentOf = new Map(components.flatMap((c) => c.members.map((r) => [r, c])));
+    const priorComponent = new Map(components.filter((c) => c.prior).map((c) => [c.prior, c]));
+    const words = (t) => new Set(core.identityText(t).split(" ").filter((w) => w.length > 2));
+    const ref = new Map(chapter.referents.map((r) => [r.r, r]));
+    const prior = new Map(chapter.priors.map((p) => [p.p, p]));
+    const seen = new Set(controlPairs.map((c) => [c.a.prior ?? c.a.members[0], c.b.prior ?? c.b.members[0]].sort().join("|")));
+    let added = 0;
+    for (const d of decisions) for (const row of d.cmp) {
+      if (row.rel !== "different" || added >= Number(values.negatives)) continue;
+      const left = componentOf.get(d.r); if (!left) continue;
+      const other = row.h.startsWith("p") ? prior.get(row.h) : ref.get(row.h);
+      const otherText = row.h.startsWith("p") ? other?.name : other?.text;
+      if (!other || other.kind !== ref.get(d.r).kind) continue;
+      const shared = [...words(ref.get(d.r).text)].some((w) => words(otherText).has(w));
+      if (!shared) continue;
+      const right = row.h.startsWith("p") ? { members: priorComponent.get(row.h)?.members ?? [], prior: row.h } : componentOf.get(row.h);
+      if (!right || right === left || (left.prior && left.prior === right.prior)) continue;
+      const a = { members: [...left.members], prior: left.prior }, b = { members: [...right.members], prior: right.prior ?? null };
+      const id = [a.prior ?? a.members[0], b.prior ?? b.members[0]].sort().join("|");
+      if (seen.has(id)) continue;
+      seen.add(id); added++;
+      controlPairs.push({ key: `k${controlPairs.length + 1}`, heading: `(negative) ${ref.get(d.r).text} / ${otherText}`, a, b });
+    }
+  }
   const controlMessages = values.controls && controlPairs.length ? hc.buildHeadingCollisionMessages(chapter, decisions, controlPairs) : null;
   console.log(`== ch${n}: artifact ${artifact.slice(0, 10)}, ${components.length} named components (${outputs.length} naming outputs, ${unnamed.length} new without heading), ${collisions.length} pairs, ${distinguished.length} distinguished, request ${messages ? messages[1].content.length : 0} chars`);
   for (const c of collisions) console.log(`  ${c.key} "${c.heading}": ${describe(chapter, c.a)}  <->  ${describe(chapter, c.b)}`);
-  for (const d of distinguished) console.log(`  (different) "${d.heading}": ${describe(chapter, d.a)}  <->  ${describe(chapter, d.b)}`);
+  for (const d of controlPairs) console.log(`  control ${d.key} "${d.heading}": ${describe(chapter, d.a)}  <->  ${describe(chapter, d.b)}`);
   plans.push({ chapter: n, artifact, collisions, distinguished, messages, controlPairs, controlMessages });
 }
 
