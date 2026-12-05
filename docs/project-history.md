@@ -566,3 +566,45 @@ still needs the three-repeat battery.
   control was byte-deterministic) and naming-prefix Chapter 3 (no time gain on
   Chapter 6, and Chapter 3's plain arm was already measured). This saved about
   4.5 GPU-hours.
+
+## December 5, evening: observation wording, think switches, and the `decided` default
+
+- **`decided` is now the default window request (`59c25b3`).** Run f
+  (Chapters 1–8 on inkling) bounded every window prompt by its chapter
+  (largest, Chapter 8: about 33k tokens) with no score regression against run
+  e, whose growing `full` conversation reached 84–88k tokens and exhausted a
+  Chapter 8 budget. `IDENTITY_BATCHED_REQUEST=full` restores the old request.
+- **A think-level switch forces a full prefill, but almost never happens.**
+  On the MLX runner an 8.4k-token prompt re-sent at the same think level took
+  0.47 s to prefill; the same prompt after a `low` → `false` switch took about
+  12 s. Component review switches only on `force_final`, which run f hit once
+  in eight chapters, so no change is needed.
+- **Observation-wording arms (rejected).** Chapters 6 and 3 were extracted on
+  inkling under four observation prompts, and each set was reviewed three times
+  by Luna with a fresh review cache per pass. An observation counts as accepted
+  when at least two passes accept it.
+
+  | arm | Ch 6 accepted / entities / split | Ch 3 accepted / entities / split |
+  |---|---|---|
+  | base (current) | 30 of 62 / 14 / 14 | 52 of 96 / 21 / 27 |
+  | remove the per-topic anchor | 25 of 59 / 11 / 5 | 35 of 81 / 11 / 9 |
+  | remove + ownership sentence (`bind`) | 53 of 68 / 8 / 6 | 52 of 76 / 14 / 14 |
+  | ownership sentence only (`bindOnly`) | 39 of 59 / 8 / 5 | 53 of 75 / 18 / 15 |
+
+  The ownership sentence ("an action, thought or feeling belongs to whoever
+  performs it") raises acceptance by moving background knowledge onto the
+  speaker: under `bind` the Sailor and Spectator potion descriptions land on
+  the person explaining them, and on Chapter 3 the Churches, the Beyonders and
+  the orthodox gods lose their observations. `bindOnly` still loses the
+  potions. Both are rejected because they drop real topic knowledge.
+- **The reviewer is unstable on base observations.** Luna's verdict changed
+  between passes for 23–28% of base observations, against 8–20% under the
+  arms whose owners are clearer. A single production pass therefore decides a
+  quarter of the unclear-owner observations close to a coin flip. The next arm
+  (`bindTopic`) keeps the ownership sentence but adds that what a speaker
+  states about a topic belongs to that topic.
+- Run g (run f plus `IDENTITY_HEADING_COLLISION_REVIEW=1`) started at 17:09Z.
+  Its heading-collision review joined Klein Moretti with the figure in the
+  mirror on Chapter 1 (correct) and the coin Zhou Mingrui takes out with the
+  copper penny currency on Chapter 2 (an instance joined to its type; run f
+  published two "copper penny" pages). The full score comes when run g ends.
