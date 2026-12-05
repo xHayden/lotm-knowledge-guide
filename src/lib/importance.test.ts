@@ -47,3 +47,26 @@ describe("readerTopicSignals visibility", () => {
     expect(visibility.get("sefirah")).toBe("article");
   });
 });
+
+// The wiki prior knows the whole book: it may order pages, but not list one.
+// Reference corpus, Chapter 5: a provisional "Animal trainer" with no edges
+// was indexed only because a wiki page carries that name.
+describe("readerTopicSignals and the wiki prior", () => {
+  const topic = { entityId: "trainer", name: "Animal trainer", sourceName: "Animal trainer", nameKind: "provisional", kind: "person" };
+
+  it("ranks by the wiki prior but does not list a page because of it", async () => {
+    const { visibility, importance } = await readerTopicSignals({} as never, [topic]);
+    expect(visibility.get("trainer")).toBe("hide");
+    expect(importance.get("trainer")).toBeGreaterThan(0);
+  });
+
+  it("restores the wiki rescue with READER_VISIBILITY_WITHOUT_WIKI=0", async () => {
+    vi.stubEnv("READER_VISIBILITY_WITHOUT_WIKI", "0");
+    try {
+      const { visibility } = await readerTopicSignals({} as never, [topic]);
+      expect(visibility.get("trainer")).toBe("article");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

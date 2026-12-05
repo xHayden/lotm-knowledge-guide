@@ -137,7 +137,12 @@ export async function readerTopicSignals(
         headingNameKind: topic.nameKind,
         kind: topic.kind,
         connectionCount,
-        wikiPresent,
+        // The wiki prior knows the whole book, so it may order pages but not
+        // decide which ones the index lists: a minor Chapter 3 figure with a
+        // wiki page would otherwise be listed because of what comes later.
+        // READER_VISIBILITY_WITHOUT_WIKI=0 restores the wiki rescue.
+        wikiPresent:
+          process.env.READER_VISIBILITY_WITHOUT_WIKI === "0" && wikiPresent,
         ledgerTruncated: truncated,
       }),
     );
