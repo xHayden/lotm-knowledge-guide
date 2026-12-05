@@ -24,6 +24,7 @@ import {
   type ReaderEntityPage,
 } from "@lotm/db";
 import { and, desc, eq, lte, sql } from "drizzle-orm";
+import { stillRunningRun } from "./run-state";
 import { z } from "zod";
 import type { IngestionConfig } from "../config";
 import {
@@ -4347,7 +4348,7 @@ export async function backfillPublishedSnapshots(
                 : baseDiagnosticCode,
               finishedAt: new Date(),
             })
-            .where(eq(ingestionRuns.id, run.id));
+            .where(stillRunningRun(run.id));
           snapshotsFailed += batch.length;
           reportSnapshotProgress({
             chapter,

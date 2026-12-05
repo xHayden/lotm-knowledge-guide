@@ -39,6 +39,7 @@ import {
   lte,
   sql,
 } from "drizzle-orm";
+import { stillRunningRun } from "./run-state";
 import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { moduleSourceFingerprint, sha256 } from "../lib/hash";
@@ -1837,7 +1838,7 @@ export async function ingestChapterRange(
             diagnosticCode,
             finishedAt: new Date(),
           })
-          .where(eq(ingestionRuns.id, run.id));
+          .where(stillRunningRun(run.id));
         throw new Error(diagnosticCode, { cause: error });
       }
       }));
@@ -1959,7 +1960,7 @@ export async function publishImportedImages(
             diagnosticCode,
             finishedAt: new Date(),
           })
-          .where(eq(ingestionRuns.id, run.id));
+          .where(stillRunningRun(run.id));
         throw new Error(diagnosticCode);
       }
     }

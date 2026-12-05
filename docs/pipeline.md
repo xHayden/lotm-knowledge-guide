@@ -1404,7 +1404,12 @@ degrades gracefully to what its log contains.
 | After reader activation | `C=N`, `R=N` | Start N+1 |
 
 The writer lock prevents overlapping compilers. PID files are operator state;
-database cursors and run rows are durable truth.
+database cursors and run rows are durable truth. A publication transaction can
+commit and still raise on the client (for example, a dropped connection before
+the commit acknowledgement). Chapter, image-backfill and snapshot failure
+writes therefore update a run only while it is still `running`, so a committed
+`succeeded` run is never relabelled `failed`; the reader and identity cards
+select succeeded runs.
 
 ## Sensitive boundaries
 
