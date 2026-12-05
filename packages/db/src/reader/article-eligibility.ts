@@ -46,12 +46,6 @@ export interface ArticleVisibilitySignals {
   connectionCount: number;
   /** Whether the external wiki relevance prior matched this name. */
   wikiPresent: boolean;
-  /**
-   * True when the edge ledger was truncated, so `connectionCount` under-reports
-   * and a zero cannot be trusted. Treated as "has a signal" so nothing is hidden
-   * on an unreliable zero — the scaling correction from the design review.
-   */
-  ledgerTruncated: boolean;
 }
 
 /**
@@ -70,9 +64,9 @@ export interface ArticleVisibilitySignals {
  * incidental edges (a copper penny inserted into a meter twelve times is still
  * not an article): calendar/currency noise and plural collectives are decided by
  * their heading alone, spared only by a wiki match. For the remaining borderline
- * cases — a singular anaphor or an unused ingredient — any real edge (or an
- * untrustworthy truncated degree) keeps it as an article. Because it is
- * recomputed at every chapter boundary, a real entity is auto-promoted the
+ * cases — a singular anaphor or an unused ingredient — any real edge keeps it
+ * as an article. Because it is recomputed at every chapter boundary, a real
+ * entity is auto-promoted the
  * moment it connects or matches the wiki and can never be permanently lost.
  * Heading-only by design: the selected heading already prefers a real `name`,
  * so a noise/descriptor heading is a reliable, cheap proxy for a noise entity.
@@ -97,19 +91,18 @@ export function classifyArticleVisibility(
     return "hide";
   }
   // A generic descriptive referent (provisional heading, no proper-noun token)
-  // is not a named entity; a couple of incidental edges do not make it one. A
-  // truncated ledger makes a low degree untrustworthy, so skip it then.
+  // is not a named entity; a couple of incidental edges do not make it one.
+  // The degree is an uncapped count over every visible edge, so a low value
+  // is trustworthy at any chapter.
   if (
     signals.headingNameKind === "provisional" &&
     !hasProperNounToken(signals.heading) &&
-    !signals.ledgerTruncated &&
     signals.connectionCount < GENERIC_REFERENT_MAX_DEGREE
   ) {
     return "hide";
   }
-  // Beyond here a genuine connection rescues the entity; a truncated ledger
-  // makes a zero untrustworthy, so treat it as connected (do not hide).
-  if (signals.connectionCount > 0 || signals.ledgerTruncated) return "article";
+  // Beyond here a genuine connection rescues the entity.
+  if (signals.connectionCount > 0) return "article";
   if (
     isDescriptorDesignation(signals.heading) ||
     isConjunctionPairDesignation(signals.heading)

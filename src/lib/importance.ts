@@ -1,6 +1,6 @@
 import {
   classifyArticleVisibility,
-  getVisibleReaderEdgeLedger,
+  getVisibleReaderEdgeEndpointCounts,
   normalizeReaderTopicKey,
   readerImportanceScore,
   resolveReaderIdentityIndex,
@@ -22,39 +22,34 @@ type ReaderTopicRef = {
   nameKind?: string | null;
 };
 
-interface DegreeSignals {
-  degree: Map<string, number>;
-  truncated: boolean;
-}
-
 // Chapter-gated edge degree per reader page, computed once per render. Both
-// importance and article visibility read from it, so a single ledger query
-// feeds both. Edge endpoints are raw entity IDs while topics are merged pages
-// (canonical IDs), so each endpoint is mapped to its page first; otherwise a
-// merged page counted only its canonical member's edges (run f, Chapter 8:
-// the protagonist's 391-fact page scored 6). An edge inside one page is not a
-// connection to another page.
+// importance and article visibility read from it, so one counted query with
+// no row cap feeds both. Edge endpoints are raw entity IDs while topics are
+// merged pages (canonical IDs), so each endpoint is mapped to its page first;
+// otherwise a merged page counted only its canonical member's edges (run f,
+// Chapter 8: the protagonist's 391-fact page scored 6). An edge inside one
+// page is not a connection to another page.
 async function loadDegreeSignals(
   scope: ReaderScope,
   topics: ReadonlyArray<ReaderTopicRef>,
-): Promise<DegreeSignals> {
-  const [edgeLedger, identity] = await Promise.all([
-    getVisibleReaderEdgeLedger(db, scope),
+): Promise<Map<string, number>> {
+  const [edgeCounts, identity] = await Promise.all([
+    getVisibleReaderEdgeEndpointCounts(db, scope),
     resolveReaderIdentityIndex(
       db,
       scope,
       topics.map((topic) => ({ entityId: topic.entityId, name: topic.sourceName ?? topic.name })),
     ),
   ]);
-  return {
-    degree: pageDegree(edgeLedger.rows, (entityId) => identity.canonicalEntityId(entityId)),
-    truncated: edgeLedger.truncated,
-  };
+  return pageDegree(edgeCounts, (entityId) => identity.canonicalEntityId(entityId));
 }
 
-/** Edge count per reader page; mechanical counting over the identity index. */
+/**
+ * Edge count per reader page; mechanical counting over the identity index.
+ * `count` is how many edges share the endpoint pair (1 when absent).
+ */
 export function pageDegree(
-  edges: ReadonlyArray<{ sourceEntityId: string; targetEntityId: string | null }>,
+  edges: ReadonlyArray<{ sourceEntityId: string; targetEntityId: string | null; count?: number }>,
   pageOf: (entityId: string) => string,
 ): Map<string, number> {
   const degree = new Map<string, number>();
@@ -62,8 +57,9 @@ export function pageDegree(
     const source = pageOf(edge.sourceEntityId);
     const target = edge.targetEntityId ? pageOf(edge.targetEntityId) : null;
     if (target === source) continue;
-    degree.set(source, (degree.get(source) ?? 0) + 1);
-    if (target) degree.set(target, (degree.get(target) ?? 0) + 1);
+    const count = edge.count ?? 1;
+    degree.set(source, (degree.get(source) ?? 0) + count);
+    if (target) degree.set(target, (degree.get(target) ?? 0) + count);
   }
   return degree;
 }
@@ -82,7 +78,7 @@ export async function readerImportanceByEntity(
   scope: ReaderScope,
   topics: ReadonlyArray<ReaderTopicRef>,
 ): Promise<Map<string, number>> {
-  const { degree } = await loadDegreeSignals(scope, topics);
+  const degree = await loadDegreeSignals(scope, topics);
   return new Map(
     topics.map((topic) => {
       const wikiDensity = wikiDensityFor(topic.name);
@@ -111,7 +107,7 @@ export async function readerTopicSignals(
   importance: Map<string, number>;
   visibility: Map<string, ReaderArticleVisibility>;
 }> {
-  const { degree, truncated } = await loadDegreeSignals(scope, topics);
+  const degree = await loadDegreeSignals(scope, topics);
   const importance = new Map<string, number>();
   const visibility = new Map<string, ReaderArticleVisibility>();
   for (const topic of topics) {
@@ -143,7 +139,6 @@ export async function readerTopicSignals(
         // READER_VISIBILITY_WITHOUT_WIKI=0 restores the wiki rescue.
         wikiPresent:
           process.env.READER_VISIBILITY_WITHOUT_WIKI === "0" && wikiPresent,
-        ledgerTruncated: truncated,
       }),
     );
   }

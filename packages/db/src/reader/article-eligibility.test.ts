@@ -4,7 +4,6 @@ import { classifyArticleVisibility } from "./article-eligibility";
 const base = {
   connectionCount: 0,
   wikiPresent: false,
-  ledgerTruncated: false,
 };
 
 describe("classifyArticleVisibility", () => {
@@ -41,13 +40,6 @@ describe("classifyArticleVisibility", () => {
         ...base,
         heading: "Steam and Machinery",
         connectionCount: 2,
-      }),
-    ).toBe("article");
-    expect(
-      classifyArticleVisibility({
-        ...base,
-        heading: "Steam and Machinery",
-        ledgerTruncated: true,
       }),
     ).toBe("article");
   });
@@ -144,12 +136,6 @@ describe("classifyArticleVisibility", () => {
   it("spares even a noise-looking heading on a wiki match", () => {
     expect(
       classifyArticleVisibility({ ...base, heading: "copper penny", wikiPresent: true }),
-    ).toBe("article");
-  });
-
-  it("does not hide a singular anaphor on an untrustworthy truncated degree", () => {
-    expect(
-      classifyArticleVisibility({ ...base, heading: "the man", ledgerTruncated: true }),
     ).toBe("article");
   });
 });

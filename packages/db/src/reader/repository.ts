@@ -305,6 +305,74 @@ export async function getVisibleReaderEdgeLedger(
   };
 }
 
+export interface ReaderEdgeEndpointCount {
+  sourceEntityId: string;
+  targetEntityId: string;
+  count: number;
+}
+
+/**
+ * The same visible edges as `getVisibleReaderEdgeLedger`, counted per
+ * endpoint pair instead of listed, with no row cap. Ranking and index
+ * visibility need only how many edges touch a page. The ledger's earliest
+ * 1,500 rows would cover only about the first 40 chapters at run f's rate, and
+ * a truncated ledger switched off every degree-based hide.
+ */
+export async function getVisibleReaderEdgeEndpointCounts(
+  db: Database,
+  scope: ReaderScope,
+): Promise<ReaderEdgeEndpointCount[]> {
+  const [relationshipRows, structuredRows] = await Promise.all([
+    db
+      .select({
+        sourceEntityId: relationshipObservations.subjectEntityId,
+        targetEntityId: relationshipObservations.objectEntityId,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(relationshipObservations)
+      .where(
+        and(
+          eq(relationshipObservations.bookId, scope.bookId),
+          eq(relationshipObservations.publicationState, PUBLISHED),
+          lte(relationshipObservations.visibleFromChapter, scope.chapter),
+          activeClaimSql("relationship", relationshipObservations.id),
+        ),
+      )
+      .groupBy(
+        relationshipObservations.subjectEntityId,
+        relationshipObservations.objectEntityId,
+      ),
+    db
+      .select({
+        sourceEntityId: structuredObservations.subjectEntityId,
+        targetEntityId: structuredObservations.relatedEntityId,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(structuredObservations)
+      .where(
+        and(
+          eq(structuredObservations.bookId, scope.bookId),
+          isNotNull(structuredObservations.relatedEntityId),
+          eq(structuredObservations.publicationState, PUBLISHED),
+          lte(structuredObservations.visibleFromChapter, scope.chapter),
+          activeClaimSql("structured_detail", structuredObservations.id),
+        ),
+      )
+      .groupBy(
+        structuredObservations.subjectEntityId,
+        structuredObservations.relatedEntityId,
+      ),
+  ]);
+  return [
+    ...relationshipRows,
+    ...structuredRows.flatMap((row) =>
+      row.targetEntityId
+        ? [{ ...row, targetEntityId: row.targetEntityId }]
+        : [],
+    ),
+  ];
+}
+
 /**
  * The whole relationship graph visible at the reader's boundary.
  *

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/database", () => ({ db: {} }));
 vi.mock("@lotm/db", async (original) => ({
   ...await original<typeof import("@lotm/db")>(),
-  getVisibleReaderEdgeLedger: async () => ({ rows: [], truncated: false }),
+  getVisibleReaderEdgeEndpointCounts: async () => [],
   resolveReaderIdentityIndex: async () => ({ canonicalEntityId: (entityId: string) => entityId }),
 }));
 const { pageDegree, readerTopicSignals } = await import("./importance");
@@ -23,6 +23,15 @@ describe("pageDegree", () => {
     expect(degree.get("zhou")).toBe(3);
     expect(degree.has("fool")).toBe(false);
     expect(degree.get("audrey")).toBe(1);
+  });
+
+  it("adds the counted edges of an endpoint pair", () => {
+    const degree = pageDegree([
+      { sourceEntityId: "fool", targetEntityId: "audrey", count: 4 },
+      { sourceEntityId: "zhou", targetEntityId: "audrey" },
+    ], pageOf);
+    expect(degree.get("zhou")).toBe(5);
+    expect(degree.get("audrey")).toBe(5);
   });
 
   it("does not count an edge between two members of one page", () => {
