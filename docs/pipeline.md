@@ -504,8 +504,9 @@ It is the same identity owner, not a second authority. It requires the
 comparison owner, fail-closed review and shared prior handles. Any other
 combination throws at provenance setup instead of falling back.
 `IDENTITY_BATCHED_WINDOWS_MODEL` selects the window model; it defaults to
-`OLLAMA_EXTRACTION_MODEL`. A provider/model id (containing `/`) runs the
-windows through the Gateway transport; anything else through local Ollama.
+`OLLAMA_EXTRACTION_MODEL`. An explicitly set provider/model id (containing `/`)
+runs the windows through the Gateway transport; anything else, including an
+inherited local model whose Ollama name contains `/`, runs through local Ollama.
 
 The chapter's source blocks and referent inventory form one shared, cacheable
 prefix. The referents are decided in windows of about 20, cut only between

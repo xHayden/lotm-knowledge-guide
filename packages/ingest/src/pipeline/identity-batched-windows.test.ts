@@ -11,6 +11,7 @@ import {
   buildBatchedChapterInput,
   identityBatchedPriorDuplicatesEnabled,
   identityBatchedRequestArm,
+  windowChatConfig,
   identityBatchedWindowsEnabled,
   signalToReviewHandles,
   toReviewHandles,
@@ -130,6 +131,17 @@ describe("batched identity windows", () => {
     expect(identityBatchedRequestArm({ ...identityReviewTestConfig, IDENTITY_BATCHED_REQUEST: "full" })).toEqual({});
     expect(identityBatchedRequestArm({ ...identityReviewTestConfig, IDENTITY_BATCHED_REQUEST: "decided" })).toEqual({ decidedList: true });
     expect(identityBatchedRequestArm({ ...identityReviewTestConfig, IDENTITY_BATCHED_REQUEST: "compact" })).toEqual({ compact: true });
+  });
+
+  it("keeps an inherited local window model local even when its name has a slash", () => {
+    const local = { ...identityReviewTestConfig, OLLAMA_EXTRACTION_MODEL: "hf.co/someone/model:q4" };
+    expect(windowChatConfig(local, local.OLLAMA_EXTRACTION_MODEL).LLM_CHAT_PROVIDER).toBe("ollama");
+    const explicit = { ...identityReviewTestConfig, IDENTITY_BATCHED_WINDOWS_MODEL: "openai/gpt-6-luna" };
+    const gateway = windowChatConfig(explicit, "openai/gpt-6-luna");
+    expect(gateway.LLM_CHAT_PROVIDER).toBe("vercel-ai-gateway");
+    expect(gateway.AI_GATEWAY_MODEL).toBe("openai/gpt-6-luna");
+    const explicitLocal = { ...identityReviewTestConfig, IDENTITY_BATCHED_WINDOWS_MODEL: "inkling-2-mini:26b-a5b-nvfp4" };
+    expect(windowChatConfig(explicitLocal, "inkling-2-mini:26b-a5b-nvfp4").LLM_CHAT_PROVIDER).toBe("ollama");
   });
 
   it("renders review items as the validated window input with a handle bijection", () => {

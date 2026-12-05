@@ -83,9 +83,15 @@ export function identityBatchedRequestArm(config: IngestionConfig): RequestArm {
   return config.IDENTITY_MUST_COMPARE_CAP === "0" ? { ...shape, uncappedMustCompare: true } : shape;
 }
 
-/** Local Ollama, or the Gateway when the window model is a provider/model id. */
-function windowChatConfig(config: IngestionConfig, model: string) {
-  return model.includes("/")
+/**
+ * Local Ollama, or the Gateway when IDENTITY_BATCHED_WINDOWS_MODEL is
+ * explicitly set to a provider/model id. The inherited default (the
+ * pipeline's local text model) always stays local: Ollama names may contain
+ * "/" too (hf.co/…, namespace/model), and a slash alone must never route a
+ * local run to a paid provider.
+ */
+export function windowChatConfig(config: IngestionConfig, model: string) {
+  return config.IDENTITY_BATCHED_WINDOWS_MODEL !== undefined && model.includes("/")
     ? { ...config, LLM_CHAT_PROVIDER: "vercel-ai-gateway" as const, AI_GATEWAY_MODEL: model }
     : { ...config, LLM_CHAT_PROVIDER: "ollama" as const, OLLAMA_EXTRACTION_MODEL: model };
 }
