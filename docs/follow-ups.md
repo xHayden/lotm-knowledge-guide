@@ -37,6 +37,37 @@ oracle for which names exist later (removed December 5).
 controls shows no ranking bias toward the future referent, or the lane is
 replaced by one that cannot carry it.
 
+## Reader ranking and index visibility
+
+**Ranking reads only the earliest 1,500 edges.** `getVisibleReaderEdgeLedger`
+orders each edge query by chapter ascending and stops at 1,500 (`truncated`).
+Run f has 284 edges by Chapter 8 (123 relationships, 161 related details), so
+the cap binds around Chapter 40 at that rate. Past it, importance counts only
+the early book, and a truncated ledger turns off every degree-based hide.
+
+*Done when:* degree is a counted aggregate per page with no row cap, or its
+cap is proven unreachable at book scale, and a test covers a ledger past the
+cap.
+
+**Provisional pages with many facts stay hidden.** The index hides a
+provisional heading with fewer than three page edges whatever its facts. At
+Chapter 8 of run f, 8 of 222 hidden provisional pages have five or more own
+observations, including the 31-fact "Circus fortune-teller". Rescuing them
+needs a counted signal (own facts) and a threshold, and a threshold needs
+evidence. It was not added with the D7 capitalization fix.
+
+*Done when:* the hide rule takes own facts into account through a measured
+rule and the change is checked by a reader render diff.
+
+**The latest designation names a merged page.** `selectReaderDesignation`
+sorts by latest source, so a persona adopted later ("The Fool") becomes the
+protagonist's heading, and later personas will keep replacing it. Window
+prior cards reuse that heading as the card name.
+
+*Done when:* the heading is chosen by a counted rule (for example, occurrence
+count up to the reader's chapter) that a render diff shows to be stable
+across persona adoptions.
+
 ## Ask agent and stored chats
 
 **Digest status never reaches the agent.** `read_article` re-derives "where is

@@ -3,6 +3,7 @@ import {
   getVisibleReaderEdgeLedger,
   normalizeReaderTopicKey,
   readerImportanceScore,
+  resolveReaderIdentityIndex,
   type ReaderArticleVisibility,
   type ReaderScope,
 } from "@lotm/db";
@@ -15,6 +16,8 @@ const wikiByName = (wikiImportance as { byName: Record<string, number> })
 type ReaderTopicRef = {
   entityId: string;
   name: string;
+  /** The stored designation before display title-casing. */
+  sourceName?: string;
   kind?: string | null;
   nameKind?: string | null;
 };
@@ -24,24 +27,45 @@ interface DegreeSignals {
   truncated: boolean;
 }
 
-// Chapter-gated edge degree, computed once per render. Both importance and
-// article visibility read from it, so a single ledger query feeds both.
-async function loadDegreeSignals(scope: ReaderScope): Promise<DegreeSignals> {
-  const edgeLedger = await getVisibleReaderEdgeLedger(db, scope);
+// Chapter-gated edge degree per reader page, computed once per render. Both
+// importance and article visibility read from it, so a single ledger query
+// feeds both. Edge endpoints are raw entity IDs while topics are merged pages
+// (canonical IDs), so each endpoint is mapped to its page first; otherwise a
+// merged page counted only its canonical member's edges (run f, Chapter 8:
+// the protagonist's 391-fact page scored 6). An edge inside one page is not a
+// connection to another page.
+async function loadDegreeSignals(
+  scope: ReaderScope,
+  topics: ReadonlyArray<ReaderTopicRef>,
+): Promise<DegreeSignals> {
+  const [edgeLedger, identity] = await Promise.all([
+    getVisibleReaderEdgeLedger(db, scope),
+    resolveReaderIdentityIndex(
+      db,
+      scope,
+      topics.map((topic) => ({ entityId: topic.entityId, name: topic.sourceName ?? topic.name })),
+    ),
+  ]);
+  return {
+    degree: pageDegree(edgeLedger.rows, (entityId) => identity.canonicalEntityId(entityId)),
+    truncated: edgeLedger.truncated,
+  };
+}
+
+/** Edge count per reader page; mechanical counting over the identity index. */
+export function pageDegree(
+  edges: ReadonlyArray<{ sourceEntityId: string; targetEntityId: string | null }>,
+  pageOf: (entityId: string) => string,
+): Map<string, number> {
   const degree = new Map<string, number>();
-  for (const edge of edgeLedger.rows) {
-    degree.set(
-      edge.sourceEntityId,
-      (degree.get(edge.sourceEntityId) ?? 0) + 1,
-    );
-    if (edge.targetEntityId) {
-      degree.set(
-        edge.targetEntityId,
-        (degree.get(edge.targetEntityId) ?? 0) + 1,
-      );
-    }
+  for (const edge of edges) {
+    const source = pageOf(edge.sourceEntityId);
+    const target = edge.targetEntityId ? pageOf(edge.targetEntityId) : null;
+    if (target === source) continue;
+    degree.set(source, (degree.get(source) ?? 0) + 1);
+    if (target) degree.set(target, (degree.get(target) ?? 0) + 1);
   }
-  return { degree, truncated: edgeLedger.truncated };
+  return degree;
 }
 
 const wikiDensityFor = (name: string): number | undefined =>
@@ -58,7 +82,7 @@ export async function readerImportanceByEntity(
   scope: ReaderScope,
   topics: ReadonlyArray<ReaderTopicRef>,
 ): Promise<Map<string, number>> {
-  const { degree } = await loadDegreeSignals(scope);
+  const { degree } = await loadDegreeSignals(scope, topics);
   return new Map(
     topics.map((topic) => {
       const wikiDensity = wikiDensityFor(topic.name);
@@ -87,7 +111,7 @@ export async function readerTopicSignals(
   importance: Map<string, number>;
   visibility: Map<string, ReaderArticleVisibility>;
 }> {
-  const { degree, truncated } = await loadDegreeSignals(scope);
+  const { degree, truncated } = await loadDegreeSignals(scope, topics);
   const importance = new Map<string, number>();
   const visibility = new Map<string, ReaderArticleVisibility>();
   for (const topic of topics) {
@@ -105,7 +129,11 @@ export async function readerTopicSignals(
     visibility.set(
       topic.entityId,
       classifyArticleVisibility({
-        heading: topic.name,
+        // The stored designation, not the title-cased display heading: the
+        // eligibility rules read capitalization, and title-casing made every
+        // one-word provisional heading ("chair", "key") look like a proper
+        // noun (run f, Chapter 8: 54 such pages indexed).
+        heading: topic.sourceName ?? topic.name,
         headingNameKind: topic.nameKind,
         kind: topic.kind,
         connectionCount,
