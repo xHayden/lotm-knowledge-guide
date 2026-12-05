@@ -44,9 +44,6 @@ const environmentSchema = z.object({
   JEV_CLAIM_SHADOW: z.enum(["0", "1"]).optional(),
   JEV_SHADOW_THROUGH_CHAPTER: z.coerce.number().int().positive().optional(),
   JEV_SHADOW_CHAPTER_REQUEST_BYTES: z.coerce.number().int().positive().optional(),
-  // Authoritative reviews must finish successfully. "0" restores the legacy
-  // accept-all/resolver-draft/keep-kind fallbacks and legacy retry behavior.
-  SEMANTIC_REVIEW_FAIL_CLOSED: z.enum(["0", "1"]).optional(),
   // Cache every bounded source block the component owner may inspect, including
   // adjacent context. "0" restores the legacy target-block-only cache inputs.
   COMPONENT_REVIEW_CONTEXT_CACHE: z.enum(["0", "1"]).optional(),
@@ -390,7 +387,7 @@ const environmentSchema = z.object({
   // specific-kind conflict, or a revision-routed member) and publishes any
   // evidence-backed change as an entity_kind_assignments claim. Fixes kinds
   // frozen at first extraction (Sailor/Seer/Daly stuck "unknown"). Terminal
-  // model failures stop before publication unless SEMANTIC_REVIEW_FAIL_CLOSED=0.
+  // model failures stop before publication.
   // "0" restores the pre-review pipeline byte-for-byte: no island
   // calls, no assignment rows, and the reader helper falls back to
   // internal_kind_hint on an assignment-free corpus.

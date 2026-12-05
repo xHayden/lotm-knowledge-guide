@@ -115,9 +115,6 @@ describe("batched identity windows", () => {
     expect(identityBatchedWindowsEnabled(identityReviewTestConfig)).toBe(false);
     expect(identityBatchedWindowsEnabled({ ...identityReviewTestConfig, IDENTITY_BATCHED_WINDOWS: "1" })).toBe(true);
     expect(() => identityBatchedWindowsEnabled({
-      ...identityReviewTestConfig, IDENTITY_BATCHED_WINDOWS: "1", SEMANTIC_REVIEW_FAIL_CLOSED: "0",
-    })).toThrow("IDENTITY_BATCHED_WINDOWS_REQUIRES_COMPARISON_OWNER");
-    expect(() => identityBatchedWindowsEnabled({
       ...identityReviewTestConfig, IDENTITY_BATCHED_WINDOWS: "1", IDENTITY_REVIEW_SHARED_PRIOR_HANDLES: "0",
     })).toThrow("IDENTITY_BATCHED_WINDOWS_REQUIRES_SHARED_PRIOR_HANDLES");
     // The window model picks its own transport, so a Gateway pipeline is valid.

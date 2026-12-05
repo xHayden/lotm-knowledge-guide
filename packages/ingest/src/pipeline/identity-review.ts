@@ -28,7 +28,7 @@ import {
 import {
   assertReviewedEntityKindDecisionSet,
   projectComponentKindReviewPartition,
-  reviewComponentKindsWithDegrade,
+  reviewEligibleComponentKinds,
   reviewedKindDecisionsFromComponentResult,
   type ReviewedEntityKindAssignment,
   type ReviewedEntityKindDecision,
@@ -1121,7 +1121,6 @@ export async function reviewChapterAssignments(input: {
   const batchedWindows = identityBatchedWindowsEnabled(input.config);
   const cacheKey = {
       phase: "chapter_assignment_review",
-      failClosed: input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0",
       agentToolBatchRepair: process.env.AGENT_TOOL_BATCH_REPAIR !== "0",
       compilerFingerprint: await moduleSourceFingerprint(import.meta.url),
       comparisonToolScopes: input.config.IDENTITY_REVIEW_TOOL_SCOPES !== "0",
@@ -1208,8 +1207,7 @@ export async function reviewChapterAssignments(input: {
   // eligible accepted component, after the identity partition is final and
   // before materialization. The island keeps its own byte-keyed per-component
   // cache, so an identity cache hit replays reviewed kinds deterministically
-  // without model calls. A failure stops by default and is never cached; the
-  // legacy SEMANTIC_REVIEW_FAIL_CLOSED=0 arm alone permits degradation. With
+  // without model calls. A failure stops the chapter and is never cached. With
   // COMPONENT_KIND_REVIEW off nothing below runs and materialization is
   // byte-identical to the pre-review pipeline.
   const componentKindReviewEnabled =
@@ -1217,7 +1215,6 @@ export async function reviewChapterAssignments(input: {
   let kindDecisions: ReviewedEntityKindDecision[] = [];
   let kindPartition: AcceptedComponentKindReviewPartition | null = null;
   let reviewedKindDecisions: ReviewedComponentKindDecision[] = [];
-  let degradedComponentHandles = new Set<string>();
   let kindReviewCacheHit = true;
   let eligibleKindComponentCount = 0;
   if (componentKindReviewEnabled) {
@@ -1233,9 +1230,8 @@ export async function reviewChapterAssignments(input: {
     });
     eligibleKindComponentCount =
       kindPartition.requiredComponents.length;
-    const kindReview = await reviewComponentKindsWithDegrade({
+    const kindReview = await reviewEligibleComponentKinds({
       config: input.config,
-      chapter: input.chapter,
       partition: kindPartition,
       onInvalidOutput:
         process.env.INGEST_DEBUG === "1"
@@ -1255,14 +1251,12 @@ export async function reviewChapterAssignments(input: {
               )
           : undefined,
     });
-    degradedComponentHandles = kindReview.degradedComponentHandles;
     kindReviewCacheHit = kindReview.cacheHit;
     reviewedKindDecisions = kindReview.decisions;
   }
   assertReviewedEntityKindDecisionSet({
     partition: kindPartition,
     kindDecisions: reviewedKindDecisions,
-    degradedComponentHandles,
     componentKindReviewEnabled,
   });
   if (kindPartition) {
@@ -1324,7 +1318,6 @@ export async function reviewChapterAssignments(input: {
         eligible: eligibleKindComponentCount,
         reviewed: kindDecisions.length,
         changed: materialized.kindAssignments.length,
-        degraded: degradedComponentHandles.size,
         cacheHit: kindReviewCacheHit,
         decisionHash: sha256(JSON.stringify(kindDecisions)),
       })}\n`,

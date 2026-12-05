@@ -5,8 +5,6 @@ import type { SourceBlock } from "../epub/contracts";
 import { sha256 } from "../lib/hash";
 import {
   acceptedIdentityComponentKindFingerprint,
-  ComponentKindBoundaryConflictError,
-  ComponentKindDecisionValidationError,
   reviewAcceptedIdentityComponentKinds,
   type AcceptedComponentKindReviewPartition,
   type ComponentKindReviewResult,
@@ -486,21 +484,15 @@ function reviewedKindDispositionEvidenceIsValid(
 
 /**
  * Validate kind-decision scope and source evidence against the accepted
- * partition. Degraded components are exempt from coverage: their absence IS
- * the keep-prior fallback, and nothing may reference them.
+ * partition: every required component has exactly one decision.
  */
 export function assertReviewedEntityKindDecisionSet(input: {
   partition: AcceptedComponentKindReviewPartition | null;
   kindDecisions: readonly ReviewedComponentKindDecision[];
-  degradedComponentHandles: ReadonlySet<string>;
   componentKindReviewEnabled: boolean;
 }) {
   if (!input.componentKindReviewEnabled) {
-    if (
-      input.partition !== null ||
-      input.kindDecisions.length > 0 ||
-      input.degradedComponentHandles.size > 0
-    ) {
+    if (input.partition !== null || input.kindDecisions.length > 0) {
       throw new Error("IDENTITY_REVIEW_KIND_DISABLED_OUTPUT");
     }
     return;
@@ -509,9 +501,6 @@ export function assertReviewedEntityKindDecisionSet(input: {
   const componentByHandle = new Map(
     input.partition.requiredComponents.map((component) => [component.componentHandle, component]),
   );
-  for (const handle of input.degradedComponentHandles) {
-    if (!componentByHandle.has(handle)) throw new Error("IDENTITY_REVIEW_KIND_DEGRADED_SCOPE_INVALID");
-  }
   const reviewedComponents = new Set<string>();
 
   for (const disposition of input.kindDecisions) {
@@ -520,8 +509,7 @@ export function assertReviewedEntityKindDecisionSet(input: {
       !component ||
       disposition.partitionHash !== input.partition.partitionHash ||
       disposition.componentFingerprint !== acceptedIdentityComponentKindFingerprint(component) ||
-      disposition.kindReviewHandle !== component.kindReviewHandle ||
-      input.degradedComponentHandles.has(component.componentHandle)
+      disposition.kindReviewHandle !== component.kindReviewHandle
     ) {
       throw new Error("IDENTITY_REVIEW_KIND_OUTPUT_SCOPE_INVALID");
     }
@@ -539,89 +527,43 @@ export function assertReviewedEntityKindDecisionSet(input: {
 
   if (
     input.partition.requiredComponents.some(
-      (component) =>
-        !reviewedComponents.has(component.componentHandle) &&
-        !input.degradedComponentHandles.has(component.componentHandle),
+      (component) => !reviewedComponents.has(component.componentHandle),
     )
   ) {
     throw new Error("IDENTITY_REVIEW_KIND_OUTPUT_MISSING");
   }
 }
 
-// A terminal review failure the model could not be coaxed past (unrecoverable
-// JSON / shape-invalid output, an exhausted deterministic evidence repair, or
-// a malformed packet edge). These degrade to keep-prior/extractor-kind rather
-// than hard-failing the chapter; a transport fault / bug is not degradable and
-// still propagates. Mirrors the component-review accept-all degrade.
-const degradableKindReviewReasonPattern =
-  /_(?:JSON_INVALID|SCHEMA_INVALID|REPAIR_EXHAUSTED|RESPONSE_EMPTY|RESPONSE_INVALID|OUTPUT_BUDGET_EXHAUSTED|REQUIRED_WORK_STALLED|TURN_BUDGET_EXHAUSTED)(?::|$)/u;
-
-function isDegradableKindReviewFailure(error: unknown) {
-  if (
-    error instanceof ComponentKindDecisionValidationError ||
-    error instanceof ComponentKindBoundaryConflictError
-  ) {
-    return true;
-  }
-  const code = error instanceof Error ? error.message : "UNKNOWN";
-  return degradableKindReviewReasonPattern.test(code);
-}
-
 /**
- * Review each eligible component before materialization. Stop on failure by
- * default; successful components remain cached for resume. Only the explicit
- * legacy arm may keep a failed component's unreviewed kind.
+ * Review each eligible component before materialization, in partition order.
+ * A failure stops the chapter; components that already succeeded stay cached
+ * for resume, and a failed component is never cached.
  */
-export async function reviewComponentKindsWithDegrade(input: {
+export async function reviewEligibleComponentKinds(input: {
   config: IngestionConfig;
-  chapter: number;
   partition: AcceptedComponentKindReviewPartition;
   onInvalidOutput?: Parameters<
     typeof reviewAcceptedIdentityComponentKinds
   >[0]["onInvalidOutput"];
 }): Promise<{
   decisions: ReviewedComponentKindDecision[];
-  degradedComponentHandles: Set<string>;
   cacheHit: boolean;
 }> {
   const decisions: ReviewedComponentKindDecision[] = [];
-  const degradedComponentHandles = new Set<string>();
   for (const component of input.partition.requiredComponents) {
-    try {
-      const result = await reviewAcceptedIdentityComponentKinds({
-        config: input.config,
-        partition: {
-          status: "accepted",
-          partitionHash: input.partition.partitionHash,
-          requiredComponents: [component],
-        },
-        onInvalidOutput: input.onInvalidOutput,
-      });
-      decisions.push(...result.decisions);
-    } catch (error) {
-      if (input.config.SEMANTIC_REVIEW_FAIL_CLOSED !== "0") throw error;
-      if (!isDegradableKindReviewFailure(error)) throw error;
-      degradedComponentHandles.add(component.componentHandle);
-      process.stdout.write(
-        `${JSON.stringify({
-          stage: "component_kind_review_degraded",
-          chapter: input.chapter,
-          componentHandle: component.componentHandle,
-          failureCode:
-            error instanceof Error ? error.message : "UNKNOWN",
-          fallback: "keep_prior_or_extractor_kind",
-        })}\n`,
-      );
-    }
+    const result = await reviewAcceptedIdentityComponentKinds({
+      config: input.config,
+      partition: {
+        status: "accepted",
+        partitionHash: input.partition.partitionHash,
+        requiredComponents: [component],
+      },
+      onInvalidOutput: input.onInvalidOutput,
+    });
+    decisions.push(...result.decisions);
   }
   return {
     decisions,
-    degradedComponentHandles,
-    // A degraded run is never a cache hit: degraded components ran (and
-    // failed) live and are uncached, so they retry next run. Without the size
-    // guard an all-degraded chapter would report vacuously cacheHit:true.
-    cacheHit:
-      degradedComponentHandles.size === 0 &&
-      decisions.every((decision) => decision.cacheHit),
+    cacheHit: decisions.every((decision) => decision.cacheHit),
   };
 }

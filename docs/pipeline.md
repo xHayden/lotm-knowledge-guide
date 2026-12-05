@@ -475,8 +475,7 @@ The former whole-chapter working-partition controller
 (`IDENTITY_REVIEW_COMPARISONS=0`) and its resolver-draft degradation were
 removed in December 2026; its workflow is recorded in the
 [split experiment](./identity-review-split-experiment-2026-09-20.md#december-2026-working-partition-controller-removed).
-`SEMANTIC_REVIEW_FAIL_CLOSED=0` therefore no longer selects a different
-identity controller; identity review always fails closed.
+Identity review always fails closed.
 
 `IDENTITY_REVIEW_SHARED_PRIOR_HANDLES` (default on) gives each persistent prior
 entity one chapter-wide `pN` handle. The comparison owner groups prior targets
@@ -668,12 +667,9 @@ adjudication, sealed at publication); a prior-root change publishes only the
 chapter-stamped assignment while the prior entity's immutable
 `internal_kind_hint` stays the reader fallback floor under
 `visibleEntityKindSql`. Later supersession goes through the
-`claim_adjudications` ledger (`entity_kind`). With default
-`SEMANTIC_REVIEW_FAIL_CLOSED`, a terminal model failure stops before
-materialization; timeouts also receive three whole retries. Succeeded
+`claim_adjudications` ledger (`entity_kind`). A terminal model failure stops
+before materialization; timeouts also receive three whole retries. Succeeded
 components replay from the island's byte-keyed per-component cache on resume.
-Only `SEMANTIC_REVIEW_FAIL_CLOSED=0` retains the legacy uncached
-`component_kind_review_degraded` keep-prior/extractor fallback.
 `COMPONENT_KIND_REVIEW=0` restores the
 pre-review pipeline byte-for-byte.
 
@@ -1244,12 +1240,12 @@ is classified as a timeout if encountered. Gateway requests do not use this
 dispatcher; model payloads, seeds, and retry implementation are unchanged.
 An error classified as a timeout uses its caller's existing timeout retry cap;
 authoritative identity review retains its three whole-operation retries.
-`SEMANTIC_REVIEW_FAIL_CLOSED` defaults on for identity, component and
-component-kind operations, including three
-whole-operation timeout retries. Cache identity and publication provenance
-include the flag. `0` restores the legacy unsafe fallbacks (component
-accept-all / identity resolver draft) and identity's shorter non-convergence
-retry policy. Failed reviews are not cached on the default path.
+Identity, component and component-kind review always fail closed, with
+three whole-operation timeout retries, and a failed review is never cached.
+The `SEMANTIC_REVIEW_FAIL_CLOSED=0` accept-all and keep-kind fallbacks were
+deleted in December 2026; the variable is now ignored, and its constant
+`failClosed` cache-key field and `semanticReviewFailClosed` provenance key
+are gone.
 
 The non-authoritative per-referent resolver's exhausted
 retryable failure degrades that single referent to an unresolved draft the

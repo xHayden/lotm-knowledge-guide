@@ -51,7 +51,6 @@ describe.each(["component", "identity"] as const)("%s review failure boundary", 
       vi.mocked(structuredAgentChat).mockRejectedValue(new Error(code));
       await expect(review[owner](config)).rejects.toThrow(code);
       expect(structuredAgentChat).toHaveBeenCalledTimes(4);
-      expect(cacheKeys[0]).toMatchObject({ failClosed: true });
     });
   it("does not retry a trusted provenance failure", async () => {
     vi.mocked(structuredAgentChat).mockRejectedValue(new Error("SOURCE_PROVENANCE_INVALID"));
@@ -59,15 +58,12 @@ describe.each(["component", "identity"] as const)("%s review failure boundary", 
     expect(structuredAgentChat).toHaveBeenCalledTimes(1);
   });
 });
-it("keeps the explicit component legacy arm in a distinct cache namespace", async () => {
+// The accept-all arm was deleted in December 2026. A stale environment value
+// from an old run script must not revive it: the review still stops.
+it.each(["component", "identity"] as const)("ignores a stale SEMANTIC_REVIEW_FAIL_CLOSED=0 (%s)", async (owner) => {
   vi.mocked(structuredAgentChat).mockRejectedValue(new Error("OLLAMA_STRUCTURED_SCHEMA_INVALID:bad"));
-  const result = await review.component({ ...config, SEMANTIC_REVIEW_FAIL_CLOSED: "0" });
-  expect(result.output.entities).toHaveLength(1);
-  expect(cacheKeys[0]).toMatchObject({ failClosed: false });
-});
-it("keeps identity review fail-closed without a degradable controller", async () => {
-  vi.mocked(structuredAgentChat).mockRejectedValue(new Error("OLLAMA_STRUCTURED_SCHEMA_INVALID:bad"));
-  await expect(review.identity({ ...config, SEMANTIC_REVIEW_FAIL_CLOSED: "0" }))
+  await expect(review[owner]({ ...config, SEMANTIC_REVIEW_FAIL_CLOSED: "0" } as IngestionConfig))
     .rejects.toThrow("OLLAMA_STRUCTURED_SCHEMA_INVALID:bad");
   expect(structuredAgentChat).toHaveBeenCalledTimes(4);
+  expect(JSON.stringify(cacheKeys)).not.toContain("failClosed");
 });

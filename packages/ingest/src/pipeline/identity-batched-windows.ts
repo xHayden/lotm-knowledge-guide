@@ -98,13 +98,11 @@ export function windowChatConfig(config: IngestionConfig, model: string) {
 
 /**
  * The flag replaces the comparison owner's per-referent conversation, so it is
- * only defined on top of that owner with shared prior handles. Any other
+ * only defined with shared prior handles. Any other
  * combination is a configuration error, not a fallback. The window model picks
  * its own transport (windowChatConfig): a provider/model id uses the Gateway.
  */
 export function assertIdentityBatchedWindowsConfiguration(config: IngestionConfig) {
-  if (config.SEMANTIC_REVIEW_FAIL_CLOSED === "0")
-    throw new Error("IDENTITY_BATCHED_WINDOWS_REQUIRES_COMPARISON_OWNER");
   if (config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES === "0")
     throw new Error("IDENTITY_BATCHED_WINDOWS_REQUIRES_SHARED_PRIOR_HANDLES");
 }

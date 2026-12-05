@@ -13,7 +13,7 @@ import {
   assertReviewedEntityKindDecisionSet,
   kindReviewPartitionComponents,
   projectComponentKindReviewPartition,
-  reviewComponentKindsWithDegrade,
+  reviewEligibleComponentKinds,
 } from "./identity-review-kind";
 import {
   acceptedIdentityComponentKindFingerprint,
@@ -158,13 +158,11 @@ function keptKindDecision(
 function assertKindOutput(input: {
   partition: AcceptedComponentKindReviewPartition | null;
   decisions: ReviewedComponentKindDecision[];
-  degraded?: Set<string>;
   enabled?: boolean;
 }) {
   assertReviewedEntityKindDecisionSet({
     partition: input.partition,
     kindDecisions: input.decisions,
-    degradedComponentHandles: input.degraded ?? new Set(),
     componentKindReviewEnabled: input.enabled ?? true,
   });
 }
@@ -472,7 +470,7 @@ describe("kind review eligibility and packet projection", () => {
     assertKindOutput({ partition, decisions: [keptKindDecision(partition.requiredComponents[0]!)] });
   });
 
-  it("rejects foreign, duplicate, missing, degraded, and malformed evidence decisions", () => {
+  it("rejects foreign, duplicate, missing, and malformed evidence decisions", () => {
     const assignments = [assignment({
       candidateId: "c:daly", ref: "new:daly", preferredName: "Daly Simone",
       blockId: "b1", evidenceQuote: "Daly Simone", kind: "person",
@@ -500,11 +498,6 @@ describe("kind review eligibility and packet projection", () => {
       .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_SCOPE_INVALID");
     expect(() => assertKindOutput({ partition, decisions: [{ ...keep, componentFingerprint: "stale" }] }))
       .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_SCOPE_INVALID");
-    expect(() => assertKindOutput({ partition, decisions: [keep], degraded: new Set([packet.componentHandle]) }))
-      .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_SCOPE_INVALID");
-    expect(() => assertKindOutput({ partition, decisions: [], degraded: new Set(["foreign"]) }))
-      .toThrow("IDENTITY_REVIEW_KIND_DEGRADED_SCOPE_INVALID");
-    assertKindOutput({ partition, decisions: [], degraded: new Set([packet.componentHandle]) });
     expect(() => assertKindOutput({ partition: null, decisions: [keep], enabled: false }))
       .toThrow("IDENTITY_REVIEW_KIND_DISABLED_OUTPUT");
     expect(() => assertKindOutput({ partition, decisions: [{ ...set, evidenceCandidateId: "foreign" }] }))
@@ -652,77 +645,37 @@ describe("component kind degrade wrapper", () => {
     })),
   });
 
-  it("keeps succeeded components and degrades only the failed one, loudly", async () => {
-    const lines: string[] = [];
-    const writeSpy = vi
-      .spyOn(process.stdout, "write")
-      .mockImplementation(((chunk: unknown) => {
-        lines.push(String(chunk));
-        return true;
-      }) as typeof process.stdout.write);
+  it("stops on a component whose output stays invalid instead of keeping its unreviewed kind", async () => {
+    vi.mocked(structuredChat).mockImplementation(
+      async (_config, _schema, messages) => {
+        const request = JSON.parse(
+          String(messages[1]!.content),
+        ) as { componentHandle: string };
+        // Terminal invalid output: a changed kind without evidence fails
+        // deterministic validation on every retry of the ladder.
+        if (request.componentHandle === "component:Broken")
+          return { kind: "organization", rationale: "invalid change" };
+        return { kind: "person", rationale: "kept" };
+      },
+    );
     try {
-      vi.mocked(structuredChat).mockImplementation(
-        async (_config, _schema, messages) => {
-          const request = JSON.parse(
-            String(messages[1]!.content),
-          ) as { componentHandle: string };
-          if (request.componentHandle === "component:Broken") {
-            // Terminal invalid output: a changed kind without evidence fails
-            // deterministic validation on every retry of the ladder.
-            return { kind: "organization", rationale: "invalid change" };
-          }
-          return { kind: "person", rationale: "kept" };
-        },
-      );
-      const result = await reviewComponentKindsWithDegrade({
-        config: { ...identityReviewTestConfig, SEMANTIC_REVIEW_FAIL_CLOSED: "0" },
-        chapter: 7,
+      await expect(reviewEligibleComponentKinds({
+        config: { ...identityReviewTestConfig, SEMANTIC_REVIEW_FAIL_CLOSED: "0" } as typeof identityReviewTestConfig,
         partition: partitionFor("Daly", "Broken"),
-      });
-      expect(result.decisions).toHaveLength(1);
-      expect(result.decisions[0]).toMatchObject({
-        componentHandle: "component:Daly",
-        disposition: "keep",
-        kind: "person",
-      });
-      expect(result.degradedComponentHandles).toEqual(
-        new Set(["component:Broken"]),
-      );
-      // A run with any degraded component is never a cache hit, even when
-      // every returned decision replayed from the island cache (or, at the
-      // vacuous extreme, every component degraded and decisions is empty).
-      expect(result.cacheHit).toBe(false);
-      const degradeLine = lines
-        .map((line) => {
-          try {
-            return JSON.parse(line) as Record<string, unknown>;
-          } catch {
-            return null;
-          }
-        })
-        .find(
-          (line) => line?.stage === "component_kind_review_degraded",
-        );
-      expect(degradeLine).toMatchObject({
-        chapter: 7,
-        componentHandle: "component:Broken",
-        failureCode: "COMPONENT_KIND_REVIEW_CHANGED_KIND_EVIDENCE_REQUIRED",
-      });
+      })).rejects.toThrow("COMPONENT_KIND_REVIEW_CHANGED_KIND_EVIDENCE_REQUIRED");
     } finally {
-      writeSpy.mockRestore();
       vi.mocked(structuredChat).mockReset();
     }
   });
 
-  it("rethrows a non-degradable failure instead of degrading", async () => {
+  it("propagates a deterministic bug", async () => {
     vi.mocked(structuredChat).mockRejectedValue(
       new Error("TEST_DETERMINISTIC_BUG"),
     );
     try {
       await expect(
-        reviewComponentKindsWithDegrade({
+        reviewEligibleComponentKinds({
           config: identityReviewTestConfig,
-          chapter: 7,
           partition: partitionFor("Daly"),
         }),
       ).rejects.toThrow("TEST_DETERMINISTIC_BUG");
@@ -735,8 +688,8 @@ describe("component kind degrade wrapper", () => {
     "stops after four whole attempts without fabricating a kind: %s", async (code) => {
       vi.mocked(structuredChat).mockReset().mockRejectedValue(new Error(code));
       try {
-        await expect(reviewComponentKindsWithDegrade({
-          config: identityReviewTestConfig, chapter: 7, partition: partitionFor("Daly"),
+        await expect(reviewEligibleComponentKinds({
+          config: identityReviewTestConfig, partition: partitionFor("Daly"),
         })).rejects.toThrow(code);
         expect(structuredChat).toHaveBeenCalledTimes(4);
         expect(vi.mocked(structuredChat).mock.calls.map((call) => call[3]?.seed)).toEqual([42, 43, 44, 45]);
@@ -744,11 +697,11 @@ describe("component kind degrade wrapper", () => {
     },
   );
 
-  it("does not retry or degrade a trusted partition failure", async () => {
+  it("does not retry a trusted partition failure", async () => {
     vi.mocked(structuredChat).mockReset();
     const partition = partitionFor("Daly");
-    await expect(reviewComponentKindsWithDegrade({
-      config: identityReviewTestConfig, chapter: 7,
+    await expect(reviewEligibleComponentKinds({
+      config: identityReviewTestConfig,
       partition: { ...partition, requiredComponents: [{ ...partition.requiredComponents[0]!, partitionHash: "foreign" }] },
     })).rejects.toThrow("COMPONENT_KIND_REVIEW");
     expect(structuredChat).not.toHaveBeenCalled();
