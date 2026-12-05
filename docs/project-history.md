@@ -436,3 +436,45 @@ measuring. None is validated against the model yet; their replays are queued
   with bound-part reviews by position, so once a component exceeded 32
   candidates its claims got another part's evidence (`95adbf5`). Acceptance was
   never affected.
+
+## December 5, night: where decode goes, and run f so far
+
+- **JSON punctuation is most of the structured output.** Counted with
+  inkling's own tokenizer (`tokenizer.json` from the Ollama store; totals match
+  the recorded `eval_count` to within about 3 tokens per response), run e's
+  extraction output (Chs 1–8, 475k tokens) is 57.9% JSON keys and punctuation.
+  The tokenizer gives every quote, colon, comma and bracket its own token.
+  Evidence quotes are 10.5%, model-written IDs 6.3%. Identity windows already
+  use short keys and are still 59.6% keys and punctuation. Decode runs at
+  about the same speed per token for JSON as for prose (68 tok/s extraction;
+  50–59 for longer-context prose stages), so these tokens cost full decode
+  time. In run f Chapter 3, extraction and windows spend about 31 of 105
+  minutes decoding. Re-encoding the same recorded content: positional JSON
+  tuples cost 64% of the tokens; a tab-separated line format 46%.
+- **The runtime enforces the schema.** Ollama 0.40.19's MLX runner constrains
+  `format` with xgrammar: 0 violations across 42,347 recorded extraction
+  values, including 42-value enums and length limits. So a tuple layout keeps
+  every enum, and a free-text line format would give that up. That is why the
+  fourth branch uses tuples.
+- **`exp/extract-positional`** (`EXTRACTION_POSITIONAL_OUTPUT`, default off,
+  `f36fb40`). Each extraction item becomes a fixed-length tuple
+  (`prefixItems` with a `title` per slot, `items:false`), decoded mechanically
+  back to today's objects before the tolerant parse. Flag-off requests and
+  cache keys are byte-identical to the parent commit. All 127 parseable
+  recorded run e extraction outputs round-trip exactly (one other was a budget
+  stop). Replay queued: Chs 3 and 6, control and positional arms, 1 repeat
+  early, then 2 more.
+- **Concurrent CPU work slows the GPU run.** Naming normally prefills at
+  1.57–1.63 ms per input token. While three subagents installed dependencies
+  and ran test suites (01:43–02:00Z), it ran at 1.77–1.87. Run f's Chapter 4
+  (143 model-minutes against run e's 120) is partly this. Compare per-token
+  rates, or keep the machine quiet, when timing matters.
+- **Run f's `decided` window request on inkling.** Input falls about 30% per
+  chapter, but there is no time gain: windows took 51.8 minutes over Chs 1–5
+  against run e's 47.0. The difference is repairs, 8 against 3, and each is a
+  full re-generation (Chapter 1, with no repairs, has the same output as run
+  e). Every repair is the same case: one mention marked as continuing two
+  published priors with the same name, two "Klein Moretti" pages among them.
+  The prior corpus already holds those duplicates, and the window cannot merge
+  them (each entity continues at most one prior), so the repair recurs in
+  later chapters.
