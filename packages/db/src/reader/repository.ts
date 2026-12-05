@@ -1197,16 +1197,6 @@ export function readerNameMatchBoost(
   return 0;
 }
 
-export function readerSearchQueryIsPrivateDesignationOnly(
-  matchingNameChapters: readonly number[],
-  readerChapter: number,
-) {
-  return (
-    matchingNameChapters.some((chapter) => chapter > readerChapter) &&
-    !matchingNameChapters.some((chapter) => chapter <= readerChapter)
-  );
-}
-
 export function readerSearchExcerpt(text: string, limit = 280) {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (normalized.length <= limit) return normalized;
@@ -1263,37 +1253,6 @@ export async function searchReaderKnowledge(
   rawInput: SearchInput,
 ): Promise<ReaderSearchResult[]> {
   const input = searchInputSchema.parse(rawInput);
-  const normalizedDesignationQuery = input.query
-    .normalize("NFKC")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLocaleLowerCase();
-  const matchingDesignationRows = await db
-    .select({
-      chapter: entityNames.visibleFromChapter,
-    })
-    .from(entityNames)
-    .where(
-      and(
-        eq(entityNames.bookId, scope.bookId),
-        eq(entityNames.publicationState, PUBLISHED),
-        activeClaimSql("entity_name", entityNames.id),
-        or(
-          eq(entityNames.normalizedName, normalizedDesignationQuery),
-          sql`${entityNames.normalizedName} like ${`${normalizedDesignationQuery}%`}`,
-          sql`${normalizedDesignationQuery} like ${entityNames.normalizedName} || '%'`,
-          sql`${entityNames.normalizedName} like ${`%${normalizedDesignationQuery}%`}`,
-        ),
-      ),
-    );
-  if (
-    readerSearchQueryIsPrivateDesignationOnly(
-      matchingDesignationRows.map((row) => row.chapter),
-      scope.chapter,
-    )
-  ) {
-    return [];
-  }
   const candidateLimit = Math.min(input.limit * 4, 200);
   const eligible = and(
     eq(searchDocuments.bookId, scope.bookId),

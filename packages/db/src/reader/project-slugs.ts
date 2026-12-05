@@ -22,6 +22,10 @@ import { resolveReaderSlug } from "./routes";
  * - Across DIFFERENT entities sharing a name, the better-attested entity takes
  *   the bare URL (a count, not a judgement): UUID order once handed `/klein`
  *   to a one-observation duplicate instead of Klein Moretti with 48.
+ * - That count is taken as of the designation's own chapter. A count over the
+ *   whole corpus let a later chapter decide which same-chapter homonym owns the
+ *   bare URL, so the URL told an early reader which one matters later, and URLs
+ *   moved as chapters were ingested.
  */
 export async function projectArtifactSlugs(db: Database, bookId: string) {
   const designations = await db
@@ -37,22 +41,20 @@ export async function projectArtifactSlugs(db: Database, bookId: string) {
     .orderBy(asc(entityNames.visibleFromChapter), asc(entityNames.id));
 
   const weights = new Map<string, number>();
-  for (const row of await db.execute<{ entity_id: string; weight: number }>(sql`
-    select e.id as entity_id,
-           (select count(*) from knowledge.observations o where o.entity_id = e.id)
-         + (select count(*) from knowledge.entity_names n where n.entity_id = e.id)
+  for (const row of await db.execute<{ entity_id: string; chapter: number; weight: number }>(sql`
+    select d.entity_id, d.chapter,
+           (select count(*) from knowledge.observations o
+             where o.entity_id = d.entity_id and o.visible_from_chapter <= d.chapter)
+         + (select count(*) from knowledge.entity_names n
+             where n.entity_id = d.entity_id and n.visible_from_chapter <= d.chapter)
              as weight
-      from knowledge.entities e
-     where e.book_id = ${bookId}
+      from (select distinct entity_id, visible_from_chapter as chapter
+              from knowledge.entity_names
+             where book_id = ${bookId}) d
   `)) {
-    weights.set(row.entity_id, Number(row.weight) || 0);
+    weights.set(slugWeightKey(row.entity_id, Number(row.chapter)), Number(row.weight) || 0);
   }
-  designations.sort(
-    (left, right) =>
-      left.chapter - right.chapter ||
-      (weights.get(right.entityId) ?? 0) - (weights.get(left.entityId) ?? 0) ||
-      left.id.localeCompare(right.id),
-  );
+  designations.sort(designationSlugOrder(weights));
 
   const taken = new Set<string>();
   const slugByGroup = new Map<string, string>();
@@ -98,3 +100,25 @@ export async function projectArtifactSlugs(db: Database, bookId: string) {
     ].length,
   };
 }
+
+const slugWeightKey = (entityId: string, chapter: number) => `${entityId}@${chapter}`;
+
+/**
+ * Slug claim order: earlier designations first; among designations of one
+ * chapter, the entity better attested AS OF THAT CHAPTER first; then id.
+ * `weights` is keyed by slugWeightKey(entityId, designation chapter), so
+ * nothing published after a designation's chapter can change its order.
+ */
+export function designationSlugOrder(weights: ReadonlyMap<string, number>) {
+  const weightOf = (row: { entityId: string; chapter: number }) =>
+    weights.get(slugWeightKey(row.entityId, row.chapter)) ?? 0;
+  return (
+    left: { id: string; entityId: string; chapter: number },
+    right: { id: string; entityId: string; chapter: number },
+  ) =>
+    left.chapter - right.chapter ||
+    weightOf(right) - weightOf(left) ||
+    left.id.localeCompare(right.id);
+}
+
+export { slugWeightKey };

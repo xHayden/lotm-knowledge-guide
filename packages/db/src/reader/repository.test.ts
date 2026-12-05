@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   maximumReaderSemanticDistance,
   readerNameMatchBoost,
-  readerSearchQueryIsPrivateDesignationOnly,
   readerSearchExcerpt,
 } from "./repository";
 import {
@@ -72,17 +71,6 @@ describe("contextual topic mention matching", () => {
     expect(readerNameMatchBoost("manager", ["Klein Moretti"])).toBe(0);
   });
 
-  it("blocks a future-only designation without blocking an already-known name", () => {
-    expect(
-      readerSearchQueryIsPrivateDesignationOnly([4], 3),
-    ).toBe(true);
-    expect(
-      readerSearchQueryIsPrivateDesignationOnly([3, 4], 3),
-    ).toBe(false);
-    expect(
-      readerSearchQueryIsPrivateDesignationOnly([], 3),
-    ).toBe(false);
-  });
 
   it("uses concise article prose for search excerpts", () => {
     const excerpt = readerSearchExcerpt(

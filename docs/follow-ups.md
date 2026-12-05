@@ -12,13 +12,30 @@ does not belong here.
 
 **Two different entities are both named "Klein".** One carries the real
 Klein/Zhou Mingrui identity with hundreds of observations; the other has a
-single observation. They are not merged, so the second takes `/e/klein-2`. The
-projection ranks by recorded substance, so the bare `/e/klein` goes to the real
-one — but the duplicate is a resolver defect, not a naming problem, and the
-ladder is hiding it.
+single observation. They are not merged, so one of them takes `/e/klein-2`.
+The projection ranks homonyms by recorded substance AS OF the designation's own
+chapter (December 5: a whole-corpus count let later chapters decide the bare URL,
+which leaked which homonym matters later and moved URLs as chapters were
+ingested). So when a duplicate is better attested in the chapter both names
+first appear, it now keeps the bare URL for good (run f: the chapter-1
+"Klein Moretti" duplicate). The duplicate is a resolver defect, not a naming
+problem, and the ladder is hiding it.
 
 *Done when:* identity resolution merges or explains the pair. The URL behavior
 needs no change either way.
+
+## Search's semantic lane and memorized knowledge
+
+**The embedding model may know the book.** Search fuses a lexical lane and a
+semantic lane over chapter-gated documents. The documents cannot leak, but the
+query embedding comes from a model that may have read later chapters, so a
+future alias could rank its bearer's visible pages first. The former defence
+returned an empty list for future-only names; that empty list was itself an
+oracle for which names exist later (removed December 5).
+
+*Done when:* a measurement of future-designation queries against matched
+controls shows no ranking bias toward the future referent, or the lane is
+replaced by one that cannot carry it.
 
 ## Ask agent and stored chats
 
