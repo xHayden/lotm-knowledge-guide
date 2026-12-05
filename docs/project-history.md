@@ -608,3 +608,64 @@ still needs the three-repeat battery.
   mirror on Chapter 1 (correct) and the coin Zhou Mingrui takes out with the
   copper penny currency on Chapter 2 (an instance joined to its type; run f
   published two "copper penny" pages). The full score comes when run g ends.
+
+## December 5, late evening: seven angles, reader fixes, and what is left
+
+Hayden asked whether the system is "good as it can be", with only token fill
+and model speed left. Seven agents examined it from separate angles
+(identity error anatomy, reader defects, batching, hosted execution, a clean
+sheet, safety, smaller models).
+
+- **Speed on this Mac: mostly yes.** Every local lever is small: prompt
+  layout 1.2–1.4×, more concurrent requests 1.05–1.13× (the GPU is already
+  about 98% busy), a smaller model 1.1–1.3×. The `dflash2` inkling tag is not
+  a runtime-only speedup: 232 weight tensors differ from the production
+  digest. The real levers are hardware (a second identical Mac, 1.8–2×) or
+  hosted inkling running each chapter's independent calls in parallel
+  (11–15× wall-clock, about $240 per book at list price). The chain from one
+  chapter to the next caps throughput either way.
+- **Quality: no.** Scored as the reader shows it (confirmed identity claims
+  plus reviewed duplicates), run f's Chapters 1–8 reach pairwise F1 0.772 and
+  B³ F1 0.935. The earlier report scored raw entities (0.633) or reviewed
+  duplicates alone (0.682). 81% of the missing pairs are one error: the
+  protagonist split into a "Klein Moretti" page and a Zhou Mingrui / The Fool /
+  Sir page, identical in runs e and f. Outside the protagonist the remaining
+  errors are about ten small units. The reference itself has about eleven
+  disputed units.
+- **Reader code, not the model, owned most visible defects.** Fixed on
+  `phase3-scale-fixes`:
+  - `a2cbc30`: importance is counted per merged page (intra-page edges
+    skipped), and index visibility tests the stored name rather than the
+    title-cased heading, which had made every one-word provisional heading
+    look like a proper noun. Re-rendering run f changed only article→hide:
+    index articles 74→54 (Ch 3), 175→135 (Ch 6), 242→189 (Ch 8). The
+    protagonist page went from importance 6 to first.
+  - `57527dc`: ask-agent step chips show only names the reader's scope
+    returned, never the model's own search strings, which can carry
+    memorized later aliases. Saved chats without the new marker show bare
+    verbs. Not yet checked in a signed-in session.
+  - `56b5740`: a lost commit acknowledgement can no longer relabel a
+    published run as failed; the three failure writes now require
+    `state = 'running'`.
+  - `d1e45df`: the `SEMANTIC_REVIEW_FAIL_CLOSED=0` accept-all arm is deleted
+    (−248 lines). A failed review now stops after its retries.
+- **Prior cards were blind (B8, confirmed).** All 1,964 frozen prior cards
+  had empty designations and a null claim span. `exp/window-card-fields`
+  (`826b383`, flag `IDENTITY_WINDOW_CARD_FIELDS`) copies the span and the
+  designation retrieval matched; its flag-off freeze is byte-identical to the
+  December 3 freeze. It does not reach the protagonist by itself: his merged
+  card gains no designation, because retrieval never matched it on another
+  name. Replays on Chapters 3, 4, 6 and 8 are queued.
+- **HNSW recall is a latent risk, not an active one.** The historian query
+  seq-scans (exact recall) even at 290 chapters (18k documents). Raising
+  `ef_search` alone made the planner choose the index and lose rows; the code
+  comment now records this (`066a31e`).
+- **Observation subject wording S1 is rejected** on a three-pass Luna
+  screen: it accepted fewer targeted observations than the additive topic
+  sentence (Ch 6: 5/14/10 per pass against 20/18/17; Ch 3: 2/4/2 against
+  6/6/4) and lost the Zhou Mingrui observer fix. The topic sentence goes to
+  inkling confirmation.
+- `report.sh` now scores what the reader shows: the reader union, B³, the
+  protagonist on its own line, the split and joined units that cost the most
+  pairs, and duplicate titles in the rendered index.
+- Gateway spend stands at $28.02 on the ledger (stop line $34.91).
