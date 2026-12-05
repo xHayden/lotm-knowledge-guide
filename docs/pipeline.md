@@ -510,15 +510,17 @@ windows through the Gateway transport; anything else through local Ollama.
 The chapter's source blocks and referent inventory form one shared, cacheable
 prefix. The referents are decided in windows of about 20, cut only between
 source blocks. Each current window carries its own referents' retrieved and
-exact-name prior cards and the historical distinctions among them. Accepted
-windows stay in the conversation without their cards, so a request's size does
-not grow with the corpus. It does grow within a chapter: each accepted answer,
-comparison rows included, stays in the conversation (run e reached 84–88k
-prompt tokens by window 6 of 131k). `IDENTITY_BATCHED_REQUEST` (experimental,
-default `full`) selects the request shape: `decided` sends each window as one
+exact-name prior cards and the historical distinctions among them, so a
+request's size does not grow with the corpus. `IDENTITY_BATCHED_REQUEST`
+selects the request shape. The default, `decided`, sends each window as one
 user turn carrying a compact `decided` list (`[handle, meaning, same handles]`)
-of earlier decisions instead of the earlier answers, so the prompt is bounded
-by the chapter; `compact` also asks for `cmp` rows only for `same`/`uncertain`
+of the chapter's earlier decisions, so the prompt is bounded by the chapter
+(run f, Chs 1–8 on inkling: largest Chapter 8 window about 33k prompt tokens,
+no regression in the identity score). `full` restores the v8 conversation, in
+which each accepted answer, comparison rows included, stays in the
+conversation and the prompt grows within a chapter (run e reached 84–88k
+prompt tokens by window 6 and exhausted a Chapter 8 output budget).
+`compact` (experimental) also asks for `cmp` rows only for `same`/`uncertain`
 candidates and `mustCompare` handles. The arm is part of the cache key and
 provenance. Window handles are request-local (`r1..`, `p1..`)
 and map one-to-one onto the review's `rN` and shared `pN` handles.

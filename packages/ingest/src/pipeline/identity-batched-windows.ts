@@ -76,9 +76,9 @@ export function identityBatchedWindowsModel(config: IngestionConfig) {
   return config.IDENTITY_BATCHED_WINDOWS_MODEL ?? config.OLLAMA_EXTRACTION_MODEL;
 }
 
-/** The window request arm (IDENTITY_BATCHED_REQUEST); "full" is the v8 conversation. */
+/** The window request arm (IDENTITY_BATCHED_REQUEST, default "decided"); "full" is the v8 conversation. */
 export function identityBatchedRequestArm(config: IngestionConfig): RequestArm {
-  const value = config.IDENTITY_BATCHED_REQUEST ?? "full";
+  const value = config.IDENTITY_BATCHED_REQUEST ?? "decided";
   const shape: RequestArm = value === "compact" ? { compact: true } : value === "decided" ? { decidedList: true } : {};
   return config.IDENTITY_MUST_COMPARE_CAP === "0" ? { ...shape, uncappedMustCompare: true } : shape;
 }

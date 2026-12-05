@@ -126,7 +126,8 @@ describe("batched identity windows", () => {
   });
 
   it("maps IDENTITY_BATCHED_REQUEST to the offline request arms", () => {
-    expect(identityBatchedRequestArm(identityReviewTestConfig)).toEqual({});
+    expect(identityBatchedRequestArm(identityReviewTestConfig)).toEqual({ decidedList: true });
+    expect(identityBatchedRequestArm({ ...identityReviewTestConfig, IDENTITY_BATCHED_REQUEST: "full" })).toEqual({});
     expect(identityBatchedRequestArm({ ...identityReviewTestConfig, IDENTITY_BATCHED_REQUEST: "decided" })).toEqual({ decidedList: true });
     expect(identityBatchedRequestArm({ ...identityReviewTestConfig, IDENTITY_BATCHED_REQUEST: "compact" })).toEqual({ compact: true });
   });

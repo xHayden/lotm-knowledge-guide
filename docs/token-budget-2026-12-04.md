@@ -102,7 +102,7 @@ pointer-output design.
 | Lever | State |
 |---|---|
 | Collapse exact duplicate claims before review | `CLAIM_DEDUPE_BEFORE_REVIEW`, default on (phase3 branch) |
-| Bounded identity window request | `IDENTITY_BATCHED_REQUEST=decided` on Gateway models; inkling test queued |
+| Bounded identity window request | `IDENTITY_BATCHED_REQUEST=decided`, default since December 5 (run f, Chs 1–8 on inkling) |
 | Reader prose after ingestion | existing `READER_BOUNDARY_CONTENT=0` plus backfill |
 | Single-call component review | measured on Ch 6: 2–3× cheaper, but accepts wrong-owner claims; not a replacement (below) |
 | Blind ownership question as a review router | measured on Ch 6 (Luna): no variant routes well; parked (below) |

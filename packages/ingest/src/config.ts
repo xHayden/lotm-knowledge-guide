@@ -99,10 +99,11 @@ const environmentSchema = z.object({
   // duplicate-prior signals (reviewed_identity_duplicates), which the reader
   // identity index unions. "0" records none.
   IDENTITY_BATCHED_PRIOR_DUPLICATES: z.enum(["0", "1"]).optional(),
-  // Inside batched mode: the window request shape. "full" (default) keeps the
-  // growing conversation; "decided" sends each window as one turn with a
-  // compact list of earlier decisions (bounded prompt); "compact" also asks
-  // for cmp rows only for same/uncertain candidates. Experimental arms.
+  // Inside batched mode: the window request shape. "decided" (default) sends
+  // each window as one turn with a compact list of earlier decisions, so the
+  // prompt is bounded by the chapter; "full" restores the growing v8
+  // conversation for A/B; "compact" (experimental) also asks for cmp rows
+  // only for same/uncertain candidates.
   IDENTITY_BATCHED_REQUEST: z.enum(["full", "decided", "compact"]).optional(),
   // Default on: a window referent's mustCompare list holds at most the 16
   // rows an answer can carry, keeping the nearest earlier identical-text
