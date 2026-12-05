@@ -39,16 +39,6 @@ replaced by one that cannot carry it.
 
 ## Reader ranking and index visibility
 
-**Ranking reads only the earliest 1,500 edges.** `getVisibleReaderEdgeLedger`
-orders each edge query by chapter ascending and stops at 1,500 (`truncated`).
-Run f has 284 edges by Chapter 8 (123 relationships, 161 related details), so
-the cap binds around Chapter 40 at that rate. Past it, importance counts only
-the early book, and a truncated ledger turns off every degree-based hide.
-
-*Done when:* degree is a counted aggregate per page with no row cap, or its
-cap is proven unreachable at book scale, and a test covers a ledger past the
-cap.
-
 **Provisional pages with many facts stay hidden.** The index hides a
 provisional heading with fewer than three page edges whatever its facts. At
 Chapter 8 of run f, 8 of 222 hidden provisional pages have five or more own
@@ -141,6 +131,11 @@ what the model sees, so it needs a naming replay (see `exp/naming-batched`'s
 harness).
 
 ## Recently closed (context for the next reader)
+
+- Ranking and index visibility no longer read the earliest 1,500 ledger rows:
+  `getVisibleReaderEdgeEndpointCounts` counts every visible edge per endpoint
+  pair, and the truncation branch in `classifyArticleVisibility` is deleted.
+  Run e's Chapter 4 and 8 page dumps are byte-identical before and after.
 
 - Slug projection now runs inside ingestion (`projectReaderSlugBoundary` in
   pipeline/repair.ts, covering both `complete` loops and `baseline`), is

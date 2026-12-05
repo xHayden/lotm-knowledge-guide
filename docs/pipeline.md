@@ -1049,8 +1049,11 @@ remain searchable.
 
 The two edge stores are relationship observations and structured details with
 a related endpoint. `getVisibleReaderEdgeLedger` combines them for the full
-graph and graph audit. Article/focused connections read the same endpoint
-families and group by canonical entity ID. Equal display names never merge
+graph and graph audit (earliest 1,500 rows, for display).
+`getVisibleReaderEdgeEndpointCounts` counts the same edges per endpoint pair
+with no row cap; index importance and article visibility read only that count.
+Article/focused connections read the same endpoint families and group by
+canonical entity ID. Equal display names never merge
 homonyms, and generated article prose never creates an edge.
 
 Current prose producers supply no occurrence-to-entity bindings, so prose
