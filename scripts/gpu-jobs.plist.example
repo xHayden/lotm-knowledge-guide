@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd user agent for scripts/gpu-jobs.mjs (see docs/pipeline.md, "GPU job runner").
+  Not installed by anything in this repository. To install, from the main checkout:
+
+    mkdir -p .data/gpu-jobs
+    sed -e "s#__REPO__#$PWD#g" -e "s#__NODE_BIN__#$(dirname "$(command -v node)")#g" \
+      scripts/gpu-jobs.plist.example > ~/Library/LaunchAgents/local.lotm.gpu-jobs.plist
+    plutil -lint ~/Library/LaunchAgents/local.lotm.gpu-jobs.plist
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.lotm.gpu-jobs.plist
+
+  Restart after editing the script:  launchctl kickstart -k gui/$(id -u)/local.lotm.gpu-jobs
+  Stop and uninstall:                launchctl bootout gui/$(id -u)/local.lotm.gpu-jobs
+  A job keeps running when the runner stops; the next runner adopts it.
+
+  RunAtLoad starts the runner at login. KeepAlive restarts it after a crash, but not
+  after a clean exit (another runner was already active). With FileVault, nothing
+  starts after a reboot or power loss until someone logs in.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.lotm.gpu-jobs</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__NODE_BIN__/node</string>
+    <string>__REPO__/scripts/gpu-jobs.mjs</string>
+    <string>run</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__REPO__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- Jobs inherit this PATH: node and pnpm, Homebrew, then the system tools. -->
+    <key>PATH</key>
+    <string>__NODE_BIN__:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <!-- Unset, launchd treats the agent as background work and throttles CPU and I/O. -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>StandardOutPath</key>
+  <string>__REPO__/.data/gpu-jobs/runner.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO__/.data/gpu-jobs/runner.log</string>
+</dict>
+</plist>
