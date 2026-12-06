@@ -1204,3 +1204,64 @@ plain Node) does exactly that.
 
 The existing queue scripts and their waiters were not touched. New work should
 be added as manifests.
+
+## December 6: content-addressed identity source lists (`agent/source-sets`)
+
+The pipeline-perf assessment found that `reviewed_identity_occurrences`
+copies one chapter's source list onto every row. This branch stores each
+list once. No model was called. The protected databases were only read; all
+writes went to two scratch restores, both dropped afterwards.
+
+- **The finding holds for batched runs.** On the read-only run f clone
+  (Chapters 1–8): 912 rows, 8 distinct shown lists (one per chapter, 71–123
+  blocks), and one inspected list, `[]`. The shown list is 10,498 of the
+  average row's 11,104 bytes (94.5%). The table is 11.0 MB, 10.2 MB of it
+  TOAST. The legacy per-referent database (Chapters 1–20, 1,251 rows) differs:
+  627 distinct shown and 1,206 distinct inspected lists. Sharing saves little
+  there (7.0 MB became 6.1 MB). The redundancy comes from the batched windows,
+  which give every occurrence the whole chapter.
+- **Design.** `reviewed_identity_source_sets (book_id, sources_hash, sources
+  jsonb)` is keyed by book and SHA-256 of the stored jsonb's text, and a CHECK
+  enforces that hash. Occurrence rows gain two hash columns with composite
+  foreign keys, and a CHECK allows exactly one form per list. The lists stay
+  jsonb, not the writer's text: the model has always seen jsonb's key order
+  (`textHash`, `sourceBlockId`, `sourceBlockDatabaseId`), so text "as
+  written" would have changed the tool bytes. Publication stores the
+  chapter's distinct lists in one statement. One column selection with two
+  left joins serves the context loader, the distinction loader and the
+  database inspector. `IDENTITY_SOURCE_SETS=0` writes per-row copies.
+- **Byte identity.** The production loaders and the inspector were run for
+  every entity and stored distinction pair at every boundary: old code on old
+  storage, then new code on migrated storage. All 7,926 run f calls and all
+  21,970 legacy calls were byte-identical, and stayed so with half the legacy
+  rows converted back to copies. The trail holds 2,124 recorded
+  `inspect_prior_target` comparison results (3,424 origin/latest records) and
+  27 reconsideration results (62 distinction rows shown whole). All rebuilt
+  byte for byte from both storage forms. They come from the legacy database;
+  batched windows never call the tool.
+- **Migration.** Run f's 912 rows take about 100 ms of statements (backfill
+  insert 44 ms, update 51 ms) and 129 ms through the migrator. The legacy 1,251
+  rows take 602 ms. The backfill only touches rows that still hold a copy, so
+  it can be re-run after `0`-arm writes. After the rebase onto the
+  retrieval-order merge, the migration is idx 40
+  (`20261206052302_reviewed_identity_source_sets`), after the HNSW drop. On a
+  fresh restore with all migrations applied, its statements took 111–138 ms
+  under the running GPU job. Both byte proofs still matched code at 54f85c8.
+- **Space (run f scratch).** The table was 11.47 MB. After the migration the
+  cleared copies are dead TOAST. Plain VACUUM brought it to 5.24 MB, and
+  VACUUM FULL to 0.88 MB, plus 0.16 MB for the 9 set rows. The average row
+  went from 11,104 to 731 bytes. At 1,430 chapters that is roughly 130 MB
+  instead of 1.9 GB.
+- **Tests.** The opt-in `identity-source-sets.test.ts`
+  (`IDENTITY_SOURCE_SETS_DATABASE_URL`, rolled back) covers four things: the
+  writer–reader round trip, the real tool executor's result in both forms,
+  the migration backfill run on `0`-arm rows, and the constraints. All 9
+  mutants were killed. The existing legacy-copy DB tests also pass on the
+  migrated scratch.
+- **Costs and risks.** `identity-context-data.ts` is fingerprinted into the
+  extraction model configuration, so one new model version is recorded even
+  though no request bytes change. A process running older code against a
+  migrated database would read null lists, so migrate only between runs.
+  Reverting the code needs the reverse statement in the pipeline map first.
+  `lotm_identity_context_scratch_20260925_sol1` is at migration 36, so its
+  opt-in tests need `db:migrate` before they can run.

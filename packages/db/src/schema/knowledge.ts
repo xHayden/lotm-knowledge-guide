@@ -3,9 +3,11 @@ import {
   type AnyPgColumn,
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
+  primaryKey,
   real,
   text,
   timestamp,
@@ -606,6 +608,31 @@ export const entities = knowledgeSchema.table(
   ],
 );
 
+type ReviewedIdentitySourceList = Array<{ sourceBlockId: string; sourceBlockDatabaseId: string; textHash: string }>;
+
+/**
+ * Complete-source lists shown to (or inspected by) the identity owner, stored
+ * once per book and content-addressed. One chapter's occurrences share a
+ * list, so occurrence rows reference it by hash instead of copying it. The
+ * address is SHA-256 of the stored jsonb's canonical text, computed by
+ * Postgres for the writer and the backfill alike. The list stays jsonb so a
+ * read returns the same key and element order as the former per-row copy.
+ */
+export const reviewedIdentitySourceSets = knowledgeSchema.table(
+  "reviewed_identity_source_sets",
+  {
+    bookId: uuid("book_id").notNull().references(() => books.id, { onDelete: "cascade" }),
+    sourcesHash: text("sources_hash").notNull(),
+    sources: jsonb("sources").$type<ReviewedIdentitySourceList>().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ name: "reviewed_identity_source_sets_pkey", columns: [table.bookId, table.sourcesHash] }),
+    check("reviewed_identity_source_sets_hash_valid", sql`${table.sourcesHash} = encode(sha256(convert_to(${table.sources}::text, 'UTF8')), 'hex')`),
+    check("reviewed_identity_source_sets_array", sql`jsonb_typeof(${table.sources}) = 'array'`),
+  ],
+);
+
 /** Published source occurrences as interpreted by the final identity owner. */
 export const reviewedIdentityOccurrences = knowledgeSchema.table(
   "reviewed_identity_occurrences",
@@ -633,16 +660,27 @@ export const reviewedIdentityOccurrences = knowledgeSchema.table(
     endCodePoint: integer("end_code_point").notNull(),
     designation: jsonb("designation").$type<{ text: string; kind: string } | null>(),
     reviewedMeaning: text("reviewed_meaning").notNull(),
+    // Each source list is stored in exactly one form: this per-row copy
+    // (legacy rows and IDENTITY_SOURCE_SETS=0), or the hash of a shared
+    // reviewed_identity_source_sets row. Read both through
+    // reviewedIdentityOccurrenceColumns(), never directly.
     shownCompleteCurrentSources: jsonb("shown_complete_current_sources")
-      .$type<Array<{ sourceBlockId: string; sourceBlockDatabaseId: string; textHash: string }>>()
-      .notNull(),
+      .$type<ReviewedIdentitySourceList>(),
     inspectedCompleteCurrentSources: jsonb("inspected_complete_current_sources")
-      .$type<Array<{ sourceBlockId: string; sourceBlockDatabaseId: string; textHash: string }>>()
-      .notNull(),
+      .$type<ReviewedIdentitySourceList>(),
     createdAt: createdAt(),
+    shownSourcesHash: text("shown_sources_hash"),
+    inspectedSourcesHash: text("inspected_sources_hash"),
   },
   (table) => [
     uniqueIndex("reviewed_identity_occurrences_run_referent_idx").on(table.ingestionRunId, table.referentHandle),
+    foreignKey({ name: "reviewed_identity_occurrences_shown_sources_fk",
+      columns: [table.bookId, table.shownSourcesHash],
+      foreignColumns: [reviewedIdentitySourceSets.bookId, reviewedIdentitySourceSets.sourcesHash] }),
+    foreignKey({ name: "reviewed_identity_occurrences_inspected_sources_fk",
+      columns: [table.bookId, table.inspectedSourcesHash],
+      foreignColumns: [reviewedIdentitySourceSets.bookId, reviewedIdentitySourceSets.sourcesHash] }),
+    check("reviewed_identity_occurrences_sources_one_form", sql`(${table.shownCompleteCurrentSources} is null) <> (${table.shownSourcesHash} is null) and (${table.inspectedCompleteCurrentSources} is null) <> (${table.inspectedSourcesHash} is null)`),
     index("reviewed_identity_occurrences_entity_chapter_idx").on(table.bookId, table.entityId, table.visibleFromChapter.desc()),
     check("reviewed_identity_occurrences_chapter_positive", sql`${table.visibleFromChapter} > 0`),
     check("reviewed_identity_occurrences_offsets_valid", sql`${table.startCodePoint} >= 0 and ${table.endCodePoint} > ${table.startCodePoint}`),

@@ -1070,6 +1070,32 @@ cursor advancement. It does not backfill legacy chapters, publish rejected or
 unresolved comparisons, or change an earlier binding. Operational records
 remain independent of optional model-audit files.
 
+`IDENTITY_SOURCE_SETS` (default on, storage only) writes each distinct
+complete-source list of the chapter once, to `reviewed_identity_source_sets`.
+Occurrence rows hold its address: the SHA-256 of the stored jsonb's canonical
+text, computed by Postgres and enforced by a CHECK. Under the batched windows
+arm, every occurrence of a chapter carries the whole chapter's block list, so
+the per-row copies were about 95% of the table. Readers
+(`reviewedIdentityOccurrenceColumns` in `identity-context-data.ts`, used by
+the context loader, the distinction loader and the database inspector) take
+the shared list when the row holds a hash and the row's own copy otherwise.
+They return the same keys, key order and jsonb bytes for both forms, so the
+`inspect_prior_target` results (the reconsideration tool shows the
+distinction rows whole) are unchanged. `0` writes the per-row copies again.
+The schema allows exactly one form per list. The migration's two backfill
+statements convert only rows that still hold a copy, so re-running them
+converts `0`-written rows. Reverting the code below this change needs the
+copies restored first: `update knowledge.reviewed_identity_occurrences o set
+shown_complete_current_sources = s.sources, shown_sources_hash = null,
+inspected_complete_current_sources = i.sources, inspected_sources_hash = null
+from knowledge.reviewed_identity_source_sets s,
+knowledge.reviewed_identity_source_sets i where s.book_id = o.book_id and
+s.sources_hash = o.shown_sources_hash and i.book_id = o.book_id and
+i.sources_hash = o.inspected_sources_hash`. Revised distinction rows keep
+their own `judgmentContext` copy. Cleared copies stay on disk as dead TOAST
+until VACUUM; see the
+[December 6 entry](./project-history.md#december-6-content-addressed-identity-source-lists-agentsource-sets).
+
 Reviewed claims proceed to publication without another semantic judgment,
 wording rewrite, or confidence clamp. The normal source/evidence/provenance
 checks, rejection/deferral handling and fail-closed model retry policy apply.

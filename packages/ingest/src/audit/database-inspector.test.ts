@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { reviewedIdentityDistinctions, reviewedIdentityDuplicates, reviewedIdentityOccurrences, type ReaderEntityPage } from "@lotm/db";
+import { reviewedIdentityDistinctions, reviewedIdentityDuplicates, type ReaderEntityPage } from "@lotm/db";
+import type { ReviewedIdentityOccurrenceRow } from "../pipeline/identity-context-data";
 import { sha256 } from "../lib/hash";
 import { projectEntityPageAudit, projectReviewedIdentityHistory,
   reviewedIdentitySourceIntegrity } from "./database-inspector";
@@ -56,7 +57,7 @@ describe("read-only entity audit projection", () => {
   });
 });
 
-type Occurrence = typeof reviewedIdentityOccurrences.$inferSelect;
+type Occurrence = Omit<ReviewedIdentityOccurrenceRow, "sourceBlockText">;
 type Distinction = typeof reviewedIdentityDistinctions.$inferSelect;
 type Duplicate = typeof reviewedIdentityDuplicates.$inferSelect;
 const occurrence = (overrides: Partial<Occurrence> = {}): Occurrence => ({
