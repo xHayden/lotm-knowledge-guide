@@ -303,6 +303,45 @@ but from that moment no lock keeps a second compiler out.
 a refusal stops the run) or stops the run at once, with a test that drops
 the session.
 
+**The opt-in identity-context SQL suite uses a stale scratch database.**
+`identity-context-data.test.ts` (`IDENTITY_CONTEXT_DB_TEST=1`) hard-codes
+`lotm_identity_context_scratch_20260925_sol1`, which predates the December 6
+source-sets migration, so 2 of its 3 tests fail on `shown_sources_hash` (at
+`d111442` and after). Every other opt-in suite takes its database from an
+environment variable and passes on a freshly migrated scratch database.
+
+*Done when:* the suite takes its scratch database from an environment variable
+like the others (or that database is migrated) and passes.
+
+## Default-off arms kept by the December 6 flag sweep
+
+The sweep (`agent/flag-sweep-2`) found one removable flag,
+`IDENTITY_NAMING_CHAPTER_PREFIX` (rejected December 5). Its removal is held
+on that branch until the pending naming batteries (table, shape,
+continuation) are decided, because their branches add flags beside it and
+would conflict. The default naming request bytes are pinned by a test
+on phase3. Two other default-off arms stay until a decision they depend on
+is made.
+
+**`COMPONENT_REVIEW_SINGLE_CALL` (`1`, `chapter`).** Not adopted: both arms
+accept claims filed under the wrong owner. It stays because the open review
+prefix agent (`exp/review-prefix-agent`, `COMPONENT_REVIEW_PREFIX_AGENT`)
+reuses the `chapter` layout's chapter-source message and pins the single-call
+digests in its byte tests, and `exp/page-claims` edits
+`componentReviewUsesSingleCall`.
+
+*Done when:* the prefix agent is decided. If it is rejected, remove the flag
+and its single-call request path. If it is adopted, remove what the agent does
+not reuse (at least the `1` arm).
+
+**`IDENTITY_BATCHED_REQUEST=compact`.** Sparse `cmp` rows on top of `decided`.
+No evaluation is recorded anywhere, so it is neither rejected nor adopted. The
+sparse-cmp prompt rewrite is shared with the offline `identity-batched-cli`
+arms.
+
+*Done when:* it is replayed and decided, or the production value is removed
+as abandoned (the offline CLI arm can stay).
+
 ## Per-chapter work that grows with the corpus (assessed December 6)
 
 `agent/pipeline-perf` fixed the slug projection and the snapshot mention
