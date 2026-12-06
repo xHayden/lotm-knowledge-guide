@@ -1905,3 +1905,31 @@ dead tuples from interrupted runs; it passed again after `VACUUM FULL`.
     rate of a meaningless edit is unmeasured.
 - **Lesson.** Luna's within-model screen passed an arm that local inkling
   then failed. A Luna pass still only means the arm is "not rejected yet".
+
+## December 6: cross-window bridge repair (not adopted)
+
+- **Arm.** `IDENTITY_BATCHED_BRIDGE_REPAIR` (`exp/bridge-repair`,
+  `b2e3dad`, default off) targets a batched-window repair failure. The
+  window's repair turn withdraws a correct "different" row because rows from
+  an earlier window bridge the two endpoints into one entity. Examples are
+  the Ch4 tarot rows and the Ch8 Pritz Harbor rows. The arm names that
+  earlier-window bridge in the repair message and offers the model a way to
+  correct the earlier row instead.
+- **Battery.** `.data/replay-fixtures/bridge-repair-20261206/` replays the
+  failure cases, chain cases and a within-window control. The rule was
+  preregistered before any live result, and any early reject stops the
+  battery.
+- **Result on inkling: REJECT after repeat 1.** That was 27 GPU minutes
+  instead of 140.
+  - **Bridge offered, never used.** In both failure cases (S4, S8) and both
+    chains, B's repair message carried the bridge offer, and the model
+    corrected no earlier row.
+  - **The model still withdrew the current row.** So B failed exactly the
+    same primary labels as A0.
+  - **Controls:** the control (`ch3-w1`) and every control label held. The
+    arm did no harm and fixed nothing.
+- **Status.** The flag stays off, and the branch is kept as the record.
+- **Lesson.** Three wording-level attempts on this repair have now failed to
+  change the model's choice. The next lever is structural, about what the
+  repair is asked to decide; another sentence in the message is unlikely to
+  help.
