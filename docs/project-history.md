@@ -2489,3 +2489,22 @@ hazard; the forced test shows the hazard.
 - **Needs before adoption.** A GPU replay of over-cap windows with controls,
   then the batched joint gate (follow-up register). No model call was made
   here.
+
+## December 6: component-review prefix agent on a second chapter (speed weaker, churn large)
+
+- **Run.** `COMPONENT_REVIEW_PREFIX_AGENT=1` (`exp/review-prefix-agent`) on
+  run e Chapter 3, inkling, `think=low`, cold, under the job runner. Chapter
+  6 was already measured.
+
+| chapter | arm model-min | recorded model-min | change | decisions changed |
+|---|---:|---:|---:|---:|
+| 3 | 43.3 | 47.8 | −9.4% | 77 of 403 (19%): 45 accept→reject, 28 reject→accept |
+| 6 | 32.2 | 49.9 | −35.5% | 46 of 339 (14%) |
+
+- **Reading.** Over both chapters the saving is about 23%, not the 35% the
+  ledger took from Chapter 6 alone. The same-configuration baseline replay
+  reproduces production exactly (339 of 339 on Chapter 6), so every change
+  is caused by the arm. That churn exceeds the rejected topic-subject arm's
+  9–11%. Speed alone cannot justify adoption. A blinded Gateway judgement of
+  the changed decisions, calibrated on agreed controls, is running to tell
+  whether the flips are better or worse.
