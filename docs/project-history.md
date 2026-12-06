@@ -1028,3 +1028,83 @@ which was bounded only through the ranked ids, so the join now states the
 chapter bound itself. All 16 mutants were killed, including three that drop a
 chapter bound. The migration was applied to a fresh restore of the clone. What still grows is listed in follow-ups ("Reader reads that
 still grow with the corpus").
+
+## December 6: vector ties and the unused HNSW index (`agent/retrieval-order`)
+
+Two findings from the architecture research were checked on run f's
+read-only clone before any change. Nothing here called a model: recorded
+embedding responses were served back from the decision trail.
+
+- **Ties.** 296 of run f's 1,678 embedded non-name documents repeat another
+  document's embedding exactly (575 rows in 279 groups). Every group shares
+  one title and body, and 259 groups span more than one entity. The
+  historian probe and the audit search ordered by distance alone, so which
+  tied document passed a `LIMIT`, and which body `distinct on (entity_id)`
+  kept, followed heap order. VACUUM, updates or a dump/restore can change
+  that order. Of 849 recorded probes with an embedding, 746 had more than
+  200 eligible documents and 157 had a tie straddling the 200-document cut.
+  A total tiebreak changed the vector lane's 32 entities in 2 probes, and
+  reversing it changed 6.
+- **Reproduction.** On the restored clone, run f's own code (run with that
+  tree's packages) reproduced 844 of 850 recorded candidate lists byte for
+  byte. The other 6 swap two lexical-only cards with the same first
+  chapter: the lexical name lanes order by first chapter only (new
+  follow-up). Code at this branch's base reproduces 777. In 69 of its
+  differences the candidate set changes because a joined component is now
+  shown under a different page entity: projection drift since run f, not
+  retrieval. The cards stored in `entity_resolution_decisions` match the
+  recorded tool results in all 850.
+- **The index.** No production query planned `search_documents_embedding_idx`
+  under default settings or with sequential scans off. Forced onto it
+  (sequential scans, bitmap scans and sorts off), the historian probe
+  returned 4 of 32 rows, the audit search 11 of 50, and an unfiltered
+  `order by embedding <=> q limit 200` control 49 of 200, because
+  `hnsw.ef_search` (40) bounds the candidates before the chapter and claim
+  filters. The reader lane never used it, in either its former shape or the
+  `agent/reader-perf` shape. On a scratch restore, the same forced settings
+  returned every row once the index was dropped. Results were byte-identical
+  with and without the index: 849 probes for the historian (both flag arms)
+  and the reader lane, 85 full reader searches, and all 850 candidate lists
+  in both arms. Plans were unchanged (bitmap heap scan, top-N heapsort).
+
+*Change.* `RETRIEVAL_TOTAL_ORDER` (default on, recorded in provenance as
+`retrievalTotalOrder`) orders the historian probe by distance, then earliest
+visible chapter, then document id, at the 200-document cut and in the
+per-entity `distinct on`. Earliest chapter first is append-stable: a later
+document never displaces an earlier tied one, and it matches the reader lane
+and the historian's own card sort. The id makes the order total. `0`
+restores the former statement exactly (equal after whitespace
+normalization, with equal parameters). The audit search ends in `id` too.
+The flag changed no candidate list on run f (850 of 850 equal), and costs
+5.77 against 5.70 ms per probe. Migration
+`20261206042142_drop_unused_embedding_hnsw` drops the index (about 2.8 GB
+projected at 1,430 chapters), and the misleading "recall identical" comment
+in the historian is gone. The reader's semantic lane already had this total
+order. It moved unchanged into `searchReaderSemanticLane`, so the property
+test can call it, after this branch was rebased onto `agent/reader-perf`.
+On a fresh restore of the clone, with both December 6 migrations applied,
+the rebased code returned the same bytes as before the rebase for every
+probe, lane, search and candidate list above. `iterative_scan` and a larger
+`ef_search` were not adopted: the exact scan needs no index, and any future
+vector index needs its own recall gate.
+
+*Tests.* A database property test inserts invented documents with forced
+ties in random and reversed heap order and checks both lanes against a
+reference sort. With no ties, the flag-off statement returns the same rows.
+A pure test pins the statement for both flag arms, and a migration test
+checks the chain, the journal, the schema and the snapshot, and applies the
+drop to a recreated index in a rolled-back transaction.
+Of 15 mutants, 14 were killed: six that drop, reverse or remove the
+historian tiebreaks at the cut or in the dedup, a flag that defaults off,
+two reader-lane mutants before the rebase and three after, an emptied drop
+migration, and the index restored to the schema. One survived: dropping
+`id` from only the reader lane's outer `ORDER BY`. The ordered subquery
+already ends in `id`, and the planner kept that order through the join, so
+the test's plans could not tell the two apart. The outer key stays, because
+SQL does not promise that a subquery's order survives a join.
+
+*Model-facing.* Yes: the probe's candidates become the resolver's and the
+identity window's cards. On run f the flag changed none of them, but before
+it is trusted default-on in a closed loop it needs the standing joint gate
+(`.replay-joint-gate.mjs`) and a closed-loop replay, because a later run can
+tie at the cut where run f did not.

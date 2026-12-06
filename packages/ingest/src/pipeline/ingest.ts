@@ -513,6 +513,7 @@ export async function ensureProvenanceVersions(
     identityReviewDesignationScope: config.IDENTITY_REVIEW_DESIGNATION_SCOPE !== "0",
     contentFinalPhaseReserve: config.CONTENT_FINAL_PHASE_RESERVE !== "0",
     historianQueryBeforeLimit: config.HISTORIAN_QUERY_BEFORE_LIMIT !== "0",
+    retrievalTotalOrder: config.RETRIEVAL_TOTAL_ORDER !== "0",
     identityReviewObjectNaming: identityObjectNamingEnabled(config),
     identityReviewNamingFingerprint: await moduleSourceFingerprint(new URL("./identity-review-naming.ts", import.meta.url).href),
     componentKindAcceptedMeaning: config.COMPONENT_KIND_REVIEW !== "0" &&

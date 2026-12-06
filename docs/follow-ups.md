@@ -224,21 +224,33 @@ audit output byte-identical before and after on a run's rows.
 
 **The historian's semantic probe scans every eligible document.** It
 computes cosine distance for every eligible `search_documents` row, every
-probe, then sorts with `order by embedding <=> q limit N`. HNSW, with or
-without `hnsw.iterative_scan = strict_order`, is approximate, so it can
-change which candidates the model sees. No exact form is faster than
-O(corpus): an exact nearest-neighbour search must score every vector. Exact
-rewrites, such as an anti-join for adjudication or sharing one scan per
-chapter, only cut constants. Even those can change which documents the model
-sees. The query has no total order: 296 of run f's 1,678 embedded non-name
-documents (18%; legacy 1,577 of 14,590) repeat another document's embedding
-exactly, so the top-N cutoff and
-the `distinct on (entity_id)` body choice among tied rows depend on the scan
-order. Any plan change can move them.
-*Done when:* a total tiebreak (for example `id`) is added as its own
-replay-gated change, after which an exact cheaper plan can be checked for
-byte-identical candidates; or an approximate index is validated through the
-joint gate.
+probe: about 5.7 ms per probe across run f's 849 recorded probes, and an
+estimated 1.2–3.3 s per probe at 1,430 chapters. No exact form is faster
+than O(corpus), because an exact nearest-neighbour search must score every
+vector. Exact rewrites,
+such as an anti-join for adjudication, one scan shared per chapter, or a
+`bit(1024)` Hamming prefilter followed by an exact re-rank, only cut
+constants, or are exact only up to the prefilter's recall. December 6 removed
+two obstacles. The probe now has a total order (`RETRIEVAL_TOTAL_ORDER`:
+distance, then earliest chapter, then id), so a cheaper plan can be compared
+byte for byte. The unused HNSW index is gone
+(`20261206042142_drop_unused_embedding_hnsw`). Forced onto that index, the
+probe returned 4 of 32 rows, so `hnsw.ef_search` and `hnsw.iterative_scan`
+are not a fix.
+*Done when:* a cheaper plan returns byte-identical candidate lists on run
+f's 850 recorded probes (replay harness in the December 6 history entry), or
+an approximate one passes the joint gate.
+
+**The lexical name lanes have no total order.** `search_prior_entities`
+orders the exact-designation lane and the substring lane by
+`visible_from_chapter` only, and the final card sort falls back to that SQL
+order. On the restored run f clone, run f's own code reproduced 844 of 850
+recorded candidate lists byte for byte. In the other 6, two lexical-only
+cards with the same first chapter swapped places: the heap order differed
+after dump and restore. The vector lane caused none of the 6.
+*Done when:* both lanes end in a mechanical total key (for example
+`entity_names.id`), behind a flag, and the change is replayed against the
+recorded candidate lists.
 
 **Reader reads that still grow with the corpus (after `agent/reader-perf`).**
 That branch kept every rendered byte the same and removed the worst growth:
@@ -250,7 +262,8 @@ adjudication sort. The following still grow:
   418 pages have no summary. Each of the two timed queries loaded about five
   of them: 170 statements, against 20 when none is loaded.
 - *The semantic lane.* It scores every eligible document, because an exact
-  nearest-neighbour search must. Only HNSW, which is approximate, avoids that.
+  nearest-neighbour search must. Only an approximate index avoids that, and
+  the unused HNSW index was dropped (see the historian probe entry above).
 - *Article loads.* `getEntityPage` still reads every own fact, each with a
   correlated source-paragraph count.
 - *Context matches.* The trigram index finds a name's rows, but a frequent

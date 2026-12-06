@@ -184,6 +184,11 @@ const environmentSchema = z.object({
   // Match prior facts inside their eligible SQL rows before each 32-row
   // window. "0" restores filtering after the chapter-ordered windows.
   HISTORIAN_QUERY_BEFORE_LIMIT: z.enum(["0", "1"]).optional(),
+  // Total order for the historian's vector probe: exact embedding ties break
+  // by earliest visible chapter, then document id, so which documents pass
+  // the probe LIMIT never depends on heap scan order. "0" restores the
+  // distance-only ORDER BY for A/B.
+  RETRIEVAL_TOTAL_ORDER: z.enum(["0", "1"]).optional(),
   // Concept-continuation arm (active only within the guarded v2 arm, layered
   // exactly like RESOLVER_SAME_CHAPTER_GUARD): trusted claim-record salience
   // fields (claimCount/claimChapters, mechanical SQL counts) on prior
