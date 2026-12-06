@@ -14,7 +14,8 @@ import type { AskAnswer, AskStep } from "./ask";
  * Chapter gating is untouched by any of this. A stored chat is a transcript,
  * not a capability: re-opening one shows the text that was written at the time,
  * and every NEW answer is re-gated against the reader's current chapter by the
- * same repository calls that gate the rest of the guide.
+ * same repository calls that gate the rest of the guide. Only turns stored at
+ * or below that chapter are fed back to the agent as history (`chatHistory`).
  */
 
 export interface ChatSummary {
@@ -219,16 +220,79 @@ export function pendingMessage(messages: readonly ChatMessage[]) {
   return last?.role === "user" ? { id: last.id, content: last.content } : null;
 }
 
+// Astro's import.meta.env first, then the process environment (tests, scripts).
+const askHistoryFlag = () =>
+  (import.meta as { env?: Record<string, string | undefined> }).env
+    ?.READER_ASK_HISTORY_GATED ?? process.env.READER_ASK_HISTORY_GATED;
+
+/**
+ * The highest chapter whose stored turns a new answer at `readerChapter` may
+ * draw on or act on. A reader can move their progress back, and a turn stored
+ * at a later chapter holds what that later scope could see — its text, cited
+ * sources, model-written follow-ups and an unanswered question alike. Those
+ * turns stay visible in the transcript (it is a record, not a capability) but
+ * never feed, resume or seed a new answer. READER_ASK_HISTORY_GATED=0 restores
+ * the ungated behavior.
+ */
+export function askHistoryThrough(readerChapter: number) {
+  return askHistoryFlag() === "0"
+    ? Number.POSITIVE_INFINITY
+    : readerChapter;
+}
+
+/** What a new answer at `readerChapter` may take from a stored chat. */
+export function gatedAskInputs(
+  messages: readonly ChatMessage[],
+  readerChapter: number,
+) {
+  const through = askHistoryThrough(readerChapter);
+  const last = messages.at(-1);
+  const trailingQuestion = last?.role === "user" ? last : undefined;
+  return {
+    through,
+    /** Sources cited by turns at or below the bound, for re-citation. */
+    priorSources: messages.flatMap((message) =>
+      message.role === "assistant" && message.chapter <= through
+        ? message.sources
+        : [],
+    ),
+    /** The unanswered trailing question, only if it was asked within the bound. */
+    pending:
+      trailingQuestion && trailingQuestion.chapter <= through
+        ? { id: trailingQuestion.id, content: trailingQuestion.content }
+        : null,
+    /** An unanswered question exists but was asked above the bound. */
+    pendingAboveBound: Boolean(trailingQuestion && trailingQuestion.chapter > through),
+  };
+}
+
+/** Follow-up chips a reader at the bound may click: none from a later turn. */
+export function actionableFollowUps(message: ChatMessage, through: number) {
+  return message.chapter <= through ? message.followUps : [];
+}
+
 /**
  * Prior turns as the agent consumes them, oldest first, bounded.
  *
  * Assistant turns carry a compact trailer naming the articles they consulted:
  * without it the agent forgets what it already read and either re-searches
  * everything on each follow-up or answers from prose with no way to re-cite.
+ *
+ * `throughChapter` is the reader's current chapter. A turn stored at a later
+ * chapter (the reader has since moved their progress back) holds what that
+ * later scope could see, so it stays in the transcript but never reaches a new
+ * answer. The trailing question is removed first, so a filtered turn cannot
+ * shift which message counts as the one being answered. Omitting the bound is
+ * the former behavior (READER_ASK_HISTORY_GATED=0).
  */
-export function chatHistory(messages: readonly ChatMessage[], turns = 6) {
+export function chatHistory(
+  messages: readonly ChatMessage[],
+  turns = 6,
+  throughChapter = Number.POSITIVE_INFINITY,
+) {
   return messages
     .slice(0, -1)
+    .filter((message) => message.chapter <= throughChapter)
     .slice(-turns)
     .map((message) => {
       const consulted =

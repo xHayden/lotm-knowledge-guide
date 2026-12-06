@@ -3,7 +3,7 @@ import AskConsole from "@/components/AskConsole.astro";
 import ChatTranscript from "@/components/ChatTranscript.astro";
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import { readerScope } from "@/lib/database";
-import { getOwnedChat, pendingQuestion } from "@/lib/chats";
+import { gatedAskInputs, getOwnedChat, pendingQuestion } from "@/lib/chats";
 
 /**
  * One conversation, at its own address.
@@ -29,6 +29,10 @@ const owned = await getOwnedChat(account.id, id);
 if (!owned) return new Response(null, { status: 404 });
 
 const pending = pendingQuestion(owned.messages) !== null;
+// The whole transcript is shown, but only turns at or below the reader's
+// chapter may be acted on: an unanswered question asked at a later chapter is
+// not auto-resumed, and a later turn's follow-ups are not clickable.
+const gate = gatedAskInputs(owned.messages, scope.chapter);
 ---
 
 <BaseLayout
@@ -48,14 +52,18 @@ const pending = pendingQuestion(owned.messages) !== null;
   <AskConsole
     chapter={scope.chapter}
     chatId={owned.chat.id}
-    resume={pending}
+    resume={gate.pending !== null}
     signedIn
   />
 
   {/* Rendered outside the console and moved into its thread on load, so the
       stored turns and the live ones share one list. */}
   <template data-chat-seed>
-    <ChatTranscript messages={owned.messages} pending={pending} />
+    <ChatTranscript
+      messages={owned.messages}
+      pending={pending}
+      followUpsThrough={gate.through}
+    />
   </template>
 </BaseLayout>
 

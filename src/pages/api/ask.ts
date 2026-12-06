@@ -5,8 +5,8 @@ import {
   appendAssistantAnswer,
   appendMessage,
   chatHistory,
+  gatedAskInputs,
   getOwnedChat,
-  pendingMessage,
 } from "@/lib/chats";
 import { readerScope } from "@/lib/database";
 
@@ -76,9 +76,11 @@ export const POST: APIRoute = async ({ request, locals }) => {
     // A chat belonging to someone else is reported exactly as one that does
     // not exist. The response must not confirm that an id is real.
     if (!owned) return json({ error: "That conversation was not found." }, 404);
-    priorSources = owned.messages.flatMap((message) =>
-      message.role === "assistant" ? message.sources : [],
-    );
+    // Turns stored at a later chapter (the reader has since moved back) stay in
+    // the transcript but never reach a new answer: they carry what that later
+    // scope could see. READER_ASK_HISTORY_GATED=0 restores the ungated history.
+    const gate = gatedAskInputs(owned.messages, scope.chapter);
+    priorSources = gate.priorSources;
 
     if (question) {
       answersMessageId = await appendMessage({
@@ -95,16 +97,23 @@ export const POST: APIRoute = async ({ request, locals }) => {
         followUps: [],
         steps: [],
         chapter: scope.chapter,
-      }]);
+      }], undefined, gate.through);
     } else {
-      // Resume: the question is the trailing unanswered turn.
-      const pending = pendingMessage(owned.messages);
+      // Resume: the question is the trailing unanswered turn — unless it was
+      // asked at a later chapter than the reader is at now.
+      if (gate.pendingAboveBound) {
+        return json(
+          { error: "That question was asked at a later chapter than you are reading now." },
+          409,
+        );
+      }
+      const pending = gate.pending;
       if (!pending) {
         return json({ error: "That conversation has nothing to answer." }, 400);
       }
       question = pending.content;
       answersMessageId = pending.id;
-      history = chatHistory(owned.messages);
+      history = chatHistory(owned.messages, undefined, gate.through);
     }
   }
 

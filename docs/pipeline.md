@@ -1364,6 +1364,17 @@ stored digests whose input hash differs from the milestone page and, with
 `--delete-mismatched`, removes them for regeneration (derived data; take a
 database dump first).
 
+The interactive ask agent replays prior turns of a stored chat as history.
+`READER_ASK_HISTORY_GATED` defaults on. A reader can move their progress back,
+and a turn stored above the reader's current chapter holds what that later
+scope could see. Such turns never feed, seed or resume a new answer: they are
+excluded from history and cited sources, their model-written follow-up chips
+render disabled, and an unanswered question asked at a later chapter is not
+auto-resumed (`/api/ask` answers 409). One shared gate (`gatedAskInputs`,
+src/lib/chats.ts) serves the route and the chat page. By design the stored
+transcript still shows every turn, later ones included: it is a record of what
+the reader already saw, not a capability. `0` restores the ungated behavior.
+
 ### Live telemetry on `/maintenance`
 
 The launchers bind the worker PID, log path, start time and chapter target in
