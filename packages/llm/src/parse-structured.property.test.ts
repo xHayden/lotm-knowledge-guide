@@ -34,7 +34,25 @@ const indent = fc.constantFrom(undefined, 0, 2, "\t");
 const space = fc.stringMatching(/^[ \n\t]{0,4}$/);
 // Plain prose a model might wrap an answer in: no braces, brackets or quotes.
 const prose = fc.stringMatching(/^[A-Za-z][A-Za-z ,.!:]{0,30}$/);
-const fenced = (input: unknown, format?: string | number) => `\`\`\`json\n${JSON.stringify(input, null, format)}\n\`\`\``;
+const fence = (text: string) => `\`\`\`json\n${text}\n\`\`\``;
+const fenced = (input: unknown, format?: string | number) => fence(JSON.stringify(input, null, format));
+// Strings biased toward the bracket shapes jsonrepair misreads.
+const trickyText = fc.oneof(fc.string({ maxLength: 6 }), fc.constantFrom("/", "/[", "/{", "[", "{", "a/[", "\\"));
+const trickyItem = fc.record({ id: trickyText, n: fc.integer(), tags: fc.array(trickyText, { maxLength: 3 }) });
+// Two answers that are not a clean (newline- or comma-separated) sequence.
+type Apart = { shape: "space" | "fence" | "prose"; gap: string };
+const apart: fc.Arbitrary<Apart> = fc.oneof(
+  fc.record({ shape: fc.constant("space" as const), gap: fc.stringMatching(/^[ \t]{1,3}$/) }),
+  fc.record({ shape: fc.constant("fence" as const), gap: fc.constantFrom("", " ", "\n", "\n\n") }),
+  fc.record({ shape: fc.constant("prose" as const), gap: prose }),
+);
+const writeApart = (first: string, second: string, { shape, gap }: Apart) =>
+  shape === "space" ? `${first}${gap}${second}`
+    : shape === "fence" ? `${fence(first)}${gap}${fence(second)}`
+      : `${first}\n${gap}\n${second}`;
+// The December 6 counterexample: a valid string ending in an unclosed bracket
+// right before its closer ("/[" then "]"), after a string holding "/".
+const triggerItems = [{ id: "", n: 0, tags: ["/"] }, { id: "", n: 0, tags: ["/["] }];
 
 describe("parseStructuredContent", () => {
   it("decodes any valid answer to exactly the value written, whatever its formatting", () => {
@@ -105,8 +123,9 @@ describe("parseStructuredContent", () => {
   // concatenated, silently duplicating every item; downstream, duplicate
   // candidateIds make extraction reject every candidate of that phase
   // (candidateHasUniqueId). Minimal counterexample:
-  // '{"items":[x]}\n{"items":[x]}' decoded to items [x, x]. Only unconstrained
-  // agent turns can emit two values; grammar-constrained calls cannot.
+  // '{"items":[x]}\n{"items":[x]}' decoded to items [x, x]. A format-enforcing
+  // runtime emits one value; in recorded traffic, Gateway models and gemma4
+  // MLX emitted several, on formatted and unconstrained turns alike.
   //
   // Regression (fixed December 6): a repeated answer is not valid JSON, so it
   // reached jsonrepair, whose string heuristics reopen a valid string that
@@ -147,14 +166,75 @@ describe("parseStructuredContent", () => {
 
   it("decodes newline- or comma-delimited fragments exactly, whatever their strings hold", () => {
     const twoArrays = z.object({ lefts: z.array(itemSchema), rights: z.array(itemSchema) });
-    // Bias strings toward the bracket shapes jsonrepair misreads.
-    const text = fc.oneof(fc.string({ maxLength: 6 }), fc.constantFrom("/", "/[", "/{", "[", "{", "a/[", "\\"));
-    const trickyItem = fc.record({ id: text, n: fc.integer(), tags: fc.array(text, { maxLength: 3 }) });
     const separator = fc.constantFrom("\n", "\r\n", ",", ", ", "\n\n", " \n\t", ",\n");
     fc.assert(fc.property(fc.array(trickyItem, { maxLength: 3 }), fc.array(trickyItem, { maxLength: 3 }), separator, (lefts, rights, between) => {
       const content = `${JSON.stringify({ lefts })}${between}${JSON.stringify({ rights })}`;
       expect(parseStructuredContent(twoArrays, content)).toEqual({ lefts, rights });
     }), runs);
+  });
+
+  // Regression (fixed December 6, STRUCTURED_REJECT_MULTIPLE_VALUES): two
+  // complete answers that are NOT a clean sequence (copies separated only by
+  // spaces, each in its own fence, or with prose between) still went to
+  // jsonrepair whole, and the "/[" trigger merged them into one schema-valid
+  // object with an extra, corrupted item, about 1 input in 15,000 per shape
+  // with arbitrary strings. Such a text is now refused before jsonrepair runs.
+  // The property allows an exact decode too (one written value, or both
+  // concatenated item for item), so it states the safety requirement rather
+  // than the current refusal; the next test pins the refusal itself.
+  it("refuses or decodes exactly two answers that are not a clean sequence, never merging them", () => {
+    const arrayOnly = z.object({ items: z.array(itemSchema) });
+    const items = fc.array(trickyItem, { minLength: 1, maxLength: 3 });
+    // A null second answer repeats the first.
+    fc.assert(fc.property(items, fc.option(items, { nil: null }), apart, (first, second, between) => {
+      const a = { items: first };
+      const b = { items: second ?? first };
+      let decoded: unknown;
+      try {
+        decoded = parseStructuredContent(arrayOnly, writeApart(JSON.stringify(a), JSON.stringify(b), between));
+      } catch (error) {
+        expect((error as Error).message).toMatch(/^OLLAMA_STRUCTURED_/);
+        return;
+      }
+      expect([a, b, { items: [...a.items, ...b.items] }]).toContainEqual(decoded);
+    }), {
+      ...runs,
+      examples: [
+        [triggerItems, null, { shape: "space", gap: " " }],
+        [triggerItems, null, { shape: "fence", gap: "\n" }],
+        [triggerItems, null, { shape: "prose", gap: "Here it is again:" }],
+      ],
+    });
+  });
+
+  it("refuses the '/[' trigger in each non-sequence shape before jsonrepair, and =0 restores the corrupted merge", () => {
+    const arrayOnly = z.object({ items: z.array(itemSchema) });
+    const once = JSON.stringify({ items: triggerItems });
+    const shapes: Apart[] = [{ shape: "space", gap: " " }, { shape: "fence", gap: "\n" }, { shape: "prose", gap: "Again:" }];
+    for (const shape of shapes) {
+      expect(() => parseStructuredContent(arrayOnly, writeApart(once, once, shape))).toThrow(/^OLLAMA_STRUCTURED_JSON_INVALID$/);
+    }
+    vi.stubEnv("STRUCTURED_REJECT_MULTIPLE_VALUES", "0");
+    try {
+      for (const shape of shapes) {
+        // jsonrepair reopens "/[" before its closer and the "/" swallows the
+        // boundary: one object whose third item holds the second copy's text.
+        const merged = parseStructuredContent(arrayOnly, writeApart(once, once, shape));
+        expect(merged.items).toHaveLength(3);
+        expect(merged.items.slice(0, 1)).toEqual(triggerItems.slice(0, 1));
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("still repairs one malformed answer: its complete nested objects are not top-level values", () => {
+    const arrayOnly = z.object({ items: z.array(itemSchema) });
+    const items = [{ id: "a", n: 1, tags: [] }, { id: "b", n: 2, tags: ["x"] }];
+    const trailingComma = JSON.stringify({ items }).replace(/\]\}$/, ",]}");
+    for (const text of [trailingComma, fence(trailingComma)]) {
+      expect(parseStructuredContent(arrayOnly, text)).toEqual({ items });
+    }
   });
 
   it("refuses a repeated answer through the schema-invalid repair path, and =0 restores concatenation", () => {

@@ -1569,13 +1569,47 @@ from a root array of envelope fragments. With default-on
 fragment's item byte for byte is treated as a repeated answer, not a
 fragment: the root is refused as `OLLAMA_STRUCTURED_SCHEMA_INVALID` and
 enters the existing in-context repair and whole-operation retry path instead
-of being concatenated with every item duplicated. Only unconstrained agent
-turns can emit two JSON values; the decoder joins newline- or comma-separated
-complete values into that array with an exact `JSON.parse` of each, before any
-jsonrepair rewrite (jsonrepair's string heuristics could merge two copies into
-one corrupted object). Grammar-constrained requests and every other decoded
-answer are unchanged. `STRUCTURED_REJECT_REPEATED_FRAGMENTS=0` restores
-concatenation.
+of being concatenated with every item duplicated. The decoder joins newline-
+or comma-separated complete values into that array with an exact `JSON.parse`
+of each, before any jsonrepair rewrite (jsonrepair's string heuristics could
+merge two copies into one corrupted object). Every other decoded answer is
+unchanged. `STRUCTURED_REJECT_REPEATED_FRAGMENTS=0` restores concatenation.
+
+With default-on `STRUCTURED_REJECT_MULTIPLE_VALUES`, any other answer text
+that holds two or more complete top-level JSON values never reaches
+jsonrepair. This covers copies separated only by spaces, copies in separate
+fences, and prose between copies. Such a text is refused as
+`OLLAMA_STRUCTURED_JSON_INVALID`, the code an undecodable answer already
+gets. Code only detects the values; it never picks one or joins them.
+Every path repairs and retries that code as it does
+`OLLAMA_STRUCTURED_SCHEMA_INVALID`; only one repair text differs:
+
+- **`structuredChat`.** Its in-context repair turn uses the generic "return
+  only one JSON object" text. A caller's `repairFeedback` maps only its own
+  validation errors, so it declines this code. Whole-operation retries
+  follow, because both codes are retryable. Caller `isRetryable` predicates
+  (extraction budget policy, focused operations, identity review) defer to
+  `isRetryableModelFailure`.
+- **Agent final answer.** The answer gets the agent's one repair turn. A
+  content-final agent's repair names the code (`Validation error:
+  OLLAMA_STRUCTURED_JSON_INVALID`); a schema failure would also list schema
+  issues. Identity comparison and reconsideration also parse each assistant
+  turn in `onTrace`; there the refusal is retryable, so the proposal is
+  cleared, as for any unparsed turn.
+- **Vision.** `visionStructuredChat` maps every parse failure to
+  `OLLAMA_VISION_STRUCTURED_OUTPUT_INVALID` already.
+
+Before the flag, plain-string copies were already refused: space-separated
+copies as `JSON_INVALID`, fenced or prose-separated copies as
+`SCHEMA_INVALID`. A string ending in an unclosed bracket (`"/["` before `]`)
+let jsonrepair accept one schema-valid object with a corrupted extra item.
+`STRUCTURED_REJECT_MULTIPLE_VALUES=0` restores jsonrepair for these texts.
+
+A format-enforcing Ollama runtime emits one value. In the recorded trail to
+December 6, all 18 multi-value answers came from runtimes that do not enforce
+the format: Gateway Luna, with or without `response_format`, and gemma4 MLX,
+including formatted extraction calls. All 18 were refused before and after the
+flag, and 2 changed code from `SCHEMA_INVALID` to `JSON_INVALID`.
 
 ## Retry state
 
