@@ -171,9 +171,13 @@ const otherNames = entity
       ).values(),
     ]
   : [];
+// Structured connections come first so an own structured detail, which is
+// the same row, keeps its own entry. They cite the chapter record of a page
+// known only through its connections (READER_CONNECTION_RECORD).
 const claimsById = entity
   ? new Map(
       [
+        ...entity.structuredConnections,
         ...entity.observations,
         ...entity.structuredDetails,
         ...entity.relationships,

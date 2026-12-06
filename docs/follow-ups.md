@@ -63,6 +63,23 @@ writer does see it as the page name.
 rule (for example, occurrence count up to the reader's chapter) that a render
 diff shows to be stable once the protagonist's entities are joined.
 
+**Some pages are known only through a name match.** At Chapter 8 of run f, 47
+listed pages have neither an own fact nor a typed connection, so
+`READER_CONNECTION_RECORD` gives them no timeline and no lead. Their only record
+is a Context row: another topic's claim whose text contains the page's name.
+Most are named in a list ("seven orthodox gods") or in a sentence about someone
+else. Extraction stores that knowledge on the list's owner and proposes no
+membership edge to each member, so nothing reviewed links the page to it. The
+Context match is lexical and finds false mentions for generic headings ("Lord",
+"People", "Captain"). About twelve of the 83 empty pages are twins or fragments
+whose knowledge sits on another object: the "Tarot Club" organization beside
+"gathering" and the renamed "Audrey and Alger" pair, "Sauron" beside "Sauron
+family", and "George III" beside "King George III".
+
+*Done when:* Context binds by reviewed occurrence instead of a name match (the
+`contextMentionPredicate` inputs already allow this), or a replayed extraction
+change proposes member edges for list mentions with its controls unchanged.
+
 ## Ask agent and stored chats
 
 **Digest status never reaches the agent.** `read_article` re-derives "where is

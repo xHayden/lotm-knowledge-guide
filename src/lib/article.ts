@@ -1,10 +1,38 @@
-import type {
-  ReaderContextualMention,
-  ReaderEntityPage,
-  ReaderObservation,
-  ReaderStructuredDetail,
+import {
+  isIdentityPredicate,
+  type ReaderContextualMention,
+  type ReaderEntityPage,
+  type ReaderObservation,
+  type ReaderRelationship,
+  type ReaderStructuredConnection,
+  type ReaderStructuredDetail,
 } from "@lotm/db";
 import { substantiallyDuplicatesFact } from "@lotm/editorial";
+
+/**
+ * `READER_CONNECTION_RECORD` (default on). A page with no own observation or
+ * structured detail is known only through claims that other topics own; the
+ * reviewed typed connections among them (relationships and structured details
+ * with this page as an endpoint) are its record. With the flag on, such a
+ * page's chapter record lists those claims in their stored, cited wording,
+ * and no lead is written by code: the lead is the summary, else an own fact,
+ * else the most relevant typed connection, else none. Code selects and
+ * orders; it writes no sentence. The former fallback lead was a code-written
+ * sentence naming the subject of the first Context row, a name-string match,
+ * so a page called "Lord" read "known through its connection to Lord Ye".
+ * Context rows keep their own section. `0` restores the former lead and the
+ * empty record.
+ */
+export function connectionRecordEnabled(
+  env: Record<string, string | undefined> = process.env,
+) {
+  return env.READER_CONNECTION_RECORD !== "0";
+}
+
+export interface ReaderArticleOptions {
+  /** Defaults to `connectionRecordEnabled()`. */
+  connectionRecord?: boolean;
+}
 
 export interface ArticleFact {
   id: string;
@@ -164,11 +192,52 @@ function contextualLead(mention: ReaderContextualMention) {
   return `This topic is known through its connection to ${name}.`;
 }
 
-function chooseLead(entity: ReaderEntityPage, facts: ArticleFact[]) {
+/**
+ * The page's typed connections in story order: every relationship except an
+ * identity edge (the article's Connections omit those too) and every
+ * structured detail with a related endpoint, from either side.
+ */
+function typedConnectionClaims(
+  entity: ReaderEntityPage,
+): Array<ReaderRelationship | ReaderStructuredConnection> {
+  return [
+    ...entity.relationships.filter(
+      (relationship) => !isIdentityPredicate(relationship.predicate),
+    ),
+    ...entity.structuredConnections,
+  ].sort(
+    (left, right) =>
+      left.chapter - right.chapter ||
+      left.sequence - right.sequence ||
+      left.id.localeCompare(right.id),
+  );
+}
+
+/** The most relevant typed connection, earliest first among equals. */
+function connectionLead(entity: ReaderEntityPage) {
+  let lead: ReaderRelationship | ReaderStructuredConnection | null = null;
+  for (const claim of typedConnectionClaims(entity)) {
+    if (!lead || claim.relevance > lead.relevance) lead = claim;
+  }
+  return lead?.text ?? null;
+}
+
+function chooseLead(
+  entity: ReaderEntityPage,
+  facts: ArticleFact[],
+  connectionRecord: boolean,
+) {
   if (entity.summary) return entity.summary;
+  if (connectionRecord) {
+    return ownFactLead(entity, facts) ?? connectionLead(entity);
+  }
   if (entity.contextualMentions[0]) {
     return contextualLead(entity.contextualMentions[0]);
   }
+  return ownFactLead(entity, facts);
+}
+
+function ownFactLead(entity: ReaderEntityPage, facts: ArticleFact[]) {
   const direct = [
     ...entity.structuredDetails.filter((fact) => fact.kind === "definition"),
     ...entity.observations,
@@ -181,7 +250,12 @@ function chooseLead(entity: ReaderEntityPage, facts: ArticleFact[]) {
   return general?.text ?? facts[0]?.text ?? null;
 }
 
-export function buildReaderArticle(entity: ReaderEntityPage): ReaderArticle {
+export function buildReaderArticle(
+  entity: ReaderEntityPage,
+  options: ReaderArticleOptions = {},
+): ReaderArticle {
+  const connectionRecord =
+    options.connectionRecord ?? connectionRecordEnabled();
   const rawFacts = [
     ...entity.observations,
     ...entity.structuredDetails,
@@ -207,7 +281,7 @@ export function buildReaderArticle(entity: ReaderEntityPage): ReaderArticle {
     importance: fact.importance,
     status: fact.status,
   }));
-  const lead = chooseLead(entity, facts);
+  const lead = chooseLead(entity, facts, connectionRecord);
   const sections = new Map<string, ArticleFact[]>();
   for (const fact of unique) {
     if (lead && substantiallyDuplicatesFact(lead, fact.text)) continue;
@@ -260,15 +334,43 @@ export function buildReaderArticle(entity: ReaderEntityPage): ReaderArticle {
   };
 }
 
+/**
+ * The chapter record of a page with no own facts: its typed connections,
+ * newest chapter first and in story order within a chapter. Claims with the
+ * exact same stored text in one chapter share an item, keeping every citation.
+ */
+function connectionChapterRecord(
+  entity: ReaderEntityPage,
+): ReaderChapterTimeline[] {
+  const byChapter = new Map<number, ReaderChapterTimeline["items"]>();
+  for (const claim of typedConnectionClaims(entity)) {
+    const items = byChapter.get(claim.chapter) ?? [];
+    const same = items.find((item) => item.text === claim.text);
+    if (same) same.claimIds.push(claim.id);
+    else items.push({ text: claim.text, claimIds: [claim.id] });
+    byChapter.set(claim.chapter, items);
+  }
+  return [...byChapter]
+    .sort(([left], [right]) => right - left)
+    .map(([chapter, items]) => ({ chapter, items }));
+}
+
 export function buildReaderChapterTimeline(
   entity: ReaderEntityPage,
   article: ReaderArticle,
+  options: ReaderArticleOptions = {},
 ): ReaderChapterTimeline[] {
   if (entity.chapterUpdates.length > 0) {
     return entity.chapterUpdates.map((group) => ({
       chapter: group.chapter,
       items: group.items,
     }));
+  }
+  if (
+    article.chapterRecord.length === 0 &&
+    (options.connectionRecord ?? connectionRecordEnabled())
+  ) {
+    return connectionChapterRecord(entity);
   }
   return article.chapterRecord.map((group) => ({
     chapter: group.chapter,

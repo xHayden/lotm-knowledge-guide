@@ -1132,6 +1132,30 @@ Run f, Chapter 8: 13 of 189 index articles (Rome, Elvish, Jotun1) had no
 content and are no longer listed (run e: 15 of 192).
 `READER_HIDE_EMPTY_PAGES=0` lists them again.
 
+A page with no own observation or structured detail is known only through
+claims other topics own. Extraction gives a fact to its grammatical subject,
+and component review rejects attaching it to a mere participant, so a place,
+god or organization that the text names in passing usually has no fact of its
+own. Its reviewed typed connections (relationships except identity edges, and
+structured details, from either side) are then its record:
+`READER_CONNECTION_RECORD` (default on) lists them in the chapter timeline,
+newest chapter first, each in its stored wording with its own citation, and
+merges claims with exactly the same text in one chapter into one item. It
+reads only rows `getEntityPage` already loads, so it adds no statement. Code
+writes no lead: the lead is the summary, else an own fact, else the most
+relevant typed connection (earliest among equals), else none. The former
+fallback lead was a code-written sentence, "This topic is known through its
+connection to X", where X was the subject of the first Context row. Context is
+a name-string match, so a page called "Lord" named "Lord Ye". Context rows keep
+their own section. A connection's wording centres its own subject ("Audrey
+knows about the Machinery Hivemind"). Because it names that subject, it reads
+true on either endpoint's page, but a structured detail's text need not name
+the page, and its citation then carries the link. Pages with own facts keep
+their record. Run f, Chapter 8: all 83 listed pages without own facts changed
+and no other listed page did. 36 gained a timeline (61 items) and a lead taken
+from a connection, and 47 known only through Context lost the template lead.
+`READER_CONNECTION_RECORD=0` restores the former lead and the empty record.
+
 Current prose producers supply no occurrence-to-entity bindings, so prose
 renders unchanged as plain text. Neither a lexical hyperlink nor
 current-heading substitution is authorized by a designation string match.
