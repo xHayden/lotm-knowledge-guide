@@ -2876,3 +2876,52 @@ keys swapped; the flag defaulting off; and the flag ignored in either
 direction. (The mutation runs stopped at the first counterexample instead of
 shrinking it.) On run f's 589 names one lane statement takes about 1 ms
 with or without the key; performance was not the goal.
+
+## December 6: value ledger, what each stage's GPU time buys (runs f and g, Chapters 1–8)
+
+The throughput ledger prices each stage. This ledger pairs that price with
+what the stage contributes to the published corpus. It is read-only, uses
+counts only, and is kept privately at
+`.data/analysis-tools-20261206/value-ledger-1206.md`. "Equal" claims use the
+production dedup key, re-implemented and checked to reproduce production's
+removals on all 16 chapter-runs. Unique counts are therefore upper bounds,
+because paraphrases are not caught.
+
+- **Extraction passes.** Unique published claims per GPU-hour, including each
+  pass's share of review:
+  - claim recall: 191 / 188 (runs f / g);
+  - observations: 156 / 157;
+  - relationships and details: 95 / 106;
+  - targeted gleaning: 84 / 78.
+
+  Two thirds to three quarters of published claims come from one pass only.
+  Gleaning costs about 95 book GPU-hours for 3.4% of published claims, almost
+  all of them unique.
+- **Component review.**
+  - 43% of components are accepted unchanged, which is 23% of review GPU.
+  - Every cheap-looking category still rejects claims: edges 18–24%,
+    single-candidate components 38–39%, all-`context` components 50–52%. No
+    category can be skipped.
+  - A fixed cost of 7–8 GPU-seconds per component makes up 22–33% of review
+    time.
+- **Naming.**
+  - On new entities, 79–80% of heading calls return exactly the heading the
+    preceding admission call already implies.
+  - On existing entities, 69–70% of calls change nothing. A rule of "skip when
+    every name string is known" does not isolate them: 4 and 7 such calls
+    still changed a heading or kind.
+  - Together these are about 170 book GPU-hours, the least value per hour in
+    the pipeline.
+- **Identity windows.** 18–22% of referents land on entities that gain no
+  claim or connection through Chapter 8.
+- **Editorial.** 95–96% of model-written snapshots publish new or changed
+  text. It is not a target.
+- **Ranked targets** (they overlap, so savings do not add):
+  1. Naming: one admission-and-heading call per object.
+  2. Late naming for entities that never gain content.
+  3. A router for gleaning gaps.
+  4. Bounded multi-candidate component review.
+  5. Recall referents that repeat a known name string.
+
+  Each needs exact recorded replays, controls and a blinded review of every
+  changed decision.
