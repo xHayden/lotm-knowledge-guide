@@ -1,0 +1,232 @@
+/**
+ * The pipeline pool's bounds against a live Postgres, through a TCP proxy that
+ * stands in for Docker's port forwarder (as in `compiler-lock.db.test.ts`).
+ *
+ * postgres.js 3.4.9 waits forever in three shapes, each seen through the
+ * proxy and through OrbStack's forwarder in front of a container (December 6):
+ * - an endpoint that accepts connections and closes them before answering
+ *   (the forwarder while Postgres starts or stops) makes a waiting query
+ *   reconnect in a loop;
+ * - a query whose endpoint stops answering (a paused container) waits as
+ *   long as the pause, since keep-alive reaches only the forwarder;
+ * - `end()` never settles once a connection has closed under a query.
+ * The controls are the legitimate waits nearest to each: a short window of
+ * unanswered connections, a long statement and an idle reserved connection
+ * on an endpoint that still answers.
+ *
+ * Opt-in: set DATABASE_CLIENT_TEST_DATABASE to a scratch database on the
+ * local endpoint. The shared guard (`./test-support/live-database`) refuses
+ * `postgres`, run databases and any database that holds knowledge. The suite
+ * creates and drops one table, `public.lotm_client_bounds_rows`, and ends
+ * only its own sessions in that database. It takes about 50 seconds, most of
+ * it the 30-second bound on `end()`.
+ */
+import net from "node:net";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createDatabase } from "./client";
+import { localTestDatabaseUrl, openScratchDatabase } from "./test-support/live-database";
+import runtimeDefaults from "../../../config/runtime-defaults.json" with {
+  type: "json",
+};
+
+const scratch = process.env.DATABASE_CLIENT_TEST_DATABASE;
+const APPLICATION_NAME = "lotm_db_client_test";
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+type Pair = { client: net.Socket; server: net.Socket; holed: boolean };
+type Mode = "pass" | "close_unanswered" | "black_hole";
+
+/** Forwards to the database; can close new connections unanswered or stop forwarding. */
+async function startProxy(target: URL) {
+  const pairs: Pair[] = [];
+  let mode: Mode = "pass";
+  const server = net.createServer((client) => {
+    client.on("error", () => {});
+    if (mode === "close_unanswered") {
+      client.once("data", () => client.end());
+      return;
+    }
+    if (mode === "black_hole") {
+      client.on("data", () => {});
+      pairs.push({ client, server: new net.Socket(), holed: true });
+      return;
+    }
+    const upstream = net.connect(Number(target.port || 5432), target.hostname);
+    upstream.on("error", () => {});
+    const pair = { client, server: upstream, holed: false };
+    pairs.push(pair);
+    client.on("data", (data) => { if (!pair.holed) upstream.write(data); });
+    upstream.on("data", (data) => { if (!pair.holed) client.write(data); });
+    client.on("end", () => upstream.end());
+    upstream.on("end", () => client.end());
+    client.on("close", () => upstream.destroy());
+    upstream.on("close", () => client.destroy());
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = new URL(target);
+  url.hostname = "127.0.0.1";
+  url.port = String((server.address() as net.AddressInfo).port);
+  return {
+    url: url.toString(),
+    setMode(next: Mode) {
+      mode = next;
+      if (next === "black_hole") for (const pair of pairs) pair.holed = true;
+    },
+    /** Closes both sides of every open connection, as a restarting server does. */
+    closeAll() {
+      for (const pair of pairs.splice(0)) {
+        pair.client.end();
+        pair.server.end();
+      }
+    },
+    stop() {
+      for (const pair of pairs.splice(0)) {
+        pair.client.destroy();
+        pair.server.destroy();
+      }
+      server.close();
+    },
+  };
+}
+
+async function timed<T>(promise: Promise<T>) {
+  const started = Date.now();
+  try {
+    return { value: await promise, ms: Date.now() - started };
+  } catch (error) {
+    return { error: error as { code?: string }, ms: Date.now() - started };
+  }
+}
+
+describe.skipIf(!scratch)("database pool bounds on a live endpoint", () => {
+  const target = new URL(
+    scratch ? localTestDatabaseUrl(scratch, process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl) : "postgres://localhost/none",
+  );
+  let admin: ReturnType<typeof createDatabase>["connection"];
+  let proxy: Awaited<ReturnType<typeof startProxy>>;
+  const pools: ReturnType<typeof createDatabase>["connection"][] = [];
+  const pool = (options: Parameters<typeof createDatabase>[1] = {}) => {
+    const created = createDatabase(proxy.url, { connectTimeoutSeconds: 2, silenceCheckSeconds: 1, ...options });
+    pools.push(created.connection);
+    return created;
+  };
+
+  const previousApplicationName = process.env.PGAPPNAME;
+  beforeAll(async () => {
+    // postgres.js names every session after this, so cleanup can find its own.
+    process.env.PGAPPNAME = APPLICATION_NAME;
+    admin = (await openScratchDatabase(target.toString())).connection;
+    await admin`create table if not exists public.lotm_client_bounds_rows (tag text not null)`;
+  });
+  afterEach(async () => {
+    proxy?.stop();
+    await Promise.all(pools.splice(0).map((connection) => connection.end({ timeout: 0 })));
+  });
+  afterAll(async () => {
+    if (previousApplicationName === undefined) delete process.env.PGAPPNAME;
+    else process.env.PGAPPNAME = previousApplicationName;
+    if (!admin) return;
+    await admin`drop table if exists public.lotm_client_bounds_rows`;
+    await admin`
+      select pg_terminate_backend(pid) from pg_stat_activity
+      where datname = current_database() and application_name = ${APPLICATION_NAME}
+        and pid <> pg_backend_pid()
+    `;
+    await admin.end();
+  });
+
+  it("fails a waiting query once the endpoint has closed connections unanswered for the connect timeout", async () => {
+    proxy = await startProxy(target);
+    proxy.setMode("close_unanswered");
+    const { connection } = pool();
+    const failed = await timed(connection`select 1 as one`);
+    expect(failed.error?.code).toBe("DATABASE_CONNECT_UNANSWERED");
+    expect(failed.ms).toBeGreaterThanOrEqual(2_000);
+    expect(failed.ms).toBeLessThan(4_000);
+    proxy.setMode("pass");
+    expect(await connection`select 1 as one`).toEqual([{ one: 1 }]);
+  }, 15_000);
+
+  it("still waits through a shorter run of unanswered connections (control)", async () => {
+    proxy = await startProxy(target);
+    proxy.setMode("close_unanswered");
+    const { connection } = pool();
+    setTimeout(() => proxy.setMode("pass"), 500);
+    const answered = await timed(connection`select 1 as one`);
+    expect(answered.value).toEqual([{ one: 1 }]);
+  }, 15_000);
+
+  it("fails a query whose endpoint stops answering", async () => {
+    proxy = await startProxy(target);
+    const { connection } = pool();
+    await connection`select 1`;
+    const query = timed(connection`select pg_sleep(1)`);
+    await sleep(300);
+    proxy.setMode("black_hole");
+    const failed = await query;
+    expect(failed.error?.code).toBe("DATABASE_ENDPOINT_UNRESPONSIVE");
+    // Silent for one to two checks, then a 2-second check of the endpoint.
+    expect(failed.ms).toBeLessThan(6_000);
+  }, 15_000);
+
+  it("commits nothing when a transaction's endpoint stops answering", async () => {
+    proxy = await startProxy(target);
+    const { db, connection } = pool();
+    await connection`select 1`;
+    const tag = `black-hole-${process.pid}-${Date.now()}`;
+    const transaction = timed(db.transaction(async (tx) => {
+      await tx.execute(`insert into public.lotm_client_bounds_rows values ('${tag}')`);
+      await tx.execute("select pg_sleep(1)");
+      await tx.execute(`insert into public.lotm_client_bounds_rows values ('${tag}')`);
+    }));
+    await sleep(300);
+    proxy.setMode("black_hole");
+    const failed = await transaction;
+    expect(failed.error).toBeDefined();
+    expect(failed.ms).toBeLessThan(6_000);
+    // The server's side ends with the proxy's, and rolls back.
+    proxy.stop();
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const open = await admin`
+        select 1 from pg_stat_activity
+        where datname = current_database() and application_name = ${APPLICATION_NAME}
+          and state = 'idle in transaction'
+      `;
+      if (open.length === 0) break;
+      await sleep(100);
+    }
+    expect(await admin`select count(*)::int as rows from public.lotm_client_bounds_rows where tag = ${tag}`)
+      .toEqual([{ rows: 0 }]);
+  }, 15_000);
+
+  it("keeps a long statement while the endpoint answers (control)", async () => {
+    proxy = await startProxy(target);
+    const { connection } = pool();
+    const result = await timed(connection`select pg_sleep(4.5), 1 as one`);
+    expect(result.error).toBeUndefined();
+    expect(result.value?.[0]?.one).toBe(1);
+  }, 15_000);
+
+  it("keeps an idle reserved connection while the endpoint answers (control)", async () => {
+    proxy = await startProxy(target);
+    const { connection } = pool({ idleTimeoutSeconds: 0, maxLifetimeSeconds: null });
+    const reserved = await connection.reserve();
+    const [before] = await reserved<{ pid: number }[]>`select pg_backend_pid() as pid`;
+    await sleep(4_500);
+    const [after] = await reserved<{ pid: number }[]>`select pg_backend_pid() as pid`;
+    expect(after?.pid).toBe(before?.pid);
+    reserved.release();
+  }, 15_000);
+
+  it("ends the pool after a connection closed under a query", async () => {
+    proxy = await startProxy(target);
+    const { connection } = pool();
+    const query = timed(connection`select pg_sleep(2)`);
+    await sleep(300);
+    proxy.closeAll();
+    expect((await query).error?.code).toBe("CONNECTION_CLOSED");
+    const ended = await timed(connection.end());
+    expect(ended.error).toBeUndefined();
+    expect(ended.ms).toBeLessThan(31_000);
+  }, 45_000);
+});
