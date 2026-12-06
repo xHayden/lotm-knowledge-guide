@@ -828,6 +828,16 @@ result in the model-default decision.
 
 ## Architecture research leads not yet started (December 6)
 
+- **Targeted gleaning's fixed per-request cost (G1, December 6).** A gap
+  router does not work (see the project history). Three levers remain, each
+  model-facing and needing the replay protocol:
+  - Scope `existingClaims` to the gap blocks: about 13 book GPU-hours.
+  - Fold gleaning into claim recall (G3): about 39 book GPU-hours, but recall
+    has no gap contract and the gap list is computed after it.
+  - The claims-first answer order settles half the requests as "no claim"
+    before any gap is judged, and that choice flips between runs in 10 of 23
+    windows. This is a coverage-stability question as much as a cost one.
+
 - **Ollama 0.40.22.** Release notes claim decode +7–13% and prefill +3%.
   - Exactness risks: router drift, a 4-bit vocabulary head on
     unconstrained turns, and an upstream report that inkling's prompt cache

@@ -3066,3 +3066,34 @@ select a claim id?" from the page's own rows, read with the page's own steps.
     previous commit and with these changes. The boundary's 2,639 decisions,
     inputs and retractions were identical with the gate on and off; the gate
     decided 10 retractions. No model was called.
+
+## December 6: a gap router for targeted gleaning does not work (G1, measured, no model)
+
+Targeted gleaning costs about 95 book GPU-hours and yields 3.4% of published
+claims. G1 asked whether a mechanical rule could send far fewer gaps while
+keeping at least 90% of gleaning's published-unique claims. It read runs f and
+g (Chapters 1–8) from the decision trail only, and reproduced the value ledger's
+counts exactly (51 and 54 unique claims).
+
+- **No rule holds.** 841 skip rules (29 mechanical predicates and their pairwise
+  combinations) were chosen on run f's dev chapters and then frozen. The dev
+  picks kept 93% on dev, 73% on run f's held-out chapters and 74% on run g.
+  Every rule that kept at least 90% on all three splits still sent at least 195
+  of 241 gaps and saved at most 7 book GPU-hours.
+- **The gap is not the unit that yields claims.** The response writes its claim
+  arrays before `gapResolutions`. In 41 of 46 requests every gap got the same
+  disposition, and 22 of 46 requests emitted no claim at all. Across the two
+  runs, one emitted claims and the other nothing in 10 of 23 windows, and only 8
+  of 237 shared gaps yielded a unique claim in both.
+- **The cost is per request.** 41–43% of gleaning's request and review GPU is
+  fixed prefill, mostly the whole window's `existingClaims` list (48% of the
+  prompt; only a third of it cites a gap block). Even a hindsight oracle router
+  saves only 44–47%.
+- **Claim recall never received a gap list** (0 of 23 requests per run). The
+  list is computed after recall, and recall has no gap contract, so folding
+  gleaning into recall (G3) needs a new model-facing contract.
+
+Not queued: the G2 replay. A preregistered rule is in the private report
+(`.data/analysis-tools-20261206/gleaning-g1/REPORT.md`) in case it is wanted;
+G1 projects it fails its own cost criterion. The remaining levers are listed
+in the follow-up register.
