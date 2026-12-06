@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
-import type { ReaderEntityPage, ReaderObservation } from "@lotm/db";
+import {
+  isIdentityPredicate,
+  type ReaderContextualMention,
+  type ReaderEntityPage,
+  type ReaderObservation,
+  type ReaderRelationship,
+  type ReaderStructuredConnection,
+} from "@lotm/db";
 import {
   buildReaderArticle,
   buildReaderChapterTimeline,
+  connectionRecordEnabled,
 } from "./article";
 
 const fact = (
@@ -26,7 +34,7 @@ function personPage(observations: ReaderObservation[]): ReaderEntityPage {
     topic: {
       entityId: "klein",
       slug: "klein",
-      name: "Klein Moretti",
+      name: "Oren Vale",
       firstKnownChapter: 1,
       kind: "person",
     },
@@ -119,5 +127,372 @@ describe("reader article curation", () => {
         ],
       },
     ]);
+  });
+});
+
+const topic = (entityId: string, name: string) => ({
+  entityId,
+  slug: entityId,
+  name,
+  firstKnownChapter: 1,
+});
+
+function relationship(
+  id: string,
+  text: string,
+  chapter: number,
+  overrides: Partial<ReaderRelationship> = {},
+): ReaderRelationship {
+  return {
+    id,
+    chapter,
+    sequence: 1,
+    text,
+    quote: `quote ${id}`,
+    sourceParagraph: 1,
+    importance: "notable",
+    status: "confirmed",
+    predicate: "devoted_to",
+    direction: "incoming",
+    relatedTopic: topic("klein", "Oren Vale"),
+    relevance: 5,
+    ...overrides,
+  };
+}
+
+function structuredConnection(
+  id: string,
+  text: string,
+  chapter: number,
+  overrides: Partial<ReaderStructuredConnection> = {},
+): ReaderStructuredConnection {
+  return {
+    id,
+    chapter,
+    sequence: 1,
+    text,
+    quote: `quote ${id}`,
+    sourceParagraph: 1,
+    importance: "notable",
+    status: "confirmed",
+    kind: "other",
+    position: null,
+    amount: null,
+    unit: null,
+    direction: "incoming",
+    relatedTopic: topic("klein", "Oren Vale"),
+    relevance: 5,
+    ...overrides,
+  };
+}
+
+const contextMention = (
+  id: string,
+  text: string,
+  chapter = 1,
+): ReaderContextualMention => ({
+  id,
+  chapter,
+  sequence: 1,
+  text,
+  quote: null,
+  sourceParagraph: 1,
+  importance: "notable",
+  status: "confirmed",
+  kind: "observation",
+  sourceClaimKind: "observation",
+  sourceTopic: topic("northern-continent", "Upper Reach"),
+});
+
+/** A page known only through other topics' claims, as run f's deity pages are. */
+function connectionOnlyPage(
+  overrides: Partial<ReaderEntityPage> = {},
+): ReaderEntityPage {
+  return {
+    ...personPage([]),
+    topic: { ...topic("goddess", "Lamplight Mother"), kind: "deity" },
+    overviewStatus: "evidence_fallback",
+    summary: null,
+    summaryChapter: null,
+    ...overrides,
+  };
+}
+
+describe("READER_CONNECTION_RECORD", () => {
+  it("is on unless set to 0", () => {
+    expect(connectionRecordEnabled({})).toBe(true);
+    expect(connectionRecordEnabled({ READER_CONNECTION_RECORD: "1" })).toBe(
+      true,
+    );
+    expect(connectionRecordEnabled({ READER_CONNECTION_RECORD: "0" })).toBe(
+      false,
+    );
+  });
+
+  it("records a page with no own facts through its typed connections, in their stored words", () => {
+    const page = connectionOnlyPage({
+      relationships: [
+        relationship(
+          "r1",
+          "Oren Vale’s aunt keeps a shrine to the Lamplight Mother.",
+          1,
+        ),
+        relationship("r2", "Tam Hollis is the Lamplight Mother.", 2, {
+          predicate: "same_identity_as",
+          relevance: 9,
+        }),
+      ],
+      structuredConnections: [
+        structuredConnection(
+          "s1",
+          "Bastian mentions the Lamplight Mother’s chapel.",
+          6,
+          { sequence: 4, relevance: 3 },
+        ),
+        structuredConnection(
+          "s2",
+          "Bastian mentions the Lamplight Mother’s chapel.",
+          6,
+          { sequence: 2, relevance: 3 },
+        ),
+      ],
+      contextualMentions: [
+        contextMention(
+          "m1",
+          "The Upper Reach honours five old powers, the Lamplight Mother among them.",
+        ),
+      ],
+    });
+
+    const article = buildReaderArticle(page, { connectionRecord: true });
+
+    expect(article.lead).toBe(
+      "Oren Vale’s aunt keeps a shrine to the Lamplight Mother.",
+    );
+    expect(
+      buildReaderChapterTimeline(page, article, { connectionRecord: true }),
+    ).toEqual([
+      {
+        chapter: 6,
+        items: [
+          {
+            text: "Bastian mentions the Lamplight Mother’s chapel.",
+            claimIds: ["s2", "s1"],
+          },
+        ],
+      },
+      {
+        chapter: 1,
+        items: [
+          {
+            text: "Oren Vale’s aunt keeps a shrine to the Lamplight Mother.",
+            claimIds: ["r1"],
+          },
+        ],
+      },
+    ]);
+    // The Context row keeps its own section either way.
+    expect(article.sections.map((section) => section.title)).toEqual([
+      "Context",
+    ]);
+  });
+
+  it("restores the former fallback lead and empty record at 0", () => {
+    const page = connectionOnlyPage({
+      relationships: [relationship("r1", "Klein Moretti prays.", 1)],
+      contextualMentions: [contextMention("m1", "A mention.")],
+    });
+
+    const article = buildReaderArticle(page, { connectionRecord: false });
+
+    expect(article.lead).toBe(
+      "This topic is known through its connection to Upper Reach.",
+    );
+    expect(
+      buildReaderChapterTimeline(page, article, { connectionRecord: false }),
+    ).toEqual([]);
+  });
+
+  it("writes no lead for a page known only through name matches", () => {
+    const page = connectionOnlyPage({
+      contextualMentions: [contextMention("m1", "A mention.")],
+    });
+
+    const article = buildReaderArticle(page, { connectionRecord: true });
+
+    expect(article.lead).toBeNull();
+    expect(
+      buildReaderChapterTimeline(page, article, { connectionRecord: true }),
+    ).toEqual([]);
+    expect(article.sections.map((section) => section.title)).toEqual([
+      "Context",
+    ]);
+  });
+
+  it("leads with the most relevant connection, the earliest among equals", () => {
+    const page = connectionOnlyPage({
+      relationships: [
+        relationship("r1", "Earlier context.", 1, { relevance: 2 }),
+        relationship("r2", "First strongest.", 3, { relevance: 8 }),
+        relationship("r3", "Later strongest.", 4, { relevance: 8 }),
+      ],
+    });
+
+    expect(buildReaderArticle(page, { connectionRecord: true }).lead).toBe(
+      "First strongest.",
+    );
+  });
+});
+
+/** Deterministic PRNG so the property is reproducible without a new dependency. */
+function seeded(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = Math.imul(state ^ (state >>> 15), 1 | state);
+    value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function randomPage(random: () => number): ReaderEntityPage {
+  const pick = <T,>(values: readonly T[]) =>
+    values[Math.floor(random() * values.length)] as T;
+  const count = (max: number) => Math.floor(random() * (max + 1));
+  const texts = ["A.", "B is here.", "C was there.", "D owns E."];
+  const statuses = ["observed", "confirmed", "claimed"] as const;
+  const importances = ["critical", "notable", "context"] as const;
+  const base = () => ({
+    chapter: 1 + count(4),
+    sequence: count(5),
+    text: pick(texts),
+    quote: random() < 0.8 ? "quote" : null,
+    sourceParagraph: 1,
+    importance: pick(importances),
+    status: pick(statuses),
+  });
+  let id = 0;
+  const next = (prefix: string) => `${prefix}${(id += 1)}`;
+  const observations = Array.from({ length: count(2) }, () => ({
+    id: next("o"),
+    ...base(),
+  }));
+  const relationships = Array.from({ length: count(4) }, () => ({
+    id: next("r"),
+    ...base(),
+    predicate: pick(["owns", "same_identity_as", "knows_about"]),
+    direction: pick(["incoming", "outgoing"] as const),
+    relatedTopic: topic("other", "Other"),
+    relevance: count(8),
+  }));
+  const structuredConnections = Array.from({ length: count(3) }, () => ({
+    id: next("s"),
+    ...base(),
+    kind: "other",
+    position: null,
+    amount: null,
+    unit: null,
+    direction: pick(["incoming", "outgoing"] as const),
+    relatedTopic: topic("other", "Other"),
+    relevance: count(8),
+  }));
+  const summary = random() < 0.3 ? "A written overview." : null;
+  return connectionOnlyPage({
+    summary,
+    overviewStatus: summary ? "generated" : "evidence_fallback",
+    observations,
+    relationships,
+    structuredConnections,
+    contextualMentions: Array.from({ length: count(2) }, () =>
+      contextMention(next("m"), pick(texts)),
+    ),
+    chapterUpdates:
+      random() < 0.2
+        ? [{ snapshotId: "snap", chapter: 2, items: [{ text: "U.", claimIds: [] }] }]
+        : [],
+  });
+}
+
+describe("READER_CONNECTION_RECORD properties", () => {
+  it("selects only stored text, cites every connection once, and leaves pages with own facts unchanged", () => {
+    const random = seeded(20261206);
+    for (let run = 0; run < 500; run += 1) {
+      const page = randomPage(random);
+      const on = buildReaderArticle(page, { connectionRecord: true });
+      const off = buildReaderArticle(page, { connectionRecord: false });
+      const onTimeline = buildReaderChapterTimeline(page, on, {
+        connectionRecord: true,
+      });
+      const offTimeline = buildReaderChapterTimeline(page, off, {
+        connectionRecord: false,
+      });
+      const connections = [
+        ...page.relationships.filter(
+          (claim) => !isIdentityPredicate(claim.predicate),
+        ),
+        ...page.structuredConnections,
+      ];
+      const byId = new Map(
+        [...page.observations, ...connections].map((claim) => [claim.id, claim]),
+      );
+
+      // Off ignores typed connections entirely: the former rendering.
+      const bare = { ...page, relationships: [], structuredConnections: [] };
+      expect(off).toEqual(buildReaderArticle(bare, { connectionRecord: false }));
+      expect(offTimeline).toEqual(
+        buildReaderChapterTimeline(
+          bare,
+          buildReaderArticle(bare, { connectionRecord: false }),
+          { connectionRecord: false },
+        ),
+      );
+
+      // On, code writes no lead: it is stored text or absent.
+      const storedTexts = new Set([
+        ...(page.summary ? [page.summary] : []),
+        ...page.observations.map((claim) => claim.text),
+        ...connections.map((claim) => claim.text),
+      ]);
+      if (on.lead !== null) expect(storedTexts.has(on.lead)).toBe(true);
+      if (connections.length > 0 || page.observations.length > 0) {
+        expect(on.lead).not.toBeNull();
+      }
+
+      if (page.observations.length > 0) {
+        // A page with own facts keeps its record, and a lead comes from
+        // its summary or its own facts, never from a connection.
+        expect(onTimeline).toEqual(offTimeline);
+        const own = new Set([
+          ...(page.summary ? [page.summary] : []),
+          ...page.observations.map((claim) => claim.text),
+        ]);
+        expect(on.lead !== null && own.has(on.lead)).toBe(true);
+        if (page.summary) expect(on).toEqual(off);
+        continue;
+      }
+      if (page.chapterUpdates.length > 0) {
+        expect(onTimeline).toEqual(offTimeline);
+        continue;
+      }
+      const cited = onTimeline.flatMap((group) =>
+        group.items.flatMap((item) => item.claimIds),
+      );
+      expect([...cited].sort()).toEqual(
+        connections.map((claim) => claim.id).sort(),
+      );
+      const chapters = onTimeline.map((group) => group.chapter);
+      expect(chapters).toEqual([...chapters].sort((a, b) => b - a));
+      expect(new Set(chapters).size).toBe(chapters.length);
+      for (const group of onTimeline) {
+        for (const item of group.items) {
+          for (const claimId of item.claimIds) {
+            expect(byId.get(claimId)?.text).toBe(item.text);
+            expect(byId.get(claimId)?.chapter).toBe(group.chapter);
+          }
+        }
+        const texts = group.items.map((item) => item.text);
+        expect(new Set(texts).size).toBe(texts.length);
+      }
+    }
   });
 });
