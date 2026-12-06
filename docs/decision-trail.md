@@ -198,8 +198,8 @@ pnpm audit:trail -- --reindex [--trail DIR]
 ```
 
 `--trail DIR` selects another archive or a copy; `--list`, export and the
-commands above default to `.data/model-audit/`. `TRAIL_PACK=0` stops the
-automatic seal and leaves reading unchanged. A failed seal prints
+commands above default to `.data/model-audit/`. The automatic seal runs only
+with `TRAIL_PACK=1`; unset or `0` leaves every file loose and reading unchanged. A failed seal prints
 `MODEL_AUDIT_PACK_FAILED: CODE; the trail remains readable` and never fails a
 committed chapter. While a CLI pack, unpack or reindex holds the archive lock,
 the seal neither waits nor fails: it prints `MODEL_AUDIT_PACK_SKIPPED:

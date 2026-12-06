@@ -718,14 +718,15 @@ export function reindexTrailPacks(directory: string) {
 
 /**
  * In-process seal after a chapter commits: the writer packs its own session's
- * loose records of chapters <= `throughChapter`. `TRAIL_PACK=0` keeps loose
- * files only. Fail-soft: a failed seal never fails a committed chapter, and
+ * loose records of chapters <= `throughChapter`, only when `TRAIL_PACK=1`
+ * (opt-in: replay harnesses pinned to older commits read loose blobs, and blobs
+ * are shared across sessions). Unset or `0` keeps loose files. Fail-soft: a failed seal never fails a committed chapter, and
  * every loose file it removed was first verified in a registered pack. It never
  * waits for the archive lock: while another operation holds it, the seal is
  * skipped, and a later chapter's seal includes these chapters.
  */
 export async function sealAuditChapters(throughChapter: number, hooks?: TrailPackHooks) {
-  if (process.env.TRAIL_PACK === "0") return null;
+  if (process.env.TRAIL_PACK !== "1") return null;
   const location = auditSessionLocation();
   if (!location.enabled || !existsSync(join(location.directory, trailPaths.session(location.sessionId)))) return null;
   try {

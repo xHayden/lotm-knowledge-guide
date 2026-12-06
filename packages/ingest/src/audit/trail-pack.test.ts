@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import fc from "fast-check";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -398,7 +398,7 @@ await packTrailSession({ directory, sessionId, authority: { kind: "finished" },
     expectReadable(directory, before);
   });
 
-  it("seals the writer's own committed chapters in process, and TRAIL_PACK=0 keeps loose files", async () => {
+  it("seals the writer's own committed chapters in process only with TRAIL_PACK=1; unset or 0 keeps loose files", async () => {
     const directory = join(scratch(), "trail");
     const sessionId = randomUUID();
     const scope = { directory, enabled: true, sessionId };
@@ -409,10 +409,13 @@ await packTrailSession({ directory, sessionId, authority: { kind: "finished" },
     const before = looseTree(directory);
     const previous = process.env.TRAIL_PACK;
     try {
+      delete process.env.TRAIL_PACK;
+      expect(await auditScope(scope, () => sealAuditChapters(2))).toBeNull();
+      expect(looseTree(directory)).toEqual(before);
       process.env.TRAIL_PACK = "0";
       expect(await auditScope(scope, () => sealAuditChapters(2))).toBeNull();
       expect(looseTree(directory)).toEqual(before);
-      delete process.env.TRAIL_PACK;
+      process.env.TRAIL_PACK = "1";
       const report = await auditScope(scope, () => sealAuditChapters(1));
       expect(report!.packs.map((pack) => pack.chapter)).toEqual([1]);
       // The writer keeps writing chapter 2 after chapter 1 is sealed.
@@ -600,6 +603,8 @@ await packTrailSession({ directory, sessionId, authority: { kind: "finished" }, 
   });
 
   it("skips the in-process seal while another operation holds the archive: no wait, no failure", async () => {
+    vi.stubEnv("TRAIL_PACK", "1");
+    onTestFinished(() => { vi.unstubAllEnvs(); });
     const directory = join(scratch(), "trail");
     const sessionId = randomUUID();
     const scope = { directory, enabled: true, sessionId };

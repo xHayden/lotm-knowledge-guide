@@ -163,7 +163,11 @@ blocks and a higher zstd level, through the same verify-before-replace path.
 `.data/replay-fixtures/batched-joint-gate/`, and `replay.mjs` in the
 `naming-continuation`, `recall-copies` and `persona-join` December 6 fixtures
 under `.data/replay-fixtures/`. Until they move, restore a sealed session with
-`--unpack` before running them, or run its ingestion with `TRAIL_PACK=0`.
+`--unpack` before running them. Automatic packing is opt-in (`TRAIL_PACK=1`)
+until those harnesses are retired, or until a pack keeps loose any blob that an
+unpacked session still references. An unreadable pack also stops `--list` and
+exports (reader probes of unlisted packs should be scoped to the session); fix
+that before turning packing on by default.
 *Done when:* each tool reads through `openTrailStore` or `readTrailBlob`.
 
 **The model-call memo must read sealed blobs.** `agent/request-memo` reads

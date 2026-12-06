@@ -1594,7 +1594,10 @@ missing; no new archive proves extraction completeness or model correctness.
 Sealing is the last step of each chapter. After `complete` writes a chapter's
 state line, after `baseline` projects reader slugs, and after a published
 `ingest` range, the process packs its own session's loose records of chapters
-up to N into per-chapter packs (`TRAIL_PACK`, default on; `0` keeps loose files).
+up to N into per-chapter packs when `TRAIL_PACK=1` (opt-in; unset or `0` keeps
+loose files). It stays opt-in while replay harnesses pinned to older commits read
+loose blobs, because blobs are shared across sessions and a pack removes the
+loose copy.
 It verifies every object by SHA-256 through a fresh reader before removing
 loose files, and logs one `{"stage":"trail_pack",…}` line. The seal is awaited,
 so the next chapter starts after it, but it has no retry and no corpus
