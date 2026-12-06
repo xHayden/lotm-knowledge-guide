@@ -349,3 +349,29 @@ Remaining, smaller targets:
 - **Replay controls.** Different objects share an opaque value in 316 of 459
   naming requests. Any strip must use them as controls, because removing a
   value can also remove a false equality cue.
+
+## Multi-value answers that are not a clean sequence (found December 6)
+
+**jsonrepair can still merge two answers into one corrupted object.** The
+structured decoder parses a newline- or comma-separated run of complete JSON
+values exactly. Other multi-value shapes still go to jsonrepair whole:
+- copies separated only by a space;
+- each copy in its own fence;
+- prose between copies.
+
+jsonrepair reopens a valid string that ends in an unclosed bracket just before
+its closer (`"/["` then `]`). A `/` in that string can then swallow the
+boundary, so two copies decode to one schema-valid object with an extra,
+corrupted item. With plain strings these shapes are refused.
+
+In unit tests, about 1 input in 15,000 per shape decodes wrongly; the
+generated inputs had arbitrary ASCII strings. Recorded traffic, about 48,000
+text answers to December 6, had 18 such shapes. Every one was refused, and
+none held the trigger string. A refusal rule was left out because it changes
+the failure code on these paths, and agent-final and caller repair feedback
+were not checked.
+
+*Done when:* a text holding two or more complete top-level JSON objects
+outside a clean sequence is refused before jsonrepair runs, or decoded
+exactly behind a flag. A property in `parse-structured.property.test.ts` must
+cover all three shapes.

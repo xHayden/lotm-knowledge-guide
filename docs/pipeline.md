@@ -1302,9 +1302,12 @@ fragment's item byte for byte is treated as a repeated answer, not a
 fragment: the root is refused as `OLLAMA_STRUCTURED_SCHEMA_INVALID` and
 enters the existing in-context repair and whole-operation retry path instead
 of being concatenated with every item duplicated. Only unconstrained agent
-turns can emit two JSON values (jsonrepair joins them into an array);
-grammar-constrained requests and every other decoded answer are unchanged.
-`STRUCTURED_REJECT_REPEATED_FRAGMENTS=0` restores concatenation.
+turns can emit two JSON values; the decoder joins newline- or comma-separated
+complete values into that array with an exact `JSON.parse` of each, before any
+jsonrepair rewrite (jsonrepair's string heuristics could merge two copies into
+one corrupted object). Grammar-constrained requests and every other decoded
+answer are unchanged. `STRUCTURED_REJECT_REPEATED_FRAGMENTS=0` restores
+concatenation.
 
 ## Retry state
 
