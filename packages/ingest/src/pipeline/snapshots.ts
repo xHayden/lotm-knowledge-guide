@@ -12,13 +12,16 @@ import {
   entityPresentations,
   entitySnapshots,
   getEntityPage,
+  getEntityPageSummary,
   ingestionRuns,
   isIdentityPredicate,
+  loadReaderPageClaimMaterial,
   loadVisiblePreferredNameRows,
   observations,
   readerIdentityPolicyFingerprint,
   readerTitleFallback,
   relationshipObservations,
+  resolveReaderPageHeads,
   selectReaderPresentationDirective,
   structuredObservations,
   type ReaderEntityPage,
@@ -1021,6 +1024,43 @@ export function zeroSnapshotRecoveryClaimIds(
   return ownable
     .filter((claim) => claim.chapter === latestChapter)
     .map((claim) => claim.id);
+}
+
+/**
+ * The claim ids a snapshot boundary selects for a page: its ownable claims at
+ * `chapter`. A page with no published snapshot (`recovering`) and none at
+ * `chapter` takes its latest ownable claims instead
+ * (`zeroSnapshotRecoveryClaimIds`). Empty means the boundary publishes
+ * nothing for the page.
+ */
+export function boundaryClaimIds(
+  claims: EditorialClaim[],
+  subjectName: string,
+  chapter: number,
+  recovering: boolean,
+): string[] {
+  // Only an OWNABLE claim this chapter — a fact genuinely about this
+  // entity (its own claims, a subject-defining incoming relationship like
+  // "The Hanged Man is a Beyonder", or a same-named sibling's mention) —
+  // justifies generating an overview. This is what stops pages fabricated
+  // entirely from borrowed foreign mentions (e.g. Masin summarized from a
+  // Grain Act observation) without starving entities legitimately known
+  // through incoming relationships. An entity with no ownable current
+  // claim is not projected and renders as overviewStatus:
+  // "evidence_fallback" with its relationships.
+  const current = claims
+    .filter(
+      (claim) =>
+        claim.chapter === chapter &&
+        isOwnableEditorialClaim(claim, subjectName),
+    )
+    .map((claim) => claim.id);
+  // An entity owed a snapshot from a failed earlier boundary, with no
+  // current-chapter claim to justify one, regenerates from its latest
+  // ownable claims instead of waiting for a re-touch.
+  return current.length === 0 && recovering
+    ? zeroSnapshotRecoveryClaimIds(claims, subjectName)
+    : current;
 }
 
 interface EditorialName {
@@ -2032,8 +2072,66 @@ export function deterministicChapterUpdatesAreSafe(
   });
 }
 
-export function pageClaims(page: ReaderEntityPage): EditorialClaim[] {
-  return deduplicateEditorialClaims([
+/**
+ * The parts of an article `pageClaims` reads. A whole `ReaderEntityPage` is
+ * one; so is the batched reader material (`loadReaderPageClaimMaterial`),
+ * which may stop before its relationships or Context rows.
+ */
+export interface EditorialClaimSource {
+  topic: Pick<ReaderEntityPage["topic"], "name" | "sourceName">;
+  aliases: ReadonlyArray<Pick<ReaderEntityPage["aliases"][number], "name">>;
+  observations: ReadonlyArray<
+    Pick<
+      ReaderEntityPage["observations"][number],
+      "id" | "chapter" | "text" | "quote" | "status" | "importance"
+    >
+  >;
+  structuredDetails: ReadonlyArray<
+    Pick<
+      ReaderEntityPage["structuredDetails"][number],
+      "id" | "chapter" | "text" | "quote" | "status" | "importance"
+    >
+  >;
+  relationships?: ReadonlyArray<
+    Pick<
+      ReaderEntityPage["relationships"][number],
+      | "id"
+      | "chapter"
+      | "text"
+      | "quote"
+      | "status"
+      | "importance"
+      | "predicate"
+      | "direction"
+      | "identityKind"
+    > & {
+      relatedTopic: Pick<ReaderEntityPage["topic"], "name">;
+    }
+  >;
+  contextualMentions?: ReadonlyArray<
+    Pick<
+      ReaderEntityPage["contextualMentions"][number],
+      | "id"
+      | "sourceClaimKind"
+      | "chapter"
+      | "text"
+      | "quote"
+      | "status"
+      | "importance"
+    > & {
+      sourceTopic: Pick<ReaderEntityPage["topic"], "name">;
+    }
+  >;
+}
+
+/**
+ * Every claim an article offers the editorial layer, one per row in page
+ * order, before `deduplicateEditorialClaims`. Each claim depends only on its
+ * own row and the page's topic (and, for an identity edge written as meta
+ * prose, its aliases).
+ */
+export function rawPageClaims(page: EditorialClaimSource): EditorialClaim[] {
+  return [
     ...page.observations.map((claim) => ({
       id: claim.id,
       kind: "observation" as const,
@@ -2052,7 +2150,7 @@ export function pageClaims(page: ReaderEntityPage): EditorialClaim[] {
       status: claim.status,
       importance: claim.importance,
     })),
-    ...page.relationships.flatMap((claim) => {
+    ...(page.relationships ?? []).flatMap((claim) => {
       const directStatement =
         isIdentityPredicate(claim.predicate) &&
         hasEditorialMetaProse(claim.text)
@@ -2087,7 +2185,7 @@ export function pageClaims(page: ReaderEntityPage): EditorialClaim[] {
           }]
         : [];
     }),
-    ...page.contextualMentions.map((claim) => ({
+    ...(page.contextualMentions ?? []).map((claim) => ({
       id: claim.id,
       kind: claim.sourceClaimKind,
       chapter: claim.chapter,
@@ -2098,7 +2196,51 @@ export function pageClaims(page: ReaderEntityPage): EditorialClaim[] {
       contextual: true,
       mentionSourceName: claim.sourceTopic.name,
     })),
-  ]);
+  ];
+}
+
+export function pageClaims(page: EditorialClaimSource): EditorialClaim[] {
+  return deduplicateEditorialClaims(rawPageClaims(page));
+}
+
+/**
+ * Whether `boundaryClaimIds` could select anything for a page: an ownable
+ * claim at `chapter`, or at any chapter for a page with no published
+ * snapshot (`recovering`), whose recovery takes its latest ownable claims.
+ *
+ * False proves the full page selects none, whatever order its rows come in.
+ * `pageClaims` only removes claims from `rawPageClaims` (deduplication keeps
+ * a subset), ownability is decided claim by claim (`isOwnableEditorialClaim`),
+ * and the material holds every row the page turns into a claim. True only
+ * sends the page to the full build, which decides as before. Two inputs
+ * depend on the database's order of tied rows, so they answer true: a page
+ * whose Context cut falls inside a tie (`contextCutTied`), and an identity
+ * edge written as meta prose, whose rendering picks among the aliases by
+ * order when two are equally long.
+ */
+export function pageMaySelectBoundaryClaims(
+  page: EditorialClaimSource & { contextCutTied?: true },
+  chapter: number,
+  recovering: boolean,
+): boolean {
+  if (page.contextCutTied) return true;
+  const atChapter = (claimChapter: number) =>
+    recovering || claimChapter === chapter;
+  if (
+    (page.relationships ?? []).some(
+      (relationship) =>
+        atChapter(relationship.chapter) &&
+        isIdentityPredicate(relationship.predicate) &&
+        hasEditorialMetaProse(relationship.text),
+    )
+  ) {
+    return true;
+  }
+  const subjectName = page.topic.sourceName ?? page.topic.name;
+  return rawPageClaims(page).some(
+    (claim) =>
+      atChapter(claim.chapter) && isOwnableEditorialClaim(claim, subjectName),
+  );
 }
 
 // V1 safe-inverse template map. One directed edge
@@ -2960,6 +3102,585 @@ export function publishedSnapshotBuildActivatesReaderBoundary(
   return request.activateReaderBoundary ?? false;
 }
 
+/** What a snapshot boundary did with one candidate entity, in candidate order. */
+export type SnapshotCandidateOutcome =
+  | "unnamed"
+  | "no_page"
+  | "not_requested"
+  | "duplicate"
+  | "no_ownable_claim"
+  | "unchanged"
+  | "input";
+
+export interface SnapshotBoundaryInputs {
+  inputs: EditorialInput[];
+  staleProjectionRetractions: Array<typeof claimAdjudications.$inferInsert>;
+  outcomes: Array<{
+    entityId: string;
+    outcome: SnapshotCandidateOutcome;
+    /** Decided by the batched ownable-claim check, without a page build. */
+    gated: boolean;
+  }>;
+  /**
+   * The projections already published at this boundary; a new publication
+   * supersedes its entity's. Empty when there is no candidate.
+   */
+  existingSnapshots: Array<{ id: string; entityId: string; inputHash: string }>;
+  existingPresentations: Array<{
+    id: string;
+    entityId: string;
+    inputHash: string;
+  }>;
+  /** Candidates with no published snapshot at all. */
+  recoveryCandidates: number;
+  /** Full `getEntityPage` builds at this boundary. */
+  pageBuilds: number;
+}
+
+/**
+ * One boundary's editorial inputs and stale-projection retractions. Reads
+ * only: the caller publishes. Candidates are the entities the chapter's
+ * claims touch or name, and every entity without a published snapshot.
+ */
+export async function collectSnapshotBoundaryInputs(
+  db: ReturnType<typeof createDatabase>["db"],
+  input: {
+    book: { id: string; publishedThroughChapter: number };
+    bookSlug: string;
+    chapter: number;
+    versions: Pick<
+      EditorialVersions,
+      "articleCompilerFingerprint" | "presentationCompilerFingerprint"
+    >;
+    refresh: boolean;
+    requestedEntitySlugs: ReadonlySet<string> | null;
+    /** SNAPSHOT_OWNABLE_GATE (default on); false is the former path. */
+    ownableGate: boolean;
+  },
+): Promise<SnapshotBoundaryInputs> {
+  const { book, bookSlug, chapter, versions, refresh, requestedEntitySlugs } =
+    input;
+  const changed = await db.execute<{ entityId: string }>(sql`
+    select distinct entity_id as "entityId"
+    from (
+      select entity_id
+      from knowledge.entity_names
+      where book_id = ${book.id}
+        and publication_state = 'published'
+        and visible_from_chapter = ${chapter}
+        and ${activeClaimSql("entity_name", entityNames.id)}
+      union all
+      select entity_id
+      from knowledge.observations
+      where book_id = ${book.id}
+        and publication_state = 'published'
+        and visible_from_chapter = ${chapter}
+        and ${activeClaimSql("observation", observations.id)}
+      union all
+      select subject_entity_id
+      from knowledge.structured_observations
+      where book_id = ${book.id}
+        and publication_state = 'published'
+        and visible_from_chapter = ${chapter}
+        and ${activeClaimSql(
+          "structured_detail",
+          structuredObservations.id,
+        )}
+      union all
+      select subject_entity_id
+      from knowledge.relationship_observations
+      where book_id = ${book.id}
+        and publication_state = 'published'
+        and visible_from_chapter = ${chapter}
+        and ${activeClaimSql(
+          "relationship",
+          relationshipObservations.id,
+        )}
+      union all
+      select object_entity_id
+      from knowledge.relationship_observations
+      where book_id = ${book.id}
+        and publication_state = 'published'
+        and visible_from_chapter = ${chapter}
+        and ${activeClaimSql(
+          "relationship",
+          relationshipObservations.id,
+        )}
+    ) changed
+  `);
+  const entityIdSet = new Set(
+    Array.from(changed).map((row) => row.entityId),
+  );
+  const [
+    structuredContextClaims,
+    observationContextClaims,
+    contextNames,
+  ] = await Promise.all([
+    db
+      .select({ text: structuredObservations.readerText })
+      .from(structuredObservations)
+      .where(
+        and(
+          eq(structuredObservations.bookId, book.id),
+          eq(structuredObservations.publicationState, "published"),
+          eq(structuredObservations.visibleFromChapter, chapter),
+          activeClaimSql(
+            "structured_detail",
+            structuredObservations.id,
+          ),
+        ),
+      ),
+    db
+      .select({ text: observations.readerText })
+      .from(observations)
+      .where(
+        and(
+          eq(observations.bookId, book.id),
+          eq(observations.publicationState, "published"),
+          eq(observations.visibleFromChapter, chapter),
+          activeClaimSql("observation", observations.id),
+        ),
+      ),
+    db
+      .select({
+        entityId: entityNames.entityId,
+        name: entityNames.displayName,
+      })
+      .from(entityNames)
+      .where(
+        and(
+          eq(entityNames.bookId, book.id),
+          eq(entityNames.publicationState, "published"),
+          sql`${entityNames.visibleFromChapter} <= ${chapter}`,
+          activeClaimSql("entity_name", entityNames.id),
+        ),
+      ),
+  ]);
+  const contextClaimsMention = readerTextsMentionName([
+    ...structuredContextClaims,
+    ...observationContextClaims,
+  ].map((claim) => claim.text));
+  for (const name of contextNames) {
+    if (contextClaimsMention(name.name)) {
+      entityIdSet.add(name.entityId);
+    }
+  }
+  // Zero-published-snapshot recovery: an entity whose snapshot publication
+  // failed at an earlier boundary has zero active published snapshots and
+  // only re-entered this changed-entity population when a later chapter
+  // happened to re-touch it — a black hole (7/308 entities in the 50/50
+  // run). Such an entity is now always eligible for regeneration at the
+  // next boundary.
+  const zeroSnapshotEntityIds = new Set<string>();
+  const unsnapshotted = await db.execute<{ entityId: string }>(sql`
+    select distinct entity_id as "entityId"
+    from knowledge.entity_names
+    where book_id = ${book.id}
+      and publication_state = 'published'
+      and visible_from_chapter <= ${chapter}
+      and ${activeClaimSql("entity_name", entityNames.id)}
+      and not exists (
+        select 1
+        from knowledge.entity_snapshots
+        where entity_snapshots.book_id = ${book.id}
+          and entity_snapshots.entity_id = entity_names.entity_id
+          and entity_snapshots.publication_state = 'published'
+          and ${activeClaimSql("snapshot", entitySnapshots.id)}
+      )
+  `);
+  for (const row of Array.from(unsnapshotted)) {
+    zeroSnapshotEntityIds.add(row.entityId);
+    entityIdSet.add(row.entityId);
+  }
+  const entityIds = [...entityIdSet];
+  if (entityIds.length === 0) {
+    return {
+      inputs: [],
+      staleProjectionRetractions: [],
+      outcomes: [],
+      existingSnapshots: [],
+      existingPresentations: [],
+      recoveryCandidates: zeroSnapshotEntityIds.size,
+      pageBuilds: 0,
+    };
+  }
+  const [
+    existingSnapshots,
+    existingPresentations,
+    existingPresentationReceipts,
+  ] =
+    await Promise.all([
+      db
+        .select({
+          id: entitySnapshots.id,
+          entityId: entitySnapshots.entityId,
+          inputHash: entitySnapshots.inputHash,
+        })
+        .from(entitySnapshots)
+        .where(
+          and(
+            eq(entitySnapshots.bookId, book.id),
+            eq(entitySnapshots.visibleFromChapter, chapter),
+            eq(entitySnapshots.publicationState, "published"),
+            activeClaimSql(
+              "snapshot",
+              entitySnapshots.id,
+            ),
+          ),
+        ),
+      db
+        .select({
+          id: entityPresentations.id,
+          entityId: entityPresentations.entityId,
+          inputHash: entityPresentations.inputHash,
+        })
+        .from(entityPresentations)
+        .where(
+          and(
+            eq(entityPresentations.bookId, book.id),
+            eq(entityPresentations.visibleFromChapter, chapter),
+            eq(entityPresentations.publicationState, "published"),
+            activeClaimSql(
+              "entity_presentation",
+              entityPresentations.id,
+            ),
+          ),
+        ),
+      db
+        .select({
+          entityId: entityPresentationBuilds.entityId,
+          inputHash: entityPresentationBuilds.inputHash,
+        })
+        .from(entityPresentationBuilds)
+        .innerJoin(
+          entityPresentations,
+          eq(
+            entityPresentations.id,
+            entityPresentationBuilds.presentationId,
+          ),
+        )
+        .where(
+          and(
+            eq(entityPresentationBuilds.bookId, book.id),
+            eq(
+              entityPresentationBuilds.boundaryChapter,
+              chapter,
+            ),
+            eq(entityPresentations.publicationState, "published"),
+            activeClaimSql(
+              "entity_presentation",
+              entityPresentations.id,
+            ),
+          ),
+        ),
+    ]);
+  const existingSnapshotBuilds = new Set(
+    existingSnapshots.map(
+      (row) => `${row.entityId}\0${row.inputHash}`,
+    ),
+  );
+  const existingPresentationBuilds = new Set(
+    [...existingPresentations, ...existingPresentationReceipts].map(
+      (row) => `${row.entityId}\0${row.inputHash}`,
+    ),
+  );
+  const scope = createReaderScope({
+    bookId: book.id,
+    bookSlug: bookSlug,
+    requestedChapter: chapter,
+    publishedThroughChapter: book.publishedThroughChapter,
+  });
+  const selectedNames = await loadVisiblePreferredNameRows(
+    db,
+    scope,
+    { entityIds },
+  );
+  const selectedNameByEntity = new Map(
+    selectedNames.map((name) => [name.entityId, name]),
+  );
+  const inputs: EditorialInput[] = [];
+  const inputEntityIds = new Set<string>();
+  const staleProjectionRetractions: Array<
+    typeof claimAdjudications.$inferInsert
+  > = [];
+  const outcomes: SnapshotBoundaryInputs["outcomes"] = [];
+  let pageBuilds = 0;
+  // A page that selects no claim ids publishes nothing at this boundary.
+  // A projection already published here was justified by claims that no
+  // longer qualify (the fabricated-from-foreign-mentions class): retract it
+  // so the reader stops serving it, instead of leaving it live forever.
+  // Reversible via the adjudication ledger (latest action wins).
+  const retractStaleProjections = (pageEntityId: string) => {
+    for (const row of existingSnapshots) {
+      if (row.entityId !== pageEntityId) continue;
+      staleProjectionRetractions.push({
+        bookId: book.id,
+        claimKind: "snapshot",
+        claimId: row.id,
+        action: "retract",
+        reasonCode: "EDITORIAL_CONTEXTUAL_ONLY_RETRACTED",
+      });
+    }
+    for (const row of existingPresentations) {
+      if (row.entityId !== pageEntityId) continue;
+      staleProjectionRetractions.push({
+        bookId: book.id,
+        claimKind: "entity_presentation",
+        claimId: row.id,
+        action: "retract",
+        reasonCode: "EDITORIAL_CONTEXTUAL_ONLY_RETRACTED",
+      });
+    }
+  };
+  // SNAPSHOT_OWNABLE_GATE: read every candidate page's head and claim rows in
+  // a fixed number of statements (`getEntityPage`'s own steps, batched), and
+  // skip the full build of a page that provably selects no claim ids
+  // (`pageMaySelectBoundaryClaims`). Every other page is built and decided
+  // as before. Once a page may select a claim it is built anyway, so its
+  // later (Relationships, Context) rows are not read here.
+  const gate = input.ownableGate
+    ? await (async () => {
+        const heads = await resolveReaderPageHeads(
+          db,
+          scope,
+          entityIds.flatMap((entityId) => {
+            const name = selectedNameByEntity.get(entityId);
+            return name ? [name.slug] : [];
+          }),
+        );
+        const maySelect = (
+          page: Parameters<typeof pageMaySelectBoundaryClaims>[0] & {
+            topic: { entityId: string };
+          },
+        ) =>
+          pageMaySelectBoundaryClaims(
+            page,
+            chapter,
+            zeroSnapshotEntityIds.has(page.topic.entityId),
+          );
+        const material = await loadReaderPageClaimMaterial(
+          db,
+          scope,
+          [...heads.values()].flatMap((head) => (head ? [head] : [])),
+          maySelect,
+        );
+        return {
+          heads,
+          selectsNoClaim: (pageEntityId: string) =>
+            !maySelect(material.get(pageEntityId)!),
+        };
+      })()
+    : null;
+  for (const entityId of entityIds) {
+    const outcome = (value: SnapshotCandidateOutcome, gated = false) =>
+      outcomes.push({ entityId, outcome: value, gated });
+    const name = selectedNameByEntity.get(entityId);
+    if (!name) {
+      outcome("unnamed");
+      continue;
+    }
+    if (gate) {
+      // `heads` holds getEntityPage's own head for this slug.
+      const head = gate.heads.get(name.slug) ?? null;
+      if (!head) {
+        outcome("no_page", true);
+        continue;
+      }
+      if (gate.selectsNoClaim(head.topic.entityId)) {
+        if (
+          requestedEntitySlugs &&
+          !requestedEntitySlugs.has(head.topic.slug)
+        ) {
+          outcome("not_requested", true);
+          continue;
+        }
+        if (inputEntityIds.has(head.topic.entityId)) {
+          outcome("duplicate", true);
+          continue;
+        }
+        retractStaleProjections(head.topic.entityId);
+        outcome("no_ownable_claim", true);
+        continue;
+      }
+    }
+    pageBuilds += 1;
+    const page = await getEntityPage(db, scope, name.slug);
+    if (!page) {
+      outcome("no_page");
+      continue;
+    }
+    if (
+      requestedEntitySlugs &&
+      !requestedEntitySlugs.has(page.topic.slug)
+    ) {
+      outcome("not_requested");
+      continue;
+    }
+    if (
+      inputEntityIds.has(page.topic.entityId)
+    ) {
+      outcome("duplicate");
+      continue;
+    }
+    const claims = pageClaims(page);
+    const subjectName = page.topic.sourceName ?? page.topic.name;
+    const currentClaimIds = boundaryClaimIds(
+      claims,
+      subjectName,
+      chapter,
+      zeroSnapshotEntityIds.has(page.topic.entityId),
+    );
+    if (currentClaimIds.length === 0) {
+      retractStaleProjections(page.topic.entityId);
+      outcome("no_ownable_claim");
+      continue;
+    }
+    const previousScope =
+      chapter > 1
+        ? createReaderScope({
+            bookId: book.id,
+            bookSlug: bookSlug,
+            requestedChapter: chapter - 1,
+            publishedThroughChapter: book.publishedThroughChapter,
+          })
+        : null;
+    // Only the previous article's summary and key points are read:
+    // `getEntityPageSummary` answers them with the page's own head and
+    // snapshot steps; the former path builds the whole previous page.
+    const previousPage = previousScope
+      ? input.ownableGate
+        ? await getEntityPageSummary(db, previousScope, name.slug)
+        : await getEntityPage(db, previousScope, name.slug)
+      : null;
+    // The previous summary's cited claim ids anchor the bounded planning
+    // slate (the planner's own prior salience selections; see
+    // boundEditorialPlanningSlate). Latest active published snapshot
+    // below this boundary.
+    const [previousSummaryRow] = await db
+      .select({
+        summaryClaimIds: entitySnapshots.summaryClaimIds,
+      })
+      .from(entitySnapshots)
+      .where(
+        and(
+          eq(entitySnapshots.bookId, book.id),
+          eq(entitySnapshots.entityId, page.topic.entityId),
+          eq(entitySnapshots.publicationState, "published"),
+          lte(entitySnapshots.visibleFromChapter, chapter - 1),
+          activeClaimSql("snapshot", entitySnapshots.id),
+        ),
+      )
+      .orderBy(
+        desc(entitySnapshots.visibleFromChapter),
+        desc(entitySnapshots.createdAt),
+      )
+      .limit(1);
+    const editorialNames: EditorialName[] = page.aliases.map(
+      (alias) => ({
+        id: alias.id,
+        text: alias.name,
+        kind: alias.kind,
+        chapter: alias.chapter,
+      }),
+    );
+    if (editorialNames.length === 0) {
+      // Reader-visible aliases exclude descriptor designations, so an
+      // entity whose only designations are provisional ("Klein's mother")
+      // hands the presentation an empty source-name list and can
+      // never publish a snapshot. Supply one of the canonical entity's own
+      // active designation rows as the last-resort presentation source
+      // (descriptors are already the heading's last-resort tier). The
+      // heading text may belong to another identity member, so the exact
+      // match can miss — any active row is an acceptable citation and the
+      // earliest-visible pick is deterministic. Page headings self-correct
+      // at read time the moment a proper name is attested; this
+      // presentation row regenerates at the entity's next ownable-claim
+      // boundary.
+      const headingRows = await db
+        .select({
+          id: entityNames.id,
+          text: entityNames.displayName,
+          kind: entityNames.nameKind,
+          chapter: entityNames.visibleFromChapter,
+        })
+        .from(entityNames)
+        .where(
+          and(
+            eq(entityNames.bookId, book.id),
+            eq(entityNames.entityId, page.topic.entityId),
+            eq(entityNames.publicationState, "published"),
+            lte(entityNames.visibleFromChapter, chapter),
+            activeClaimSql("entity_name", entityNames.id),
+          ),
+        )
+        .orderBy(
+          entityNames.visibleFromChapter,
+          entityNames.createdAt,
+          entityNames.id,
+        );
+      const fallbackName = selectPresentationFallbackName(
+        headingRows,
+        subjectName,
+      );
+      if (fallbackName) editorialNames.push(fallbackName);
+    }
+    const baseInput: EditorialInput = {
+      entityId: page.topic.entityId,
+      name: page.topic.sourceName ?? page.topic.name,
+      kind: page.topic.kind ?? "unknown",
+      chapter,
+      names: editorialNames,
+      needsSnapshot: false,
+      needsPresentation: false,
+      previousSummary: previousPage?.summary ?? null,
+      previousSummaryClaimIds: previousSummaryRow?.summaryClaimIds ?? [],
+      previousKeyPoints: previousPage?.keyPoints ?? [],
+      claims,
+      currentClaimIds,
+    };
+    const snapshotInputHash = editorialProjectionInputHash(
+      baseInput,
+      entityArticleProjection,
+      versions.articleCompilerFingerprint,
+    );
+    const presentationInputHash = editorialProjectionInputHash(
+      baseInput,
+      entityPresentationProjection,
+      versions.presentationCompilerFingerprint,
+    );
+    const needsSnapshot =
+      refresh ||
+      !existingSnapshotBuilds.has(
+        `${page.topic.entityId}\0${snapshotInputHash}`,
+      );
+    const needsPresentation =
+      refresh ||
+      !existingPresentationBuilds.has(
+        `${page.topic.entityId}\0${presentationInputHash}`,
+      );
+    if (!needsSnapshot && !needsPresentation) {
+      outcome("unchanged");
+      continue;
+    }
+    inputs.push({
+      ...baseInput,
+      needsSnapshot,
+      needsPresentation,
+    });
+    inputEntityIds.add(page.topic.entityId);
+    outcome("input");
+  }
+  return {
+    inputs,
+    staleProjectionRetractions,
+    outcomes,
+    existingSnapshots,
+    existingPresentations,
+    recoveryCandidates: zeroSnapshotEntityIds.size,
+    pageBuilds,
+  };
+}
+
 export async function backfillPublishedSnapshots(
   config: IngestionConfig,
   request: PublishedSnapshotBuildRequest = {},
@@ -3065,444 +3786,32 @@ export async function backfillPublishedSnapshots(
             eq(ingestionRuns.state, "running"),
           ),
         );
-      const changed = await db.execute<{ entityId: string }>(sql`
-        select distinct entity_id as "entityId"
-        from (
-          select entity_id
-          from knowledge.entity_names
-          where book_id = ${book.id}
-            and publication_state = 'published'
-            and visible_from_chapter = ${chapter}
-            and ${activeClaimSql("entity_name", entityNames.id)}
-          union all
-          select entity_id
-          from knowledge.observations
-          where book_id = ${book.id}
-            and publication_state = 'published'
-            and visible_from_chapter = ${chapter}
-            and ${activeClaimSql("observation", observations.id)}
-          union all
-          select subject_entity_id
-          from knowledge.structured_observations
-          where book_id = ${book.id}
-            and publication_state = 'published'
-            and visible_from_chapter = ${chapter}
-            and ${activeClaimSql(
-              "structured_detail",
-              structuredObservations.id,
-            )}
-          union all
-          select subject_entity_id
-          from knowledge.relationship_observations
-          where book_id = ${book.id}
-            and publication_state = 'published'
-            and visible_from_chapter = ${chapter}
-            and ${activeClaimSql(
-              "relationship",
-              relationshipObservations.id,
-            )}
-          union all
-          select object_entity_id
-          from knowledge.relationship_observations
-          where book_id = ${book.id}
-            and publication_state = 'published'
-            and visible_from_chapter = ${chapter}
-            and ${activeClaimSql(
-              "relationship",
-              relationshipObservations.id,
-            )}
-        ) changed
-      `);
-      const entityIdSet = new Set(
-        Array.from(changed).map((row) => row.entityId),
-      );
-      const [
-        structuredContextClaims,
-        observationContextClaims,
-        contextNames,
-      ] = await Promise.all([
-        db
-          .select({ text: structuredObservations.readerText })
-          .from(structuredObservations)
-          .where(
-            and(
-              eq(structuredObservations.bookId, book.id),
-              eq(structuredObservations.publicationState, "published"),
-              eq(structuredObservations.visibleFromChapter, chapter),
-              activeClaimSql(
-                "structured_detail",
-                structuredObservations.id,
-              ),
-            ),
-          ),
-        db
-          .select({ text: observations.readerText })
-          .from(observations)
-          .where(
-            and(
-              eq(observations.bookId, book.id),
-              eq(observations.publicationState, "published"),
-              eq(observations.visibleFromChapter, chapter),
-              activeClaimSql("observation", observations.id),
-            ),
-          ),
-        db
-          .select({
-            entityId: entityNames.entityId,
-            name: entityNames.displayName,
-          })
-          .from(entityNames)
-          .where(
-            and(
-              eq(entityNames.bookId, book.id),
-              eq(entityNames.publicationState, "published"),
-              sql`${entityNames.visibleFromChapter} <= ${chapter}`,
-              activeClaimSql("entity_name", entityNames.id),
-            ),
-          ),
-      ]);
-      const contextClaimsMention = readerTextsMentionName([
-        ...structuredContextClaims,
-        ...observationContextClaims,
-      ].map((claim) => claim.text));
-      for (const name of contextNames) {
-        if (contextClaimsMention(name.name)) {
-          entityIdSet.add(name.entityId);
-        }
-      }
-      // Zero-published-snapshot recovery: an entity whose snapshot publication
-      // failed at an earlier boundary has zero active published snapshots and
-      // only re-entered this changed-entity population when a later chapter
-      // happened to re-touch it — a black hole (7/308 entities in the 50/50
-      // run). Such an entity is now always eligible for regeneration at the
-      // next boundary.
-      const zeroSnapshotEntityIds = new Set<string>();
-      const unsnapshotted = await db.execute<{ entityId: string }>(sql`
-        select distinct entity_id as "entityId"
-        from knowledge.entity_names
-        where book_id = ${book.id}
-          and publication_state = 'published'
-          and visible_from_chapter <= ${chapter}
-          and ${activeClaimSql("entity_name", entityNames.id)}
-          and not exists (
-            select 1
-            from knowledge.entity_snapshots
-            where entity_snapshots.book_id = ${book.id}
-              and entity_snapshots.entity_id = entity_names.entity_id
-              and entity_snapshots.publication_state = 'published'
-              and ${activeClaimSql("snapshot", entitySnapshots.id)}
-          )
-      `);
-      for (const row of Array.from(unsnapshotted)) {
-        zeroSnapshotEntityIds.add(row.entityId);
-        entityIdSet.add(row.entityId);
-      }
-      const entityIds = [...entityIdSet];
-      if (entityIds.length === 0) {
-        if (activateReaderBoundary) {
-          await advanceReaderBoundaryAfterProjectionAttempt(chapter);
-        }
-        continue;
-      }
-      const [
+      const candidatesStarted = performance.now();
+      const boundary = await collectSnapshotBoundaryInputs(db, {
+        book,
+        bookSlug: config.BOOK_SLUG,
+        chapter,
+        versions,
+        refresh,
+        requestedEntitySlugs,
+        ownableGate: config.SNAPSHOT_OWNABLE_GATE !== "0",
+      });
+      const {
+        inputs,
+        staleProjectionRetractions,
         existingSnapshots,
         existingPresentations,
-        existingPresentationReceipts,
-      ] =
-        await Promise.all([
-          db
-            .select({
-              id: entitySnapshots.id,
-              entityId: entitySnapshots.entityId,
-              inputHash: entitySnapshots.inputHash,
-            })
-            .from(entitySnapshots)
-            .where(
-              and(
-                eq(entitySnapshots.bookId, book.id),
-                eq(entitySnapshots.visibleFromChapter, chapter),
-                eq(entitySnapshots.publicationState, "published"),
-                activeClaimSql(
-                  "snapshot",
-                  entitySnapshots.id,
-                ),
-              ),
-            ),
-          db
-            .select({
-              id: entityPresentations.id,
-              entityId: entityPresentations.entityId,
-              inputHash: entityPresentations.inputHash,
-            })
-            .from(entityPresentations)
-            .where(
-              and(
-                eq(entityPresentations.bookId, book.id),
-                eq(entityPresentations.visibleFromChapter, chapter),
-                eq(entityPresentations.publicationState, "published"),
-                activeClaimSql(
-                  "entity_presentation",
-                  entityPresentations.id,
-                ),
-              ),
-            ),
-          db
-            .select({
-              entityId: entityPresentationBuilds.entityId,
-              inputHash: entityPresentationBuilds.inputHash,
-            })
-            .from(entityPresentationBuilds)
-            .innerJoin(
-              entityPresentations,
-              eq(
-                entityPresentations.id,
-                entityPresentationBuilds.presentationId,
-              ),
-            )
-            .where(
-              and(
-                eq(entityPresentationBuilds.bookId, book.id),
-                eq(
-                  entityPresentationBuilds.boundaryChapter,
-                  chapter,
-                ),
-                eq(entityPresentations.publicationState, "published"),
-                activeClaimSql(
-                  "entity_presentation",
-                  entityPresentations.id,
-                ),
-              ),
-            ),
-        ]);
-      const existingSnapshotBuilds = new Set(
-        existingSnapshots.map(
-          (row) => `${row.entityId}\0${row.inputHash}`,
-        ),
-      );
-      const existingPresentationBuilds = new Set(
-        [...existingPresentations, ...existingPresentationReceipts].map(
-          (row) => `${row.entityId}\0${row.inputHash}`,
-        ),
-      );
-      const scope = createReaderScope({
-        bookId: book.id,
-        bookSlug: config.BOOK_SLUG,
-        requestedChapter: chapter,
-        publishedThroughChapter: book.publishedThroughChapter,
+      } = boundary;
+      reportSnapshotProgress({
+        stage: "snapshot_candidates",
+        chapter,
+        candidates: boundary.outcomes.length,
+        recoveryCandidates: boundary.recoveryCandidates,
+        gatedWithoutBuild: boundary.outcomes.filter((row) => row.gated).length,
+        pageBuilds: boundary.pageBuilds,
+        inputs: inputs.length,
+        ms: Math.round(performance.now() - candidatesStarted),
       });
-      const selectedNames = await loadVisiblePreferredNameRows(
-        db,
-        scope,
-        { entityIds },
-      );
-      const selectedNameByEntity = new Map(
-        selectedNames.map((name) => [name.entityId, name]),
-      );
-      const inputs: EditorialInput[] = [];
-      const inputEntityIds = new Set<string>();
-      const staleProjectionRetractions: Array<
-        typeof claimAdjudications.$inferInsert
-      > = [];
-      for (const entityId of entityIds) {
-        const name = selectedNameByEntity.get(entityId);
-        if (!name) continue;
-        const page = await getEntityPage(db, scope, name.slug);
-        if (!page) continue;
-        if (
-          requestedEntitySlugs &&
-          !requestedEntitySlugs.has(page.topic.slug)
-        ) {
-          continue;
-        }
-        if (
-          inputEntityIds.has(page.topic.entityId)
-        ) {
-          continue;
-        }
-        const claims = pageClaims(page);
-        const subjectName = page.topic.sourceName ?? page.topic.name;
-        // Only an OWNABLE claim this chapter — a fact genuinely about this
-        // entity (its own claims, a subject-defining incoming relationship like
-        // "The Hanged Man is a Beyonder", or a same-named sibling's mention) —
-        // justifies generating an overview. This is what stops pages fabricated
-        // entirely from borrowed foreign mentions (e.g. Masin summarized from a
-        // Grain Act observation) without starving entities legitimately known
-        // through incoming relationships. An entity with no ownable current
-        // claim is not projected and renders as overviewStatus:
-        // "evidence_fallback" with its relationships.
-        let currentClaimIds = claims
-          .filter(
-            (claim) =>
-              claim.chapter === chapter &&
-              isOwnableEditorialClaim(claim, subjectName),
-          )
-          .map((claim) => claim.id);
-        if (
-          currentClaimIds.length === 0 &&
-          zeroSnapshotEntityIds.has(page.topic.entityId)
-        ) {
-          // This entity is owed a snapshot from a failed earlier boundary and
-          // has no current-chapter claim to justify one; regenerate from its
-          // latest ownable claims instead of waiting for a re-touch.
-          currentClaimIds = zeroSnapshotRecoveryClaimIds(
-            claims,
-            subjectName,
-          );
-        }
-        if (currentClaimIds.length === 0) {
-          // A previously published snapshot/presentation at THIS boundary was
-          // necessarily justified by claims that no longer qualify (the
-          // fabricated-from-foreign-mentions class) — retract it so the reader
-          // stops serving it, instead of leaving it live forever. Reversible
-          // via the adjudication ledger (latest action wins).
-          for (const row of existingSnapshots) {
-            if (row.entityId !== page.topic.entityId) continue;
-            staleProjectionRetractions.push({
-              bookId: book.id,
-              claimKind: "snapshot",
-              claimId: row.id,
-              action: "retract",
-              reasonCode: "EDITORIAL_CONTEXTUAL_ONLY_RETRACTED",
-            });
-          }
-          for (const row of existingPresentations) {
-            if (row.entityId !== page.topic.entityId) continue;
-            staleProjectionRetractions.push({
-              bookId: book.id,
-              claimKind: "entity_presentation",
-              claimId: row.id,
-              action: "retract",
-              reasonCode: "EDITORIAL_CONTEXTUAL_ONLY_RETRACTED",
-            });
-          }
-          continue;
-        }
-        const previousScope =
-          chapter > 1
-            ? createReaderScope({
-                bookId: book.id,
-                bookSlug: config.BOOK_SLUG,
-                requestedChapter: chapter - 1,
-                publishedThroughChapter: book.publishedThroughChapter,
-              })
-            : null;
-        const previousPage = previousScope
-          ? await getEntityPage(db, previousScope, name.slug)
-          : null;
-        // The previous summary's cited claim ids anchor the bounded planning
-        // slate (the planner's own prior salience selections; see
-        // boundEditorialPlanningSlate). Latest active published snapshot
-        // below this boundary.
-        const [previousSummaryRow] = await db
-          .select({
-            summaryClaimIds: entitySnapshots.summaryClaimIds,
-          })
-          .from(entitySnapshots)
-          .where(
-            and(
-              eq(entitySnapshots.bookId, book.id),
-              eq(entitySnapshots.entityId, page.topic.entityId),
-              eq(entitySnapshots.publicationState, "published"),
-              lte(entitySnapshots.visibleFromChapter, chapter - 1),
-              activeClaimSql("snapshot", entitySnapshots.id),
-            ),
-          )
-          .orderBy(
-            desc(entitySnapshots.visibleFromChapter),
-            desc(entitySnapshots.createdAt),
-          )
-          .limit(1);
-        const editorialNames: EditorialName[] = page.aliases.map(
-          (alias) => ({
-            id: alias.id,
-            text: alias.name,
-            kind: alias.kind,
-            chapter: alias.chapter,
-          }),
-        );
-        if (editorialNames.length === 0) {
-          // Reader-visible aliases exclude descriptor designations, so an
-          // entity whose only designations are provisional ("Klein's mother")
-          // hands the presentation an empty source-name list and can
-          // never publish a snapshot. Supply one of the canonical entity's own
-          // active designation rows as the last-resort presentation source
-          // (descriptors are already the heading's last-resort tier). The
-          // heading text may belong to another identity member, so the exact
-          // match can miss — any active row is an acceptable citation and the
-          // earliest-visible pick is deterministic. Page headings self-correct
-          // at read time the moment a proper name is attested; this
-          // presentation row regenerates at the entity's next ownable-claim
-          // boundary.
-          const headingRows = await db
-            .select({
-              id: entityNames.id,
-              text: entityNames.displayName,
-              kind: entityNames.nameKind,
-              chapter: entityNames.visibleFromChapter,
-            })
-            .from(entityNames)
-            .where(
-              and(
-                eq(entityNames.bookId, book.id),
-                eq(entityNames.entityId, page.topic.entityId),
-                eq(entityNames.publicationState, "published"),
-                lte(entityNames.visibleFromChapter, chapter),
-                activeClaimSql("entity_name", entityNames.id),
-              ),
-            )
-            .orderBy(
-              entityNames.visibleFromChapter,
-              entityNames.createdAt,
-              entityNames.id,
-            );
-          const fallbackName = selectPresentationFallbackName(
-            headingRows,
-            subjectName,
-          );
-          if (fallbackName) editorialNames.push(fallbackName);
-        }
-        const baseInput: EditorialInput = {
-          entityId: page.topic.entityId,
-          name: page.topic.sourceName ?? page.topic.name,
-          kind: page.topic.kind ?? "unknown",
-          chapter,
-          names: editorialNames,
-          needsSnapshot: false,
-          needsPresentation: false,
-          previousSummary: previousPage?.summary ?? null,
-          previousSummaryClaimIds: previousSummaryRow?.summaryClaimIds ?? [],
-          previousKeyPoints: previousPage?.keyPoints ?? [],
-          claims,
-          currentClaimIds,
-        };
-        const snapshotInputHash = editorialProjectionInputHash(
-          baseInput,
-          entityArticleProjection,
-          versions.articleCompilerFingerprint,
-        );
-        const presentationInputHash = editorialProjectionInputHash(
-          baseInput,
-          entityPresentationProjection,
-          versions.presentationCompilerFingerprint,
-        );
-        const needsSnapshot =
-          refresh ||
-          !existingSnapshotBuilds.has(
-            `${page.topic.entityId}\0${snapshotInputHash}`,
-          );
-        const needsPresentation =
-          refresh ||
-          !existingPresentationBuilds.has(
-            `${page.topic.entityId}\0${presentationInputHash}`,
-          );
-        if (!needsSnapshot && !needsPresentation) continue;
-        inputs.push({
-          ...baseInput,
-          needsSnapshot,
-          needsPresentation,
-        });
-        inputEntityIds.add(page.topic.entityId);
-      }
       if (staleProjectionRetractions.length > 0) {
         await db
           .insert(claimAdjudications)

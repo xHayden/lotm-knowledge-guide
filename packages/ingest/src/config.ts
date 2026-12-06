@@ -319,6 +319,14 @@ const environmentSchema = z.object({
   // (same key as the post-review cleanup), so each distinct claim is reviewed
   // once. "0" restores reviewing every copy.
   CLAIM_DEDUPE_BEFORE_REVIEW: z.enum(["0", "1"]).optional(),
+  // Snapshot boundary candidates (snapshots.ts collectSnapshotBoundaryInputs):
+  // every candidate page's head and claim rows are read in a fixed number of
+  // statements with getEntityPage's own steps, and a page that provably
+  // selects no claim ids is not built; the previous chapter's summary and key
+  // points come from getEntityPageSummary instead of a full page. Inputs,
+  // retractions and publications are unchanged. "0" restores a full
+  // getEntityPage for every candidate and for the previous page.
+  SNAPSHOT_OWNABLE_GATE: z.enum(["0", "1"]).optional(),
   // Coverage adjudication designation check (coverage.ts): a mention is
   // covered by MATCHED_ACCEPTED_CLAIM only when the mention text is an exact
   // normalized designation of an entity the claim is actually bound to.
