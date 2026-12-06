@@ -340,11 +340,26 @@ synthetic copies, and the largest term is fixed with the same byte proof.
   never-snapshotted pages.
 - **launchd job runner.** Built as `scripts/gpu-jobs.mjs` (see the pipeline
   map). The plist is an example only; it is not installed.
-- **Message-boundary restore points, rechecked.** An audit of run f's
-  requests (December 6) found prompts under 2,048 tokens never reuse a cached
-  prefix. Re-prefilled system prompts cost about 173 GPU-hours per book;
-  naming and editorial calls had 0 cached tokens. A private build of the PR
-  is being prepared for the 40-request check above.
+- **Message-boundary restore points, rechecked (December 6).**
+  - An audit of run f's requests found that prompts under 2,048 tokens never
+    reuse a cached prefix. Naming and editorial calls had 0 cached tokens.
+  - In v0.40.19 the 2,048-token prefill chunk and the 8,192-token snapshot
+    interval are hard-coded in `mlxrunner`. No option, env var or model
+    parameter changes them, so there is no no-fork route.
+  - A private build of the PR on v0.40.19 passes the Go tests. A prefix-cache
+    simulator reproduces 99.3% of recorded cached counts exactly. It predicts
+    11.2% fewer uncached prefill tokens and 5.8% less model time, about 119
+    GPU-hours per book (3.5–6.2% depending on snapshot memory).
+    - Component review falls 15% and editorial 36–70%.
+    - Naming is unchanged: a variable part of its system message breaks the
+      match. Moving it would add about 31 GPU-hours, but only with the PR.
+  - The earlier 19–26% estimate assumed a second turn resumes where the first
+    ended. The PR never snapshots there.
+  - The PR conflicts with every later release, and it splits prefill at message
+    boundaries even when cold. Since inkling's results depend on batch width,
+    adopting it means re-baselining every replay gate.
+  - A 40-request GPU check is queued at the lowest priority. It decides on
+    measured time, not on the projection.
 
 ## Opaque values in model requests (audited December 6)
 
