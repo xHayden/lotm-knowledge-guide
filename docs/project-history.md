@@ -2164,3 +2164,28 @@ hazard; the forced test shows the hazard.
 - **Remaining narrow lead.** Show each recall gap inside its sentence. The
   capitalized-word cue had cut "Sunday school" to "Sunday", and the model
   then dismissed it as a calendar day.
+
+## December 6: recall gaps shown inside their sentence (not queued)
+
+- **Arm.** `EXTRACTION_RECALL_GAP_CONTEXT` (`exp/recall-gap-context`,
+  `f74fd83`, default off) gives each recall gap its source sentence. The
+  sentence is located by position and punctuation only, and is an exact
+  substring of the block.
+- **Byte checks.** With the flag off, 24 of 24 recorded run e inventory
+  requests rebuild byte-identically. With it on, primary requests are
+  unchanged and recall bytes grow by 17.9%.
+- **The target is small.** Of 114 recorded dismissed gaps, only the two
+  Sunday-school cues are cut from a longer durable phrase.
+- **Luna: not rejected under its rule, but uninformative.**
+  - **Target:** Sunday school came from the shared primary call in both
+    arms. Recall proposed it 0/3 under either arm, and the arm still called
+    the cue a time term.
+  - **Junk:** it fell by 3.0 registrations per run.
+  - **New failure the rule did not count:** in 2 of 3 runs, the arm's recall
+    answer for the target chunk was empty. Production's parse accepts such
+    an answer without error, so 48 gaps went silently unresolved.
+- **Decision.** Not queued for inkling. The benefit is at most two cues,
+  the screen cannot show it, and it adds a silent failure and 17.9% more
+  recall prefill.
+- **Lead.** An empty recall answer that resolves none of the gaps it was
+  shown is accepted silently. That needs measuring in production.
