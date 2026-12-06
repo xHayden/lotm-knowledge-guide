@@ -193,6 +193,17 @@ publication provenance as `retrievalTotalOrder`. `0` restores the
 distance-only order for A/B. The two lexical name lanes still order by first
 visible chapter only (see [follow-ups](./follow-ups.md)).
 
+With the total order on, default-on `SEMANTIC_PROBE_RANK_FIRST` returns the
+same rows from a cheaper statement. It ranks the eligible documents without
+the claim-adjudication test, keeps the nearest 400 and tests only those. When
+at least 200 of the 400 survive, or fewer than 400 are eligible, those are
+provably the exact statement's 200 documents. Otherwise it runs the exact
+statement. Without the correlated adjudication subquery Postgres can scan in
+parallel, and each distance is computed once instead of twice. The scan
+still reads every eligible document. `0` runs only the exact statement. The
+flag changes no row, so publication provenance does not record it; the
+trail's configuration does when it is set.
+
 `IDENTITY_REVIEW_PERSISTENT_CONTEXT` defaults on. For each exposed prior
 candidate, the historian chapter-gates operational review history to the
 published N−1 boundary, then shows the originating and latest reviewed

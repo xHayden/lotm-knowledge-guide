@@ -314,6 +314,10 @@ export type SemanticPriorProbeRow = {
  * chapter, then document id, the order the reader's semantic lane already
  * uses. Ordering is mechanical retrieval, not a judgment. `false` restores the
  * former statement for A/B.
+ *
+ * `rankFirst` (`SEMANTIC_PROBE_RANK_FIRST`, default on, effective only with
+ * `totalOrder`) returns the same rows from a cheaper statement; see
+ * `rankFirstPriorProbe`. `false` runs only the statement below.
  */
 export async function semanticPriorProbe(
   db: Database,
@@ -321,10 +325,21 @@ export async function semanticPriorProbe(
   embedding: readonly number[],
   candidateLimit: number,
   totalOrder: boolean,
+  rankFirst: boolean,
 ): Promise<SemanticPriorProbeRow[]> {
   // Over-fetch documents so the per-entity dedup still yields enough
   // distinct candidates when one entity owns many near documents.
   const annProbeLimit = Math.max(candidateLimit * 6, 200);
+  if (totalOrder && rankFirst) {
+    const ranked = await rankFirstPriorProbe(
+      db,
+      scope,
+      embedding,
+      candidateLimit,
+      annProbeLimit,
+    );
+    if (ranked) return ranked;
+  }
   const query = sql`${JSON.stringify(embedding)}::vector`;
   const tieColumns = totalOrder
     ? sql`,
@@ -374,6 +389,105 @@ export async function semanticPriorProbe(
     limit ${candidateLimit}
   `);
   return Array.from(rows);
+}
+
+/**
+ * The total-order probe above, ranked before the adjudication test. Returns
+ * the exact statement's rows, or null when it cannot prove that it has them.
+ *
+ * The exact statement runs the claim-adjudication subquery on every eligible
+ * document and computes each distance twice (the select list and the ORDER
+ * BY bind the query vector as separate parameters, so each detoasts the
+ * embedding); Postgres never planned it in parallel. Here the
+ * eligible documents are ranked by the same total order (distance, earliest
+ * visible chapter, id) without the adjudication test, the first
+ * `2 × annProbeLimit` are kept, and only those are tested.
+ *
+ * The test only removes documents. When at least `annProbeLimit` of the
+ * prefix survive, every surviving document that orders before the last of
+ * them is inside the prefix, so the window holds the same documents in the
+ * same order. When the prefix holds every eligible document, it trivially
+ * does. Otherwise (more than half the nearest documents retracted) this
+ * returns null and the caller runs the exact statement. Distances come from
+ * the same `<=>` on the same stored vectors. Without a total order the window
+ * is not unique, so this path requires one.
+ */
+async function rankFirstPriorProbe(
+  db: Database,
+  scope: ReaderScope,
+  embedding: readonly number[],
+  candidateLimit: number,
+  annProbeLimit: number,
+): Promise<SemanticPriorProbeRow[] | null> {
+  const prefixLimit = annProbeLimit * 2;
+  const rows = await db.execute<{
+    entityId: string | null;
+    body: string | null;
+    distance: number | null;
+    complete: boolean;
+  }>(sql`
+    with scored as (
+      select
+        ${searchDocuments.entityId} as entity_id,
+        ${searchDocuments.body} as body,
+        ${searchDocuments.embedding} <=> ${JSON.stringify(embedding)}::vector as distance,
+        ${searchDocuments.id} as id,
+        ${searchDocuments.visibleFromChapter} as visible_from_chapter,
+        ${searchDocuments.sourceClaimKind} as source_claim_kind,
+        ${searchDocuments.sourceClaimId} as source_claim_id
+      from ${searchDocuments}
+      where ${searchDocuments.bookId} = ${scope.bookId}
+        and ${searchDocuments.publicationState} = 'published'
+        and ${searchDocuments.visibleFromChapter} <= ${scope.chapter}
+        and ${searchDocuments.entityId} is not null
+        and ${searchDocuments.embedding} is not null
+        and ${searchDocuments.documentKind} <> 'entity_name'
+      order by distance asc, visible_from_chapter asc, id asc
+      limit ${prefixLimit}
+    ),
+    ann as (
+      select entity_id, body, distance, id, visible_from_chapter
+      from scored
+      where ${activeClaimSql(
+        sql`scored.source_claim_kind`,
+        sql`scored.source_claim_id`,
+      )}
+      order by distance asc, visible_from_chapter asc, id asc
+      limit ${annProbeLimit}
+    ),
+    deduped as (
+      select distinct on (entity_id)
+        entity_id,
+        body,
+        distance
+      from ann
+      order by entity_id, distance, visible_from_chapter asc, id asc
+    ),
+    ranked as (
+      select entity_id, body, distance
+      from deduped
+      order by distance asc, entity_id asc
+      limit ${candidateLimit}
+    ),
+    certificate as (
+      select
+        (select count(*) from ann) = ${annProbeLimit}
+          or (select count(*) from scored) < ${prefixLimit} as complete
+    )
+    select
+      ranked.entity_id as "entityId",
+      ranked.body,
+      ranked.distance,
+      certificate.complete
+    from certificate
+    left join ranked on true
+    order by ranked.distance asc, ranked.entity_id asc
+  `);
+  const result = Array.from(rows);
+  if (result[0]?.complete !== true) return null;
+  return result.flatMap(({ entityId, body, distance }) =>
+    entityId === null ? [] : [{ entityId, body: body!, distance: distance! }],
+  );
 }
 
 export function projectReviewedIdentityCardContext(
@@ -1137,6 +1251,7 @@ export class Historian {
               embedding,
               candidateLimit,
               this.config.RETRIEVAL_TOTAL_ORDER !== "0",
+              this.config.SEMANTIC_PROBE_RANK_FIRST !== "0",
             )
           : [];
         const exactLaneEnabled =
