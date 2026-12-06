@@ -623,3 +623,5 @@ cover all three shapes.
     completeness check.
 - **Until then.** Read unresolved counts in a Luna screen as screen noise,
   not as evidence about the arm.
+- **Done when.** Gateway structured requests either send `strict` or route
+  a shortfall to the repair turn, and a test pins that.
