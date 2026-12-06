@@ -1068,6 +1068,21 @@ result in the model-default decision.
     is not reused on 0.40.21.
   - Adopt only after a recorded-corpus replay is 100% byte-identical on
     repeat and keeps cache reuse.
+  - **Checked December 6.**
+    - 0.40.22 exists only as `v0.40.22-rc0`. The claimed speedups are
+      upstream PR #20127, which only that pre-release contains; it is also
+      the source of the router-drift and 4-bit-head risks.
+    - The newest stable release, 0.40.21, mainly brings an MLX update. Its
+      batched-verification speedup is for M5-class GPUs only.
+    - Upstream issue #20209, reported on 0.40.21, says inkling's prompt cache
+      is never reused between turns.
+    - A 40-case byte-identity, cache-reuse and model-time check of 0.40.21
+      against stock is queued at the lowest priority
+      (`ollama-release-v0.40.21-inkling`). Its gates are preregistered in the
+      private harness directory.
+    - The matching gemma4 job is withdrawn unless inkling passes.
+    - *Done when:* that job's verdict is recorded. Repeat the check for
+      0.40.22 once it is stable.
 - **Message-boundary restore points.** These are in upstream Ollama PR
   #20056, which is open. Offline replay of the recorded request order
   predicts 19–26% fewer uncached prefill tokens, and 36% on component
