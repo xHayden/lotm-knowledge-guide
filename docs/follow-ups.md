@@ -320,19 +320,9 @@ The sweep (`agent/flag-sweep-2`) found one removable flag,
 on that branch until the pending naming batteries (table, shape,
 continuation) are decided, because their branches add flags beside it and
 would conflict. The default naming request bytes are pinned by a test
-on phase3. Two other default-off arms stay until a decision they depend on
-is made.
-
-**`COMPONENT_REVIEW_SINGLE_CALL` (`1`, `chapter`).** Not adopted: both arms
-accept claims filed under the wrong owner. It stays because the open review
-prefix agent (`exp/review-prefix-agent`, `COMPONENT_REVIEW_PREFIX_AGENT`)
-reuses the `chapter` layout's chapter-source message and pins the single-call
-digests in its byte tests, and `exp/page-claims` edits
-`componentReviewUsesSingleCall`.
-
-*Done when:* the prefix agent is decided. If it is rejected, remove the flag
-and its single-call request path. If it is adopted, remove what the agent does
-not reuse (at least the `1` arm).
+on phase3. One other default-off arm stays until a decision it depends on is
+made. (`COMPONENT_REVIEW_SINGLE_CALL` was held for the review prefix agent and
+removed once that agent was not adopted.)
 
 **`IDENTITY_BATCHED_REQUEST=compact`.** Sparse `cmp` rows on top of `decided`.
 No evaluation is recorded anywhere, so it is neither rejected nor adopted. The
