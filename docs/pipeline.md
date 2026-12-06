@@ -2009,7 +2009,7 @@ select succeeded runs.
 `scripts/gpu-jobs.mjs` runs GPU jobs (replays, batteries, timed experiments, and
 optionally a resumable ingest) one at a time, using only tools built into macOS:
 launchd, `lockf`, `caffeinate`, `nice` and `pmset`. Usage:
-`pnpm gpu-jobs add <manifest.json> | list | status | bump <id> <priority> | cancel <id> | run [--drain]`.
+`pnpm gpu-jobs add [--replace] [--force] [--no-preflight] <manifest.json> | list | status | lint [<id>...] | bump <id> <priority> | cancel <id> | run [--drain]`.
 
 - **Job directory.** Jobs live in `.data/gpu-jobs/{queued,running,done,failed}/<id>.json`
   in the main checkout. It is private and Git-ignored, and worktrees share it.
@@ -2017,8 +2017,43 @@ launchd, `lockf`, `caffeinate`, `nice` and `pmset`. Usage:
   - A manifest has an `id`, an integer `priority`, an absolute `cwd`, a `command`
     array and an `env` map.
   - Optional fields: `requiresCommit` (`{repo, sha}`), `after` (job ids),
-    `idempotent`, `estimateMinutes`, `nice` (default 10) and `note`.
+    `idempotent`, `estimateMinutes`, `nice` (default 10), `note` and `preflight`.
   - `add` copies the manifest. Editing the source file afterwards changes nothing.
+  - `add --replace` re-queues an id whose job failed or was cancelled. It moves the
+    old record to `failed-archive/<id>.<UTC timestamp>.json` and notes the move in
+    the new record and the job log. It refuses an id that is queued, running or done.
+- **Lint.** `add` checks, without running anything:
+  - the `requiresCommit` repo exists and is at the sha;
+  - `cwd` (and the preflight's `cwd`) exists;
+  - a cwd inside a worktree of this repository has `.env.local` at the worktree's top;
+  - `command[0]` (and the preflight's) is executable on the job's PATH. That is the
+    manifest's `env.PATH`, or else the PATH the last runner recorded in
+    `runner.path`.
+
+  On a problem, `add` refuses; `--force` queues anyway and records why.
+  `lint [<id>...]` re-checks queued jobs read-only and exits 1 on any problem.
+- **Preflight.** `preflight` is `{command, cwd?, env?, timeoutMinutes?, staleHours?}`.
+  It is a dry check that must exit 0 **without the GPU**.
+  - It runs outside the GPU lock, in its own process group, at `nice` 10. It is
+    killed at `timeoutMinutes` (default 10).
+  - Its environment is a launch's: the runner's PATH, the job's `env`, then the
+    preflight's `env`, `GPU_JOB_ID` and `GPU_JOB_PREFLIGHT=1`, but never
+    `GPU_LOCK_HELD`. Harness lock-held variables in the job's `env` therefore
+    apply, so pass `--no-wait` there too.
+  - `cwd` defaults to the job's.
+  - The runner cannot enforce "no model calls". By convention, set
+    `"OLLAMA_BASE_URL": "http://127.0.0.1:9"` (a dead port) in the preflight's `env`.
+  - `add` runs it first and refuses on failure, printing the output's tail. Output
+    goes to `logs/<id>.preflight.log`. `--no-preflight` skips this, with a note in
+    the record.
+  - Just before launch, the runner re-runs it if it last passed, or the job was
+    queued, more than `staleHours` ago. The default is `GPU_JOBS_PREFLIGHT_STALE_HOURS`,
+    or 6; `0` means before every launch. Worktrees, databases and env change while
+    a job waits.
+  - A failure moves the job to `failed/` with reason `preflight: …`. It is not a
+    GPU attempt: `attempt` and `restarts` are unchanged and nothing was claimed.
+    Dependents are skipped, and the runner moves on.
+  - Manifests without `preflight` behave as before.
 - **Order.** Higher priority runs first, ties first in, first out. A job runs only
   after every job in its `after` list is done. `bump` reorders a queued job; a
   waiting dependent does not raise its dependency's priority.
@@ -2043,7 +2078,8 @@ launchd, `lockf`, `caffeinate`, `nice` and `pmset`. Usage:
   - `nice` only lowers CPU-side client priority. For wall-clock comparisons under
     CPU contention, set `"nice": 0`.
 - **Failure.**
-  - A non-zero exit, or a `requiresCommit` mismatch, moves the job to `failed/`.
+  - A non-zero exit, a `requiresCommit` mismatch or a failed stale preflight moves
+    the job to `failed/`.
   - Jobs that list it in `after` are moved to `failed/` as skipped. Independent
     jobs still run.
   - `cancel` fails a queued job, or sends SIGTERM to a running job's process group.
