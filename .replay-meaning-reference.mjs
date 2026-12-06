@@ -29,12 +29,19 @@
 //             router were off (its pairs are not skipped).
 //   --send    Sends each chapter's request (and control request) --repeats
 //             times (default 3) to the local window model with the production
-//             options. Private output goes to --out (must not exist).
+//             options. Private output goes to --out (must not exist): its
+//             report.json is rewritten after every chapter ("complete" turns
+//             true at the end) and keeps the exact requests and their hashes.
+//             Model calls are recorded in this checkout's .data/model-audit.
+//   --controls-only  With --send, sends only the control requests (the
+//             chapter's selected pairs are listed but not asked), so controls
+//             from held-out chapters can run without their selected pairs.
 //
 // Run from packages/ingest (the .data root defaults to the main checkout):
 //   node --import tsx ../../.replay-meaning-reference.mjs --session c83f3ff1-... \
 //     --from 2026-12-04T21:00Z --to 2026-12-05T08:30Z --chapters 1,2,3,4,5,6,7,8
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -45,6 +52,7 @@ const { values } = parseArgs({ options: {
   data: { type: "string", default: "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/.data" },
   pairs: { type: "string" }, json: { type: "string" }, standalone: { type: "boolean" },
   send: { type: "boolean" }, repeats: { type: "string", default: "3" }, out: { type: "string" },
+  "controls-only": { type: "boolean" },
   model: { type: "string", default: "inkling-2-mini:26b-a5b-nvfp4" },
 } });
 if (!values.session || !values.chapters || !values.from || !values.to)
@@ -202,13 +210,35 @@ for (const n of chapters) {
     return { key: `k${i + 1}`, heading: p.id ?? "", a: { members: [...a.members], prior: a.prior }, b: { members: [...b.members], prior: b.prior }, expect: p.expect };
   });
   const controlMessages = controls.length ? hc.buildHeadingCollisionMessages(chapter, decisions, controls, mr.meaningReferenceView) : null;
+  // Blinding: no meaning, matched name, control id or expected label may reach
+  // a request. A prior card's recorded history is the production card (its
+  // latest meaning can equal a window meaning the model copied from it), so
+  // only values outside the cards are compared with the selecting meanings.
+  const selecting = new Set(pairs.flatMap((p) => p.via).map((r) => decisions.find((d) => d.r === r)?.m).filter(Boolean));
+  for (const content of [messages, controlMessages].filter(Boolean).map((m) => m[1].content)) {
+    const leaks = [];
+    const walk = (value, path, inCard) => {
+      if (typeof value === "string") {
+        if (!inCard && selecting.has(value)) leaks.push(`${path} (selecting meaning)`);
+        if (extraPairs.some((p) => p.id && value.includes(p.id))) leaks.push(`${path} (control id)`);
+      } else if (value && typeof value === "object") for (const [key, x] of Object.entries(value)) {
+        if (!Array.isArray(value) && ["m", "heading", "via", "expect"].includes(key)) leaks.push(`${path}.${key}`);
+        walk(x, `${path}.${key}`, inCard || key === "prior");
+      }
+    };
+    walk(JSON.parse(content), "", false);
+    if (leaks.length) throw new Error(`REPLAY_REQUEST_NOT_BLIND ch${n}: ${leaks.slice(0, 5).join(", ")}`);
+  }
   const missingAdmissions = targets.filter((t) => !t.admissionsFound).length;
-  console.log(`== ch${n}: artifact ${artifact.slice(0, 10)}, ${targets.length} named components (${missingAdmissions} without a recorded admission), heading-collision ${collisions.length} (+${distinguished.length} distinguished), meaning-reference ${pairs.length} (+${capped.length} capped), request ${messages ? messages[1].content.length : 0} chars`);
+  const chars = (m) => (m ? m[0].content.length + m[1].content.length : 0);
+  console.log(`== ch${n}: artifact ${artifact.slice(0, 10)}, ${targets.length} named components (${missingAdmissions} without a recorded admission), heading-collision ${collisions.length} (+${distinguished.length} distinguished), meaning-reference ${pairs.length} (+${capped.length} capped), request ${chars(messages)} chars, control request ${controls.length} pairs ${chars(controlMessages)} chars`);
   for (const c of collisions) console.log(`  HC ${c.key} "${c.heading}": ${describe(chapter, c.a)}  <->  ${describe(chapter, c.b)}`);
   for (const c of [...pairs, ...capped]) console.log(`  MR ${c.key}${capped.includes(c) ? " (capped)" : ""} name "${c.heading}" via ${c.via.join(",")}: ${describe(chapter, c.a)}  <->  ${describe(chapter, c.b)}`);
   for (const c of controls) console.log(`  control ${c.key} (${c.expect ?? "?"}): ${describe(chapter, c.a)}  <->  ${describe(chapter, c.b)}`);
+  const hash = (m) => (m ? createHash("sha256").update(JSON.stringify(m)).digest("hex") : null);
   plans.push({ chapter: n, artifact, collisions, distinguished, pairs, capped, messages, controls, controlMessages,
-    requestChars: messages ? messages[0].content.length + messages[1].content.length : 0 });
+    requestChars: chars(messages), requestSha256: hash(messages),
+    controlRequestChars: chars(controlMessages), controlRequestSha256: hash(controlMessages) });
 }
 if (values.json) writeFileSync(values.json, JSON.stringify(plans.map(({ messages, controlMessages, ...rest }) => rest), null, 1));
 
@@ -219,26 +249,40 @@ if (values.send) {
   const { windowChatConfig } = await import(join(root, "packages/ingest/src/pipeline/identity-batched-windows.ts"));
   const base = { LLM_CHAT_PROVIDER: "ollama", OLLAMA_BASE_URL: process.env.OLLAMA_BASE_URL ?? "http://127.0.0.1:11434", OLLAMA_EXTRACTION_MODEL: values.model };
   const config = windowChatConfig(base, values.model);
-  const ask = async (pairs, messages) => {
+  const { auditOperation, auditScope } = await import(join(root, "packages/llm/src/audit.ts"));
+  const ask = async (pairs, messages, context) => {
     const schema = hc.headingCollisionOutputSchema(pairs);
     const started = Date.now();
-    const output = await structuredChat(config, schema, messages, {
-      operation: "identity_meaning_reference", think: false, numPredict: 512 + 192 * pairs.length, maxRepairs: 1,
-    });
+    // The production options (identity-pair-review askPairs), inside an audit span.
+    const output = await auditScope({ context }, () => auditOperation("identity_meaning_reference", { collisions: pairs },
+      () => structuredChat(config, schema, messages, {
+        operation: "identity_meaning_reference", think: false, numPredict: 512 + 192 * pairs.length, maxRepairs: 1,
+      })));
     return { output, wallMs: Date.now() - started };
   };
   const report = [];
+  const write = (complete) => {
+    const file = join(values.out, "report.json");
+    writeFileSync(`${file}.tmp`, JSON.stringify({ complete, model: values.model, promptVersion: mr.MEANING_REFERENCE_PROMPT_VERSION,
+      session: values.session, chapters, standalone: Boolean(values.standalone), controlsOnly: Boolean(values["controls-only"]),
+      repeats: Number(values.repeats), report }, null, 1));
+    renameSync(`${file}.tmp`, file);
+  };
   for (const plan of plans) {
     const runs = [], controls = [];
+    const pairsAsked = values["controls-only"] ? null : plan.messages;
     for (let repeat = 0; repeat < Number(values.repeats); repeat++) {
-      if (plan.messages) runs.push(await ask(plan.pairs, plan.messages));
-      if (plan.controlMessages) controls.push(await ask(plan.controls, plan.controlMessages));
+      const context = { chapter: plan.chapter, replay: "meaning-reference", session: values.session, repeat };
+      if (pairsAsked) runs.push(await ask(plan.pairs, pairsAsked, { ...context, request: "pairs" }));
+      if (plan.controlMessages) controls.push(await ask(plan.controls, plan.controlMessages, { ...context, request: "controls" }));
     }
-    const verdicts = Object.fromEntries(plan.pairs.map((c) => [c.key, runs.map((r) => r.output[c.key].rel)]));
+    const verdicts = pairsAsked ? Object.fromEntries(plan.pairs.map((c) => [c.key, runs.map((r) => r.output[c.key].rel)])) : {};
     const controlVerdicts = Object.fromEntries(plan.controls.map((c) => [c.key, controls.map((r) => r.output[c.key].rel)]));
-    console.log(`== ch${plan.chapter} verdicts`, JSON.stringify(verdicts), "controls", JSON.stringify(controlVerdicts), "wall", runs.map((r) => r.wallMs));
-    report.push({ ...plan, runs, controls, verdicts, controlVerdicts });
+    console.log(`== ch${plan.chapter} verdicts`, JSON.stringify(verdicts), "controls", JSON.stringify(controlVerdicts),
+      "wall", runs.map((r) => r.wallMs), controls.map((r) => r.wallMs));
+    report.push({ ...plan, pairsAsked: Boolean(pairsAsked), runs, controls, verdicts, controlVerdicts });
+    write(false);
   }
-  writeFileSync(join(values.out, "report.json"), JSON.stringify({ model: values.model, promptVersion: mr.MEANING_REFERENCE_PROMPT_VERSION, report }, null, 1));
+  write(true);
   console.log(`wrote ${join(values.out, "report.json")}`);
 }
