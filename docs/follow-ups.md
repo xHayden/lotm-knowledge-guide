@@ -374,16 +374,16 @@ writer lock reserves one, and it sends nothing more to a lost session), and
 or replaced by 4.x's own bounds, both live proxy suites pass, and the patch
 is removed.
 
-**The GPU job runner does not notice a job that stops making progress.**
-`scripts/gpu-jobs.mjs` waits for each job to exit. Only `cancel` and the
-nested-lock deadlock check end a running job, and `estimateMinutes` only
-feeds `status`. Database waits are now bounded (see the [pipeline
-map](./pipeline.md#restart-boundaries)), but a stall anywhere else holds the
-GPU lock and the queue until someone looks.
+**The GPU job runner's stall window rests on one day of jobs, and a stall only
+warns by default.** The runner reports a job with no log growth, job CPU or
+model-server CPU for 120 minutes (see the [pipeline map](./pipeline.md#gpu-job-runner)).
+The window comes from the December 6 logs of 21 jobs and 7 closed-loop ingests.
+Unless a manifest sets `"stall": {"action": "kill"}`, an unattended queue still
+waits behind a stalled job.
 
-*Done when:* `status` (or the runner's log) reports a running job whose log
-has not grown for a set time, or a recorded decision says why every stage's
-own bounds make that unnecessary.
+*Done when:* runner notes from at least a week of queue use show no `stalled`
+warning on a job that was working, and a recorded decision sets the default
+action (for example, kill for idempotent jobs).
 
 ## Default-off arms kept by the December 6 flag sweep
 
