@@ -566,12 +566,16 @@ default.
 
 What can then be deleted (line numbers at `agent/request-memo`; verify first):
 
-- `packages/ingest/src/lib/cache.ts` (whole file, 45 lines, including the
-  memo's own shadow hooks) and the stage-cache key blocks at its 7 call sites:
-  `extract.ts:213`, `identity-resolution.ts:922`, `identity-review.ts:1180`,
-  `component-review.ts:1008`, `component-kind-review.ts:384`,
-  `identity-review-naming.ts:143` and `snapshots.ts:1315`. Keep the Jev shadow
-  pilot's cache (`jev-claim-shadow.ts:175`): Jev is outside the memo.
+- `packages/ingest/src/lib/cache.ts` (whole file, including the memo's own
+  shadow hooks and the decoder-flag fold) and the stage-cache key blocks at
+  its 8 call sites: `extract.ts:213`, `identity-resolution.ts:922`,
+  `identity-review.ts:1180`, `component-review.ts:1008`,
+  `component-kind-review.ts:384`, `identity-review-naming.ts:143`,
+  `snapshots.ts:1315` and `identity-heading-collision.ts:284` (added December
+  5). Keep the Jev shadow pilot's cache (`jev-claim-shadow.ts:175`): Jev is
+  outside the memo. The Jev cache then needs a small replacement for
+  `cachedJsonArtifact`. Delete `@lotm/llm/structured-decoder` too unless the
+  decoder has started reading its flags from it.
 - The cache-only fingerprints feeding those keys:
   `extract.ts:153-165`, `identity-resolution.ts:43-44`,
   `identity-review.ts:1125-1156`, `component-review.ts:1028`,
@@ -585,15 +589,17 @@ What can then be deleted (line numbers at `agent/request-memo`; verify first):
 - The caveat comments that exist only because of over-keying:
   `component-review.ts:356-364` and its siblings in the other review modules.
 - Tests of the old keys: `component-review-cache.test.ts` (228 lines),
-  `component-kind-review-fingerprint.test.ts` (20), and
+  `component-kind-review-fingerprint.test.ts` (20), `lib/cache.test.ts`, and
   `identity-review-cache-mock.ts` (15) with its 3 imports. Cache-hit
   assertions inside other stage tests need review, not deletion.
-- The 7 directories `.data/ingest-cache`, `.data/identity-resolution-cache`,
+- The 8 directories `.data/ingest-cache`, `.data/identity-resolution-cache`,
   `.data/identity-review-cache`, `.data/identity-naming-cache`,
-  `.data/component-review-cache`, `.data/component-kind-review-cache` and
-  `.data/snapshot-cache`. They are orphaned leftovers that no code reads:
-  `identity-heading-collision-cache` and `uv-benchmark-cache`. Archive before
-  deleting: trail cache-origin records point into them.
+  `.data/component-review-cache`, `.data/component-kind-review-cache`,
+  `.data/snapshot-cache` and `.data/identity-heading-collision-cache`. The
+  last is live, not orphaned: `identity-heading-collision.ts` reads it, and
+  kt-phase3 held 6 entries on December 6. `uv-benchmark-cache` is an orphaned
+  leftover that no code reads. Archive before deleting: trail cache-origin
+  records point into them.
 
 Two losses to accept or replace first. The memo is per chapter, so an
 editorial request that repeats byte-for-byte in a later chapter goes live again
@@ -627,14 +633,6 @@ loses no reader-visible summary content on a same-referent page, measured on
 the latest closed-loop run. Alternatively, a model-owned ownership judgment
 replaces the same-name borrowing. In either case, the arm needs a reader pass
 before it becomes the default.
-
-## Decoder follow-ups from the December 6 review
-
-- **Decoder flags are not in any cache identity.** `STRUCTURED_REJECT_*`
-  changes what an answer decodes to, but neither the structured-output
-  protocol version nor any cache key records it. The pipeline map now says an
-  A/B needs a fresh cache. *Done when:* the flags are folded into the
-  protocol version, or the A/B harnesses enforce a fresh cache.
 
 ## gemma4 temperature-0 flips may come from adaptive speculative depth (hypothesis, December 6)
 
@@ -705,6 +703,38 @@ result in the model-default decision.
     as an alternative (retry a never-snapshotted entity only when something
     touching it changed), which still needs Hayden's approval and a run
     comparison.
+
+- **Decoder flags are now in the stage-cache identity (closed December 6,
+  `agent/decoder-cache-keys`).** `cachedJsonArtifact` appends every
+  `STRUCTURED_REJECT_*` flag set to `0` to the key's
+  `structuredOutputProtocolVersion`. With the flags at their default nothing
+  is appended (see the
+  [pipeline map](./pipeline.md#structured-model-contract)).
+  - **Which layers had the bug.** All 8 stage caches built on
+    `cachedJsonArtifact`. They store the decoded, validated answer, and a hit
+    gets only a schema check, never a second decode. Before the fix, a test
+    showed the `STRUCTURED_REJECT_MULTIPLE_VALUES=0` arm served the flags-on
+    entry as a hit.
+  - **Which did not.** The model-call memo stores response bytes and parses
+    them again under the current arm (`memo.ts:8-10, 1029-1036`). The Jev
+    shadow cache does not use this decoder. Recaps and digests are database
+    rows not keyed on any model setting.
+  - **Default arm unchanged.** `lib/cache.test.ts` pins a default-arm key's
+    bytes. A read-only replay of 6,999 distinct keys recorded in the three
+    largest trail sessions of December 4–5 recomputes every one identically,
+    and all 6,999 change under `MULTIPLE_VALUES=0`. 6,998 of their entries
+    were on disk in kt-phase3.
+  - **Why the fold is in `lib/cache.ts`.** Editing `index.ts` or the stage
+    modules would change their source fingerprints and make those caches cold.
+    So the flag list lives in `@lotm/llm/structured-decoder`, and the decoder
+    still reads the environment itself. A test pins the list to the flags
+    `index.ts` reads, and checks that each listed flag changes a decode.
+  - **No flag.** The default arm is byte-identical, and `0` would only restore
+    the bug.
+  - **Tests bite.** Seven hand mutants were killed. They removed the fold,
+    folded in the default arm, folded keys without a protocol version, read
+    the arm as `!== "1"`, dropped a flag from the list, changed the decoder's
+    own predicate, and added an unlisted decoder flag.
 
 - **The lexical name lanes had no total order (closed December 6,
   `agent/lexical-total-order`).** Both lanes of `search_prior_entities` now

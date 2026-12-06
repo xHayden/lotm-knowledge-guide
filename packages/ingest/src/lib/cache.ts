@@ -3,6 +3,24 @@ import type { z } from "zod";
 import { sha256Json } from "./hash";
 import { auditOperation, auditRecord, auditCacheOrigin } from "@lotm/llm/audit";
 import { modelCallMemoOldCacheMiss, recordModelCallMemoOldCacheHit } from "@lotm/llm/memo";
+import { structuredDecoderArm } from "@lotm/llm/structured-decoder";
+
+/**
+ * A stage cache stores the decoded answer, so the decoder arm that decoded it
+ * is part of its identity. Every semantic stage key carries a top-level
+ * `structuredOutputProtocolVersion`; a non-default arm is appended to it. The
+ * default arm returns the key itself, so its bytes and existing entries are
+ * unchanged. A key without that field (the Jev shadow cache, which does not
+ * use this decoder) is never changed. Folding here rather than at the call
+ * sites leaves the fingerprinted stage modules, and so their keys, untouched.
+ */
+export function withStructuredDecoderArm(key: unknown): unknown {
+  const arm = structuredDecoderArm();
+  if (arm === null || !key || typeof key !== "object" || Array.isArray(key)) return key;
+  const version = (key as Record<string, unknown>).structuredOutputProtocolVersion;
+  if (typeof version !== "string") return key;
+  return { ...key, structuredOutputProtocolVersion: `${version}+${arm}` };
+}
 
 export async function cachedJsonArtifact<Output>(input: {
   directory: URL;
@@ -12,8 +30,9 @@ export async function cachedJsonArtifact<Output>(input: {
   accept?: (value: Output) => boolean;
   shouldCache?: (value: Output) => boolean;
 }) {
-  const cacheKey = sha256Json(input.key);
-  return auditOperation("artifact_cache", { key: input.key, cacheKey }, async () => {
+  const key = withStructuredDecoderArm(input.key);
+  const cacheKey = sha256Json(key);
+  return auditOperation("artifact_cache", { key, cacheKey }, async () => {
     const cacheFile = new URL(`${cacheKey}.json`, input.directory);
     try {
       const cached = input.schema.safeParse(
