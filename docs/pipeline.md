@@ -1062,10 +1062,31 @@ The two edge stores are relationship observations and structured details with
 a related endpoint. `getVisibleReaderEdgeLedger` combines them for the full
 graph and graph audit (earliest 1,500 rows, for display).
 `getVisibleReaderEdgeEndpointCounts` counts the same edges per endpoint pair
-with no row cap; index importance and article visibility read only that count.
+with no row cap; index importance reads only that count, and article
+visibility reads it with the content count below.
 Article/focused connections read the same endpoint families and group by
 canonical entity ID. Equal display names never merge
 homonyms, and generated article prose never creates an edge.
+
+The index does not list a page with no article content. For each listed page
+with no connection, `getReaderPagesWithContent` checks the chapter-gated,
+published, active rows the article renders: an own observation or structured
+detail, a relationship or structured connection, a snapshot summary, key point
+or chapter update, a linked image, and an article Context row. Aliases alone
+and the empty digest ("No information is recorded…") are not content, so these
+pages show a heading, the Quick facts panel, and possibly aliases or an empty
+digest. The Context check uses the same `contextMentionPredicate` as
+`getEntityPage`, on the heading and reader-visible aliases. The count is a
+fixed seven statements however many pages it checks: one per content source
+and the alias read, then one batched Context check for the pages still empty.
+Search skips it, because search drops only `suppress`. A page with no content
+is classified `hide`: it stays searchable and linkable, and it is listed again
+at the first boundary where it has anything to show. The count only lowers
+`article` to `hide`; it never returns a suppressed page to search, and it
+judges nothing about the entity, which keeps its names, occurrences and claims.
+Run f, Chapter 8: 13 of 189 index articles (Rome, Elvish, Jotun1) had no
+content and are no longer listed (run e: 15 of 192).
+`READER_HIDE_EMPTY_PAGES=0` lists them again.
 
 Current prose producers supply no occurrence-to-entity bindings, so prose
 renders unchanged as plain text. Neither a lexical hyperlink nor

@@ -4,10 +4,22 @@ type EdgeCount = { sourceEntityId: string; targetEntityId: string; count: number
 const edgeCounts = vi.fn(async (): Promise<EdgeCount[]> => []);
 const pageOfMember = vi.fn((entityId: string) => entityId);
 vi.mock("@/lib/database", () => ({ db: {} }));
+// Pages whose article shows something besides its heading; the rest render empty.
+const pagesWithContent = new Set(["sefirah", "trainer"]);
+const countedPages: string[][] = [];
 vi.mock("@lotm/db", async (original) => ({
   ...await original<typeof import("@lotm/db")>(),
   getVisibleReaderEdgeEndpointCounts: () => edgeCounts(),
   resolveReaderIdentityIndex: async () => ({ canonicalEntityId: (entityId: string) => pageOfMember(entityId) }),
+  getReaderPagesWithContent: async (
+    _db: unknown,
+    _scope: unknown,
+    _identity: unknown,
+    pageIds: readonly string[],
+  ) => {
+    countedPages.push([...pageIds]);
+    return new Set(pageIds.filter((pageId) => pagesWithContent.has(pageId)));
+  },
 }));
 const { pageDegree, readerImportanceByEntity, readerTopicSignals } = await import("./importance");
 
@@ -107,5 +119,48 @@ describe("reader signals for a merged page", () => {
       pageOfMember.mockReset();
       pageOfMember.mockImplementation((entityId) => entityId);
     }
+  });
+});
+
+// Run f, Chapter 8: 13 of 189 index articles ("Rome", "Elvish", "Jotun1")
+// showed a heading and nothing else. They stay searchable and linkable.
+describe("readerTopicSignals and pages with nothing to show", () => {
+  const topics = [
+    { entityId: "rome", name: "Rome", sourceName: "Rome", nameKind: "name", kind: "place" },
+    { entityId: "sefirah", name: "Sefirah", sourceName: "Sefirah", nameKind: "provisional", kind: "place" },
+    { entityId: "klein", name: "Klein", sourceName: "Klein", nameKind: "name", kind: "person" },
+    { entityId: "chair", name: "Chair", sourceName: "chair", nameKind: "provisional", kind: "item" },
+  ];
+
+  it("hides a listed page whose article shows nothing, counting only unconnected listed pages", async () => {
+    countedPages.length = 0;
+    edgeCounts.mockResolvedValueOnce([{ sourceEntityId: "klein", targetEntityId: "benson", count: 1 }]);
+    const { visibility } = await readerTopicSignals({} as never, topics);
+    expect(visibility.get("rome")).toBe("hide");
+    expect(visibility.get("sefirah")).toBe("article");
+    expect(visibility.get("klein")).toBe("article");
+    expect(visibility.get("chair")).toBe("hide");
+    // Klein is connected and the chair is already hidden: neither is counted.
+    expect(countedPages).toEqual([["rome", "sefirah"]]);
+  });
+
+  it("lists them again with READER_HIDE_EMPTY_PAGES=0", async () => {
+    vi.stubEnv("READER_HIDE_EMPTY_PAGES", "0");
+    countedPages.length = 0;
+    try {
+      const { visibility } = await readerTopicSignals({} as never, topics);
+      expect(visibility.get("rome")).toBe("article");
+      expect(countedPages).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("skips the count for search, which drops only suppressed pages", async () => {
+    countedPages.length = 0;
+    const { visibility } = await readerTopicSignals({} as never, topics, { countPageContent: false });
+    expect(visibility.get("rome")).toBe("article");
+    expect(visibility.get("chair")).toBe("hide");
+    expect(countedPages).toEqual([]);
   });
 });

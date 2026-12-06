@@ -3,7 +3,11 @@ import { drizzle } from "drizzle-orm/pg-proxy";
 import { describe, expect, it } from "vitest";
 import type { Database } from "../client";
 import * as schema from "../schema";
-import { loadReviewedIdentityDuplicatePairs, resolveReaderIdentityIndex } from "./identity";
+import {
+  loadReviewedIdentityDuplicatePairs,
+  resolveReaderIdentityIndex,
+  type ReaderIdentityIndex,
+} from "./identity";
 import {
   getAllReaderTopics,
   getEntityPage,
@@ -12,6 +16,7 @@ import {
   getReaderGraph,
   getReaderImageAsset,
   getReaderImages,
+  getReaderPagesWithContent,
   getVisibleReaderEdgeEndpointCounts,
   getVisibleReaderEdgeLedger,
   resolveReaderPageSourceName,
@@ -112,6 +117,16 @@ describe("reader reads are bounded by the reader's chapter", () => {
     ["page source name", (db) => resolveReaderPageSourceName(db, scope, "zzlater-alias")],
     ["images", (db) => getReaderImages(db, scope)],
     ["image asset", (db) => getReaderImageAsset(db, scope, "00000000-0000-4000-8000-000000000000")],
+    // Every content read runs: with no rows back, the page reaches the Context check.
+    ["pages with content", (db) => getReaderPagesWithContent(db, scope, {
+      resolve: (entityId: string) => ({
+        canonicalEntityId: entityId,
+        memberEntityIds: [entityId],
+        canonicalName: { displayName: "Zzlater Alias" },
+        secondaryNames: [],
+        canonicalizeReaderReferences: false,
+      }),
+    } as unknown as ReaderIdentityIndex, ["entity-1"])],
   ])("%s consults only rows visible at the reader's chapter", async (_name, read) => {
     const { db, statements } = recordingDatabase();
     await read(db);

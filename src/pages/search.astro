@@ -35,6 +35,8 @@ const { importance: importanceByEntity, visibility } = matches.length
         kind: match.kind,
         nameKind: match.nameKind,
       })),
+      // Search drops only "suppress"; counting page content cannot change it.
+      { countPageContent: false },
     )
   : {
       importance: new Map<string, number>(),
