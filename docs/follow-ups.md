@@ -277,15 +277,18 @@ identifiers (`opaqueIdentifiersIn`); naming does not. Removing them changes
 what the model sees, so it needs a naming replay (see `exp/naming-batched`'s
 harness).
 
-**An ingest run can exit 1 after its last chapter completes.** Run g
-logged `status: complete` and `reader_ready` for Chapter 8, then crashed in
-postgres.js teardown (`TypeError: Cannot read properties of null (reading
-'write')` at `connection.js` `nextWrite`). The corpus was already complete,
-but supervisors that read the exit code see a failure. Something probably
-writes after `sql.end()`; it has not been traced.
+**The writer lock is not taken again after its session drops.** The
+compiler-writer lock is a session-level advisory lock on one connection that
+stays idle for the whole run. If that session drops, the server releases the
+lock. Run g's lock session very likely dropped when the host hibernated on
+December 5, because the database is reached through Docker's port forwarder.
+Its final unlock then crashed the finished run. Now the run logs
+`{"stage":"compiler_lock","state":"session_lost"}` and finishes normally,
+but from that moment no lock keeps a second compiler out.
 
-*Done when:* the writer that runs after teardown is found, and a completed
-run exits 0.
+*Done when:* a lost session is either locked again on a new connection (and
+a refusal stops the run) or stops the run at once, with a test that drops
+the session.
 
 ## Per-chapter work that grows with the corpus (assessed December 6)
 

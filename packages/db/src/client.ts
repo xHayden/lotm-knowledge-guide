@@ -11,6 +11,8 @@ export function createDatabase(
     maxConnections?: number;
     idleTimeoutSeconds?: number;
     maxLifetimeSeconds?: number | null;
+    /** Called whenever one of the pool's connections closes, for any reason. */
+    onClose?: (connectionId: number) => void;
   } = {},
 ) {
   const connection = postgres(databaseUrl ?? runtimeDefaults.databaseUrl, {
@@ -21,6 +23,7 @@ export function createDatabase(
       options.maxLifetimeSeconds === undefined
         ? 30 * 60
         : options.maxLifetimeSeconds,
+    onclose: options.onClose,
   });
 
   return {

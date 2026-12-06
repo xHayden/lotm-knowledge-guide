@@ -1868,7 +1868,13 @@ degrades gracefully to what its log contains.
 | After ledger, before projections | `C=N`, `R=N-1` | Finish projections before N+1 |
 | After reader activation | `C=N`, `R=N` | Start N+1 |
 
-The writer lock prevents overlapping compilers. PID files are operator state;
+The writer lock prevents overlapping compilers. It is a session-level advisory
+lock on one dedicated connection. If that session drops during a run, the
+server releases the lock. The compiler then logs
+`{"stage":"compiler_lock","state":"session_lost"}`, sends nothing more to the
+dropped connection, and exits according to the run's own outcome. From that
+moment no lock keeps a second compiler out (see the follow-ups register).
+PID files are operator state;
 database cursors and run rows are durable truth. A publication transaction can
 commit and still raise on the client (for example, a dropped connection before
 the commit acknowledgement). Chapter, image-backfill and snapshot failure
