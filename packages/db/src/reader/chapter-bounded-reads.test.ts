@@ -8,10 +8,13 @@ import {
   resolveReaderIdentityIndex,
   type ReaderIdentityIndex,
 } from "./identity";
+import { loadReaderPageClaimMaterial } from "./page-claims";
+import { resolveReaderPageHeads, type ReaderPageHead } from "./page-heads";
 import {
   getAllReaderTopics,
   getEntityPage,
   getEntityPageForEntity,
+  getEntityPageSummary,
   getMentionedReaderTopics,
   getReaderGraph,
   getReaderImageAsset,
@@ -107,6 +110,42 @@ describe("reader reads are bounded by the reader's chapter", () => {
     );
     await loadReaderSearchPages(db, scope, ["zzlater-alias"], async () => null);
     expect(statements.some((statement) => statement.sql.includes('"knowledge"."entity_snapshots"'))).toBe(true);
+    for (const statement of statements) {
+      expect(unboundedReads(statement.sql, statement.params), statement.sql).toEqual([]);
+    }
+  });
+
+  it.each<[string, (db: Database) => Promise<unknown>]>([
+    ["page heads", (db) => resolveReaderPageHeads(db, scope, ["zzlater-alias"])],
+    ["page summary", (db) => getEntityPageSummary(db, scope, "zzlater-alias")],
+  ])("%s consult only rows visible at the reader's chapter", async (_name, read) => {
+    // One slug that resolves to a name heading a page, so every read runs.
+    const { db, statements } = recordingDatabase((sql) =>
+      sql.includes('"normalized_name"')
+        ? [["name-1", "entity-1", "zzlater alias", "Zzlater Alias", "zzlater-alias", 3, "name", false, 1, 0, "person"]]
+        : sql.includes('"reader"."artifact_slugs"."slug" in')
+          ? [["entity-1", "zzlater-alias", "Zzlater Alias", 3, "person", "name-1", null]]
+          : [],
+    );
+    await read(db);
+    expect(statements.length).toBeGreaterThan(1);
+    for (const statement of statements) {
+      expect(unboundedReads(statement.sql, statement.params), statement.sql).toEqual([]);
+    }
+  });
+
+  it("page claim material consults only rows visible at the reader's chapter", async () => {
+    const { db, statements } = recordingDatabase();
+    const head = {
+      slug: "zzlater-alias",
+      sourceEntityId: "entity-1",
+      memberEntityIds: ["entity-1"],
+      headingRow: { entityId: "entity-1", slug: "zzlater-alias", name: "Zzlater Alias", firstKnownChapter: 3, kind: "person" },
+      topic: { entityId: "entity-1", slug: "zzlater-alias", name: "Zzlater Alias", firstKnownChapter: 3 },
+    } as unknown as ReaderPageHead;
+    // No row settles the page, so the relationship and Context reads run too.
+    await loadReaderPageClaimMaterial(db, scope, [head]);
+    expect(statements.some((statement) => statement.sql.includes("cross join lateral"))).toBe(true);
     for (const statement of statements) {
       expect(unboundedReads(statement.sql, statement.params), statement.sql).toEqual([]);
     }

@@ -5,6 +5,8 @@ export * from "./eligibility";
 export * from "./entity-kinds";
 export * from "./identity";
 export * from "./importance";
+export * from "./page-claims";
+export * from "./page-heads";
 export * from "./policies";
 export * from "./project-slugs";
 export * from "./repository";

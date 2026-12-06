@@ -2965,3 +2965,96 @@ build with the PR. Gates: patched cold equals warm on 40 of 40, and at least
 - **Note.** The run log warns that the Ollama model store changed during the
   run. I installed the no-draft gemma4 manifest (a 280-byte config blob plus
   a manifest) mid-run. It touches no inkling file, but it should have waited.
+
+## December 6: never-snapshotted pages gated by the page's own claim rows (`agent/snapshot-recovery-gate`)
+
+The zero-snapshot recovery set gave every boundary a full `getEntityPage`
+build for each entity without a published snapshot, about half of all
+entities, nearly all ending in a no-op. The pipeline-perf assessment found no
+exact snapshot-side skip. The exact form is reader-side: answer "can this page
+select a claim id?" from the page's own rows, read with the page's own steps.
+
+- **Reader steps for many pages.** `getEntityPage`'s head became
+  `resolveReaderPageIdentities` and `presentReaderPageHeads` (page-heads.ts),
+  now also used by search result lines. Its statement builders, conditions
+  and row mappers became shared helpers. `loadReaderPageClaimMaterial` runs
+  them for many pages in a fixed number of statements: own facts and
+  aliases, then relationships, then Context rows in one LATERAL statement per
+  claim table (trigram index probes, 11–18 ms for 228 pages at Chapter 8).
+  It reads one Context row past the article's 24-row cut and withholds the
+  Context when the cut falls inside a tie. `getEntityPageSummary` runs only
+  the head and snapshot steps.
+- **The gate** (`SNAPSHOT_OWNABLE_GATE`, default on). The boundary's
+  selection is one function, `boundaryClaimIds`. `pageMaySelectBoundaryClaims`
+  asks its ownability question of every claim before deduplication, which
+  only removes claims, so "no" proves the full build selects nothing in any
+  row order. Order-dependent inputs answer "yes": a tied Context cut, and an
+  identity edge in meta prose, whose rendering picks among equally long
+  aliases by order. "Yes" only sends the page to the unchanged full build.
+- **Exactness evidence.** Clones of runs f and g, Chapters 1–8, base tree
+  (df9a515), new tree with the gate off, and on. Every candidate's outcome,
+  the inputs and the retractions agreed: 2,639 decisions in the final state
+  and 2,648 on clones rewound (later projections retracted) to each
+  boundary's own candidates. Every page and summary was byte-identical:
+  13,078 slug-and-chapter pairs. No model was called. Gate false positives
+  (built, then no-op) were 0–1 per chapter.
+- **Speed.** Page builds over Chapters 1–8 fell from 1,295 and 1,353 to 267
+  and 275. The pass at Chapter 8 fell from 7.1 s to 2.4 s (g) and 8.7 s to
+  2.5 s (f), medians of 3 on a machine running GPU jobs. Fits over Chapters
+  2–8 moved from c^1.18–1.30 to c^0.85–0.90. The gate's reads cost about
+  0.35 ms per recovery candidate against 26–30 ms per full build. That part
+  still grows with the corpus; removing it needs the approved-only
+  behaviour change in the follow-up.
+- **Tests and mutants.** A fast-check property (any row order) and two
+  regressions for the order-dependent inputs; a Context-cut property; an
+  opt-in live-database property (`SNAPSHOT_GATE_TEST_DATABASE_URL`) over 30
+  generated invented corpora comparing the boundary with the gate on and
+  off and every page's material with `getEntityPage` (121 skipped
+  candidates, 283 builds, 8 tied cuts, 545 Context comparisons). Nine
+  mutants, all killed: the gate ignoring recovery, ignoring contextual
+  claims, ignoring a tied cut, or without the meta-prose guard; the cut
+  without its tie check or reading only 24 rows; the material without its
+  Context stage or with relationships only on their subject's page; and
+  the boundary passing no recovery flag to the gate. The compiler
+  fingerprints hash snapshots.ts, so the next run's already-built
+  boundaries republish from the editorial cache.
+- **Review follow-up (same day).** An independent review found no
+  correctness bug and reproduced exactness on an adversarial clone of run g.
+  It raised three items, all addressed below. Fixing the first exposed a
+  quadratic cost in the identity index, also fixed.
+  - *Bind-parameter ceiling.* The batched reads bound a few parameters per
+    slug, page or member in one statement. Claim material would have failed
+    at about 22,000 pages and page heads at about 33,000 slugs (Postgres
+    accepts 65,535). Both now read in consecutive batches
+    (`readerBatchLimits`: 5,000 slugs; 1,000 pages with at most 8,000
+    members), as do the related-topic and Context-name lookups. Results are
+    per slug or page, so the batch changes none. A pg-proxy test answers each
+    statement from its own parameters: 40,001 slugs and 25,000 pages stay
+    under the limit, one unbounded read exceeds it, and both give the same
+    heads and material. That includes identity components and relationships
+    that cross batch boundaries, and pages that stop early. Four mutants were
+    killed: limits too large (two), a relationship dropped across a
+    boundary, and components cut at a batch.
+  - *Identity index cost.* The same test showed `resolveReaderIdentityIndex`
+    scanning every designation and identity row once per component, which is
+    quadratic in its seeds (40,001 slugs: 25.7 s unbatched, 4.4 s in batches,
+    in the fake). It now groups both by component once, with the same lists
+    in the same order: 1.2 s either way.
+  - *Multi-member pages were untested.* The live-database fixture never
+    confirmed an identity edge or wrote a reviewed duplicate, so dropping a
+    non-canonical member's own facts survived. Corpora now carry confirmed
+    and merely claimed identity claims, and reviewed duplicates from review
+    runs that succeeded or failed. Both review mutants are now killed:
+    dropping non-canonical members' own facts, and excluding only the first
+    member from Context (`<> context_page.member_ids[1]`). The tally:
+    100 skipped candidates, 309 builds, 172 multi-member pages, duplicates
+    visible in 29 chapter scopes, 45 gate-decided retractions. Heads and
+    material read in batches of two pages equal one batch.
+  - *Audit of gate-decided retractions.* The `snapshot_candidates` line
+    lists `gatedRetractions` (page entity, claim kind and ID). Skipped
+    candidates are not listed; see the follow-up register.
+  - *Real corpora.* On fresh clones of runs f and g, every page and summary
+    for every slug at Chapters 1–8 (13,078 pairs) hashed the same with the
+    previous commit and with these changes. The boundary's 2,639 decisions,
+    inputs and retractions were identical with the gate on and off; the gate
+    decided 10 retractions. No model was called.
