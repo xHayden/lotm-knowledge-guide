@@ -456,6 +456,34 @@ async function persistChapterCoverage(input: {
   });
 }
 
+/**
+ * The batched windows' entry in the extraction model's provenance, recorded
+ * when IDENTITY_BATCHED_WINDOWS is on. Its key order is part of the hashed
+ * configuration; batched-provenance.test.ts pins its shape.
+ */
+export async function identityBatchedWindowsProvenance(config: IngestionConfig) {
+  return {
+    promptVersion: BATCHED_PROMPT_VERSION,
+    model: identityBatchedWindowsModel(config),
+    settings: batchedWindowSettings,
+    requestArm: identityBatchedRequestArm(config),
+    coreFingerprint: await moduleSourceFingerprint(new URL("./identity-batched-core.ts", import.meta.url).href),
+    runnerFingerprint: await moduleSourceFingerprint(new URL("./identity-batched-windows.ts", import.meta.url).href),
+    priorDuplicates: identityBatchedPriorDuplicatesEnabled(config),
+    // The pair routers after naming re-partition the chapter, so a run's
+    // provenance names them (false = not run).
+    headingCollisionReview: identityHeadingCollisionReviewEnabled(config) ? {
+      promptVersion: HEADING_COLLISION_PROMPT_VERSION,
+      fingerprint: await moduleSourceFingerprint(new URL("./identity-heading-collision.ts", import.meta.url).href),
+      pairJudgmentFingerprint: await moduleSourceFingerprint(new URL("./identity-pair-judgment.ts", import.meta.url).href),
+    } : false,
+    meaningReferenceReview: identityMeaningReferenceReviewEnabled(config) ? {
+      promptVersion: MEANING_REFERENCE_PROMPT_VERSION,
+      fingerprint: await moduleSourceFingerprint(new URL("./identity-meaning-reference.ts", import.meta.url).href),
+    } : false,
+  };
+}
+
 export async function ensureProvenanceVersions(
   db: ReturnType<typeof createDatabase>["db"],
   config: IngestionConfig,
@@ -505,26 +533,7 @@ export async function ensureProvenanceVersions(
     selfRelationshipAsObservation: config.SELF_RELATIONSHIP_AS_OBSERVATION !== "0",
     identityReviewSharedPriorHandles: config.IDENTITY_REVIEW_SHARED_PRIOR_HANDLES !== "0",
     ...(identityBatchedWindowsEnabled(config) ? {
-      identityBatchedWindows: {
-        promptVersion: BATCHED_PROMPT_VERSION,
-        model: identityBatchedWindowsModel(config),
-        settings: batchedWindowSettings,
-        requestArm: identityBatchedRequestArm(config),
-        coreFingerprint: await moduleSourceFingerprint(new URL("./identity-batched-core.ts", import.meta.url).href),
-        runnerFingerprint: await moduleSourceFingerprint(new URL("./identity-batched-windows.ts", import.meta.url).href),
-        priorDuplicates: identityBatchedPriorDuplicatesEnabled(config),
-        // The pair routers after naming re-partition the chapter, so a run's
-        // provenance names them (false = not run).
-        headingCollisionReview: identityHeadingCollisionReviewEnabled(config) ? {
-          promptVersion: HEADING_COLLISION_PROMPT_VERSION,
-          fingerprint: await moduleSourceFingerprint(new URL("./identity-heading-collision.ts", import.meta.url).href),
-          pairJudgmentFingerprint: await moduleSourceFingerprint(new URL("./identity-pair-judgment.ts", import.meta.url).href),
-        } : false,
-        meaningReferenceReview: identityMeaningReferenceReviewEnabled(config) ? {
-          promptVersion: MEANING_REFERENCE_PROMPT_VERSION,
-          fingerprint: await moduleSourceFingerprint(new URL("./identity-meaning-reference.ts", import.meta.url).href),
-        } : false,
-      },
+      identityBatchedWindows: await identityBatchedWindowsProvenance(config),
     } : {}),
     identityReviewReferentScope: config.IDENTITY_REVIEW_REFERENT_SCOPE !== "0",
     identityReviewReconsideration: config.IDENTITY_REVIEW_RECONSIDERATION !== "0",

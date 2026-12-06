@@ -11,8 +11,9 @@
  * path as a dropped socket.
  *
  * Opt-in: set COMPILER_LOCK_TEST_DATABASE to a scratch database on the local
- * endpoint (an empty one is enough; nothing is written). `postgres` and the
- * closed-loop run databases are refused.
+ * endpoint (an empty one is enough; nothing is written). The shared guard
+ * (`@lotm/db/test-support/live-database`) refuses `postgres`, run databases
+ * and any database that already holds knowledge or a search document.
  */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -20,28 +21,13 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
+import { localTestDatabaseUrl, openScratchDatabase } from "@lotm/db/test-support/live-database";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import runtimeDefaults from "../../../config/runtime-defaults.json" with {
   type: "json",
 };
 
 const scratch = process.env.COMPILER_LOCK_TEST_DATABASE;
-
-function scratchUrl(name: string) {
-  if (
-    !/^[a-z0-9_]+$/u.test(name) ||
-    name === "postgres" ||
-    /^lotm_batched_closed_loop_/u.test(name)
-  ) {
-    throw new Error("COMPILER_LOCK_TEST_DATABASE_REFUSED");
-  }
-  const url = new URL(process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl);
-  if (!["127.0.0.1", "localhost"].includes(url.hostname)) {
-    throw new Error("COMPILER_LOCK_TEST_ENDPOINT_NOT_LOCAL");
-  }
-  url.pathname = `/${name}`;
-  return url.toString();
-}
 
 const lockModule = fileURLToPath(new URL("./compiler-lock.ts", import.meta.url));
 const postgresModule = pathToFileURL(
@@ -121,7 +107,13 @@ function runChild(url: string, mode: "drop" | "keep", wait = false) {
 }
 
 describe.skipIf(!scratch)("compiler writer lock on a live session", () => {
-  const url = scratch ? scratchUrl(scratch) : "";
+  const url = scratch
+    ? localTestDatabaseUrl(scratch, process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl)
+    : "";
+  // The children get only the URL, so the connected database is checked here.
+  beforeAll(async () => {
+    await (await openScratchDatabase(url)).connection.end();
+  });
 
   it.each([false, true])("finishes and exits 0 when its session drops during the task (wait: %s)", (wait) => {
     const { status, stderr, lines } = runChild(url, "drop", wait);

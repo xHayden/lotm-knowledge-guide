@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 import runtimeDefaults from "../../../config/runtime-defaults.json" with {
   type: "json",
 };
-import { createDatabase } from "./client";
 import { searchDocuments } from "./schema";
+import { localTestDatabaseUrl, openScratchDatabase } from "./test-support/live-database";
 
 // Both semantic lanes are exact scans. The HNSW index on search_documents was
 // never chosen by either query, and a plan that used it returned at most
@@ -58,24 +58,14 @@ describe("search_documents vector indexes", () => {
 });
 
 // Opt-in: RETRIEVAL_ORDER_TEST_DATABASE names a migrated local scratch
-// database. Recreates the original index, applies the drop migration's SQL,
-// and rolls both back.
+// database, which the shared guard checks. Recreates the original index,
+// applies the drop migration's SQL, and rolls both back.
 const scratch = process.env.RETRIEVAL_ORDER_TEST_DATABASE;
 describe.skipIf(!scratch)("drop migration against Postgres", () => {
   it("drops the original index", async () => {
-    if (
-      !/^[a-z0-9_]+$/u.test(scratch!) ||
-      scratch === "postgres" ||
-      /^lotm_(batched_closed_loop|agent)_/u.test(scratch!)
-    ) {
-      throw new Error("RETRIEVAL_ORDER_TEST_DATABASE_REFUSED");
-    }
-    const url = new URL(process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl);
-    if (!["127.0.0.1", "localhost"].includes(url.hostname)) {
-      throw new Error("RETRIEVAL_ORDER_TEST_ENDPOINT_NOT_LOCAL");
-    }
-    url.pathname = `/${scratch}`;
-    const { connection } = createDatabase(url.toString(), { maxConnections: 1 });
+    const { connection } = await openScratchDatabase(
+      localTestDatabaseUrl(scratch!, process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl),
+    );
     const initial = readFileSync(`${folder}/20260726023048_initial_schema.sql`, "utf8")
       .split("--> statement-breakpoint")
       .find((statement) => statement.includes('CREATE INDEX "search_documents_embedding_idx"'))!;

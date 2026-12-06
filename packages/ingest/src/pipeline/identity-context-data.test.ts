@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { books, createDatabase, documents, entities, ingestionRuns, modelVersions,
+import { books, documents, entities, ingestionRuns, modelVersions,
   reviewedIdentityDistinctions, reviewedIdentityOccurrences, sourceBlocks } from "@lotm/db";
+import { localTestDatabaseUrl, openScratchDatabase } from "@lotm/db/test-support/live-database";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { getConfig } from "../config";
@@ -47,16 +48,12 @@ describe("stored distinction judgment context", () => {
 });
 
 // Opt-in only. Every fixture row rolls back in the unique, explicitly named
-// scratch database; this test refuses the production `postgres` database.
+// scratch database, which the shared guard checks before any write.
 describe.skipIf(process.env.IDENTITY_CONTEXT_DB_TEST !== "1")("reviewed identity context SQL", () => {
   it("publishes final and contextual bindings with audit off, then rolls back a post-insert failure", async () => {
-    const url = new URL(getConfig().DATABASE_URL);
-    if (url.hostname !== "127.0.0.1" || url.port !== "55322" || url.pathname !== "/postgres")
-      throw new Error("IDENTITY_CONTEXT_TEST_ENDPOINT_INVALID");
-    url.pathname = `/${scratch}`;
-    const config = { ...getConfig(), DATABASE_URL: url.toString(), MODEL_AUDIT: "0" as const,
-      IDENTITY_REVIEW_PERSISTENT_CONTEXT: "1" as const };
-    const { db, connection } = createDatabase(config.DATABASE_URL, { maxConnections: 1 });
+    const config = { ...getConfig(), DATABASE_URL: localTestDatabaseUrl(scratch, getConfig().DATABASE_URL),
+      MODEL_AUDIT: "0" as const, IDENTITY_REVIEW_PERSISTENT_CONTEXT: "1" as const };
+    const { db, connection } = await openScratchDatabase(config.DATABASE_URL);
     const ids = { book: randomUUID(), document: randomUUID(), block0: randomUUID(), block1: randomUUID(),
       run: randomUUID(), failedRun: randomUUID(), model: randomUUID(), embedding: randomUUID() };
     const source = "A walked.\nThe walker smiled.";
@@ -155,11 +152,7 @@ describe.skipIf(process.env.IDENTITY_CONTEXT_DB_TEST !== "1")("reviewed identity
   });
 
   it("uses final component history with chapter/book gates and atomic rollback", async () => {
-    const url = new URL(getConfig().DATABASE_URL);
-    if (url.hostname !== "127.0.0.1" || url.port !== "55322" || url.pathname !== "/postgres")
-      throw new Error("IDENTITY_CONTEXT_TEST_ENDPOINT_INVALID");
-    url.pathname = `/${scratch}`;
-    const { db, connection } = createDatabase(url.toString(), { maxConnections: 1 });
+    const { db, connection } = await openScratchDatabase(localTestDatabaseUrl(scratch, getConfig().DATABASE_URL));
     const ids = { book: randomUUID(), doc1: randomUUID(), doc2: randomUUID(),
       blockA: randomUUID(), blockB: randomUUID(), blockLater: randomUUID(),
       run1: randomUUID(), run2: randomUUID(), model: randomUUID(),
