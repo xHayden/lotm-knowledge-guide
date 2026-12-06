@@ -74,6 +74,7 @@ async function recordSession(chapter: FrozenChapter, arm: RequestArm) {
     const messages = buildWindowMessages(chapter, windows, index, history, arm);
     const windowOp = await write("operation_start", cacheOp, { operation: "identity_batched_window" });
     await write("request", windowOp, { body: JSON.stringify({ model: "m", messages }) });
+    await write("model_usage", windowOp, { inputTokens: 1000 + index, outputTokens: 10 * (index + 1), durationMs: 500 * (index + 1) });
     const output = outputFor(window);
     trace.push({
       toolName: "identity_batched_window",
@@ -106,5 +107,19 @@ describe("recorded batched window rebuild", () => {
     expect(rebuildRecordedWindows(reordered, review!, arm).map((window) => window.equal)).toEqual([false, false]);
     // A request arm production did not run is a mismatch too, never a match.
     expect(rebuildRecordedWindows(productionChapter(), review!, {}).map((window) => window.equal)).toEqual([false, false]);
+  });
+
+  it("names the decided window, not a history window, in the full conversation arm", async () => {
+    // The full arm replays earlier windows as conversation turns, so the
+    // second request also contains the first window's message.
+    const [review] = await readRecordedBatchedReviews(await recordSession(productionChapter(), {}));
+    expect(review!.arm).toEqual({});
+    expect(review!.windows.map((window) => window.firstRequest !== null)).toEqual([true, true]);
+    expect(new Set(review!.windows.map((window) => window.firstRequest!.recordId)).size).toBe(2);
+    expect(review!.windows.map((window) => window.calls)).toEqual([
+      [{ inputTokens: 1000, outputTokens: 10, durationMs: 500 }],
+      [{ inputTokens: 1001, outputTokens: 20, durationMs: 1000 }],
+    ]);
+    expect(rebuildRecordedWindows(productionChapter(), review!, {}).map((window) => window.equal)).toEqual([true, true]);
   });
 });

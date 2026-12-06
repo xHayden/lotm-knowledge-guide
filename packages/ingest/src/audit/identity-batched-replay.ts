@@ -41,6 +41,8 @@ export type RecordedWindow = {
   output: BatchedWindowOutput;
   /** The window's first wire request (retry 0, before repair turns), when the call was observed. */
   firstRequest: { recordId: string; blobHash: string } | null;
+  /** Usage receipts of every observed call for this window: repair turns and retries included. */
+  calls: Array<{ inputTokens: number; outputTokens: number; durationMs: number }>;
 };
 
 export type RecordedBatchedReview = {
@@ -95,6 +97,7 @@ export async function readRecordedBatchedReviews(input: { auditRoot: string; ses
     // First wire request of each window: the earliest identity_batched_window
     // operation under this cache operation whose first request names it.
     const firstRequests = new Map<number, RecordedWindow["firstRequest"]>();
+    const calls = new Map<number, RecordedWindow["calls"]>();
     for (const child of children.get(record.id) ?? []) {
       if (child.type !== "operation_start" || !child.payload) continue;
       if ((await blob(child.payload.hash) as { operation?: string }).operation !== "identity_batched_window") continue;
@@ -102,9 +105,19 @@ export async function readRecordedBatchedReviews(input: { auditRoot: string; ses
       if (!request?.payload) continue;
       const wire = await blob(request.payload.hash) as { body?: string };
       const messages = (JSON.parse(wire.body ?? "{}") as { messages?: Array<{ content: string }> }).messages ?? [];
-      const label = (JSON.parse(messages.at(-1)?.content ?? "{}") as { window?: string }).window;
+      // The window being decided is the last window message: earlier ones are
+      // history (full arm), later user turns are repair feedback.
+      const window = messages.map((message) => message.content).findLast((content) => content.startsWith('{"window"'));
+      const label = window ? (JSON.parse(window) as { window?: string }).window : undefined;
       const index = label ? Number(label.split(" of ")[0]) - 1 : -1;
-      if (index >= 0 && !firstRequests.has(index)) firstRequests.set(index, { recordId: request.id, blobHash: request.payload.hash });
+      if (index < 0) continue;
+      if (!firstRequests.has(index)) firstRequests.set(index, { recordId: request.id, blobHash: request.payload.hash });
+      for (const usage of (children.get(child.id) ?? []).filter((item) => item.type === "model_usage" && item.payload)) {
+        const receipt = await blob(usage.payload!.hash) as { inputTokens?: number; outputTokens?: number; durationMs?: number };
+        calls.set(index, [...(calls.get(index) ?? []), {
+          inputTokens: receipt.inputTokens ?? 0, outputTokens: receipt.outputTokens ?? 0, durationMs: receipt.durationMs ?? 0,
+        }]);
+      }
     }
     const windows = trace.filter((step) => step.toolName === "identity_batched_window").map((step, index): RecordedWindow => ({
       index,
@@ -113,6 +126,7 @@ export async function readRecordedBatchedReviews(input: { auditRoot: string; ses
       requestSha256: String(step.arguments.requestSha256),
       output: step.result.output as BatchedWindowOutput,
       firstRequest: firstRequests.get(index) ?? null,
+      calls: calls.get(index) ?? [],
     }));
     reviews.push({
       chapter: Number(record.context?.chapter),
