@@ -1487,6 +1487,52 @@ December 2026; every rendered byte was unchanged on run f, Chapters 4 and 8):
 - **Duplicate facts.** The article's duplicate-fact filter compares a fact
   only with kept facts that share a token any duplicate must share. It
   keeps the same facts as the pairwise loop.
+- **Article steps for many pages** (`agent/snapshot-recovery-gate`).
+  `getEntityPage`'s head (slug, identity component, canonical heading,
+  presented topic) is `resolveReaderPageIdentities` and
+  `presentReaderPageHeads` (page-heads.ts). Search result lines and the
+  snapshot boundary call the same two functions for many slugs at once.
+  `loadReaderPageClaimMaterial` reads the rows a page turns into claims
+  (aliases, own facts, relationships, Context) with the page's own
+  statement builders and mappers, in a fixed number of statements. When the
+  article's 24-row Context cut falls inside a tie on its ORDER BY, the
+  database's order would decide which rows the page keeps, so the material
+  withholds them (`contextCutTied`). `getEntityPageSummary` returns a page's
+  summary and key points from its head and snapshot steps only. Every page
+  was byte-identical before and after, on runs f and g, Chapters 1–8.
+
+**Snapshot boundary candidates.** Each boundary's
+`collectSnapshotBoundaryInputs` (snapshots.ts) considers the entities its
+chapter's claims touch or name. It also considers every entity with no
+published snapshot, because an earlier boundary may have failed to publish
+one (zero-snapshot recovery). About half of all entities never get a
+snapshot, so that set grows every chapter. The boundary selects a page's
+claim ids with `boundaryClaimIds`: its ownable claims at this chapter, or,
+for a recovery candidate with none, its latest ownable claims. Default-on
+`SNAPSHOT_OWNABLE_GATE` reads every candidate's head and claim material in
+one batch. It builds the full page only when `pageMaySelectBoundaryClaims`
+allows a selection: that function asks the same ownability question of
+every claim before deduplication, which only removes claims. A skipped page
+is therefore one whose full build selects nothing, in any row order. Two
+inputs whose order would decide always go to the full build: a Context cut
+inside a tie, and an identity edge written as meta prose (its rendering
+picks among equally long aliases by order). A skipped page receives the
+same stale-projection retractions. The previous chapter's summary comes
+from `getEntityPageSummary` instead of a full page. On clones of runs f and
+g, rewound so each boundary saw its own candidates (Chapters 1–8, 2,648
+candidates), every candidate's outcome, the inputs and the retractions were
+identical with the gate on and off. Page builds fell from
+1,295 and 1,353 to 267 and 275. The pass at Chapter 8 fell from 7.1–8.7 s to
+2.4–2.5 s. The gate's batched reads take about 0.1 s of that; the rest
+builds the pages that publish. The batched reads still visit every
+recovery candidate, about 0.35 ms each at Chapter 8 against 26–30 ms per
+full build. This term therefore still grows with the corpus, at about an
+eightieth of its former cost per candidate.
+The boundary logs one `snapshot_candidates` line: candidates, recovery
+candidates, pages skipped and built, inputs and the pass's milliseconds.
+`0` restores a full `getEntityPage` per candidate and for the previous page.
+The compiler fingerprints hash snapshots.ts, so re-running an already-built
+boundary republishes from the editorial cache instead of skipping.
 
 A page with no own observation or structured detail is known only through
 claims other topics own. Extraction gives a fact to its grammatical subject,

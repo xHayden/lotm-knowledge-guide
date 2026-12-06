@@ -385,30 +385,8 @@ as abandoned (the offline CLI arm can stay).
 `agent/pipeline-perf` fixed the slug projection and the snapshot mention
 schedule without changing outputs. These items were assessed but not changed,
 because no exactly equivalent form exists or the change needs a schema
-migration or a replay gate.
-
-**Snapshots rebuild every never-snapshotted page at every chapter.** The
-zero-snapshot recovery set (`backfillPublishedSnapshots`, snapshots.ts) adds
-every entity with no published snapshot to each boundary's candidates. About
-half of all entities never get one (runs e and f: 230 and 228 of about 430 by
-Chapter 8, growing by about 28 per chapter). At run f's Chapter 8, 177 of 292
-candidates were there only for this reason. 176 of them had no ownable claim,
-so their full `getEntityPage` build (12–16 s of the chapter's 20–26 s of page
-builds) ended in a no-op. Per-page cost also grows, because the
-contextual-mention query scans the corpus: about 31 ms per page at Chapter 4
-and 70–90 ms at Chapter 8. The pass is therefore at least quadratic per
-chapter and cubic over a run, which makes it the largest remaining
-superlinear term. A snapshot-side skip cannot be proven equivalent: whether a
-page has an ownable claim depends on corpus-wide contextual-mention regexes,
-identity membership and adjudication state, none of which has a
-chapter-local change key. The previous-chapter page build (about 5% of the
-time at Chapter 8) is a full `getEntityPage` whose only use is
-`summary`/`keyPoints`.
-*Done when:* either a reader-side entry point answers "summary and key points
-at this scope" and "has ownable material" by sharing `getEntityPage`'s own
-gating (exact by construction; coordinate with the reader-perf memoisation),
-or Hayden approves a flagged behaviour change that re-tries a never-snapshotted
-entity only when something touching it changed, validated by a run comparison.
+migration or a replay gate. The never-snapshotted page rebuilds were fixed
+later; see "Recently closed".
 
 **The identity occurrence ledger keeps its old per-row source columns.**
 `agent/source-sets` moved the complete-source lists to the content-addressed
@@ -655,6 +633,49 @@ manifest installed beside the default model, with no weight copy. Record the
 result in the model-default decision.
 
 ## Recently closed (context for the next reader)
+
+- **Never-snapshotted pages were built at every chapter (closed December 6,
+  `agent/snapshot-recovery-gate`).** The zero-snapshot recovery set put every
+  entity without a published snapshot among each boundary's candidates, and
+  each got a full `getEntityPage` build; at run f's Chapter 8, 176 of the 177
+  candidates there only for that reason ended in a no-op. Default-on
+  `SNAPSHOT_OWNABLE_GATE` now reads every candidate's head and claim rows in
+  a fixed number of statements, with `getEntityPage`'s own steps
+  (`resolveReaderPageHeads`, `loadReaderPageClaimMaterial`), and builds only
+  pages that `pageMaySelectBoundaryClaims` allows to select a claim. The
+  previous chapter's summary comes from `getEntityPageSummary`. See the
+  [pipeline map](./pipeline.md#9-reader-projections).
+  - **Exact.** The gate asks the boundary's own ownability question of every
+    claim before deduplication, which only removes claims. Order-dependent
+    inputs (a Context cut inside a tie, identity edges in meta prose) go to
+    the full build. On clones of runs f and g, Chapters 1–8, every
+    candidate's outcome, the inputs and the retractions were identical with
+    the gate on and off: 2,648 decisions on clones rewound to each
+    boundary's own candidates and 2,639 in the final state. All 13,078 page
+    and chapter pairs rendered byte-identically, and the summary entry point
+    matched every page.
+  - **Speed** (median of 3, ms; rewound clones, base → gate):
+
+    | Chapter | Run g | Run f | Page builds (g, f) |
+    | --- | --- | --- | --- |
+    | 2 | 1,329 → 635 | 1,342 → 649 | 75 → 26, 76 → 27 |
+    | 4 | 3,346 → 1,475 | 4,488 → 1,739 | 188 → 53, 195 → 55 |
+    | 6 | 4,737 → 1,601 | 5,573 → 1,371 | 192 → 21, 200 → 21 |
+    | 8 | 7,094 → 2,380 | 8,662 → 2,482 | 278 → 51, 292 → 58 |
+
+    Log-log fits over Chapters 2–8: c^1.18–1.30 before, c^0.85–0.90 after.
+    The gate's own reads take 30–100 ms per chapter (heads 11–38 ms,
+    material 20–65 ms). What remains is mostly the pages that publish.
+    GPU jobs were running (load average 7–10), so read the times as
+    ratios; the base pass here (7–9 s at Chapter 8) is below the 20–26 s
+    this entry first cited from a production run.
+  - **What still grows.** The batched reads visit every recovery candidate:
+    about 0.35 ms each at Chapter 8, against 26–30 ms per full build. Over a
+    run that is still quadratic, at about an eightieth of the former cost
+    per candidate. Removing it needs the behaviour change the entry offered
+    as an alternative (retry a never-snapshotted entity only when something
+    touching it changed), which still needs Hayden's approval and a run
+    comparison.
 
 - **The lexical name lanes had no total order (closed December 6,
   `agent/lexical-total-order`).** Both lanes of `search_prior_entities` now

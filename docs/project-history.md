@@ -2925,3 +2925,56 @@ because paraphrases are not caught.
 
   Each needs exact recorded replays, controls and a blinded review of every
   changed decision.
+
+## December 6: never-snapshotted pages gated by the page's own claim rows (`agent/snapshot-recovery-gate`)
+
+The zero-snapshot recovery set gave every boundary a full `getEntityPage`
+build for each entity without a published snapshot, about half of all
+entities, nearly all ending in a no-op. The pipeline-perf assessment found no
+exact snapshot-side skip. The exact form is reader-side: answer "can this page
+select a claim id?" from the page's own rows, read with the page's own steps.
+
+- **Reader steps for many pages.** `getEntityPage`'s head became
+  `resolveReaderPageIdentities` and `presentReaderPageHeads` (page-heads.ts),
+  now also used by search result lines. Its statement builders, conditions
+  and row mappers became shared helpers. `loadReaderPageClaimMaterial` runs
+  them for many pages in a fixed number of statements: own facts and
+  aliases, then relationships, then Context rows in one LATERAL statement per
+  claim table (trigram index probes, 11–18 ms for 228 pages at Chapter 8).
+  It reads one Context row past the article's 24-row cut and withholds the
+  Context when the cut falls inside a tie. `getEntityPageSummary` runs only
+  the head and snapshot steps.
+- **The gate** (`SNAPSHOT_OWNABLE_GATE`, default on). The boundary's
+  selection is one function, `boundaryClaimIds`. `pageMaySelectBoundaryClaims`
+  asks its ownability question of every claim before deduplication, which
+  only removes claims, so "no" proves the full build selects nothing in any
+  row order. Order-dependent inputs answer "yes": a tied Context cut, and an
+  identity edge in meta prose, whose rendering picks among equally long
+  aliases by order. "Yes" only sends the page to the unchanged full build.
+- **Exactness evidence.** Clones of runs f and g, Chapters 1–8, base tree
+  (df9a515), new tree with the gate off, and on. Every candidate's outcome,
+  the inputs and the retractions agreed: 2,639 decisions in the final state
+  and 2,648 on clones rewound (later projections retracted) to each
+  boundary's own candidates. Every page and summary was byte-identical:
+  13,078 slug-and-chapter pairs. No model was called. Gate false positives
+  (built, then no-op) were 0–1 per chapter.
+- **Speed.** Page builds over Chapters 1–8 fell from 1,295 and 1,353 to 267
+  and 275. The pass at Chapter 8 fell from 7.1 s to 2.4 s (g) and 8.7 s to
+  2.5 s (f), medians of 3 on a machine running GPU jobs. Fits over Chapters
+  2–8 moved from c^1.18–1.30 to c^0.85–0.90. The gate's reads cost about
+  0.35 ms per recovery candidate against 26–30 ms per full build. That part
+  still grows with the corpus; removing it needs the approved-only
+  behaviour change in the follow-up.
+- **Tests and mutants.** A fast-check property (any row order) and two
+  regressions for the order-dependent inputs; a Context-cut property; an
+  opt-in live-database property (`SNAPSHOT_GATE_TEST_DATABASE_URL`) over 30
+  generated invented corpora comparing the boundary with the gate on and
+  off and every page's material with `getEntityPage` (121 skipped
+  candidates, 283 builds, 8 tied cuts, 545 Context comparisons). Nine
+  mutants, all killed: the gate ignoring recovery, ignoring contextual
+  claims, ignoring a tied cut, or without the meta-prose guard; the cut
+  without its tie check or reading only 24 rows; the material without its
+  Context stage or with relationships only on their subject's page; and
+  the boundary passing no recovery flag to the gate. The compiler
+  fingerprints hash snapshots.ts, so the next run's already-built
+  boundaries republish from the editorial cache.
