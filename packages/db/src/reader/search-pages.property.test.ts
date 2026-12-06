@@ -4,8 +4,8 @@
  * name row for a slug and the same first row per page as the per-page
  * statements, and defer to `getEntityPage` whenever the database's order of
  * tied rows would decide. The database check compares the two paths on the
- * first 120 Chapter 8 pages of the configured corpus and skips when no
- * database answers. Invented slugs and values.
+ * first 120 Chapter 8 pages of the corpus named by
+ * READER_SEARCH_CORPUS_DATABASE_URL (opt-in) and skips otherwise. Invented slugs and values.
  */
 import fc from "fast-check";
 import postgres from "postgres";
@@ -101,11 +101,13 @@ describe("firstPerPage", () => {
   }, 60_000);
 });
 
-const databaseUrl = process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl;
-const probe = postgres(databaseUrl, { max: 1, connect_timeout: 3, onnotice: () => {} });
-const reachable = await probe`select 1`.then(() => true, () => false);
-await probe.end();
-const connection = reachable ? createDatabase(databaseUrl, { maxConnections: 4 }) : null;
+// Opt-in only: point READER_SEARCH_CORPUS_DATABASE_URL at a scratch clone of a
+// finished run. The suite must never read whatever database DATABASE_URL names.
+const databaseUrl = process.env.READER_SEARCH_CORPUS_DATABASE_URL;
+const probe = databaseUrl ? postgres(databaseUrl, { max: 1, connect_timeout: 3, onnotice: () => {} }) : null;
+const reachable = probe ? await probe`select 1`.then(() => true, () => false) : false;
+await probe?.end();
+const connection = reachable && databaseUrl ? createDatabase(databaseUrl, { maxConnections: 4 }) : null;
 const scope = connection
   ? await resolveReaderScope(connection.db, runtimeDefaults.bookSlug, 8).catch(() => null)
   : null;

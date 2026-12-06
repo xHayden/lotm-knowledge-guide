@@ -69,5 +69,6 @@ describe("readerTextsMentionName", () => {
         ],
       },
     );
-  });
+    // 2,000 cases take about 4 s alone; allow for a busy machine.
+  }, 30_000);
 });
