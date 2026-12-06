@@ -17,6 +17,12 @@ const environmentSchema = z.object({
     .string()
     .min(1)
     .default(runtimeDefaults.bookSource),
+  // Source import (epub/site-chrome.ts): drop the web export's trailing
+  // navigation list items, recognized by exact list-item text that recurs in
+  // the trailing list run of most spine documents. Kept blocks keep their
+  // parsed IDs, order and code points. Applies at import, so only a fresh
+  // database sees it. "0" restores every parsed block byte for byte.
+  SOURCE_DROP_SITE_CHROME: z.enum(["0", "1"]).optional(),
   INGEST_TARGET_CHAPTER: z.coerce
     .number()
     .int()

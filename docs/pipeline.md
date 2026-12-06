@@ -54,6 +54,36 @@ appear as an unrelated end-of-chapter paragraph. Exact text/hash provenance
 does not certify preservation of that structure; retain the original EPUB.
 See the [audit limitation](./decision-trail.md#limits-and-operations).
 
+With default-on `SOURCE_DROP_SITE_CHROME`, import drops site chrome, the
+navigation a web export repeats after the story, before blocks are persisted
+(`packages/ingest/src/epub/site-chrome.ts`). The criterion is mechanical:
+
+1. A document's trailing list run is its last run of consecutive
+   `list_item` blocks.
+2. A text is chrome when it occurs in the trailing list runs of at least three
+   documents and of more than half of all spine documents.
+3. Each document drops the longest suffix of its trailing list run made only
+   of chrome texts.
+
+In the current EPUB this drops exactly the reader-site menu: "Read Comments"
+and "Discord", 1,435 blocks each, in 1,422 chapters and 13 side stories. No
+other block is dropped, and chapters contain no other list items. In 70
+chapters and one side story, end-of-document notes follow the menu. In
+Chapter 1355, a stray "Cover Image" caption follows it. Those blocks stay.
+
+Removal is a filter. Kept blocks keep their parsed IDs, order and code
+points, so a chapter can have an ID gap where the menu was. For example,
+Chapter 2 now ends at `b76`, and a note after a menu keeps its own ID.
+`documents.normalized_text` still holds every parsed block, because block code
+points are coordinates in it. Import records each dropped block in the private
+decision trail as `source_site_chrome`. `pnpm ingest:inspect` reports
+`siteChromeBlocks` and `siteChromeTexts`. Author's notes and end-of-document
+notes are paragraphs, not recurring list items, so they remain source.
+
+Import upserts and never deletes. A database that already imported the menu
+keeps those rows, so only a fresh database sees the change. `0` restores every
+parsed block byte for byte.
+
 Source, evidence, and chapter-boundary failures are trusted failures and stop
 immediately.
 

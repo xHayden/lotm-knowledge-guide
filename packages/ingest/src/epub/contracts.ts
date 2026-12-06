@@ -37,6 +37,10 @@ export const parsedDocumentSchema = z.object({
   normalizedText: z.string(),
   contentHash: z.string().length(64),
   blocks: z.array(sourceBlockSchema),
+  // Trailing site navigation removed from `blocks` (see site-chrome.ts), with
+  // the IDs, order and code points it was parsed with. Empty when
+  // SOURCE_DROP_SITE_CHROME=0. Never persisted as source blocks.
+  siteChromeBlocks: z.array(sourceBlockSchema),
   imagePlacements: z.array(imagePlacementSchema),
 });
 
@@ -63,6 +67,8 @@ export const epubInspectionSchema = z.object({
   imagePlacements: z.number().int().nonnegative(),
   quarantinedByStructure: z.number().int().nonnegative(),
   numberingIsContiguous: z.boolean(),
+  siteChromeBlocks: z.number().int().nonnegative(),
+  siteChromeTexts: z.array(z.string().min(1)),
 });
 
 export type SourceBlock = z.infer<typeof sourceBlockSchema>;

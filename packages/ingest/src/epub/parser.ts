@@ -14,6 +14,7 @@ import {
   type SourceBlock,
 } from "./contracts";
 import { sha256 } from "../lib/hash";
+import { selectSiteChrome } from "./site-chrome";
 
 interface BufferedAsset extends ParsedAsset {
   buffer: Buffer;
@@ -29,6 +30,18 @@ export interface ParsedEpub {
   documents: ParsedDocument[];
   assets: BufferedAsset[];
   inspection: EpubInspection;
+}
+
+export interface ParseEpubOptions {
+  /** Drop trailing site navigation blocks (site-chrome.ts). */
+  dropSiteChrome: boolean;
+}
+
+/** `SOURCE_DROP_SITE_CHROME` is on by default; "0" keeps every parsed block. */
+export function parseEpubOptions(config: {
+  SOURCE_DROP_SITE_CHROME?: "0" | "1";
+}): ParseEpubOptions {
+  return { dropSiteChrome: config.SOURCE_DROP_SITE_CHROME !== "0" };
 }
 
 function normalizeText(value: string) {
@@ -179,7 +192,10 @@ function extractImagePlacements(
   return placements;
 }
 
-export async function parseEpub(epubPath: string): Promise<ParsedEpub> {
+export async function parseEpub(
+  epubPath: string,
+  options: ParseEpubOptions,
+): Promise<ParsedEpub> {
   const sourceBuffer = await readFile(epubPath);
   const archive = await unzipper.Open.file(epubPath);
   const entries = new Map(archive.files.map((entry) => [entry.path, entry]));
@@ -245,12 +261,32 @@ export async function parseEpub(epubPath: string): Promise<ParsedEpub> {
         kind: classification.kind,
         canonicalChapter: classification.canonicalChapter,
         title,
+        // Every parsed block, site chrome included: block code points are
+        // coordinates in this text, and dropping chrome must not move them.
         normalizedText: blocks.map((block) => block.text).join("\n\n"),
         contentHash: sha256(buffer),
         blocks,
+        siteChromeBlocks: [],
         imagePlacements: extractImagePlacements(xhtml, item.path),
       }),
     );
+  }
+
+  // Chrome is recognized by recurrence across the whole spine, so it is
+  // selected only after every document is parsed. Removal is a filter: kept
+  // blocks retain their parsed IDs, order and code points.
+  const siteChrome = options.dropSiteChrome
+    ? selectSiteChrome(documents)
+    : { texts: [], dropped: [] };
+  for (const [index, dropped] of siteChrome.dropped.entries()) {
+    if (dropped.length === 0) continue;
+    const document = documents[index]!;
+    const droppedIds = new Set(dropped.map((block) => block.id));
+    documents[index] = {
+      ...document,
+      blocks: document.blocks.filter((block) => !droppedIds.has(block.id)),
+      siteChromeBlocks: dropped,
+    };
   }
 
   const assets: BufferedAsset[] = [];
@@ -315,6 +351,11 @@ export async function parseEpub(epubPath: string): Promise<ParsedEpub> {
       (asset) => !chapterAssetPaths.has(asset.sourcePath),
     ).length,
     numberingIsContiguous,
+    siteChromeBlocks: documents.reduce(
+      (count, document) => count + document.siteChromeBlocks.length,
+      0,
+    ),
+    siteChromeTexts: siteChrome.texts,
   });
 
   return {
