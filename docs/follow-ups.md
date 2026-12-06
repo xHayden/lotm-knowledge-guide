@@ -646,10 +646,12 @@ December 6, "speculative decoding is already on".
 *Done when:* a small GPU check settles it. Send the same marginal gemma4
 requests repeatedly to the default model and to a variant created without its
 drafter (same weights), in mixed order, and compare flip rates. If the
-no-draft variant never flips, drafting is the cause on that model. Inkling
-is not a clean contrast: its answers also differ across server cache states
-(57 of 114 identical-byte component reviews matched across run-e lineages).
-So the three-repeat rule stays either way. The prepared check is
+no-draft variant never flips, drafting is the cause on that model. On
+inkling, varying draft state left output bytes identical in 40 of 40 cold
+and warm pairs (PR #20056 check, once Ollama's random tool-call `id` is
+excluded from the comparison). The memo study's 57 of 114 cross-lineage
+mismatch is being re-checked for the same artifact. Keep the three-repeat
+rule until then. The prepared check is
 `gemma4-flip-cause-20261206` (about 65 GPU-minutes); it needs a no-draft
 manifest installed beside the default model, with no weight copy. Record the
 result in the model-default decision.
@@ -786,8 +788,13 @@ result in the model-default decision.
   - The PR conflicts with every later release, and it splits prefill at message
     boundaries even when cold. Since inkling's results depend on batch width,
     adopting it means re-baselining every replay gate.
-  - A 40-request GPU check is queued at the lowest priority. It decides on
-    measured time, not on the projection.
+  - **GPU check, December 6.** With the tool-call `id` excluded from answer
+    identity, both gates pass: cold equals warm on 40 of 40, and book model
+    time falls 5.3%, about 108 GPU-hours. Patched cold differs from stock
+    cold on 14 of 40, so adoption still means re-baselining every gate and
+    carrying a private build.
+    *Done when:* after run h, choose between forking and waiting for
+    upstream. The history entry has the details.
 
 ## Opaque values in model requests (audited December 6)
 
