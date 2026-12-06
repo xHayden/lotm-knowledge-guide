@@ -145,11 +145,39 @@ contract, and "In brief" markup all exist. The new features deliberately do not
 consume it (see the contract comment). Populating it is an editorial feature to
 design, not a rendering fix.
 
-**`entity_presentations.short_description` is dead on both ends.** The prompt
-requests it, the citation gate nulls it (0 of 132 presentations carry one), and
-`ReaderTopic.description` loads it but nothing renders it. First diagnose why
-every candidate nulls at the gate; then surface it in search results, suggest,
-and the agent's search payload.
+**`entity_presentations.short_description` is dead on both ends.** No gate
+nulls it: no model was ever asked for it (diagnosed December 6). Presentations
+returned at the heading directive (`selectReaderPresentationDirective`)
+before the model writer, its citation gate and its verifier. Since V1 that
+helper delegates to `selectReaderDesignation`, which returns a name for any
+non-empty chapter-gated list. The snapshot builder's names are always
+chapter-gated, and an input with no name cannot publish
+(`SNAPSHOT_PRESENTATION_NAME_MISSING`). The writer was therefore unreachable.
+
+Evidence from run g (Chapters 1-8, a clone of its database):
+
+- All 208 presentations have the directive's shape: one source name, its
+  verbatim text as title, `attested`, no claim IDs, no description. In 126 of
+  them the title starts lowercase. The code fallback would have capitalized it
+  and stored `normalized`, and no row is `normalized`.
+- The whole private trail (702 sessions since September 19, 509,094 blobs)
+  has no writer or verifier request, response or cache entry. None of the
+  3,893 snapshot-cache artifacts is a writer output.
+
+`agent/remove-presentation-writer` removed the unreachable writer, verifier,
+prompts, demonstration and their tests. Presentations are now built by
+`buildEntityPresentation`, with no model call. The column and its reader load
+(`ReaderTopic.description`) stay, so the field is dormant rather than gone.
+Every row holds the heading designation with no claims and no description,
+and the reader ignores the presentation title.
+
+*If descriptions are ever wanted:* the held branch `agent/short-description`
+(28452de, not merged) adds a default-off, description-only writer and
+verifier (`PRESENTATION_DESCRIPTION_WRITER`). Its copy of this register
+holds the replay plan: targets, controls, review and cost. It was not merged
+because it adds a model call that publishes prose, and nobody has asked for
+descriptions. After its replay passes, render the field in search results,
+suggest and the ask agent's `search_guide` payload.
 
 ## Accounts
 

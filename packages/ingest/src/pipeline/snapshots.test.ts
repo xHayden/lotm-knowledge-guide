@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import fc from "fast-check";
 import { selectReaderPresentationDirective } from "@lotm/db";
 import {
   DrizzleError,
@@ -7,6 +8,7 @@ import {
 import {
   bindEditorialRealizations,
   buildDeterministicEntityPresentation,
+  buildEntityPresentation,
   selectPresentationFallbackName,
   buildDeterministicEditorialPlan,
   buildDeterministicEditorialArticle,
@@ -44,8 +46,6 @@ import {
   inventsDirectSubjectLocation,
   isPresentationNameMissingFailure,
   maximumEditorialPlanSelections,
-  needsGeneratedEntityPresentation,
-  presentationEligibleClaims,
   readerTextMentionsName,
   publishedSnapshotBuildActivatesReaderBoundary,
   resolvePublishedSnapshotBuildRange,
@@ -1049,33 +1049,6 @@ describe("contextual snapshot scheduling", () => {
 });
 
 describe("chapter-versioned entity presentations", () => {
-  it("uses the model only for generic designations that may need context", () => {
-    expect(
-      needsGeneratedEntityPresentation({
-        kind: "item",
-        name: "brass revolver",
-      }),
-    ).toBe(true);
-    expect(
-      needsGeneratedEntityPresentation({
-        kind: "document",
-        name: "Quintessential Divination and Arcane Arts",
-      }),
-    ).toBe(false);
-    expect(
-      needsGeneratedEntityPresentation({
-        kind: "person",
-        name: "Klein Moretti",
-      }),
-    ).toBe(false);
-    expect(
-      needsGeneratedEntityPresentation({
-        kind: "deity",
-        name: "Evernight Goddess",
-      }),
-    ).toBe(false);
-  });
-
   it("sentence-cases generic source names without inventing context", () => {
     expect(
       buildDeterministicEntityPresentation({
@@ -1148,72 +1121,54 @@ describe("chapter-versioned entity presentations", () => {
     });
   });
 
-  it("gates the writer's claim slate through the planner's ownable rule", () => {
-    const base = {
-      kind: "observation" as const,
-      quote: null,
-      status: "confirmed",
-      importance: "notable",
-    };
-    // Genuinely foreign: the subject is merely listed inside another topic's
-    // fact — exactly the claim shape that must never supply a contextual
-    // title's "distinguishing attribute".
-    const foreign = {
-      ...base,
-      id: "foreign",
-      chapter: 3,
-      contextual: true,
-      statement: "Mara: Mara kept her letters beside a brass key.",
-      mentionSourceName: "Mara",
-    };
-    const ownedEarly = {
-      ...base,
-      id: "owned-early",
-      chapter: 1,
-      statement: "The brass key opens the sailor's chest.",
-    };
-    const ownedLate = {
-      ...base,
-      id: "owned-late",
-      chapter: 3,
-      statement: "The brass key is engraved with an anchor.",
-    };
-    const claims = [foreign, ownedEarly, ownedLate];
-    // Foreign-subject claims are filtered out; list order is preserved.
-    expect(presentationEligibleClaims(claims, "brass key")).toEqual([
-      ownedEarly,
-      ownedLate,
-    ]);
-    // An owned slate passes unchanged.
-    expect(
-      presentationEligibleClaims([ownedEarly, ownedLate], "brass key"),
-    ).toEqual([ownedEarly, ownedLate]);
-    // Empty-after-filter falls back to the unfiltered slate: a contextual
-    // title with a weak (foreign-perspective) attribute beats the writer
-    // failing its contract against zero eligible claims and collapsing to
-    // the generic deterministic fallback title.
-    expect(presentationEligibleClaims([foreign], "brass key")).toEqual([
-      foreign,
-    ]);
+  it("presents every named input under its heading designation", () => {
+    // The snapshot builder's names are chapter-gated, so the heading directive
+    // always applies: the title is the raw designation text ("stack of
+    // plates" stays lowercase), with no claims, no description and no model.
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 40 }),
+        fc.uniqueArray(
+          fc.record({
+            text: fc.constantFrom("stack of plates", "Tamsin's plates", "Rook", "the ledger"),
+            kind: fc.constantFrom("name", "alias", "title", "provisional"),
+            chapterOffset: fc.integer({ min: 0, max: 39 }),
+          }),
+          { minLength: 1, maxLength: 6 },
+        ),
+        (chapter, rows) => {
+          const names = rows.map((row, index) => ({
+            id: `name-${index}`,
+            text: row.text,
+            kind: row.kind,
+            chapter: Math.max(1, chapter - row.chapterOffset),
+          }));
+          const directive = selectReaderPresentationDirective("test-book", chapter, names);
+          expect(directive).not.toBeNull();
+          expect(
+            buildEntityPresentation("test-book", { chapter, name: "stack of plates", names }),
+          ).toEqual({
+            title: directive!.sourceName.text,
+            shortDescription: null,
+            titleKind: "attested",
+            sourceNameIds: [directive!.sourceName.id],
+            claimIds: [],
+          });
+        },
+      ),
+    );
   });
 
-  it("curated directive fires for a provisional-only names list", () => {
-    // For any non-empty names pool generateEntityPresentation takes the
-    // curated early-return, so a provisional-only entity publishes under the
-    // RAW row text (no sentence-casing — "stack of books" stays lowercase).
-    // The title is reader-inert today (headings come from
-    // selectReaderDesignation); this pins the branch that actually runs.
-    const directive = selectReaderPresentationDirective("lotm", 1, [
-      {
-        id: "name-heading",
-        text: "stack of books",
-        chapter: 1,
-        kind: "provisional",
-      },
-    ]);
-    expect(directive?.sourceName).toMatchObject({
-      id: "name-heading",
-      text: "stack of books",
+  it("leaves an unnamed input to the fallback that publication rejects", () => {
+    // Empty sourceNameIds: publication throws SNAPSHOT_PRESENTATION_NAME_MISSING.
+    expect(
+      buildEntityPresentation("test-book", { chapter: 3, name: "stack of plates", names: [] }),
+    ).toEqual({
+      title: "Stack of plates",
+      shortDescription: null,
+      titleKind: "normalized",
+      sourceNameIds: [],
+      claimIds: [],
     });
   });
 

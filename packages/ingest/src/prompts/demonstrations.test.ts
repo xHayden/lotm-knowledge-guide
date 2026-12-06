@@ -15,7 +15,6 @@ import {
   entityResolutionDemonstrationsV2GuardedSalient,
   extractionPhaseDemonstrations,
   identityDemonstrationGuide,
-  presentationDemonstrationGuide,
   resolverConceptContinuationDemonstration,
   resolverCurrentContinuationDemonstration,
 } from "./demonstrations";
@@ -60,7 +59,6 @@ describe("spoiler-neutral prompt demonstrations", () => {
       resolverConceptContinuationDemonstration,
       resolverCurrentContinuationDemonstration,
       editorialDemonstrationGuide,
-      presentationDemonstrationGuide,
       identityDemonstrationGuide,
     });
     expect(serialized).not.toMatch(
