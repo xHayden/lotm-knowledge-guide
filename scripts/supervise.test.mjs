@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 
 const SCRIPT = fileURLToPath(new URL("./supervise.mjs", import.meta.url));
@@ -64,8 +64,9 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
   // 32d5837: a relaunch after a stuck attempt must sample the model again, not
   // replay the stuck chapter's memoised answers into the same hang. The
   // supervisor now derives a fresh MODEL_CALL_MEMO_RUNTIME_SALT from the
-  // session's own salt and logs it. (The relaunch itself waits a fixed 60 s
-  // backoff, so this test stops the supervisor at the relaunch decision.)
+  // session's own salt, logs it and launches the next child with it. (The
+  // relaunch waits a fixed 60 s backoff: this test stops at the decision, and
+  // the next one shortens the wait in the supervisor process only.)
   test("a stuck attempt chooses a new memo runtime salt for the relaunch, derived from the session's salt", async () => {
     const { root, bin } = scratch();
     const seen = join(root, "salt-seen-by-child");
@@ -83,6 +84,31 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")("
     expect(relaunch).toMatchObject({ stuckAttempts: 1, backoffSeconds: 60 });
     expect(relaunch.modelCallMemoSalt).toMatch(/^invented-base\/supervise-stuck-[0-9a-f-]{36}$/u);
     expect(existsSync(join(root, "notifications"))).toBe(false);
+  });
+
+  test("the relaunched child runs with the salt the supervisor logged", async () => {
+    const { root, bin } = scratch();
+    const seen = join(root, "salts-seen-by-children");
+    // Test-only preload for the supervisor process: the stuck backoff (60 s
+    // and longer) elapses in 10 ms. Shorter waits are unchanged.
+    const preload = join(root, "fast-backoff.mjs");
+    writeFileSync(preload, [
+      "const original = globalThis.setTimeout;",
+      "globalThis.setTimeout = (callback, ms, ...args) => original(callback, ms >= 60_000 ? 10 : ms, ...args);",
+      "",
+    ].join("\n"));
+    const run = supervise(root, bin, {
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(preload).href}`.trim(),
+      MODEL_CALL_MEMO_RUNTIME_SALT: "invented-base",
+      SUPERVISE_CMD: `printf '%s\\n' "$MODEL_CALL_MEMO_RUNTIME_SALT" >> '${seen}'; exit 1`,
+    });
+    const launches = () => (existsSync(seen) ? readFileSync(seen, "utf8").split("\n").filter(Boolean) : []);
+    await waitFor(() => launches().length >= 2);
+    run.child.kill("SIGKILL");
+
+    const [relaunch] = events(run.output(), "supervisor_relaunch_after_stuck");
+    expect(relaunch.modelCallMemoSalt).toMatch(/^invented-base\/supervise-stuck-[0-9a-f-]{36}$/u);
+    expect(launches().slice(0, 2)).toEqual(["invented-base", relaunch.modelCallMemoSalt]);
   });
 
   test("without a session salt the relaunch salt is a fresh supervise-stuck value", async () => {
