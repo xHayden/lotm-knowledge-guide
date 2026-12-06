@@ -531,7 +531,6 @@ export function buildReviewComponents(
   output: ExtractionOutput,
   blocks: readonly SourceBlock[],
   standaloneObservationCandidateIds?: ReadonlySet<string>,
-  options: { groupEdgesByPair?: boolean } = {},
 ) {
   const blockOrder = new Map(
     blocks.map((block) => [block.id, block.order]),
@@ -541,27 +540,7 @@ export function buildReviewComponents(
   );
   const entityCandidates = new Map<string, ReviewCandidate[]>();
   const standaloneCandidates: ReviewCandidate[][] = [];
-  // COMPONENT_REVIEW_EDGE_GROUPS: relationships with the same ordered
-  // (subject, object) pair share one edge component, so its endpoint cards and
-  // prior tools stay the component's own. same_identity_as stays alone: its
-  // contract inspects prior facts for both endpoints of that one edge.
-  const edgeGroups = new Map<string, ReviewCandidate[]>();
   for (const candidate of reviewCandidates(output)) {
-    if (
-      options.groupEdgesByPair &&
-      candidate.candidateKind === "relationship" &&
-      candidate.value.predicate !== "same_identity_as"
-    ) {
-      const key = JSON.stringify([candidate.primaryRef, candidate.secondaryRef]);
-      const group = edgeGroups.get(key);
-      if (group) group.push(candidate);
-      else {
-        const created = [candidate];
-        edgeGroups.set(key, created);
-        standaloneCandidates.push(created);
-      }
-      continue;
-    }
     if (
       candidate.candidateKind === "relationship" ||
       (candidate.candidateKind === "observation" &&
@@ -1549,7 +1528,6 @@ export async function reviewExtractionComponents(input: {
     input.config.SELF_RELATIONSHIP_AS_OBSERVATION !== "0"
       ? input.standaloneObservationCandidateIds
       : undefined,
-    { groupEdgesByPair: input.config.COMPONENT_REVIEW_EDGE_GROUPS === "1" },
   );
   const registry = componentRegistry(input);
   const { reviews, acceptedCandidateIds, cacheHit: allCacheHits } =
