@@ -347,23 +347,32 @@ identifiers (`opaqueIdentifiersIn`); naming does not. Removing them changes
 what the model sees, so it needs a naming replay (see `exp/naming-batched`'s
 harness).
 
-**A transaction whose connection is closed under it ends the process.** Found
-December 6. When the server or Docker's forwarder closes a connection during
-a transaction (a container stop, kill or restart), postgres.js 3.4.9 rejects
-the transaction with `CONNECTION_CLOSED`. It then writes the rollback to the
-closed socket and throws a `TypeError` from a timer, outside any promise, so
-the process exits 1 before the chapter records its failure. This happened in
-3 of 3 proxy runs (refused, closed unanswered, closed both sides). It did not
-happen when the pool itself ended a silent connection (4 of 4). Nothing is
-committed. The next launch marks the run `INGEST_PREVIOUS_RUN_INTERRUPTED` and
-resumes as after a kill, but the run's model-usage report is not written. It
-is the same family as run g's crash on the writer lock's closed socket.
+**postgres.js 3.4.9 carries a local patch, and 3.x gets no further fixes.**
+`patches/postgres@3.4.9.patch` stops a transaction from sending anything once
+its connection has closed (see Recently closed). Upstream fixed this, with
+other closed-connection defects (#1358), only in the 4.x rewrite; the
+maintainer says 3.x gets no further fixes, and 3.4.10 does not include it.
+4.2.0 avoids the crash (3 of 3) and passes the db and ingest suites and the
+compiler-lock live suite (December 6), but it is not a drop-in:
+- `client.db.test.ts` fails 2 of its 7 earlier cases. After
+  `DATABASE_CONNECT_UNANSWERED`, the next query fails the same way once the
+  endpoint answers again. A query whose endpoint stops answering fails with
+  `CONNECTION_CLOSED` instead of `DATABASE_ENDPOINT_UNRESPONSIVE`.
+- The settings `createDatabase` passes no longer typecheck against 4.x's
+  `Options`, and `sql.array()`, used twice in `audit/identity-batched-cli.ts`,
+  is removed.
+- By its release notes, the server now decides parameter types
+  (`infer: false`), which changes how a `Date` is written to and read from a
+  `timestamp` column outside UTC. Not measured here.
 
-*Done when:* a transaction whose connection is closed under it rejects and
-leaves the process running (a postgres.js upgrade or patch). The proof is a
-live proxy case that closes both sides mid-transaction, added to
-`client.db.test.ts`. It cannot be added before then, because the uncaught
-error fails the whole test run.
+Two 3.4.9 defects remain, both contained: a reserved connection (`reserve()`)
+still writes to a closed socket if its caller sends after the close (only the
+writer lock reserves one, and it sends nothing more to a lost session), and
+`end()` still never settles after a close (`createDatabase` bounds it).
+
+*Done when:* the pipeline runs on postgres.js 4.x with `poolSockets` reworked
+or replaced by 4.x's own bounds, both live proxy suites pass, and the patch
+is removed.
 
 **The GPU job runner does not notice a job that stops making progress.**
 `scripts/gpu-jobs.mjs` waits for each job to exit. Only `cancel` and the
@@ -695,6 +704,49 @@ result in the model-default decision.
 
 ## Recently closed (context for the next reader)
 
+- **A transaction whose connection was closed under it ended the process
+  (closed December 6, `agent/pg-tx-crash`).** When the server or Docker's
+  forwarder closed a connection during a transaction (a container stop, kill
+  or restart), postgres.js 3.4.9 rejected the transaction with
+  `CONNECTION_CLOSED`. `sql.begin` then sent its `rollback` on the same
+  connection, whose socket the close had already set to null. The write runs
+  from `setImmediate`, so `nextWrite` (`src/connection.js:255`) threw
+  `TypeError: Cannot read properties of null (reading 'write')` outside any
+  promise, and nothing in our code could catch it. The process exited 1 before
+  the chapter recorded its failure and before the model-usage report. Nothing
+  was committed.
+  - **A second defect on the same path.** A callback still running when the
+    connection closed, between statements, went on sending through it. If a
+    queued query had made the pool reconnect that connection, the statement
+    ran on the new session outside the transaction and was committed: part of
+    a transaction kept. Through the proxy the stray statement succeeded in 4
+    of 4 runs; the one run that counted rows found it committed.
+  - **Fix.** A pnpm patch, `patches/postgres@3.4.9.patch` (ESM and CommonJS
+    builds alike). Once a transaction's connection closes, every statement
+    from that transaction, the rollback included, is rejected with the close
+    error and none is sent. The server has already rolled it back. Upstream
+    fixed this only in 4.x (#1248; its 3.x guard PRs were closed unmerged).
+    See the open entry on postgres.js 4.x for what an upgrade costs.
+  - **Why not guard `nextWrite`** (upstream PR #1168). The skipped rollback
+    stays in the connection's queue of sent queries and its bytes stay in the
+    write buffer. After a reconnect they would go out before the startup
+    message, and the rollback would take the next query's answer.
+  - **Tests.** `client.db.test.ts` has two new live cases: a cut during a
+    statement (a clean `CONNECTION_CLOSED`, nothing escapes to the process,
+    the pool answers again, nothing committed), and a cut between statements
+    while a queued query reconnects (the callback's next statement is
+    rejected, the queued query answers, nothing committed). 9 of 9 passed in
+    3 of 3 runs. On unpatched 3.4.9 both new cases fail and the other seven
+    pass, 3 of 3. The db and ingest suites, the compiler-lock live suite, the
+    transactional live suites on a migrated scratch database, and the db,
+    ingest and Astro typechecks pass as before.
+  - **Failure path.** A script in the chapter loop's shape (the transaction is
+    cut, `catch` writes the run's failure row and rethrows, `finally` writes a
+    report) exits 1 with `INGEST_CHAPTER_FAILED:CONNECTION_CLOSED`, its failure
+    row and its report, 3 of 3. Unpatched it exits 1 on the `TypeError`, with
+    the row still `running` and no report. `cli.ts complete` itself was not
+    run this way: its transactions come after model calls.
+
 - **A database outage could leave a run waiting forever (closed December 6,
   `agent/db-hang`).** This replaces the pre-existing entry on postgres.js and
   endpoints that close connections unanswered. Every pipeline pool comes from
@@ -731,7 +783,7 @@ result in the model-default decision.
     - A query whose connection closed under it is rejected, but `end()` then
       never settles.
     - A transaction whose connection was closed under it crashed the process
-      (the new entry above).
+      (closed above, `agent/pg-tx-crash`).
   - **After the change.**
     - Closed-unanswered connections fail at 30.0 s (`DATABASE_CONNECT_UNANSWERED`).
     - A black-holed query fails at 150 s (`DATABASE_ENDPOINT_UNRESPONSIVE`),
