@@ -3247,3 +3247,40 @@ throughput and value ledgers and the trail.
     - extraction self-check (C6, which resembles the single-call failure);
     - dropping gleaning and recall (C7, a product choice; G1 and E1 measured
       it).
+
+## December 6: no-GPU screens for the top three order-of-magnitude levers
+
+These are read-only measurements on runs f and g, Chapters 1–8, with no
+model calls. Figures are given as f / g.
+
+- **C1, fold naming into the identity window: go.**
+  - Kill test: is a naming object shown a prior card its identity windows
+    lacked?
+    - 0 of 525 / 527 objects, against a 10% threshold.
+    - This is structural: naming's prior cards are a subset of the windows'
+      prior cards.
+  - The fold needs a new per-occurrence admission field. The window's
+    existing `dk` field is empty on 70% of the members that naming admits
+    as reusable, and code may not map one signal onto the other.
+  - Projected costs:
+    - adding admission, heading and kind to the window: about 8–10 GPU-hours
+      per book in compact form;
+    - the naming work it would replace: about 400 GPU-hours.
+  - Objects that span several windows (about 14%) and existing entities keep
+    a heading call.
+  - The arm is being built behind a default-off `IDENTITY_WINDOW_NAMING` flag
+    and will be validated by replaying the dev chapters.
+- **C2, defer review of `context` claims: owner decision.**
+  - The editorial planner picked at least one context claim in 60% / 66% of
+    plans.
+  - About 30% of lead sentences cite only context claims.
+  - At Chapter 8, 13 / 11 listed pages have only context claims. They would
+    drop out of the index.
+- **C3, compile prose when a page is first viewed: owner decision.**
+  - 32–37% of editorial GPU time goes to pages the index hides at that
+    chapter.
+  - 40–46% goes to pages that are hidden or have fewer than 2 claims.
+  - Planner calls per chapter do not grow through Chapter 8. Rebuild slates
+    do grow, by about +0.5 to +1.0 claims per chapter.
+  - Adopting C3 would reverse the design brief's rule that opening a page
+    never invokes a model.
