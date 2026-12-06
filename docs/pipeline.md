@@ -662,6 +662,103 @@ blocked. The window shows the model that distinction, so the signal is its
 reconsideration (see the closed-loop controls in the design document). `0`
 records no rows. Existing rows stay; the reader flag below ignores them.
 
+##### Heading-collision review (`IDENTITY_HEADING_COLLISION_REVIEW`, default on in the batched arm)
+
+Runs inside the batched windows arm whenever `COMPONENT_KIND_REVIEW=0`, unless
+the flag is `0`, which restores the former partition. An explicit `1` beside
+the component-kind review is a configuration error
+(`IDENTITY_HEADING_COLLISION_REQUIRES_KIND_REVIEW_OFF`). It became the default
+after closed-loop run g (Chapters 1-8, against run f). Of its 9 joins, none
+merged two distinct entities, and duplicate index titles at Chapter 8 fell
+from 7 to 1. Router calls took about 1% of model time, including re-naming
+the joined entities. After naming, `identity-heading-collision.ts` selects
+pairs by exact heading equality (`identityText` normalization) and nothing
+else:
+
+- a new object whose heading equals the name of a prior one of its members
+  retrieved;
+- two objects of the chapter with equal headings, at least one of them new.
+
+A pair the windows already marked `different` is not asked; it is listed as
+`distinguished` in the trace. Every other pair of the chapter goes to the
+window model in one request: the pairs, the window meanings of up to six
+occurrences per side, the prior card, and the source blocks within three of
+each shown occurrence. The heading that selected a pair is not shown. For each
+pair the model describes what each side denotes, then answers `same`,
+`different` or `uncertain`. The request, its schema and the verdict
+application live in `identity-pair-judgment.ts`, shared with the
+meaning-reference review below.
+
+Only `same` adds a cmp row (marked with the heading-collision rationale, the
+side's description as its meaning) to the accepted window decisions, and only
+as the model's own direct judgment. Verdicts never chain:
+
+- Each routed entity (side a) with `same` verdicts joins exactly one target:
+  the one candidate it was judged the same as that does not itself join
+  something else in the same request. A routed entity judged the same as two
+  entities (`several_targets`), or whose target moves elsewhere without it
+  being judged against where it goes (`target_moves`), joins nothing.
+- The resulting group (target plus the routed entities joining it) is checked
+  as a whole. One prior at most (`two_priors`), and no window `different` row
+  and no pair-review `different` verdict inside it (`different`). On failure
+  none of the group's verdicts apply.
+
+Refused verdicts are reported as conflicts with these reasons; the outcome does
+not depend on pair order. `different` verdicts are passed on as constraints to
+the meaning-reference review. The window assembly then rebuilds the partition
+and accepted comparisons, and only components whose members changed are named
+again. The request, verdicts, joins, conflicts and reasons are an
+`identity_heading_collision` tool-trace entry, written when the chapter
+selected or distinguished any pair. The verdicts are cached under
+`.data/identity-heading-collision-cache/`. With the review off nothing runs; the
+identity-review module fingerprint still changes the review cache key.
+
+##### Meaning-reference review (`IDENTITY_MEANING_REFERENCE_REVIEW`, experimental, default off)
+
+Requires the heading-collision review: `COMPONENT_KIND_REVIEW=0` and
+`IDENTITY_HEADING_COLLISION_REVIEW` unset or `1` (configuration error
+`IDENTITY_MEANING_REFERENCE_REQUIRES_HEADING_COLLISION` otherwise), in the
+same arm (batched windows, naming).
+`routeIdentityPairs` in `identity-heading-collision.ts` runs it after the
+heading-collision review has applied its verdicts, on the entities that review
+left: a joined group is one entity with all its members, the prior it now
+continues and the union of its parts' names. `identity-meaning-reference.ts`
+selects a pair when a member of a new entity has a window meaning `m` that
+contains another entity's name as whole `identityText` tokens. The other
+entity is either a named entity of the chapter or a prior that a member
+retrieved (candidates or exact matches) and no entity continues. Its names
+are:
+
+- the naming heading, when naming marks it a name;
+- the prior card's name, when its name kind is name, alias, title or
+  translation;
+- the card's designations;
+- the member wordings that naming admitted as reusable.
+
+Extraction kinds must be equal, or identity and person. A pair that any window
+row (same, different or uncertain) already connects is not asked, and neither
+is one covering a pair the heading-collision review asked or found
+distinguished (a handle of each of its sides on the matching side, in either
+orientation). At most 24 pairs per chapter are asked, in source order. The rest
+are listed as `capped` in the trace.
+
+The request is the heading-collision request without the window meanings,
+since they are the cue that selected the pair. Its prompt names only the exact
+quote. Like the heading-collision request, and unlike the windows (which send
+`num_ctx` 131072), it sets no context size, so Ollama uses the loaded runner's
+context. Verdicts apply as above, with the heading-collision review's
+`different` verdicts as constraints: an entity the first review kept apart
+from another is never joined to it through a description of both. Added rows
+carry the meaning-reference rationale; errors use the
+`IDENTITY_MEANING_REFERENCE_` prefix. The trace entry is
+`identity_meaning_reference` (pairs, capped, request hash, verdicts, joins,
+conflicts and reasons). It is written for every chapter while the flag is on,
+with a null result when nothing was selected, so a missing entry means the flag
+was off. The verdicts are cached under
+`.data/identity-meaning-reference-cache/`. With the flag off, the
+heading-collision request and `identity-review.ts` are byte-identical to
+`12b7091`, so neither cache key changes.
+
 #### Component-kind review (`COMPONENT_KIND_REVIEW`, default on)
 
 `COMPONENT_KIND_POTION_SCOPE` defaults on. Only an accepted

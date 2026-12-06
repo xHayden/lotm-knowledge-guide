@@ -1495,3 +1495,163 @@ After `agent/trail-packs` merged, `readAuditBlob` returns
 `readTrailBlob(hash, directory)`. A memo test now serves an answer whose
 response blob exists only inside a sealed pack, and it fails with the former
 loose-only reader.
+
+## December 5, morning: heading collisions as an identity router (exp/heading-collision)
+
+- **Where run e's duplicate pages come from.** The window decides a
+  description ("elder brother", "medium-built figure", "golden retriever")
+  `new` with an empty `cmp`, although its own meaning names the entity
+  ("Klein's elder brother, Benson."). Naming then heads the new object with
+  that name. Run e's 13 duplicate-title groups by Chapter 8 (two Klein
+  Moretti, two Benson, three Melissa, Roselle Gustav, Annie, Susie, the Prime
+  Minister) all have this shape except one real namesake (Cabinet the
+  government vs a cabinet). The reviewed-duplicate record catches about half,
+  one chapter late, through a repair turn each time.
+- **Router.** Equal headings after naming (`identityText` equality) select a
+  pair; the window model answers same/different/uncertain; only same adds a
+  cmp row and the window assembly rebuilds the partition. Pairs the windows
+  already marked different are never asked. Flag
+  `IDENTITY_HEADING_COLLISION_REVIEW`, default off.
+- **Replay on run e (13 production pairs, 3 runs each, all unanimous).**
+  - v1 showed the shared heading. Every pair came back same, and so did 6 of 7
+    pairs the windows had kept apart, including a daughter's "Father" joined
+    to the Moretti siblings' father with an invented reason.
+  - v2 hides the heading and asks for each side's description before the
+    verdict. Production pairs: 10 correct joins (Klein, Benson, Melissa x3,
+    the notebook, the mirror persona, Annie, Susie, the Prime Minister), the
+    second notebook prior uncertain (one entity cannot continue two priors),
+    Roselle Gustav vs "the Consul of that era" now different (a miss: the
+    windows' own meaning called the Consul "the title Roselle held"), and the
+    specific coin joined to the copper-penny currency (doubtful by the scope
+    rules, though the windows later reported the same pair as a duplicate).
+  - Negatives: 22 window-different pairs sharing a word and a kind (brother
+    vs Klein, Southern vs Northern Continent, one- vs five-soli notes, two
+    revolver priors, district vs city, hats, lamps): 20 different, 2
+    uncertain, no join. Cabinet vs cabinet stayed different. The "Father"
+    pair still joins under v2; production never asks it because the windows
+    marked it different.
+- **Status.** Not adopted. Validation is a closed-loop run against run f:
+  duplicate titles, identity F1 against the frozen labels, and repairs.
+
+## December 5, afternoon: meaning references as a second router (exp/meaning-router, offline only)
+
+- **Shape.** Run f wrote a window meaning that named the entity, compared
+  nothing and decided the referent new: "Sir" for Zhou (f4), "The Fool" for
+  Zhou (f6). Heading equality cannot see these, because naming gives each one
+  its own heading.
+- **Rule.** A new object is paired with another object when its member's own
+  meaning contains that object's name as whole `identityText` tokens. Names
+  are a name heading, prior card names and designations, and reusable
+  admissions. Extraction kinds must be equal or identity/person, and no window
+  row may connect the pair. HC-owned pairs are skipped, and at most 24 are
+  asked per chapter. The request is the HC request without meanings. Flag
+  `IDENTITY_MEANING_REFERENCE_REVIEW`, default off. No model call was made.
+- **Selection on recorded runs (files only).** These counts are for the
+  combined configuration, which skips HC pairs:
+
+  | Run | Chapters | Pairs per chapter | Total | Without the HC skip |
+  | --- | --- | --- | --- | --- |
+  | e | 1–8 | 0, 0, 10, 9, 1, 7, 4, 2 | 33 | 42 |
+  | f | 1–8 | 1, 0, 2, 16, 11, 5, 5, 8 | 48 | 56 |
+  | g | 1–6 | 1, 0, 4, 14, 8, 3 | 30 | 36 |
+
+  The cap never bound; the largest chapter had 17. HC selected 13 pairs in
+  run e, 12 in run f and 7 in run g.
+- **Labels from source** (111 combined pairs):
+  - 24 same (3 of them reach a duplicate prior);
+  - 82 different;
+  - 2 policy (Zhou vs Klein, Chapter 1);
+  - 3 ambiguous.
+
+  About 22% are positives; HC's are about 85–90%. Negatives are a possessor
+  or interlocutor named in the meaning (mother/Melissa, mentor/Klein), a
+  container (square/streets, Feysac/Intis), a card and its deck, a chant and
+  its deity, and a coin and its currency.
+- **Covered:**
+  - f4/e4/g4 "Sir" → Zhou;
+  - f6/g6 "The Fool" → Zhou;
+  - a third e3 Melissa page ("Zhou Mingrui's sister");
+  - e7 Justice → Audrey;
+  - f7 Hanged Man and partner → Alger;
+  - Countess → Mrs. Hall;
+  - The Pritz → Pritz.
+
+  The e3 Melissa twins and e8/f8 Annie are selected only without the HC skip;
+  in the combined configuration HC owns them. MR does not cover:
+  - f7 Justice, which the windows compared;
+  - targets whose heading is provisional;
+  - pairs whose meaning names neither side (Prime Minister, the notebooks).
+- **Cost estimate.** One request per chapter, about 12–15 GPU seconds and
+  at most about 33. This is two to three times HC's cost per chapter, plus
+  re-naming for each join.
+- **Status.** Prototype only. A labeled battery and controls are in the
+  ignored `.data/replay-fixtures/meaning-reference-20261206/`. The next step
+  is a three-repeat replay, dev chapters first, with the combined HC+MR flags.
+
+## December 5, evening: independent review of the meaning router (exp/meaning-router, offline only)
+
+- **Found.** Two blockers in `b26b245`:
+  - Verdicts chained. "younger sister" judged the same as Klein and as a
+    Melissa page would have merged Klein and Melissa. A description judged the
+    same as two pages that HC had called different would have merged those
+    pages.
+  - MR selected on the pre-HC partition but applied after HC.
+- **Fixed.** Verdict application is now shared by both routers
+  (`identity-pair-judgment.ts`). A routed entity joins one target that does
+  not itself move. Several targets, a moving target, two priors, or a
+  window/pair-review `different` inside the group refuses the whole group,
+  with a recorded reason. Different verdicts constrain later routers. MR now
+  selects on the post-HC entities and requires the HC flag, which keeps
+  `identity-review.ts` and the flag-off cache keys byte-identical to `12b7091`.
+- **Trade-off.** f6 "The Fool" retrieves three duplicate Zhou priors. A same
+  verdict to more than one is now `several_targets` and joins nothing; before,
+  the first row won. The conflict is recorded in the trace, not routed.
+- **Tests.** An exhaustive property test over 3^6 verdict combinations, and
+  35 mutants (the reviewer's list plus new ones), all killed.
+- **Status.** Unchanged: prototype only. The preregistered three-repeat
+  battery is prepared and waits for the GPU.
+
+## December 6: closed-loop run g and the heading-collision default
+
+- **Run.** Run g repeated run f's configuration (batched windows, `decided`
+  requests, `COMPONENT_KIND_REVIEW=0`) with `IDENTITY_HEADING_COLLISION_REVIEW=1`
+  (code `12b7091`). It covered Chapters 1-8.
+- **Decision rule.** It was written while the run was in Chapter 4 and amended
+  twice before any score existed. It sits in the session scratchpad, and its
+  substance is recorded here.
+- **Router joins.** 9 in all: 8 correct and 1 doubtful (a coin joined into the
+  copper-penny currency, Ch2, an UNSEEN chapter). None merged two distinct
+  entities, no join chained through another, and no join crossed a
+  `different` judgment.
+  - Joins visible in the reader: the two deity chant phrases with their
+    deities (Ch5), and the maidservant with Annie (Ch8). Each removed a
+    duplicate page that run f had published.
+- **Scores against run f.**
+  - Reader B³ without reference singletons: 0.900 → 0.911. On the corrected
+    reference it rose by 0.018. Both are inside noise, so the result shows no
+    harm and no proven gain.
+  - Duplicate index titles at Ch8: 7 → 1.
+  - Wrong pairs, excluding the protagonist: 16 → 28 on the raw reference. 8 of
+    the extra pairs are Alger joined with The Hanged Man, which is correct
+    under the Dec 6 persona policy, and the corrected reference counts it as
+    fixed.
+- **Changes not caused by the router** (window drift, logged only).
+  - Fixed: Audrey/Justice, Alger/The Hanged Man, the crimson moon.
+  - Broken: Pritz Harbor + Oak Island, the tarot cards + Tarot or tarot
+    divination merges, and a truncated "Lettuce and Meat’" heading.
+- **Cost.** Router calls took 0.09% of model time, or 1.01% including the
+  re-naming of joined components.
+- **Adopted.** The review is now on by default in the batched arm whenever
+  `COMPONENT_KIND_REVIEW=0`. `0` restores the former partition. An explicit
+  `1` beside the kind review is a configuration error.
+  - The merge carries the meaning-router branch's shared apply step, so pair
+    verdicts never chain and `different` verdicts block joins.
+  - Run g had no chains and no `different` verdicts, so this step would have
+    applied the same 9 joins. HC requests are byte-identical to run g's.
+  - The meaning-reference review stays default off until its battery runs.
+- **Out of the router's reach (follow-ups).**
+  - An address entity, "Sir", was headed "Zhou Mingrui" in Ch6 and took
+    Ch7's Zhou Mingrui mentions. The router never pairs two components that
+    both continue earlier entities. Run f had the same defect.
+  - Run g reached `reader_ready` for Ch8, then exited 1 in postgres.js
+    teardown (`Cannot read properties of null (reading 'write')`).

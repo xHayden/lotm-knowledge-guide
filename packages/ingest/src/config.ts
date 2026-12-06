@@ -105,6 +105,19 @@ const environmentSchema = z.object({
   // duplicate-prior signals (reviewed_identity_duplicates), which the reader
   // identity index unions. "0" records none.
   IDENTITY_BATCHED_PRIOR_DUPLICATES: z.enum(["0", "1"]).optional(),
+  // Inside batched mode with COMPONENT_KIND_REVIEW=0, default on: after
+  // naming, ask the window model about each pair of entities whose headings
+  // are exactly equal (or a new entity named like a prior it retrieved); only
+  // its same verdict joins them, and a different verdict blocks any join
+  // between the two sides (identity-heading-collision.ts). "0" restores the
+  // former partition. "1" with COMPONENT_KIND_REVIEW on is a config error.
+  IDENTITY_HEADING_COLLISION_REVIEW: z.enum(["0", "1"]).optional(),
+  // Inside batched mode, experimental, default off: after the heading-collision
+  // review, ask the window model about each new entity whose own window meaning
+  // contains another entity's name (exact whole tokens, compatible kind, no
+  // window row); only its same verdict joins them, and the meaning is not shown
+  // (identity-meaning-reference.ts). Requires the heading-collision review.
+  IDENTITY_MEANING_REFERENCE_REVIEW: z.enum(["0", "1"]).optional(),
   // Inside batched mode: the window request shape. "decided" (default) sends
   // each window as one turn with a compact list of earlier decisions, so the
   // prompt is bounded by the chapter; "full" restores the growing v8
@@ -395,6 +408,21 @@ const environmentSchema = z.object({
       runtimeDefaults.embeddingDimensions as typeof readerEmbeddingDimensions,
     ),
 }).superRefine((environment, context) => {
+  const kindReviewOn = environment.COMPONENT_KIND_REVIEW !== "0";
+  if (environment.IDENTITY_HEADING_COLLISION_REVIEW === "1" && kindReviewOn) {
+    context.addIssue({
+      code: "custom",
+      path: ["IDENTITY_HEADING_COLLISION_REVIEW"],
+      message: "IDENTITY_HEADING_COLLISION_REQUIRES_KIND_REVIEW_OFF: IDENTITY_HEADING_COLLISION_REVIEW=1 runs only with COMPONENT_KIND_REVIEW=0.",
+    });
+  }
+  if (environment.IDENTITY_MEANING_REFERENCE_REVIEW === "1" && (environment.IDENTITY_HEADING_COLLISION_REVIEW === "0" || kindReviewOn)) {
+    context.addIssue({
+      code: "custom",
+      path: ["IDENTITY_MEANING_REFERENCE_REVIEW"],
+      message: "IDENTITY_MEANING_REFERENCE_REQUIRES_HEADING_COLLISION: IDENTITY_MEANING_REFERENCE_REVIEW=1 runs after the heading-collision review, which needs COMPONENT_KIND_REVIEW=0 and IDENTITY_HEADING_COLLISION_REVIEW unset or 1.",
+    });
+  }
   if (
     environment.LLM_CHAT_PROVIDER === "vercel-ai-gateway" &&
     !environment.AI_GATEWAY_API_KEY

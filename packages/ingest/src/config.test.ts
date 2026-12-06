@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseIngestionConfig } from "./config";
+import { identityHeadingCollisionReviewEnabled } from "./pipeline/identity-heading-collision";
 
 const requiredEnvironment = {
   SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
@@ -25,6 +26,29 @@ describe("ingestion chat provider configuration", () => {
     expect(parseIngestionConfig({ ...requiredEnvironment, IDENTITY_REVIEW_RECONSIDERATION: "0" }).IDENTITY_REVIEW_RECONSIDERATION).toBe("0");
     expect(parseIngestionConfig({ ...requiredEnvironment, IDENTITY_REVIEW_RECONSIDERATION: "1" }).IDENTITY_REVIEW_RECONSIDERATION).toBe("1");
     expect(() => parseIngestionConfig({ ...requiredEnvironment, IDENTITY_REVIEW_RECONSIDERATION: "disabled" })).toThrow();
+  });
+
+  it("runs the heading-collision review by default only where the kind review is off", () => {
+    const kindOff = { ...requiredEnvironment, COMPONENT_KIND_REVIEW: "0" };
+    expect(identityHeadingCollisionReviewEnabled(parseIngestionConfig(kindOff))).toBe(true);
+    expect(identityHeadingCollisionReviewEnabled(parseIngestionConfig({ ...kindOff, IDENTITY_HEADING_COLLISION_REVIEW: "1" }))).toBe(true);
+    expect(identityHeadingCollisionReviewEnabled(parseIngestionConfig({ ...kindOff, IDENTITY_HEADING_COLLISION_REVIEW: "0" }))).toBe(false);
+    expect(identityHeadingCollisionReviewEnabled(parseIngestionConfig(requiredEnvironment))).toBe(false);
+    expect(() => parseIngestionConfig({ ...requiredEnvironment, IDENTITY_HEADING_COLLISION_REVIEW: "1" }))
+      .toThrow(/IDENTITY_HEADING_COLLISION_REQUIRES_KIND_REVIEW_OFF/);
+  });
+
+  it("accepts the meaning-reference review only on top of the heading-collision review", () => {
+    const kindOff = { ...requiredEnvironment, COMPONENT_KIND_REVIEW: "0" };
+    expect(parseIngestionConfig(requiredEnvironment).IDENTITY_MEANING_REFERENCE_REVIEW).toBeUndefined();
+    expect(parseIngestionConfig({ ...requiredEnvironment, IDENTITY_MEANING_REFERENCE_REVIEW: "0" }).IDENTITY_MEANING_REFERENCE_REVIEW).toBe("0");
+    expect(parseIngestionConfig({ ...kindOff, IDENTITY_MEANING_REFERENCE_REVIEW: "1" }).IDENTITY_MEANING_REFERENCE_REVIEW).toBe("1");
+    expect(parseIngestionConfig({ ...kindOff, IDENTITY_HEADING_COLLISION_REVIEW: "1", IDENTITY_MEANING_REFERENCE_REVIEW: "1" })
+      .IDENTITY_MEANING_REFERENCE_REVIEW).toBe("1");
+    expect(() => parseIngestionConfig({ ...requiredEnvironment, IDENTITY_MEANING_REFERENCE_REVIEW: "1" }))
+      .toThrow(/IDENTITY_MEANING_REFERENCE_REQUIRES_HEADING_COLLISION/);
+    expect(() => parseIngestionConfig({ ...kindOff, IDENTITY_HEADING_COLLISION_REVIEW: "0", IDENTITY_MEANING_REFERENCE_REVIEW: "1" }))
+      .toThrow(/IDENTITY_MEANING_REFERENCE_REQUIRES_HEADING_COLLISION/);
   });
 
   it("retains explicit rollback for self-relationship observation routing", () => {
