@@ -1028,3 +1028,49 @@ which was bounded only through the ranked ids, so the join now states the
 chapter bound itself. All 16 mutants were killed, including three that drop a
 chapter bound. The migration was applied to a fresh restore of the clone. What still grows is listed in follow-ups ("Reader reads that
 still grow with the corpus").
+
+## December 6: same-text candidates inside one review (no collapse)
+
+An earlier analysis counted 1,002 of 2,750 component-review candidates (runs e
+and f, dev Chapters 3, 4, 6 and 8) that share their exact `readerText` with
+another candidate in the same review, and said their verdicts disagreed. The
+proposed fix was to collapse byte-identical candidates before review. The
+decision trail says no. Nothing was called and no database was written; the
+private analysis is in `.data/replay-fixtures/candidate-dedup-20261206/`.
+
+- **The count mixes two code lines.** The 1,002 reproduce exactly. 769 are in
+  run e, whose `v3` code (0290449, 050da0e) lacks `CLAIM_DEDUPE_BEFORE_REVIEW`.
+  Run e has 230 fully identical extra candidates. Run f (ce3c0c5, flag on)
+  has none, within a review or across a chapter. The flag removed 284
+  candidates in run f's dev chapters. That saved about 24 minutes, against
+  137 minutes of recorded review time.
+- **What is left is not duplication.** All 112 run f same-text groups (233
+  candidates) differ in a field the reviewer sees. 53 differ only in
+  epistemic status; the rest differ in claim kind (observation against
+  structured detail) or in detail fields. The subject never differs, because
+  entity components group by subject.
+- **The disagreements are the reviewer's job.** In inconsistent run f groups,
+  31 of 34 rejected status variants are rejected with a status reason, and 8
+  of 11 kind rejections with a shape reason. In run e, fully identical copies
+  in one review were never split (0 of 223 groups).
+- **The variants carry knowledge.** In 35 run f groups, the only accepted and
+  published variant came from `claim_recall` or `targeted_gleaning`, after the
+  primary variant was rejected (26 over status, 8 over kind). Collapsing or
+  suppressing those copies would lose published facts. Nothing was lost to
+  duplication otherwise. 24 groups publish the same sentence twice as
+  different shapes, which the publication skip keeps on purpose, and the
+  article shows it once.
+- **Where they come from.** 105 of the 121 extra candidates are recall or
+  gleaning members beside a primary member: recall restates a primary claim
+  with a changed status or shape. No group spans two extraction windows.
+- **Cost.** A new collapse would save nothing on `phase3-scale-fixes`. If
+  every remaining variant disappeared, review would save about 9 of 137
+  minutes (6.6%), at the price of the 35 facts above.
+
+Decisions: no collapse, no flag, no GPU battery. The review request stays as
+it is. 106 of 112 groups are already adjacent, and a "same text" cue would
+show the equality that selected the pair. The queued recall-copies screen
+calls a lost listed copy "excused". 29 of the 38 accepted rescue variants
+have that shape, so its excused losses must be checked against the rescue
+list before an arm is adopted. Runs must come from the phase3 lineage, because
+`v3` still reviews every exact copy.

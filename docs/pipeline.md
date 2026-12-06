@@ -1022,6 +1022,13 @@ reviewed once (gate `same_chapter_claim_identity_before_review`). In run e about
 19% of review slots were such copies, mostly `claim_recall` re-emissions, and
 the reviewer gave identical copies different verdicts in 11 of 432 groups. `0`
 reviews every copy and collapses only afterwards.
+Same-text candidates that survive this key are not collapsed, because they
+differ in a field the reviewer sees. In run f's dev chapters (3, 4, 6 and 8),
+none of the 233 remaining same-text candidates in one review was byte-identical.
+They differ in epistemic status, claim kind or detail fields, and the reviewer
+accepts the variant whose field fits. In 35 groups the only published variant
+came from recall or gleaning after the primary variant was rejected. See the
+[December 6 entry](./project-history.md#december-6-same-text-candidates-inside-one-review-no-collapse).
 With `IDENTITY_OWNS_MENTIONS`, there is no post-freeze entity canonicalization,
 designation deduplication, or orphan pruning: the identity owner's exact
 mentions survive even when all fact proposals are rejected. This includes
