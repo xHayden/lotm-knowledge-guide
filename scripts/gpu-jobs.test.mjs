@@ -254,6 +254,18 @@ describe.skipIf(process.platform !== "darwin")("gpu-jobs", { timeout: 20_000 }, 
     expect(existsSync(env.GPU_JOBS_LOCK)).toBe(true); // -k: the shared lock file is never unlinked
   });
 
+  // 269d939: the default lock was a hard-coded session scratchpad path. Without
+  // GPU_JOBS_LOCK it is now .data/gpu-jobs/gpu.lock under the runner's root. An
+  // empty queue drains without probing or taking any lock, so this never
+  // touches a real lock file even when the default is wrong.
+  test("without GPU_JOBS_LOCK, the lock is gpu.lock in the runner's own jobs directory", async () => {
+    delete env.GPU_JOBS_LOCK;
+    const { code, output } = await drain();
+    expect(code).toBe(0);
+    expect(output).toMatch(/queue drained/);
+    expect(output).toContain(`(jobs ${jobsDir()}, lock ${join(jobsDir(), "gpu.lock")})`);
+  });
+
   test("a job that takes the shared lock itself is failed as a self-deadlock, not left hanging", async () => {
     addJob("relocks", { command: ["lockf", "-k", env.GPU_JOBS_LOCK, "true"] });
     addJob("next");
