@@ -8,6 +8,7 @@ import {
   documents,
   sourceBlocks,
 } from "@lotm/db";
+import { auditRecord } from "@lotm/llm/audit";
 import { createClient } from "@supabase/supabase-js";
 import { and, eq, ne, or } from "drizzle-orm";
 import type { IngestionConfig } from "../config";
@@ -20,6 +21,7 @@ interface ImportResult {
   assets: number;
   placements: number;
   canonicalChapters: number;
+  siteChromeBlocks: number;
 }
 
 export async function importParsedEpub(
@@ -245,12 +247,32 @@ export async function importParsedEpub(
         .where(eq(books.id, book.id));
     });
 
+    // Dropped site chrome is not a source block, so the private decision
+    // trail keeps each one with its parsed coordinates. Its text also stays
+    // at those coordinates in documents.normalized_text.
+    auditRecord("source_site_chrome", {
+      texts: parsed.inspection.siteChromeTexts,
+      blockCount: parsed.inspection.siteChromeBlocks,
+      documents: parsed.documents
+        .filter((document) => document.siteChromeBlocks.length > 0)
+        .map((document) => ({
+          sourcePath: document.sourcePath,
+          canonicalChapter: document.canonicalChapter,
+          contentHash: document.contentHash,
+          blocks: document.siteChromeBlocks.map((block) => ({
+            ...block,
+            textHash: sha256(block.text),
+          })),
+        })),
+    });
+
     return {
       status: "imported",
       documents: parsed.inspection.spineDocuments,
       assets: parsed.inspection.imageAssets,
       placements: parsed.inspection.imagePlacements,
       canonicalChapters: parsed.inspection.canonicalChapters,
+      siteChromeBlocks: parsed.inspection.siteChromeBlocks,
     };
   } finally {
     await connection.end();

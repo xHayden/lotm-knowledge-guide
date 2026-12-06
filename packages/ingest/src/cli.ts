@@ -23,7 +23,7 @@ import { auditEntityResolution } from "./audit/entity-resolution";
 import { auditSemanticRetrieval } from "./audit/search-retrieval";
 import { auditTopicAdmission } from "./audit/topic-admission";
 import { importParsedEpub } from "./epub/importer";
-import { parseEpub } from "./epub/parser";
+import { parseEpub, parseEpubOptions } from "./epub/parser";
 import {
   ingestChapterRange,
   publishImportedImages,
@@ -114,7 +114,7 @@ async function main() {
     const sourcePath = fileURLToPath(
       new URL(config.BOOK_SOURCE, `file://${workspaceRoot}/`),
     );
-    return parseEpub(sourcePath);
+    return parseEpub(sourcePath, parseEpubOptions(config));
   };
 
   const executeCommand = () => auditScope({ context: { command, book: config.BOOK_SLUG } }, () =>

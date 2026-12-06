@@ -33,7 +33,9 @@ stored once. This is observation, not another semantic review or database.
   structural cleanup snapshots and diagnostics, and the
   publication plan's candidate → claim/entity/evidence mappings. A separate
   event follows transaction commit; a plan alone is not proof of publication.
-- Chapter source blocks, stored provenance version IDs, safe configuration
+- Chapter source blocks, the site-chrome blocks import dropped
+  (`source_site_chrome`; see [Source import](./pipeline.md#1-source-import)),
+  stored provenance version IDs, safe configuration
   knobs, and process-start implementation files (including dirty/untracked
   source), Git revision, lockfile and Node version. Article digest/recap
   generation also carries chapter/subject scope and an operation outcome.

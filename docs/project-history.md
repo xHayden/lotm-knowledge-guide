@@ -793,3 +793,33 @@ docs, and outside the replay harnesses and in-flight branches.
   cache fingerprint, so editing it rotates those caches. Several are also
   under in-flight branches or the joint gate. Batch them with the next
   change to each file.
+
+## December 6: the reader-site menu leaves the source (`agent/site-chrome`)
+
+Hayden's run-f reader pass at Chapter 8 showed "Discord" and "Read Comments"
+as entities, with 12 facts. The EPUB is a web export, and most chapters end
+with the reader site's two-link menu. Extraction saw the menu as story text.
+In the run e and f joint-gate freezes, 15 of 913 Chapter 1–8 referents are
+these menu items.
+
+- **Fix:** import drops site chrome before blocks are persisted (flag
+  `SOURCE_DROP_SITE_CHROME`, default on). A text is chrome when it is a list
+  item in the trailing list run of at least three documents and of more than
+  half of the spine. Each document drops only a trailing suffix of such items.
+  The rule uses no list of strings.
+- **Measured on the whole book:** exactly "Read Comments" and "Discord" are
+  dropped, 1,435 blocks each (1,422 chapters and 13 side stories). Chapters
+  contain no other list items, and every menu item links to the reader site's
+  comments page or chat invite. No menu is mid-chapter. End-of-document notes
+  follow the menu in 71 documents, and they stay. So do author's notes, which
+  are paragraphs.
+- **Stable IDs:** kept blocks keep their parsed IDs, order and code points;
+  only the dropped IDs are missing. With `0`, the parser output matches the
+  previous parser's digest exactly.
+- **Effect on a fresh run:** each chapter loses two blocks and about 40–120
+  characters per request that shows its tail. It also loses two referents,
+  which no longer need resolver, identity, kind, claim and review work, and no
+  longer compete for later chapters' candidate slots. Existing databases keep
+  the rows they imported. Recorded replay fixtures (joint gate, persona-join,
+  recall-copies, naming-continuation) still contain the menu blocks and
+  referents, so they no longer match a fresh run's source.
