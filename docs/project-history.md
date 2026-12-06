@@ -2604,3 +2604,37 @@ units).
 - **Decision.** No naming model swap. `exp/naming-model` stays unmerged. The
   remaining naming levers are request shape (`naming-shape`,
   `naming-table`), queued as GPU batteries.
+
+## December 6: spoiler differential for the two pending reader branches (no differences)
+
+Before merging `fix/reader-owner-heading-2` (076cd93) and `exp/page-claims-2`
+(385cba4), each reader surface at Chapter N was compared with the same view
+on the corpus truncated to Chapter N, for N = 1–8 on clones of runs g and f.
+Each branch was tested merged onto phase3 (1340e1a), with its flags on, and
+both were tested together.
+
+- **Surfaces compared:**
+  - index (heading, slug, importance, visibility);
+  - entity pages and permalinks, plus every known slug's URL resolution;
+  - graph and article Connections;
+  - suggest, keyword search, and semantic search on stored embeddings;
+  - mentions and images;
+  - the ask agent's `read_article` payload and the digest freshness check.
+- **Data.**
+  - Owner-heading rows were filled in from the recorded provenance: 461 in
+    g and 469 in f.
+  - No run has published page-join claims yet, so ten counterfactual joins
+    with invented text were inserted. They cover transmigration, a late
+    persona disclosure, `claimed` and unpublished candidates.
+- **Result.** 0 differences in all 7 configurations.
+  - The joins and heading changes really took effect: Chapter 7 shows 336
+    pages against 339, and 1–12 headings change per chapter.
+  - A mutant with the page-join chapter gate removed produced 172
+    differences across 11 surfaces at Chapter 6.
+- **Not covered.**
+  - The ingestion-side writers for joined pages (snapshots, digests,
+    historian cards) need a model run with `CLAIM_PAGE_JOIN_PREDICATES=1`.
+  - Not run: the live ask agent, chat history gating, and rendered HTML.
+- **Tool.** The differential script (`oracle2.mts`) is kept privately under
+  `.data/spoiler-differential-20261206/`, because its mutant output carries
+  source text. Committing a reusable version is a follow-up.
