@@ -6,10 +6,12 @@
  * truncated to Chapters <= N.
  *
  * No live database: a pg-proxy fake answers each query from the generated
- * corpus and applies only the chapter gate the query's own SQL states, so a
- * dropped or mis-bound gate shows up as a truncation difference. These pass
- * today; they guard channels verified against runs e and f (Chapters 1-8) by a
- * full-corpus vs truncated-corpus differential.
+ * corpus and evaluates the chapter gate exactly as the query's SQL states it
+ * (comparator, bound and any offset), or no gate when the SQL has none. It
+ * never substitutes a correct gate of its own, so a dropped, loosened or
+ * mis-bound gate shows up as a truncation difference, and SQL it cannot read
+ * fails the test. These pass today; they guard channels verified against runs
+ * e and f (Chapters 1-7) by a full-corpus vs truncated-corpus differential.
  */
 import fc from "fast-check";
 import { drizzle } from "drizzle-orm/pg-proxy";
@@ -21,6 +23,22 @@ import { createReaderScope } from "./scope";
 
 const MAX_CHAPTER = 8;
 const chapter = fc.integer({ min: 1, max: MAX_CHAPTER });
+
+type Gate = (rowChapter: number, at: number) => boolean;
+const COMPARE: Record<string, (left: number, right: number) => boolean> = {
+  "<=": (left, right) => left <= right,
+  "<": (left, right) => left < right,
+  "=": (left, right) => left === right,
+  ">=": (left, right) => left >= right,
+  ">": (left, right) => left > right,
+};
+const COMPARATOR = "(<=|<|=|>=|>)";
+const OFFSET = "(?: ([+-]) (\\d+))?";
+/** The gate `row <op> bound [+-] k` exactly as written. */
+const statedGate = (op: string, sign?: string, amount?: string): Gate => {
+  const offset = sign ? Number(`${sign}${amount}`) : 0;
+  return (rowChapter, at) => COMPARE[op]!(rowChapter, at + offset);
+};
 
 // ---------------------------------------------------------------------------
 // Public URLs (reader.artifact_slugs)
@@ -49,6 +67,41 @@ function truncateSlugCorpus(world: SlugCorpus, through: number): SlugCorpus {
   };
 }
 
+/**
+ * Reads the weight statement: its two correlated counts and the chapter gate
+ * each states. Throws on anything else, so a changed statement fails loudly
+ * rather than being answered by a guess.
+ */
+function weightCounts(statement: string) {
+  const counts: Array<{ table: "observations" | "entity_names"; gate: Gate }> = [];
+  const skeleton = statement.replace(/\s+/g, " ").trim().replace(
+    /\(select count\(\*\) from knowledge\.(observations|entity_names) (\w+) where ([^()]*)\)/g,
+    (_, table: "observations" | "entity_names", alias: string, where: string) => {
+      const gates: Gate[] = [];
+      let correlated = false;
+      for (const term of where.split(" and ")) {
+        if (term === `${alias}.entity_id = d.entity_id`) {
+          correlated = true;
+          continue;
+        }
+        const bound = term.match(new RegExp(`^${alias}\\.visible_from_chapter ${COMPARATOR} d\\.chapter${OFFSET}$`));
+        if (!bound) throw new Error(`unreadable weight condition: ${term}`);
+        gates.push(statedGate(bound[1]!, bound[2], bound[3]));
+      }
+      if (!correlated) throw new Error(`weight count not correlated to its entity: ${where}`);
+      counts.push({ table, gate: (rowChapter, at) => gates.every((gate) => gate(rowChapter, at)) });
+      return "{count}";
+    },
+  );
+  const expected =
+    "select d.entity_id, d.chapter, {count} + {count} as weight from (select distinct entity_id, " +
+    "visible_from_chapter as chapter from knowledge.entity_names where book_id = $1) d";
+  if (skeleton !== expected || counts.map(({ table }) => table).join() !== "observations,entity_names") {
+    throw new Error(`unreadable weight statement: ${skeleton}`);
+  }
+  return counts;
+}
+
 /** Fake answering projectArtifactSlugs' three statements; returns the projected slug per designation id. */
 async function projectSlugs(world: SlugCorpus) {
   const projected = new Map<string, string>();
@@ -61,18 +114,19 @@ async function projectSlugs(world: SlugCorpus) {
       };
     }
     if (sql.includes("knowledge.observations o")) {
-      // The weight of (entity, designation chapter). Gated as-of the
-      // designation's chapter only when the SQL says so for both counts.
-      const gated = (sql.match(/visible_from_chapter <= d\.chapter/g) ?? []).length >= 2;
+      // The weight of (entity, designation chapter): the sum of the two
+      // correlated counts, each under the gate its own SQL states.
+      const counts = weightCounts(sql);
       const keys = new Map<string, { entity: number; chapter: number }>();
       for (const row of world.designations) keys.set(`${row.entity}@${row.chapter}`, row);
       return {
         rows: [...keys.values()].map(({ entity, chapter: at }) => ({
           entity_id: `entity-${entity}`,
           chapter: at,
-          weight:
-            world.observations.filter((row) => row.entity === entity && (!gated || row.chapter <= at)).length +
-            world.designations.filter((row) => row.entity === entity && (!gated || row.chapter <= at)).length,
+          weight: counts.reduce((sum, { table, gate }) => {
+            const rows = table === "observations" ? world.observations : world.designations;
+            return sum + rows.filter((row) => row.entity === entity && gate(row.chapter, at)).length;
+          }, 0),
         })),
       };
     }
@@ -101,7 +155,18 @@ describe("public URL projection", () => {
         expect(full.get(designation.id)).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
         expect(full.get(designation.id)).toBe(truncated.get(designation.id));
       }
-    }), { numRuns: 300 });
+    }), {
+      numRuns: 300,
+      // Two "Klein"s tied at Chapter 1; only a Chapter 2 observation can break
+      // the tie. Any gate that lets it count at Chapter 1 moves the URL.
+      examples: [[{
+        designations: [
+          { id: "name-00", entity: 0, name: 0, chapter: 1 },
+          { id: "name-01", entity: 1, name: 0, chapter: 1 },
+        ],
+        observations: [{ entity: 1, chapter: 2 }],
+      }, 1]],
+    });
   });
 
   it("gives one URL per (entity, name) and never one URL to two entities", async () => {
@@ -137,12 +202,17 @@ function edgeDatabase(edges: readonly Edge[]) {
     if (!structured && !sql.includes('from "knowledge"."relationship_observations"')) {
       throw new Error(`unexpected edge query: ${sql}`);
     }
-    // Locate the parameter bound to "visible_from_chapter" <= $k, if any.
-    const bound = sql.match(/"visible_from_chapter" <= \$(\d+)/);
-    const through = bound ? Number(params[Number(bound[1]) - 1]) : Number.POSITIVE_INFINITY;
+    // The chapter gate exactly as stated against its bound parameter, if any.
+    const stated = [...sql.matchAll(new RegExp(`"visible_from_chapter" ${COMPARATOR} \\$(\\d+)(?!\\d)${OFFSET}(?!\\d| [-+*/])`, "g"))];
+    if (stated.length !== (sql.match(/visible_from_chapter/g) ?? []).length || stated.length > 1) {
+      throw new Error(`unreadable edge chapter gate: ${sql}`);
+    }
+    const [, op, index, sign, amount] = stated[0] ?? [];
+    const visible = op ? statedGate(op, sign, amount) : () => true;
+    const at = Number(params[Number(index) - 1]);
     const counts = new Map<string, { subject: number; object: number; count: number }>();
     for (const edge of edges) {
-      if (edge.structured !== structured || edge.chapter > through) continue;
+      if (edge.structured !== structured || !visible(edge.chapter, at)) continue;
       const key = `${edge.subject}:${edge.object}`;
       const current = counts.get(key) ?? { subject: edge.subject, object: edge.object, count: 0 };
       current.count += 1;
