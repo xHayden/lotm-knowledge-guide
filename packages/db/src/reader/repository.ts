@@ -32,8 +32,10 @@ import {
   structuredObservations,
 } from "../schema";
 import type {
+  ReaderContextualMention,
   ReaderEntityPage,
   ReaderImage,
+  ReaderObservation,
   ReaderRelationship,
   ReaderSearchResult,
   ReaderStructuredConnection,
@@ -42,13 +44,16 @@ import type {
 } from "./contracts";
 import { searchInputSchema } from "./contracts";
 import { createReaderScope, type ReaderScope } from "./scope";
+import {
+  presentReaderPageHeads,
+  resolveReaderPageIdentities,
+} from "./page-heads";
 import { loadReaderSearchPages } from "./search-pages";
 import { activeClaimSql } from "./eligibility";
 import { visibleEntityKindSql } from "./entity-kinds";
 import { isDescriptorDesignation } from "../designations";
 import {
   presentReaderTopics,
-  resolveReaderIdentityIndex,
   type ReaderIdentityIndex,
 } from "./identity";
 import {
@@ -87,7 +92,7 @@ export function contextMentionPredicate(input: {
 }
 
 /** The mention patterns of the names the Context channel matches: the heading and every reader-visible alias. */
-function contextMentionPatterns(
+export function contextMentionPatterns(
   heading: string,
   aliases: ReadonlyArray<{ name: string; kind: string | null }>,
 ) {
@@ -101,11 +106,11 @@ function contextMentionPatterns(
   ]);
 }
 
-function sqlArray(values: readonly string[], type: "uuid" | "text") {
+export function readerSqlArray(values: readonly string[], type: "uuid" | "text") {
   return sql`array[${sql.join(values.map((value) => sql`${value}`), sql`, `)}]::${sql.raw(type)}[]`;
 }
 
-function sourceParagraphSql() {
+export function readerSourceParagraphSql() {
   return sql<number | null>`
     case
       when ${sourceBlocks.kind} = 'paragraph' then (
@@ -664,27 +669,429 @@ export async function getEntityPageForEntity(
   return name ? getEntityPage(db, scope, name.slug) : null;
 }
 
+/**
+ * The row conditions `getEntityPage` reads a page's own facts and relations
+ * by, for the member entities `memberEntityIds`. Shared with the batched
+ * claim reads in `page-claims.ts`, which pass every page's members at once.
+ */
+export function entityPageOwnObservationConditions(
+  scope: ReaderScope,
+  memberEntityIds: readonly string[],
+) {
+  return and(
+    inArray(observations.entityId, [...memberEntityIds]),
+    eq(observations.publicationState, PUBLISHED),
+    lte(observations.visibleFromChapter, scope.chapter),
+    activeClaimSql("observation", observations.id),
+  );
+}
+
+export function entityPageOwnStructuredConditions(
+  scope: ReaderScope,
+  memberEntityIds: readonly string[],
+) {
+  return and(
+    inArray(structuredObservations.subjectEntityId, [...memberEntityIds]),
+    eq(structuredObservations.publicationState, PUBLISHED),
+    lte(structuredObservations.visibleFromChapter, scope.chapter),
+    activeClaimSql("structured_detail", structuredObservations.id),
+  );
+}
+
+/** A page's own facts' order (not total: ties are the database's choice). */
+export const entityPageObservationOrder = [
+  asc(observations.visibleFromChapter),
+  asc(observations.sequenceInChapter),
+  asc(observations.createdAt),
+] as const;
+
+export const entityPageStructuredOrder = [
+  asc(structuredObservations.visibleFromChapter),
+  asc(structuredObservations.sequenceInChapter),
+  asc(structuredObservations.createdAt),
+] as const;
+
+/** `getEntityPage`'s snapshot rows for an identity component, latest first. */
+export function entityPageSnapshotRows(
+  db: Database,
+  scope: ReaderScope,
+  memberEntityIds: readonly string[],
+) {
+  return db
+    .select({
+      id: entitySnapshots.id,
+      summary: entitySnapshots.summary,
+      keyPoints: entitySnapshots.keyPoints,
+      chapter: entitySnapshots.visibleFromChapter,
+      chapterUpdate: entitySnapshots.chapterUpdate,
+    })
+    .from(entitySnapshots)
+    .where(
+      and(
+        inArray(entitySnapshots.entityId, [...memberEntityIds]),
+        eq(entitySnapshots.publicationState, PUBLISHED),
+        lte(entitySnapshots.visibleFromChapter, scope.chapter),
+        activeClaimSql("snapshot", entitySnapshots.id),
+      ),
+    )
+    .orderBy(
+      desc(entitySnapshots.visibleFromChapter),
+      desc(entitySnapshots.createdAt),
+    );
+}
+
+/** The summary and key points an article shows: its latest snapshot's. */
+export function entityPageLatestSummary(
+  snapshot: ReadonlyArray<{ summary: string | null; keyPoints: string[] }>,
+): Pick<ReaderEntityPage, "summary" | "keyPoints"> {
+  return {
+    summary: snapshot[0]?.summary ?? null,
+    keyPoints: snapshot[0]?.keyPoints ?? [],
+  };
+}
+
+/** Every visible designation row of an identity component, `getEntityPage`'s alias rows. */
+export function entityPageAliasRows(
+  db: Database,
+  scope: ReaderScope,
+  memberEntityIds: readonly string[],
+) {
+  return db
+    .select({
+      id: entityNames.id,
+      entityId: entityNames.entityId,
+      name: entityNames.displayName,
+      kind: entityNames.nameKind,
+      chapter: entityNames.visibleFromChapter,
+    })
+    .from(entityNames)
+    .where(
+      and(
+        inArray(entityNames.entityId, [...memberEntityIds]),
+        eq(entityNames.publicationState, PUBLISHED),
+        lte(entityNames.visibleFromChapter, scope.chapter),
+        activeClaimSql("entity_name", entityNames.id),
+      ),
+    )
+    .orderBy(
+      asc(entityNames.visibleFromChapter),
+      asc(entityNames.createdAt),
+    );
+}
+
+/**
+ * The reader-visible aliases of a page: its designation rows without the
+ * descriptive/anaphoric ones, in the rows' order, as `page.aliases` lists them.
+ */
+export function entityPageReaderAliases(
+  aliasRows: ReadonlyArray<{
+    id: string;
+    name: string;
+    kind: string;
+    chapter: number;
+  }>,
+) {
+  return aliasRows
+    .filter((alias) => !isDescriptorDesignation(alias.name, alias.kind))
+    .map(({ id, name, kind, chapter }) => ({ id, name, kind, chapter }));
+}
+
+/**
+ * `getEntityPage`'s relationship rows: every visible relation with an
+ * endpoint among `memberEntityIds`, in chapter order (not total).
+ */
+export function entityPageRelationshipRows(
+  db: Database,
+  scope: ReaderScope,
+  memberEntityIds: readonly string[],
+) {
+  const members = [...memberEntityIds];
+  return db
+    .select({
+      id: relationshipObservations.id,
+      chapter: relationshipObservations.visibleFromChapter,
+      sequence: relationshipObservations.sequenceInChapter,
+      text: relationshipObservations.readerText,
+      quote: relationshipObservations.evidenceText,
+      sourceParagraph: readerSourceParagraphSql(),
+      importance: relationshipObservations.importance,
+      status: relationshipObservations.epistemicStatus,
+      predicate: relationshipObservations.predicate,
+      sourceLocator: relationshipObservations.sourceLocator,
+      subjectEntityId: relationshipObservations.subjectEntityId,
+      objectEntityId: relationshipObservations.objectEntityId,
+    })
+    .from(relationshipObservations)
+    .innerJoin(
+      evidenceSpans,
+      eq(evidenceSpans.id, relationshipObservations.evidenceSpanId),
+    )
+    .innerJoin(
+      sourceBlocks,
+      eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
+    )
+    .where(
+      and(
+        eq(relationshipObservations.bookId, scope.bookId),
+        eq(relationshipObservations.publicationState, PUBLISHED),
+        lte(
+          relationshipObservations.visibleFromChapter,
+          scope.chapter,
+        ),
+        activeClaimSql("relationship", relationshipObservations.id),
+        or(
+          inArray(relationshipObservations.subjectEntityId, members),
+          inArray(relationshipObservations.objectEntityId, members),
+        ),
+      ),
+    )
+    .orderBy(
+      asc(relationshipObservations.visibleFromChapter),
+      asc(relationshipObservations.sequenceInChapter),
+      asc(relationshipObservations.createdAt),
+    );
+}
+
+export type EntityPageRelationshipRow = Awaited<
+  ReturnType<typeof entityPageRelationshipRows>
+>[number];
+
+/** The other endpoint of a relation, seen from the page whose members are `identityEntityIds`. */
+export function entityPageRelatedEntityId(
+  relationship: Pick<
+    EntityPageRelationshipRow,
+    "subjectEntityId" | "objectEntityId"
+  >,
+  identityEntityIds: readonly string[],
+) {
+  return identityEntityIds.includes(relationship.subjectEntityId)
+    ? relationship.objectEntityId
+    : relationship.subjectEntityId;
+}
+
+/**
+ * One relationship row as the article lists it, or null when its other
+ * endpoint has no visible topic (`relatedById`, keyed by source entity).
+ */
+export function entityPageRelationship(
+  relationship: EntityPageRelationshipRow,
+  identityEntityIds: readonly string[],
+  relatedById: ReadonlyMap<string, ReaderTopic>,
+): ReaderRelationship | null {
+  const outgoing =
+    identityEntityIds.includes(relationship.subjectEntityId);
+  const relatedId = outgoing
+    ? relationship.objectEntityId
+    : relationship.subjectEntityId;
+  const relatedTopic = relatedById.get(relatedId);
+  if (!relatedTopic) return null;
+  const relationshipText =
+    relationship.text ?? relationship.predicate;
+  const identityKindValue =
+    relationship.sourceLocator.resolutionKind;
+  const identityKind =
+    identityKindValue === "same_referent" ||
+    identityKindValue === "renamed_designation" ||
+    identityKindValue === "evolving_state_name"
+      ? identityKindValue
+      : null;
+  return {
+    id: relationship.id,
+    chapter: relationship.chapter,
+    sequence: relationship.sequence,
+    text: relationshipText,
+    quote: relationship.quote,
+    sourceParagraph: relationship.sourceParagraph,
+    importance: relationship.importance,
+    status: relationship.status,
+    predicate: relationship.predicate,
+    direction: outgoing ? "outgoing" : "incoming",
+    relatedTopic,
+    identityKind,
+    relevance:
+      (relationship.importance === "critical"
+        ? 6
+        : relationship.importance === "notable"
+          ? 3
+          : 1) +
+      (relationship.status === "confirmed"
+        ? 2
+        : relationship.status === "observed"
+          ? 1
+          : 0),
+  };
+}
+
+/** The article's relationship order: most relevant, then latest, then by name. */
+export function compareEntityPageRelationships(
+  left: ReaderRelationship,
+  right: ReaderRelationship,
+) {
+  return (
+    right.relevance - left.relevance ||
+    right.chapter - left.chapter ||
+    left.relatedTopic.name.localeCompare(right.relatedTopic.name)
+  );
+}
+
+/** How many Context rows an article shows, and reads from each claim table. */
+export const entityPageContextualMentionLimit = 24;
+
+/** The Context columns `getEntityPage` reads from structured details. */
+export function entityPageStructuredContextFields() {
+  return {
+    id: structuredObservations.id,
+    chapter: structuredObservations.visibleFromChapter,
+    sequence: structuredObservations.sequenceInChapter,
+    text: structuredObservations.readerText,
+    quote: structuredObservations.evidenceText,
+    sourceParagraph: readerSourceParagraphSql(),
+    importance: structuredObservations.importance,
+    status: structuredObservations.epistemicStatus,
+    kind: structuredObservations.detailKind,
+    sourceEntityId: structuredObservations.subjectEntityId,
+  };
+}
+
+/** The Context columns `getEntityPage` reads from observations. */
+export function entityPageObservationContextFields() {
+  return {
+    id: observations.id,
+    chapter: observations.visibleFromChapter,
+    sequence: observations.sequenceInChapter,
+    text: observations.readerText,
+    quote: observations.evidenceText,
+    sourceParagraph: readerSourceParagraphSql(),
+    importance: observations.importance,
+    status: observations.epistemicStatus,
+    sourceEntityId: observations.entityId,
+  };
+}
+
+/**
+ * The Context row conditions besides "not the page's own claim": published,
+ * visible, active, and the text names the page (`mentionsPage`).
+ */
+export function entityPageStructuredContextConditions(
+  scope: ReaderScope,
+  mentionsPage: (readerText: AnyColumn) => SQL,
+) {
+  return [
+    eq(structuredObservations.publicationState, PUBLISHED),
+    lte(structuredObservations.visibleFromChapter, scope.chapter),
+    activeClaimSql(
+      "structured_detail",
+      structuredObservations.id,
+    ),
+    mentionsPage(structuredObservations.readerText),
+  ] as const;
+}
+
+export function entityPageObservationContextConditions(
+  scope: ReaderScope,
+  mentionsPage: (readerText: AnyColumn) => SQL,
+) {
+  return [
+    eq(observations.publicationState, PUBLISHED),
+    lte(observations.visibleFromChapter, scope.chapter),
+    activeClaimSql("observation", observations.id),
+    mentionsPage(observations.readerText),
+  ] as const;
+}
+
+/** A Context row as `entityPageObservationContextFields` reads it. */
+export type EntityPageObservationContextRow = ReaderObservation & {
+  sourceEntityId: string;
+};
+
+/** A Context row as `entityPageStructuredContextFields` reads it. */
+export type EntityPageStructuredContextRow = EntityPageObservationContextRow & {
+  kind: string;
+};
+
+/**
+ * An article's Context rows from each table's first rows: both lists in
+ * (chapter, sequence, id) order, cut to the limit.
+ */
+export function mergeEntityPageContextRows(
+  structuredContextualRows: readonly EntityPageStructuredContextRow[],
+  observationContextualRows: readonly EntityPageObservationContextRow[],
+) {
+  return [
+    ...structuredContextualRows.map((row) => ({
+      ...row,
+      sourceClaimKind: "structured_detail" as const,
+    })),
+    ...observationContextualRows.map((row) => ({
+      ...row,
+      kind: "observation",
+      sourceClaimKind: "observation" as const,
+    })),
+  ]
+    .sort(
+      (left, right) =>
+        left.chapter - right.chapter ||
+        left.sequence - right.sequence ||
+        left.id.localeCompare(right.id),
+    )
+    .slice(0, entityPageContextualMentionLimit);
+}
+
+/** The Context rows an article shows: those whose source has a visible topic. */
+export function entityPageContextualMentions(
+  contextualRows: ReturnType<typeof mergeEntityPageContextRows>,
+  contextNamesById: ReadonlyMap<string, ReaderTopic>,
+): ReaderContextualMention[] {
+  return contextualRows.flatMap((row) => {
+    const sourceTopic = contextNamesById.get(row.sourceEntityId);
+    if (!sourceTopic) return [];
+    return [{
+      ...row,
+      text: row.text,
+      sourceTopic,
+    }];
+  });
+}
+
+/**
+ * `{ summary, keyPoints }` of `getEntityPage(db, scope, slug)`, or null
+ * exactly when that page is null. It runs the page's own head steps and its
+ * snapshot statement and reads nothing else.
+ */
+export async function getEntityPageSummary(
+  db: Database,
+  scope: ReaderScope,
+  slug: string,
+): Promise<Pick<ReaderEntityPage, "summary" | "keyPoints"> | null> {
+  const identity = (await resolveReaderPageIdentities(db, scope, [slug])).get(
+    slug,
+  );
+  if (!identity) return null;
+  const [head, snapshot] = await Promise.all([
+    presentReaderPageHeads(db, scope, [identity]).then(
+      (heads) => heads.get(slug) ?? null,
+    ),
+    entityPageSnapshotRows(db, scope, identity.memberEntityIds),
+  ]);
+  if (!head) return null;
+  return entityPageLatestSummary(snapshot);
+}
+
 export async function getEntityPage(
   db: Database,
   scope: ReaderScope,
   slug: string,
 ): Promise<ReaderEntityPage | null> {
-  const resolved = await resolveReaderPageSourceName(db, scope, slug);
-  // A future slug and an unknown slug intentionally share this path.
-  if (!resolved) return null;
-
-  const identityIndex = await resolveReaderIdentityIndex(
-    db,
-    scope,
-    [resolved],
+  // The head steps are shared with the batched readers (page-heads.ts).
+  const identity = (await resolveReaderPageIdentities(db, scope, [slug])).get(
+    slug,
   );
-  const identityResolution = identityIndex.resolve(resolved.entityId);
-  const identityEntityIds = [...identityResolution.memberEntityIds];
-  const canonicalName = identityResolution.canonicalName;
-  if (!canonicalName) return null;
+  // A future slug and an unknown slug intentionally share this path.
+  if (!identity) return null;
+  const identityEntityIds = [...identity.memberEntityIds];
 
   const [
-    topic,
+    head,
     snapshot,
     aliasRows,
     observationRows,
@@ -692,66 +1099,11 @@ export async function getEntityPage(
     structuredConnectionRows,
     relationshipRows,
   ] = await Promise.all([
-    db
-      .select({
-        entityId: entityNames.entityId,
-        slug: entityNames.slug,
-        name: entityNames.displayName,
-        firstKnownChapter: entityNames.visibleFromChapter,
-        kind: visibleEntityKindSql(scope),
-      })
-      .from(entityNames)
-      .innerJoin(entities, eq(entities.id, entityNames.entityId))
-      .where(
-        and(
-          eq(entityNames.id, canonicalName.id),
-          eq(entityNames.publicationState, PUBLISHED),
-          lte(entityNames.visibleFromChapter, scope.chapter),
-          activeClaimSql("entity_name", entityNames.id),
-        ),
-      )
-      .limit(1),
-    db
-      .select({
-        id: entitySnapshots.id,
-        summary: entitySnapshots.summary,
-        keyPoints: entitySnapshots.keyPoints,
-        chapter: entitySnapshots.visibleFromChapter,
-        chapterUpdate: entitySnapshots.chapterUpdate,
-      })
-      .from(entitySnapshots)
-      .where(
-        and(
-          inArray(entitySnapshots.entityId, identityEntityIds),
-          eq(entitySnapshots.publicationState, PUBLISHED),
-          lte(entitySnapshots.visibleFromChapter, scope.chapter),
-          activeClaimSql("snapshot", entitySnapshots.id),
-        ),
-      )
-      .orderBy(
-        desc(entitySnapshots.visibleFromChapter),
-        desc(entitySnapshots.createdAt),
-      ),
-    db
-      .select({
-        id: entityNames.id,
-        name: entityNames.displayName,
-        kind: entityNames.nameKind,
-        chapter: entityNames.visibleFromChapter,
-      })
-      .from(entityNames)
-      .where(
-        and(
-          inArray(entityNames.entityId, identityEntityIds),
-          eq(entityNames.publicationState, PUBLISHED),
-          lte(entityNames.visibleFromChapter, scope.chapter),
-          activeClaimSql("entity_name", entityNames.id),
-        ),
-      )
-      .orderBy(
-        asc(entityNames.visibleFromChapter),
-        asc(entityNames.createdAt),
-      ),
+    presentReaderPageHeads(db, scope, [identity]).then(
+      (heads) => heads.get(slug) ?? null,
+    ),
+    entityPageSnapshotRows(db, scope, identityEntityIds),
+    entityPageAliasRows(db, scope, identityEntityIds),
     db
       .select({
         id: observations.id,
@@ -759,7 +1111,7 @@ export async function getEntityPage(
         sequence: observations.sequenceInChapter,
         text: observations.readerText,
         quote: observations.evidenceText,
-        sourceParagraph: sourceParagraphSql(),
+        sourceParagraph: readerSourceParagraphSql(),
         importance: observations.importance,
         status: observations.epistemicStatus,
       })
@@ -772,19 +1124,8 @@ export async function getEntityPage(
         sourceBlocks,
         eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
       )
-      .where(
-        and(
-          inArray(observations.entityId, identityEntityIds),
-          eq(observations.publicationState, PUBLISHED),
-          lte(observations.visibleFromChapter, scope.chapter),
-          activeClaimSql("observation", observations.id),
-        ),
-      )
-      .orderBy(
-        asc(observations.visibleFromChapter),
-        asc(observations.sequenceInChapter),
-        asc(observations.createdAt),
-      ),
+      .where(entityPageOwnObservationConditions(scope, identityEntityIds))
+      .orderBy(...entityPageObservationOrder),
     db
       .select({
         id: structuredObservations.id,
@@ -792,7 +1133,7 @@ export async function getEntityPage(
         sequence: structuredObservations.sequenceInChapter,
         text: structuredObservations.readerText,
         quote: structuredObservations.evidenceText,
-        sourceParagraph: sourceParagraphSql(),
+        sourceParagraph: readerSourceParagraphSql(),
         importance: structuredObservations.importance,
         status: structuredObservations.epistemicStatus,
         kind: structuredObservations.detailKind,
@@ -809,22 +1150,8 @@ export async function getEntityPage(
         sourceBlocks,
         eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
       )
-      .where(
-        and(
-          inArray(
-            structuredObservations.subjectEntityId,
-            identityEntityIds,
-          ),
-          eq(structuredObservations.publicationState, PUBLISHED),
-          lte(structuredObservations.visibleFromChapter, scope.chapter),
-          activeClaimSql("structured_detail", structuredObservations.id),
-        ),
-      )
-      .orderBy(
-        asc(structuredObservations.visibleFromChapter),
-        asc(structuredObservations.sequenceInChapter),
-        asc(structuredObservations.createdAt),
-      ),
+      .where(entityPageOwnStructuredConditions(scope, identityEntityIds))
+      .orderBy(...entityPageStructuredOrder),
     db
       .select({
         id: structuredObservations.id,
@@ -832,7 +1159,7 @@ export async function getEntityPage(
         sequence: structuredObservations.sequenceInChapter,
         text: structuredObservations.readerText,
         quote: structuredObservations.evidenceText,
-        sourceParagraph: sourceParagraphSql(),
+        sourceParagraph: readerSourceParagraphSql(),
         importance: structuredObservations.importance,
         status: structuredObservations.epistemicStatus,
         kind: structuredObservations.detailKind,
@@ -881,80 +1208,22 @@ export async function getEntityPage(
         asc(structuredObservations.sequenceInChapter),
         asc(structuredObservations.createdAt),
       ),
-    db
-      .select({
-        id: relationshipObservations.id,
-        chapter: relationshipObservations.visibleFromChapter,
-        sequence: relationshipObservations.sequenceInChapter,
-        text: relationshipObservations.readerText,
-        quote: relationshipObservations.evidenceText,
-        sourceParagraph: sourceParagraphSql(),
-        importance: relationshipObservations.importance,
-        status: relationshipObservations.epistemicStatus,
-        predicate: relationshipObservations.predicate,
-        sourceLocator: relationshipObservations.sourceLocator,
-        subjectEntityId: relationshipObservations.subjectEntityId,
-        objectEntityId: relationshipObservations.objectEntityId,
-      })
-      .from(relationshipObservations)
-      .innerJoin(
-        evidenceSpans,
-        eq(evidenceSpans.id, relationshipObservations.evidenceSpanId),
-      )
-      .innerJoin(
-        sourceBlocks,
-        eq(sourceBlocks.id, evidenceSpans.sourceBlockId),
-      )
-      .where(
-        and(
-          eq(relationshipObservations.bookId, scope.bookId),
-          eq(relationshipObservations.publicationState, PUBLISHED),
-          lte(
-            relationshipObservations.visibleFromChapter,
-            scope.chapter,
-          ),
-          activeClaimSql("relationship", relationshipObservations.id),
-          or(
-            inArray(
-              relationshipObservations.subjectEntityId,
-              identityEntityIds,
-            ),
-            inArray(
-              relationshipObservations.objectEntityId,
-              identityEntityIds,
-            ),
-          ),
-        ),
-      )
-      .orderBy(
-        asc(relationshipObservations.visibleFromChapter),
-        asc(relationshipObservations.sequenceInChapter),
-        asc(relationshipObservations.createdAt),
-      ),
+    entityPageRelationshipRows(db, scope, identityEntityIds),
   ]);
 
-  if (!topic[0]) return null;
-  const displayedTopic = await presentReaderTopics(db, scope, [
-    {
-      ...topic[0],
-      sourceName: topic[0].name,
-    },
-  ]);
-  const stableDisplayTopic = displayedTopic.topics[0];
-  if (!stableDisplayTopic) return null;
+  if (!head) return null;
+  const stableDisplayTopic = head.topic;
 
   // Descriptive/anaphoric designations ("the mysterious man", "Sir", "the
   // couple") stay in entity_names for coreference but are not reader-facing
   // names: drop them from the "also known as" list, the search name boost, and
   // the contextual-mention keys. The heading itself is chosen separately by
   // presentReaderTopics, so a descriptor can still be a last-resort heading.
-  const readerVisibleAliases = aliasRows.filter(
-    (alias) => !isDescriptorDesignation(alias.name, alias.kind),
-  );
+  const readerVisibleAliases = entityPageReaderAliases(aliasRows);
 
-  const memberEntityIdsSql = sqlArray(identityEntityIds, "uuid");
-  const mentionPatternsSql = sqlArray(
-    contextMentionPatterns(topic[0].name, aliasRows),
+  const memberEntityIdsSql = readerSqlArray(identityEntityIds, "uuid");
+  const mentionPatternsSql = readerSqlArray(
+    contextMentionPatterns(head.headingRow.name, aliasRows),
     "text",
   );
   const mentionsPage = (readerText: AnyColumn) =>
@@ -967,18 +1236,7 @@ export async function getEntityPage(
   const [structuredContextualRows, observationContextualRows] =
     await Promise.all([
       db
-        .select({
-          id: structuredObservations.id,
-          chapter: structuredObservations.visibleFromChapter,
-          sequence: structuredObservations.sequenceInChapter,
-          text: structuredObservations.readerText,
-          quote: structuredObservations.evidenceText,
-          sourceParagraph: sourceParagraphSql(),
-          importance: structuredObservations.importance,
-          status: structuredObservations.epistemicStatus,
-          kind: structuredObservations.detailKind,
-          sourceEntityId: structuredObservations.subjectEntityId,
-        })
+        .select(entityPageStructuredContextFields())
         .from(structuredObservations)
         .innerJoin(
           evidenceSpans,
@@ -1000,32 +1258,16 @@ export async function getEntityPage(
                   structuredObservations.subjectEntityId,
                   identityEntityIds,
                 ),
-            eq(structuredObservations.publicationState, PUBLISHED),
-            lte(structuredObservations.visibleFromChapter, scope.chapter),
-            activeClaimSql(
-              "structured_detail",
-              structuredObservations.id,
-            ),
-            mentionsPage(structuredObservations.readerText),
+            ...entityPageStructuredContextConditions(scope, mentionsPage),
           ),
         )
         .orderBy(
           asc(structuredObservations.visibleFromChapter),
           asc(structuredObservations.sequenceInChapter),
         )
-        .limit(24),
+        .limit(entityPageContextualMentionLimit),
       db
-        .select({
-          id: observations.id,
-          chapter: observations.visibleFromChapter,
-          sequence: observations.sequenceInChapter,
-          text: observations.readerText,
-          quote: observations.evidenceText,
-          sourceParagraph: sourceParagraphSql(),
-          importance: observations.importance,
-          status: observations.epistemicStatus,
-          sourceEntityId: observations.entityId,
-        })
+        .select(entityPageObservationContextFields())
         .from(observations)
         .innerJoin(
           evidenceSpans,
@@ -1041,36 +1283,19 @@ export async function getEntityPage(
             identityEntityIds.length === 1
               ? ne(observations.entityId, identityEntityIds[0] as string)
               : notInArray(observations.entityId, identityEntityIds),
-            eq(observations.publicationState, PUBLISHED),
-            lte(observations.visibleFromChapter, scope.chapter),
-            activeClaimSql("observation", observations.id),
-            mentionsPage(observations.readerText),
+            ...entityPageObservationContextConditions(scope, mentionsPage),
           ),
         )
         .orderBy(
           asc(observations.visibleFromChapter),
           asc(observations.sequenceInChapter),
         )
-        .limit(24),
+        .limit(entityPageContextualMentionLimit),
     ]);
-  const contextualRows = [
-    ...structuredContextualRows.map((row) => ({
-      ...row,
-      sourceClaimKind: "structured_detail" as const,
-    })),
-    ...observationContextualRows.map((row) => ({
-      ...row,
-      kind: "observation",
-      sourceClaimKind: "observation" as const,
-    })),
-  ]
-    .sort(
-      (left, right) =>
-        left.chapter - right.chapter ||
-        left.sequence - right.sequence ||
-        left.id.localeCompare(right.id),
-    )
-    .slice(0, 24);
+  const contextualRows = mergeEntityPageContextRows(
+    structuredContextualRows,
+    observationContextualRows,
+  );
   const contextEntityIds = [
     ...new Set(contextualRows.map((row) => row.sourceEntityId)),
   ];
@@ -1093,9 +1318,7 @@ export async function getEntityPage(
     ...new Set(
       [
         ...relationshipRows.map((relationship) =>
-          identityEntityIds.includes(relationship.subjectEntityId)
-            ? relationship.objectEntityId
-            : relationship.subjectEntityId,
+          entityPageRelatedEntityId(relationship, identityEntityIds),
         ),
         ...structuredRelatedIds,
       ],
@@ -1107,52 +1330,15 @@ export async function getEntityPage(
   const relatedById = presentedRelatedNames.bySourceEntityId;
   const relationships: ReaderRelationship[] = relationshipRows.flatMap(
     (relationship) => {
-      const outgoing =
-        identityEntityIds.includes(relationship.subjectEntityId);
-      const relatedId = outgoing
-        ? relationship.objectEntityId
-        : relationship.subjectEntityId;
-      const relatedTopic = relatedById.get(relatedId);
-      if (!relatedTopic) return [];
-      const relationshipText =
-        relationship.text ?? relationship.predicate;
-      const identityKindValue =
-        relationship.sourceLocator.resolutionKind;
-      const identityKind =
-        identityKindValue === "same_referent" ||
-        identityKindValue === "renamed_designation" ||
-        identityKindValue === "evolving_state_name"
-          ? identityKindValue
-          : null;
-      return [
-        {
-          id: relationship.id,
-          chapter: relationship.chapter,
-          sequence: relationship.sequence,
-          text: relationshipText,
-          quote: relationship.quote,
-          sourceParagraph: relationship.sourceParagraph,
-          importance: relationship.importance,
-          status: relationship.status,
-          predicate: relationship.predicate,
-          direction: outgoing ? "outgoing" : "incoming",
-          relatedTopic,
-          identityKind,
-          relevance:
-            (relationship.importance === "critical"
-              ? 6
-              : relationship.importance === "notable"
-                ? 3
-                : 1) +
-            (relationship.status === "confirmed"
-              ? 2
-              : relationship.status === "observed"
-                ? 1
-                : 0),
-        },
-      ];
+      const listed = entityPageRelationship(
+        relationship,
+        identityEntityIds,
+        relatedById,
+      );
+      return listed ? [listed] : [];
     },
   );
+
   const structuredConnections: ReaderStructuredConnection[] =
     structuredConnectionRows.flatMap((detail) => {
       if (!detail.relatedEntityId) return [];
@@ -1215,6 +1401,8 @@ export async function getEntityPage(
     });
   }
 
+  const latestSummary = entityPageLatestSummary(snapshot);
+
   // V2 keeps the source-attested designation in historical prose. Navigation to
   // the canonical object belongs to explicit entity-bound connections, not a
   // case-insensitive string rewrite of the prose. The
@@ -1229,7 +1417,7 @@ export async function getEntityPage(
       snapshot[0]?.summary
         ? "generated"
         : "evidence_fallback",
-    summary: snapshot[0]?.summary ?? null,
+    summary: latestSummary.summary,
     summaryChapter: snapshot[0]?.chapter ?? null,
     // Rows arrive DESC with possible same-chapter revisions. First-wins per
     // chapter keeps the latest snapshot (a naive Map would keep the LAST set,
@@ -1245,7 +1433,7 @@ export async function getEntityPage(
       }
       return history.reverse();
     })(),
-    keyPoints: snapshot[0]?.keyPoints ?? [],
+    keyPoints: latestSummary.keyPoints,
     aliases: readerVisibleAliases,
     observations: observationRows,
     structuredDetails: structuredRows,
@@ -1255,21 +1443,11 @@ export async function getEntityPage(
         right.chapter - left.chapter ||
         left.relatedTopic.name.localeCompare(right.relatedTopic.name),
     ),
-    relationships: relationships.slice().sort(
-      (left, right) =>
-        right.relevance - left.relevance ||
-        right.chapter - left.chapter ||
-        left.relatedTopic.name.localeCompare(right.relatedTopic.name),
+    relationships: relationships.slice().sort(compareEntityPageRelationships),
+    contextualMentions: entityPageContextualMentions(
+      contextualRows,
+      contextNamesById,
     ),
-    contextualMentions: contextualRows.flatMap((row) => {
-      const sourceTopic = contextNamesById.get(row.sourceEntityId);
-      if (!sourceTopic) return [];
-      return [{
-        ...row,
-        text: row.text,
-        sourceTopic,
-      }];
-    }),
     chapterUpdates: [...chapterUpdatesByChapter.values()],
   };
 }
@@ -1428,7 +1606,7 @@ export async function getReaderPagesWithContent(
         resolution.canonicalName!.displayName,
         aliasRows.filter((row) => memberSet.has(row.entityId)),
       );
-      return sql`(${pageId}::text, ${sqlArray(resolution.memberEntityIds, "uuid")}, ${sqlArray(patterns, "text")})`;
+      return sql`(${pageId}::text, ${readerSqlArray(resolution.memberEntityIds, "uuid")}, ${readerSqlArray(patterns, "text")})`;
     }),
     sql`, `,
   )}) as context_page(page_id, member_ids, mention_patterns)`;
