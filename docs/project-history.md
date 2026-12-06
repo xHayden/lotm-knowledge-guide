@@ -878,3 +878,72 @@ more. No model request, candidate list or published row changed.
   - *Historian probe:* it has no exact sublinear form. Its result also
     depends on scan order wherever embeddings tie (18% of run f's
     documents).
+
+## December 6: architecture research (runtime, storage, identity, orchestration)
+
+Four research agents looked for outside technology that could solve the
+scale problems. Each read the "we don't need this" essay first and had to
+name what not to adopt. They made no model calls. Measurements came from
+recorded traces, the read-only run f clone, and a copied trail sample. The
+private reports are in the session scratchpad. What they concluded:
+
+- **Inference runtime.** The M4 Max (40-core GPU) already runs the levers
+  people usually hope for.
+  - Ollama.app 0.40.19 loads inkling's own draft head: 3.45–4.0 tokens per
+    target pass, 0.77–0.81 acceptance.
+  - Greedy decode stays exact across draft depths.
+  - The 2,048-token prefix checkpoint is deliberate. Inkling opts into
+    `AlignPrefillToSnapshots`, so a cached state is reused only where a
+    cold prefill would also end a batch. No setting changes it.
+  - Prefill runs at about 570–650 tok/s.
+  - Runtime changes are worth only about 1.12–1.3× combined. Two are
+    candidates, both needing an exactness-gated replay before use: the
+    0.40.22 upgrade and upstream message-boundary restore points (an open
+    PR).
+  - **Do not adopt:** switching runtimes (mlx-lm, llama.cpp, LM Studio,
+    oMLX), turning off prefill alignment, parallel slots, prompt-lookup
+    drafting, or jump-forward decoding.
+  - The large levers are request shape. Naming is 54% of prefill minutes,
+    and component-review thinking is 104 of 319 decode minutes.
+- **Storage.** No new service or database is needed.
+  - Per-chapter trail packs (1 MiB zstd blocks plus a SQLite index) cut a
+    copied session 15.4×, with 0.4 ms random reads and exact bytes. They
+    are being built on `agent/trail-packs`.
+  - Neither vector query uses the HNSW index. If one ever did,
+    `ef_search=40` would silently return 40 of 200 rows. Dropping the
+    index and adding a total order is on `agent/retrieval-order`.
+  - For a reader at 1,430 chapters: render page versions when a chapter is
+    published, keyed by (entity, from-chapter). Only 75–145 pages change per
+    chapter. A later retraction changes earlier chapters, so a stored
+    version must be re-rendered from the affected claim's chapter onward.
+  - **Do not adopt:** pg_ivm, Materialize, Feldera/DBSP, Dolt, temporal-table
+    extensions, DuckDB, or per-file compression of the trail.
+- **Identity.** The useful work is entity-resolution and noisy-oracle
+  research, not literary coreference.
+  - Off-the-shelf book coreference scores 41–47 CoNLL-F1 and models no
+    personas, so **do not adopt** it, even as a router.
+  - Questions about a set beat pairwise questions (ComEM: 81.6 against
+    64.0 F1, at about a third of the cost).
+  - A conflict between same and different verdicts is a mechanical graph
+    fact, but resolving it is a judgment. Run f has a real case: a "Sir" and
+    Zhou judged different in Chapter 6 are joined through "The Fool".
+    Under the persona policy the chain is right and the verdict is wrong,
+    so neither "different wins" nor "same wins" is safe as a code rule.
+  - Next design: one identity component review per chapter. It would
+    replace the heading-collision and meaning-reference pair calls, show
+    conflict witnesses, and add a transitivity repair turn. A second
+    candidate is reveal-aware scoring.
+- **Orchestration.** The pipeline is already a chapter-level durable
+  workflow: one transaction per chapter, a compare-and-set cursor, and
+  resume at the next chapter.
+  - The loss is cache semantics. Caches key on source-file fingerprints, so
+    any edit rotates them. The identity-review key includes a per-call
+    random candidate-set UUID, so every restart re-asks the model for the
+    whole identity review.
+  - A memo keyed on the exact request bytes and the runtime identity is
+    being built in shadow mode on `agent/request-memo`.
+  - **Do not adopt:** DBOS, Temporal, Restate, Inngest, Hatchet, pg-boss,
+    graphile-worker, or OpenTelemetry/Langfuse/Phoenix as a replacement
+    for the trail.
+  - FileVault means that, after a power loss, nothing resumes until someone
+    logs in.

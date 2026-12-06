@@ -257,3 +257,27 @@ joint gate.
 - The chat ownership boundary and the two-question resume race are pinned by
   `src/lib/chats.db.test.ts` against the real database.
 - Timestamp column helpers are shared (`packages/db/src/schema/helpers.ts`).
+
+## Architecture research leads not yet started (December 6)
+
+- **Ollama 0.40.22.** Release notes claim decode +7–13% and prefill +3%.
+  - Exactness risks: router drift, a 4-bit vocabulary head on
+    unconstrained turns, and an upstream report that inkling's prompt cache
+    is not reused on 0.40.21.
+  - Adopt only after a recorded-corpus replay is 100% byte-identical on
+    repeat and keeps cache reuse.
+- **Message-boundary restore points.** These are in upstream Ollama PR
+  #20056, which is open. Offline replay of the recorded request order
+  predicts 19–26% fewer uncached prefill tokens, and 36% on component
+  review.
+  - Wait for upstream rather than carry a fork, unless a cold-against-cached
+    byte-identity check passes on 40 of 40 sampled requests and model time
+    falls at least 5%.
+- **Render page versions on publish.** Key them by (entity, from-chapter),
+  store them in regenerable `reader.*` tables, and re-render from the
+  affected chapter onward when a retraction, reviewed duplicate or digest
+  changes. This removes read-time scaling and the snapshot rebuild of
+  never-snapshotted pages.
+- **launchd job runner.** One job directory, the existing `lockf` GPU lock,
+  and a `pmset -g ps` mains-power check, replacing the pid-chained queue
+  scripts.
