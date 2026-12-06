@@ -228,11 +228,16 @@ export async function auditOperation<T>(operation: string, input: unknown, run: 
   });
 }
 
-/** Safe configuration provenance: explicit knobs, never arbitrary environment/config objects. */
+/**
+ * Safe configuration provenance: explicit knobs, never arbitrary environment/config objects.
+ * A knob is an upper-case key that names no credential, whose value is a 0/1 flag or a short
+ * lower-case enum label ("low", "decided", "shadow"). Run g's COMPONENT_REVIEW_THINK=low and
+ * IDENTITY_BATCHED_REQUEST=decided were missing from its trail when only 0/1 counted.
+ */
 export function auditConfiguration(config: Record<string, unknown>) {
   return Object.fromEntries(Object.entries(config).filter(([key, value]) =>
-    (typeof value === "string" && ["0", "1"].includes(value) && /^[A-Z][A-Z_0-9]+$/.test(key)
-      && !/KEY|SECRET|PASSWORD|TOKEN/.test(key))
+    (typeof value === "string" && (["0", "1"].includes(value) || /^[a-z][a-z0-9_-]{0,23}$/.test(value))
+      && /^[A-Z][A-Z_0-9]+$/.test(key) && !/KEY|SECRET|PASSWORD|TOKEN|URL|DSN/.test(key))
     || ["LLM_CHAT_PROVIDER", "OLLAMA_EXTRACTION_MODEL", "OLLAMA_VISION_MODEL", "OLLAMA_EMBEDDING_MODEL",
       "OLLAMA_EMBEDDING_DIMENSIONS", "AI_GATEWAY_MODEL", "AI_GATEWAY_REASONING_EFFORT",
       "BOOK_SLUG", "INGEST_TARGET_CHAPTER", "JEV_SHADOW_THROUGH_CHAPTER", "JEV_SHADOW_CHAPTER_REQUEST_BYTES"].includes(key),

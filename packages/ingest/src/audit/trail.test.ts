@@ -259,8 +259,12 @@ describe("durable decision trail", { timeout: 30_000 }, () => {
   });
 
   it("omits credentials from configuration and preserves structured error causes", () => {
-    const configuration = auditConfiguration({ ...config, DATABASE_URL: "postgres://secret", RESOLVER_CARD_V2: "1", SUPABASE_SERVICE_ROLE_KEY: "1", SECRET: "0" });
+    const configuration = auditConfiguration({ ...config, DATABASE_URL: "postgres://secret", RESOLVER_CARD_V2: "1", SUPABASE_SERVICE_ROLE_KEY: "1", SECRET: "0",
+      COMPONENT_REVIEW_THINK: "low", IDENTITY_BATCHED_REQUEST: "decided", SOME_API_TOKEN: "abc", WEBHOOK_URL: "hooks", MIXED_VALUE: "Low Value", LONG_VALUE: "a".repeat(30) });
     expect(configuration.RESOLVER_CARD_V2).toBe("1");
+    expect(configuration.COMPONENT_REVIEW_THINK).toBe("low");
+    expect(configuration.IDENTITY_BATCHED_REQUEST).toBe("decided");
+    for (const key of ["SOME_API_TOKEN", "WEBHOOK_URL", "MIXED_VALUE", "LONG_VALUE", "SECRET", "SUPABASE_SERVICE_ROLE_KEY"]) expect(configuration).not.toHaveProperty(key);
     expect(configuration).not.toHaveProperty("AI_GATEWAY_API_KEY");
     expect(configuration).not.toHaveProperty("DATABASE_URL");
     const error = new Error("WRAPPED", { cause: { rows: [{ candidateId: "c1", problem: "private detail" }], headers: { authorization: "secret" } } });
