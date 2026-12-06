@@ -1036,12 +1036,15 @@ Reader headings use this chapter-gated hierarchy:
 2. otherwise latest visible designation.
 
 A persona joins its bearer's page (Hayden's policy, December 6 2026), so when
-a joined component has a member of any kind other than `identity` with a
-visible primary name, the names of `identity`-kind members (personas, code
-names) leave the heading pool and stay on the page as secondary names. The
-page then takes the bearer's entity ID and kind. A persona whose bearer has no
-primary name yet can still head. The kind is the chapter-visible kind the
-model assigned. `READER_PERSONA_HEADING=0` restores the plain hierarchy.
+a joined component has a `person`-kind member with a visible primary name that
+could head a page on its own (reviewed, or not a descriptor), the names of
+`identity`-kind members (personas, code names) leave the heading pool and stay
+on the page as secondary names. The page then takes the bearer's entity ID,
+kind and URL. A persona whose bearer has no such name yet can still head. The
+kind is the chapter-visible kind the model assigned. Switching the flag changes
+those pages' entity IDs, so their digests and their neighbours' digests are
+regenerated on next view. `READER_PERSONA_HEADING=0` restores the plain
+hierarchy.
 
 Names from runs whose stored model configuration has
 `identityReviewObjectNaming=true` keep the owner's name kind at publication.

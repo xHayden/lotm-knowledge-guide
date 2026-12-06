@@ -154,6 +154,36 @@ describe("persona names under a joined bearer (READER_PERSONA_HEADING)", () => {
     expect(resolution?.canonicalName).toEqual(fool);
   });
 
+  it("does not treat a legacy descriptor 'name' as a bearer's primary name", () => {
+    const mysterious = withKind(
+      designation("myst", "zhou-entity", "the mysterious man", 3, "name", 4),
+      "person",
+    );
+    const resolution = selectReaderIdentityPolicyWithinComponent(
+      "lord-of-the-mysteries",
+      8,
+      members,
+      [mysterious, fool],
+    );
+    expect(resolution?.canonicalName).toEqual(fool);
+  });
+
+  it("only a person-kind member counts as the bearer", () => {
+    for (const kind of ["unknown", "organization"]) {
+      const other = withKind(
+        designation("other", "zhou-entity", "Tarot Club", 5, "name", 4),
+        kind,
+      );
+      const resolution = selectReaderIdentityPolicyWithinComponent(
+        "lord-of-the-mysteries",
+        8,
+        members,
+        [other, fool],
+      );
+      expect(resolution?.canonicalName).toEqual(fool);
+    }
+  });
+
   it("ignores a bearer name the reader cannot see yet", () => {
     const resolution = selectReaderIdentityPolicyWithinComponent(
       "lord-of-the-mysteries",
