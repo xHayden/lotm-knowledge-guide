@@ -590,6 +590,27 @@ candidates and `mustCompare` handles. The arm is part of the cache key and
 provenance. Window handles are request-local (`r1..`, `p1..`)
 and map one-to-one onto the review's `rN` and shared `pN` handles.
 
+A window's `priorDistinctions` are the chapter's recorded distinctions
+between two priors it shows (`windowDistinctionsFor`), in chapter order
+(latest chapter first). The historian reads distinctions only within one
+referent's candidate set of at most 8, so the list is bounded by the chapter,
+at most 28 rows per referent, not by the corpus; a growing corpus only fills
+that ceiling. `IDENTITY_WINDOW_DISTINCTION_CAP=1` (experimental, default off)
+shows at most 128 rows. Over the cap it keeps, in order: namesake rows (both
+priors exact-name priors of one referent decided in the window), rows whose
+two priors were retrieved for one referent decided in the window, then the
+rest, each group in chapter order, and renders the kept rows in chapter order.
+At or below the cap the list is unchanged. No stored distinction is touched;
+only what a window shows is selected. The flag enters the request arm
+(`distinctionCap`), so it is part of the cache key, the trace and the
+provenance only when `1`. Every recorded window of runs e, f and g,
+Chapters 1–8 (at most 85 rows), rebuilds byte-identically with it on: 132 of
+132 message hashes, and the wire bytes of all 88 f and g windows
+(`prove-bytes.mjs` in the ignored
+`.data/identity-batched-eval/distinction-cap-proof-20261206/`). Because no
+recorded window reaches the cap, the selection itself has no model
+validation yet (see the follow-up register).
+
 The model writes every meaning, comparison verdict and new/unresolved choice.
 Mechanical checks in `identity-batched-core.ts` (`windowIssues`) route these
 violations back to the model as repair turns, never as decisions:

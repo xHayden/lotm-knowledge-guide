@@ -255,6 +255,8 @@ export function exactPriorsFor(chapter: FrozenChapter, referent: FrozenReferent)
  */
 export type RequestArm = {
   consolidate?: boolean; compact?: boolean; decidedList?: boolean; sparseCmp?: boolean;
+  /** IDENTITY_WINDOW_DISTINCTION_CAP=1: at most maxWindowDistinctions priorDistinctions rows (windowDistinctionsFor). */
+  distinctionCap?: boolean;
   /** IDENTITY_MUST_COMPARE_CAP=0: list every earlier identical-text referent (former behavior). */
   uncappedMustCompare?: boolean;
 };
@@ -325,6 +327,57 @@ export function chapterDistinctions(links: readonly FrozenDistinction[]): Frozen
   });
 }
 
+/**
+ * IDENTITY_WINDOW_DISTINCTION_CAP (default off): the most priorDistinctions
+ * rows one window shows. It is above every recorded window (at most 85 rows
+ * in runs f and g, Chapters 1-8), so those requests are unchanged, and it
+ * keeps the rows to about 1.8k tokens (14 tokens a row).
+ */
+export const maxWindowDistinctions = 128;
+
+/**
+ * A window's priorDistinctions: the chapter's distinctions between two priors
+ * the window shows, in chapter order (chapterDistinctions). The historian
+ * reads distinctions only among one candidate set (at most 8 priors), so every
+ * chapter row pairs two priors retrieved for one chapter referent: at most 28
+ * rows per referent, whatever the corpus size. A growing corpus only fills
+ * that ceiling.
+ *
+ * With the cap arm, a window over maxWindowDistinctions keeps first the rows
+ * whose two priors are both exact-name priors of one referent decided here
+ * (namesakes), then those whose two priors were both retrieved or
+ * exact-matched for one referent decided here (the per-mention scope of the
+ * reviewed identity context), then the rest; each group in chapter order
+ * (latest chapter first). Kept rows render in chapter order, so at or below
+ * the cap the list is unchanged. Selection only, by exact handle membership
+ * and recorded order: no stored distinction is removed, and nothing is decided.
+ */
+export function windowDistinctionsFor(
+  chapter: FrozenChapter,
+  window: readonly string[],
+  shown: ReadonlySet<string>,
+  arm: RequestArm = {},
+) {
+  const rows = chapter.distinctions.filter((row) => shown.has(row.a) && shown.has(row.b));
+  if (!arm.distinctionCap || rows.length <= maxWindowDistinctions) return rows;
+  const byHandle = new Map(chapter.referents.map((referent) => [referent.r, referent]));
+  const scopes = window.flatMap((r) => {
+    const referent = byHandle.get(r);
+    if (!referent) return [];
+    const exact = new Set(exactPriorsFor(chapter, referent));
+    return [{ exact, retrieved: new Set([...referent.candidates, ...exact]) }];
+  });
+  const both = (row: FrozenDistinction, scope: ReadonlySet<string>) => scope.has(row.a) && scope.has(row.b);
+  const rank = (row: FrozenDistinction) =>
+    scopes.some((scope) => both(row, scope.exact)) ? 0 : scopes.some((scope) => both(row, scope.retrieved)) ? 1 : 2;
+  const kept = new Set(rows
+    .map((row, order) => ({ row, order, rank: rank(row) }))
+    .sort((left, right) => left.rank - right.rank || left.order - right.order)
+    .slice(0, maxWindowDistinctions)
+    .map((item) => item.row));
+  return rows.filter((row) => kept.has(row));
+}
+
 /** A window's retrieved and exact-name priors, in the chapter's prior order. */
 export function windowPriorsFor(chapter: FrozenChapter, window: readonly string[]) {
   const byHandle = new Map(chapter.referents.map((referent) => [referent.r, referent]));
@@ -358,9 +411,7 @@ export function buildWindowContent(
     ...(decided ? { decided } : {}),
     ...(cards ? {
       priors: cards.map(priorCardOf),
-      priorDistinctions: chapter.distinctions
-        .filter((row) => shown.has(row.a) && shown.has(row.b))
-        .map((row) => [row.a, row.b, row.ch]),
+      priorDistinctions: windowDistinctionsFor(chapter, window, shown, arm).map((row) => [row.a, row.b, row.ch]),
     } : {}),
     decide: window.map((r) => {
       const referent = byHandle.get(r)!;

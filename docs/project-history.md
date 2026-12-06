@@ -2423,3 +2423,40 @@ hazard; the forced test shows the hazard.
   controller).
 - **Scratch databases to drop when closed.** `lotm_cr_nothink_f_20261206`
   and `lotm_cr_nothink_g_20261206`.
+
+## December 6: window prior distinctions are bounded by the candidate cap (exp/window-distinction-bound)
+
+- **What they are.** `priorDistinctions` lists `[a, b, chapter]` for two
+  priors shown in a window that an earlier identity review judged different.
+  The rows reached the windows from the September 25 reviewed-identity
+  context. That context was added after the Chapter 4 r7 failure, in which a
+  referent selected two same-headed priors that Chapters 2–3 had
+  distinguished. Every window `different` row now persists as such a
+  distinction.
+- **Not quadratic in the corpus.** The ledger above called the rows the one
+  uncapped superlinear term. The historian reads distinctions only within
+  one referent's candidate set of at most 8, so a window can show only pairs
+  that some chapter referent retrieved together: at most 28 per referent.
+  - Runs f and g: about 6.5–8.5 possible rows per shown prior; 38–45 shown
+    at Chapter 8 (largest 85), 9–12% of the possible rows.
+  - At 14 tokens a row, they are under 3% of a window prompt.
+  - Projected: about 2 GPU-h per book at today's fill, and 22–71 GPU-h only
+    if every co-retrieved pair is distinguished.
+  - The prior cards themselves, at 191 tokens each, are the larger term.
+- **Use is unmeasured.** No decision text or duplicate reason refers to the
+  rows. The rate of `uncertain` against a second prior is no lower for
+  distinguished pairs (5.7%) than for others (4.1%). 6 of the 19 invalid
+  two-prior joins joined a pair the window had just shown as distinguished.
+- **Bound (default off).** `IDENTITY_WINDOW_DISTINCTION_CAP=1` shows at most
+  128 rows. Over the cap it keeps namesake rows first, then rows among one
+  decided referent's own priors, then the rest, each in chapter order.
+  - All 132 recorded windows of runs e, f and g, Chapters 1–8, rebuild with
+    the same message hash; the 88 f and g windows also with the same wire
+    bytes.
+  - A synthetic test with invented registries of 400 to 40,000 priors shows
+    the uncapped rows growing to about 750 per window while the capped rows
+    stay at 128.
+  - In the legacy Chapters 1–21 freeze, the cap first binds at Chapter 13.
+- **Needs before adoption.** A GPU replay of over-cap windows with controls,
+  then the batched joint gate (follow-up register). No model call was made
+  here.
