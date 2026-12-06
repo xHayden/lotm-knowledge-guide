@@ -3132,3 +3132,32 @@ more cheaply.
   differs from the heading, with no deduplication, and editorial inputs receive
   the duplicates (one entity's names list holds 20 entries where 8 are
   distinct). The reader deduplicates them for display.
+
+## December 6: component-review card strip (cr-shape stage C) fails on decision churn
+
+- **Arm.** `COMPONENT_REVIEW_COMPACT_CARDS=strip` removes opaque IDs and
+  hashes from component-review cards (`exp/cr-shape`), the smallest change
+  to the card bytes. The amendment made it the gating test for every compact
+  layout: if strip cannot keep the parity limits, no compact layout will.
+  Inkling, run under the job runner on dev Chapters f3, f6 and e6, with a
+  same-configuration control (99.7–100% agreement with the recorded
+  decisions).
+- **Speed passes.** Model time fell 33% (130.6 → 87.9 model-minutes; f3
+  −22%, f6 −26%, e6 −44%), and uncached prompt tokens fell 30%.
+- **Quality fails the preregistered parity limits after rep 1**, so the early
+  stop skipped reps 2–3:
+
+  | rule | measured | limit |
+  |---|---:|---:|
+  | any decision changes | 11.2% | 8% |
+  | recorded owner/subject rejects that the arm accepts (G1) | 18.1% of 149 | 3% |
+  | recorded accepts naming another card's participant that change (G3) | 8.4% of 154 | 5% |
+  | identity-context reviews that change (G2) | 16.7% of 48 | 5% |
+
+- **Reading.** The IDs on cards are not just cost; the reviewer leans on them
+  in exactly the owner and subject decisions G1 targets. Under the amendment,
+  no compact card layout goes further on this evidence. The saving is large
+  (component review is 38% of model time, so about 12% of a book), so the 99
+  changed decisions go to a blinded judgement under its own preregistered
+  rule, like the prefix-agent study. That asks a different question (is the
+  arm worse, not is it identical), and it cannot reverse this parity result.
