@@ -1,16 +1,15 @@
 /**
- * The pair judgment shared by the routers after naming (batched windows
- * only): the heading-collision review, then the meaning-reference review. A
- * router selects pairs of this chapter's entities mechanically; the window
- * model judges every selected pair of a chapter in one request, and this
- * module builds that request, its output schema, and applies the verdicts.
+ * The pair judgment of the heading-collision review after naming (batched
+ * windows only). The review selects pairs of this chapter's entities
+ * mechanically; the window model judges every selected pair of a chapter in
+ * one request, and this module builds that request, its output schema, and
+ * applies the verdicts.
  *
  * Determinism boundary: only a same verdict joins, and only when it is the
  * model's own direct judgment of what is joined. Code never chains verdicts:
  * an entity the model called the same as two different entities, or a pair
  * the model (or the windows) called different ending up in one entity, is a
- * conflict that is recorded and not applied. Different verdicts of every
- * router constrain the later ones.
+ * conflict that is recorded and not applied.
  */
 import { z } from "zod";
 import {
@@ -29,14 +28,11 @@ export type CollisionSide = { members: string[]; prior: string | null };
 /** A selected pair: side a is the routed new entity, side b its candidate. `heading` is the selecting text (trace only). */
 export type HeadingCollision = { key: string; heading: string; a: CollisionSide; b: CollisionSide };
 export type CollisionVerdict = { a: string; b: string; rel: "same" | "different" | "uncertain" };
-/** Two handle sets the pair review found different: no later join may put them in one entity. */
-export type PairConstraint = { a: readonly string[]; b: readonly string[] };
+/** Two handle sets the pair review found different: no join may put them in one entity. */
+type PairConstraint = { a: readonly string[]; b: readonly string[] };
 
-/**
- * What a pair request shows besides the pairs: its system prompt, whether
- * occurrences carry the window meaning m, and the router's error-code prefix.
- */
-export type PairView = { prompt: string; meanings: boolean; errorPrefix: string };
+/** What a pair request shows besides the pairs: its system prompt, and its error-code prefix. */
+export type PairView = { prompt: string; errorPrefix: string };
 
 /** At most this many occurrences per side, in source order. */
 const occurrencesShown = 6;
@@ -50,14 +46,10 @@ function scopeRules() {
   return batchedSystemPrompt.slice(start, end);
 }
 
-/**
- * The pair judgment's system prompt. `occurrence` lists what each shown
- * occurrence carries, so a router that hides the window meanings (the
- * meaning-reference router, whose cue is a meaning) does not mention them.
- */
-export const pairReviewPrompt = (occurrence: string) => `You check pairs of entities from one chapter's identity review of a private fiction corpus. Decide from the supplied source whether the two sides of each pair denote one entity. Being asked is not evidence: many pairs are different entities.
+/** The pair judgment's system prompt. */
+export const pairReviewPrompt = `You check pairs of entities from one chapter's identity review of a private fiction corpus. Decide from the supplied source whether the two sides of each pair denote one entity. Being asked is not evidence: many pairs are different entities.
 
-Each side is a published prior entity (its card and recorded history), this chapter's occurrences (referents rN in block bN with ${occurrence}), or a prior together with this chapter's occurrences that continue it.
+Each side is a published prior entity (its card and recorded history), this chapter's occurrences (referents rN in block bN with the exact quote and the meaning m written when they were reviewed), or a prior together with this chapter's occurrences that continue it.
 
 ${scopeRules()}
 
@@ -69,7 +61,7 @@ export const collisionPairId = (a: CollisionSide, b: CollisionSide) => [sideKey(
 /** Every handle of a side: its members and its prior. */
 export const sideHandles = (side: CollisionSide) => [...side.members, ...(side.prior ? [side.prior] : [])];
 
-/** The structured-chat options of every pair request (one request per router per chapter). */
+/** The structured-chat options of every pair request (one request per chapter). */
 export const pairChatOptions = (operation: string, pairs: number) =>
   ({ operation, think: false, numPredict: 512 + 192 * pairs, maxRepairs: 1 }) as const;
 
@@ -108,8 +100,7 @@ export function buildPairMessages(
       ...(members.length ? {
         occurrences: members.map((r) => {
           const referent = referents.get(r)!;
-          const shown = { r, text: referent.text, b: referent.b, quote: referent.quote };
-          return view.meanings ? { ...shown, m: meaning.get(r) ?? null } : shown;
+          return { r, text: referent.text, b: referent.b, quote: referent.quote, m: meaning.get(r) ?? null };
         }),
         ...(s.members.length > members.length ? { moreOccurrences: s.members.length - members.length } : {}),
       } : {}),
@@ -156,7 +147,7 @@ function entityConflict(decisions: readonly BatchedDecision[], handle: string, c
 }
 
 /**
- * Applies a router's verdicts to the accepted window decisions. Sides are the
+ * Applies the pair verdicts to the accepted window decisions. Sides are the
  * current entities (components) when the pairs were selected.
  *
  * Each routed entity (side a) with same verdicts joins one target entity: the
@@ -167,29 +158,27 @@ function entityConflict(decisions: readonly BatchedDecision[], handle: string, c
  * candidate that joins the same target (all three judged the same) is
  * consistent. The resulting group (the target and the routed entities joining
  * it) is then checked as a whole: one prior at most, and no different window
- * row or different pair verdict (this router's or an earlier one's, passed as
- * `constraints`) inside it; otherwise none of its verdicts apply. The outcome
- * does not depend on pair order.
+ * row or different pair verdict of this request inside it; otherwise none of
+ * its verdicts apply. The outcome does not depend on pair order.
  *
  * A same verdict adds one row: on the later of the two first occurrences
  * toward the earlier one, or, for a prior with no occurrence this chapter, on
  * the first member that retrieved it. An existing row for that handle is
  * replaced (it can only be same or uncertain: pairs with a different row are
- * never asked). Different verdicts are returned as constraints for later routers.
+ * never asked).
  */
 export function applyPairVerdicts(
   chapter: FrozenChapter,
   decisions: readonly BatchedDecision[],
   pairs: readonly HeadingCollision[],
   verdicts: Readonly<Record<string, CollisionVerdict>>,
-  options: { rowPrefix: string; errorPrefix: string; constraints?: readonly PairConstraint[] },
+  options: { rowPrefix: string; errorPrefix: string },
 ) {
   const referents = new Map(chapter.referents.map((referent) => [referent.r, referent]));
   const order = new Map(chapter.referents.map((referent, index) => [referent.r, index]));
   const sorted = (members: readonly string[]) => [...members].sort((x, y) => order.get(x)! - order.get(y)!);
   const different: PairConstraint[] = pairs.filter((c) => verdicts[c.key]?.rel === "different")
     .map((c) => ({ a: sideHandles(c.a), b: sideHandles(c.b) }));
-  const constraints = [...(options.constraints ?? []), ...different];
   const same = pairs.filter((c) => verdicts[c.key]?.rel === "same");
 
   // Entities as they are now; a side is the entity of its first handle.
@@ -245,12 +234,12 @@ export function applyPairVerdicts(
       });
       rows.push(row);
     }
-    const conflict = entityConflict(next, rows[0]!.r, constraints);
+    const conflict = entityConflict(next, rows[0]!.r, different);
     if (conflict) { for (const c of group) reasons.set(c.key, conflict); continue; }
     current = next;
     joined.push(...group.map((c) => c.key));
     added.push(...rows);
   }
   const conflicts = same.filter((c) => reasons.has(c.key)).map((c) => c.key);
-  return { decisions: current, joined, conflicts, reasons: Object.fromEntries(reasons), added, different };
+  return { decisions: current, joined, conflicts, reasons: Object.fromEntries(reasons), added };
 }

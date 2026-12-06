@@ -701,8 +701,7 @@ occurrences per side, the prior card, and the source blocks within three of
 each shown occurrence. The heading that selected a pair is not shown. For each
 pair the model describes what each side denotes, then answers `same`,
 `different` or `uncertain`. The request, its schema and the verdict
-application live in `identity-pair-judgment.ts`, shared with the
-meaning-reference review below.
+application live in `identity-pair-judgment.ts`.
 
 Only `same` adds a cmp row (marked with the heading-collision rationale, the
 side's description as its meaning) to the accepted window decisions, and only
@@ -719,8 +718,7 @@ as the model's own direct judgment. Verdicts never chain:
   none of the group's verdicts apply.
 
 Refused verdicts are reported as conflicts with these reasons; the outcome does
-not depend on pair order. `different` verdicts are passed on as constraints to
-the meaning-reference review. The window assembly then rebuilds the partition
+not depend on pair order. The window assembly then rebuilds the partition
 and accepted comparisons, and only components whose members changed are named
 again. The request, verdicts, joins, conflicts and reasons are an
 `identity_heading_collision` tool-trace entry, written when the chapter
@@ -728,51 +726,11 @@ selected or distinguished any pair. The verdicts are cached under
 `.data/identity-heading-collision-cache/`. With the review off nothing runs; the
 identity-review module fingerprint still changes the review cache key.
 
-##### Meaning-reference review (`IDENTITY_MEANING_REFERENCE_REVIEW`, experimental, default off)
-
-Requires the heading-collision review: `COMPONENT_KIND_REVIEW=0` and
-`IDENTITY_HEADING_COLLISION_REVIEW` unset or `1` (configuration error
-`IDENTITY_MEANING_REFERENCE_REQUIRES_HEADING_COLLISION` otherwise), in the
-same arm (batched windows, naming).
-`routeIdentityPairs` in `identity-heading-collision.ts` runs it after the
-heading-collision review has applied its verdicts, on the entities that review
-left: a joined group is one entity with all its members, the prior it now
-continues and the union of its parts' names. `identity-meaning-reference.ts`
-selects a pair when a member of a new entity has a window meaning `m` that
-contains another entity's name as whole `identityText` tokens. The other
-entity is either a named entity of the chapter or a prior that a member
-retrieved (candidates or exact matches) and no entity continues. Its names
-are:
-
-- the naming heading, when naming marks it a name;
-- the prior card's name, when its name kind is name, alias, title or
-  translation;
-- the card's designations;
-- the member wordings that naming admitted as reusable.
-
-Extraction kinds must be equal, or identity and person. A pair that any window
-row (same, different or uncertain) already connects is not asked, and neither
-is one covering a pair the heading-collision review asked or found
-distinguished (a handle of each of its sides on the matching side, in either
-orientation). At most 24 pairs per chapter are asked, in source order. The rest
-are listed as `capped` in the trace.
-
-The request is the heading-collision request without the window meanings,
-since they are the cue that selected the pair. Its prompt names only the exact
-quote. Like the heading-collision request, and unlike the windows (which send
-`num_ctx` 131072), it sets no context size, so Ollama uses the loaded runner's
-context. Verdicts apply as above, with the heading-collision review's
-`different` verdicts as constraints: an entity the first review kept apart
-from another is never joined to it through a description of both. Added rows
-carry the meaning-reference rationale; errors use the
-`IDENTITY_MEANING_REFERENCE_` prefix. The trace entry is
-`identity_meaning_reference` (pairs, capped, request hash, verdicts, joins,
-conflicts and reasons). It is written for every chapter while the flag is on,
-with a null result when nothing was selected, so a missing entry means the flag
-was off. The verdicts are cached under
-`.data/identity-meaning-reference-cache/`. With the flag off, the
-heading-collision request and `identity-review.ts` are byte-identical to
-`12b7091`, so neither cache key changes.
+The meaning-reference review (`IDENTITY_MEANING_REFERENCE_REVIEW`), a second
+pair router selected by names inside window meanings, failed its dev battery
+and was removed. Its record is in the project history (December 6) and on
+`exp/meaning-router`; the last `phase3-scale-fixes` commit with the code is
+`55e28f0`.
 
 ##### Batched joint gate (`.replay-batched-gate.mjs`)
 
@@ -805,7 +763,8 @@ The configuration is `IDENTITY_BATCHED_WINDOWS=1`, `COMPONENT_KIND_REVIEW=0`
 and `OLLAMA_EXTRACTION_MODEL` = `--model` (default
 `inkling-2-mini:26b-a5b-nvfp4`), plus `--env`. Every other flag stays at its
 code default. Shell `IDENTITY_*` and `COMPONENT_KIND_*` variables are
-dropped. A Gateway transport, or the meaning-reference review switched on, is
+dropped. A Gateway transport, or a flag the configuration does not define
+(the schema would drop it, so the arm would silently be the default), is
 refused.
 
 Commands, from `packages/ingest` (`G=../../.replay-batched-gate.mjs`):
@@ -915,7 +874,6 @@ smaller current request.
   re-expressed as windows; that is not done.
 - Naming and heading choice, and the naming controls. Collision units take
   the recorded naming headings as given.
-- The meaning-reference review.
 - Window card fields (B8). No target fixture exists.
 - Cascades. A unit replays one request on production's recorded earlier
   answers, so a configuration that changes an earlier window (and so the
@@ -1240,14 +1198,10 @@ Measured on run e Ch 6 (339 candidates, inkling): `1` took 24 minutes and
 80% and 78%. Both arms accept claims filed under the wrong owner (no
 reasoning turn checks ownership), so neither is a replacement.
 
-`COMPONENT_REVIEW_EDGE_GROUPS` (experimental, default off; `1` enables) reviews
-all relationships with the same ordered (subject, object) pair as one edge
-component; `same_identity_as` stays alone. Each candidate's manifest already
-carries its own subject and object cards, and the prior tools' primary and
-secondary endpoints remain the component's own. Motivation: a single-candidate
-review costs about 417 output tokens, while candidates in reviews of five or
-more cost about 113 each (run e Chs 3, 4, 6, 7). Pairing cuts Chapter 4's 57
-edge reviews to 24.
+Reviewing all relationships of one ordered endpoint pair as one edge component
+(`COMPONENT_REVIEW_EDGE_GROUPS`) was rejected on the December 5 inkling replay
+and removed. Its record is in the project history (queue 7); the last
+`phase3-scale-fixes` commit with the code is `55e28f0`.
 
 `COMPONENT_REVIEW_CONTEXT_CACHE` (default on) keys the exact ordered source
 payload available to `get_component_source`, including target ±1 adjacent

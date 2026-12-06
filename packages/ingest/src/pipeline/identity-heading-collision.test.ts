@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
+import { sha256 } from "../lib/hash";
 import { componentsOf, sameOf, type BatchedDecision, type FrozenChapter, type FrozenPrior } from "./identity-batched-core";
 import {
   applyHeadingCollisionVerdicts,
   buildHeadingCollisionMessages,
   headingCollisionOutputSchema,
   headingCollisionPrompt,
+  headingCollisionRouter,
   headingCollisionRowPrefix,
+  headingCollisionRowRationale,
+  routeIdentityPairs,
   selectHeadingCollisions,
+  summarizePairRounds,
   type NamedComponent,
+  type PairAsk,
+  type PairRound,
 } from "./identity-heading-collision";
 
 const prior = (p: string, name: string): FrozenPrior => ({
@@ -145,10 +152,61 @@ describe("buildHeadingCollisionMessages", () => {
     expect(packet.source.map((block: { b: string }) => block.b)).toEqual(["b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9"]);
   });
 
+  it("keeps the request byte-identical to the validated heading-collision commit", () => {
+    // Digests computed at 12b7091 (exp/heading-collision).
+    expect(sha256(headingCollisionPrompt)).toBe("8b7db0fd67a572280a39fd1ade82190112995e17a853d4a92c0ce727347cbd96");
+    expect(sha256(JSON.stringify(buildHeadingCollisionMessages(chapter, decisions, collisions))))
+      .toBe("8e44a352b959059c090f21e8786d5e23fe23fe580a5323b4fa8d14a9f01b3600");
+  });
+
   it("requires exactly one verdict per pair", () => {
     const schema = headingCollisionOutputSchema(collisions.slice(0, 2));
     expect(schema.safeParse({ k1: { a: "x", b: "x", rel: "same" } }).success).toBe(false);
     expect(schema.safeParse({ k1: { a: "x", b: "x", rel: "same" }, k2: { a: "y", b: "y", rel: "different" } }).success).toBe(true);
     expect(schema.safeParse({ k1: { a: "x", b: "x", rel: "same" }, k2: { a: "y", b: "y", rel: "different" }, k3: { a: "z", b: "z", rel: "same" } }).success).toBe(false);
+  });
+});
+
+describe("routeIdentityPairs", () => {
+  const route = async (rels: Record<string, "same" | "different" | "uncertain">, cacheHit = false, named = components) => {
+    const asked: string[] = [];
+    const ask: PairAsk = async (router, pairs) => {
+      asked.push(router.operation);
+      return { cacheHit, verdicts: Object.fromEntries(pairs.map((p) => [p.key, { a: "side a", b: "side b", rel: rels[p.key] ?? "uncertain" }])) };
+    };
+    return { asked, routed: await routeIdentityPairs({ chapter, decisions, named, ask }) };
+  };
+
+  it("asks once for every selected pair, applies the verdicts and summarizes the round", async () => {
+    const { asked, routed } = await route({ k1: "same" });
+    expect(asked).toEqual(["identity_heading_collision"]);
+    const uf = componentsOf(routed.decisions);
+    expect(uf.find("r2")).toBe(uf.find("r1"));
+    const { trace, added, cacheHit, log } = summarizePairRounds(routed.rounds, "m", 3);
+    expect(added.map((row) => [row.r, row.h, row.rationale === headingCollisionRowRationale])).toEqual([["r2", "r1", true]]);
+    expect(cacheHit).toBe(false);
+    expect(trace.map((entry) => entry.toolName)).toEqual(["identity_heading_collision"]);
+    expect(log).toEqual([{ stage: "identity_heading_collision", chapter: 3, pairs: 4, distinguished: 1, joined: 1, conflicts: 0, cacheHit: false }]);
+  });
+
+  it("asks nothing when no headings collide", async () => {
+    const distinct = components.map((c, i) => ({ ...c, heading: `${c.heading} ${i}` }));
+    const { asked, routed } = await route({}, true, distinct);
+    expect(asked).toEqual([]);
+    expect(routed.decisions).toEqual(decisions);
+    expect(summarizePairRounds(routed.rounds, "m", 3)).toEqual({ trace: [], added: [], cacheHit: true, log: [] });
+  });
+});
+
+describe("summarizePairRounds", () => {
+  const empty = (listed: Record<string, unknown>): PairRound =>
+    ({ router: headingCollisionRouter, pairs: [], listed, messages: null, verdicts: null, applied: null, cacheHit: true });
+  const side = { members: ["r2"], prior: null };
+
+  it("traces a chapter only when it selected or distinguished something", () => {
+    const distinguishedOnly = summarizePairRounds([empty({ collisions: [], distinguished: [{ heading: "x", a: side, b: side }] })], "m", 3);
+    expect(distinguishedOnly.trace).toEqual([{ toolName: "identity_heading_collision",
+      arguments: { promptVersion: headingCollisionRouter.promptVersion, model: "m", collisions: [], distinguished: [{ heading: "x", a: side, b: side }] }, result: null }]);
+    expect(summarizePairRounds([empty({ collisions: [], distinguished: [] })], "m", 3).trace).toEqual([]);
   });
 });

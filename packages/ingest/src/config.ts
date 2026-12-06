@@ -81,10 +81,6 @@ const environmentSchema = z.object({
   // each request (identical prefix for every review of the chapter) and only
   // the evidence pointers in the request.
   COMPONENT_REVIEW_SINGLE_CALL: z.enum(["0", "1", "chapter"]).optional(),
-  // Experimental, default off. "1" reviews all relationships with the same
-  // ordered (subject, object) pair as one edge component instead of one
-  // component per relationship (same_identity_as stays alone).
-  COMPONENT_REVIEW_EDGE_GROUPS: z.enum(["0", "1"]).optional(),
   // Accepted identity mentions have one owner. "0" restores the downstream
   // entity/designation review and legacy mention/orphan cleanup for A/B.
   IDENTITY_OWNS_MENTIONS: z.enum(["0", "1"]).optional(),
@@ -112,12 +108,6 @@ const environmentSchema = z.object({
   // between the two sides (identity-heading-collision.ts). "0" restores the
   // former partition. "1" with COMPONENT_KIND_REVIEW on is a config error.
   IDENTITY_HEADING_COLLISION_REVIEW: z.enum(["0", "1"]).optional(),
-  // Inside batched mode, experimental, default off: after the heading-collision
-  // review, ask the window model about each new entity whose own window meaning
-  // contains another entity's name (exact whole tokens, compatible kind, no
-  // window row); only its same verdict joins them, and the meaning is not shown
-  // (identity-meaning-reference.ts). Requires the heading-collision review.
-  IDENTITY_MEANING_REFERENCE_REVIEW: z.enum(["0", "1"]).optional(),
   // Inside batched mode: the window request shape. "decided" (default) sends
   // each window as one turn with a compact list of earlier decisions, so the
   // prompt is bounded by the chapter; "full" restores the growing v8
@@ -420,13 +410,6 @@ const environmentSchema = z.object({
       code: "custom",
       path: ["IDENTITY_HEADING_COLLISION_REVIEW"],
       message: "IDENTITY_HEADING_COLLISION_REQUIRES_KIND_REVIEW_OFF: IDENTITY_HEADING_COLLISION_REVIEW=1 runs only with COMPONENT_KIND_REVIEW=0.",
-    });
-  }
-  if (environment.IDENTITY_MEANING_REFERENCE_REVIEW === "1" && (environment.IDENTITY_HEADING_COLLISION_REVIEW === "0" || kindReviewOn)) {
-    context.addIssue({
-      code: "custom",
-      path: ["IDENTITY_MEANING_REFERENCE_REVIEW"],
-      message: "IDENTITY_MEANING_REFERENCE_REQUIRES_HEADING_COLLISION: IDENTITY_MEANING_REFERENCE_REVIEW=1 runs after the heading-collision review, which needs COMPONENT_KIND_REVIEW=0 and IDENTITY_HEADING_COLLISION_REVIEW unset or 1.",
     });
   }
   if (

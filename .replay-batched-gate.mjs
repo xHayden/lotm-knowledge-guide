@@ -80,7 +80,6 @@ const core = await src("pipeline/identity-batched-core.ts");
 const win = await src("pipeline/identity-batched-windows.ts");
 const hc = await src("pipeline/identity-heading-collision.ts");
 const pj = await src("pipeline/identity-pair-judgment.ts");
-const { identityMeaningReferenceReviewEnabled } = await src("pipeline/identity-meaning-reference.ts");
 const { structuredChat } = await src("pipeline/ollama.ts");
 const { parseIngestionConfig } = await src("config.ts");
 const { openTrailStore } = await import(join(ROOT, "packages/llm/src/trail-store.mjs"));
@@ -103,7 +102,10 @@ function armConfig(env, model) {
     SUPABASE_SERVICE_ROLE_KEY: "batched-gate-unused", LLM_CHAT_PROVIDER: "ollama", OLLAMA_BASE_URL: BASE_URL, ...flags,
   });
   if (!win.identityBatchedWindowsEnabled(config)) throw new Error("GATE_BATCHED_WINDOWS_OFF");
-  if (identityMeaningReferenceReviewEnabled(config)) throw new Error("GATE_MEANING_REFERENCE_REVIEW_NOT_COVERED");
+  // The configuration schema drops keys it does not define, so a removed
+  // experiment's flag (or a misspelled one) would silently test the default.
+  const unknown = Object.keys(flags).filter((key) => !(key in config));
+  if (unknown.length) throw new Error(`GATE_UNKNOWN_FLAG:${unknown.join(",")}`);
   const windowModel = win.identityBatchedWindowsModel(config);
   const transport = win.windowChatConfig(config, windowModel);
   if (transport.LLM_CHAT_PROVIDER !== "ollama") throw new Error("GATE_REFUSES_REMOTE_TRANSPORT");
@@ -174,7 +176,7 @@ function collisionContext(unit) {
   const chapter = frozenChapter(unit.run, unit.chapter);
   const record = recorded(unit.run, unit.chapter);
   const decisions = record.windows.flatMap((window) => window.output.decisions);
-  const named = (record.collision?.named ?? []).map((c) => ({ ...c, names: [] })); // names feed only the meaning-reference review
+  const named = record.collision?.named ?? [];
   let pairs;
   if (Array.isArray(unit.pairs)) pairs = unit.pairs.map(({ key, heading, a, b }) => ({ key, heading, a, b }));
   else {
@@ -205,9 +207,7 @@ const pairAsk = (cfg) => async (_router, pairs, messages) => ({
 async function runUnit(unit, ctx, cfg) {
   if (unit.type === "collision") {
     if (unit.pairs === "selected") {
-      const routed = await hc.routeIdentityPairs({
-        chapter: ctx.chapter, decisions: ctx.decisions, named: ctx.named, headingCollisions: true, meaningReferences: false, ask: pairAsk(cfg),
-      });
+      const routed = await hc.routeIdentityPairs({ chapter: ctx.chapter, decisions: ctx.decisions, named: ctx.named, ask: pairAsk(cfg) });
       const round = routed.rounds[0];
       return { after: routed.decisions, verdicts: round?.verdicts ?? null, pairs: round?.pairs ?? [] };
     }

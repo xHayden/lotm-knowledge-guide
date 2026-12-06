@@ -36,9 +36,9 @@ const side = (members: string[], p: string | null = null): CollisionSide => ({ m
 const klein = side(["r1"], "p1");
 const pair = (key: string, a: CollisionSide, b: CollisionSide): HeadingCollision => ({ key, heading: "", a, b });
 const verdict = (rel: CollisionVerdict["rel"]): CollisionVerdict => ({ a: "side a", b: "side b", rel });
-const apply = (pairs: HeadingCollision[], rels: Record<string, CollisionVerdict["rel"]>, constraints = [] as Array<{ a: string[]; b: string[] }>) =>
+const apply = (pairs: HeadingCollision[], rels: Record<string, CollisionVerdict["rel"]>) =>
   applyPairVerdicts(chapter, decisions, pairs, Object.fromEntries(Object.entries(rels).map(([k, rel]) => [k, verdict(rel)])),
-    { rowPrefix: "Test review: ", errorPrefix: "TEST", constraints });
+    { rowPrefix: "Test review: ", errorPrefix: "TEST" });
 const together = (out: { decisions: BatchedDecision[] }, x: string, y: string) => {
   const uf = componentsOf(out.decisions);
   return uf.find(x) === uf.find(y);
@@ -53,19 +53,6 @@ describe("applyPairVerdicts", () => {
     expect(out.decisions).toEqual(decisions);
   });
 
-  it("never joins two entities a pair review called different, even through a third", () => {
-    // An earlier review said the two Melissa pages differ; "sister" same as each must not join them.
-    const separate = [{ a: ["r2"], b: ["r4"] }];
-    const bridged = apply([pair("k1", side(["r5"]), side(["r2"])), pair("k2", side(["r5"]), side(["r4"]))], { k1: "same", k2: "same" }, separate);
-    expect(bridged.joined).toEqual([]);
-    expect(together(bridged, "r2", "r4")).toBe(false);
-    // Two descriptions joining one page, where one review called the descriptions different.
-    const star = apply([pair("k1", side(["r3"]), side(["r2"])), pair("k2", side(["r5"]), side(["r2"]))], { k1: "same", k2: "same" }, [{ a: ["r3"], b: ["r5"] }]);
-    expect(star.conflicts).toEqual(["k1", "k2"]);
-    expect(star.reasons).toEqual({ k1: "different", k2: "different" });
-    expect(star.decisions).toEqual(decisions);
-  });
-
   it("never joins two referents the windows called different, even as two descriptions of one target", () => {
     const windowsDiffer = decisions.map((d) => d.r === "r5" ? { ...d, cmp: [{ h: "r3", hm: "a person: younger sister", rel: "different" as const }] } : d);
     const out = applyPairVerdicts(chapter, windowsDiffer, [pair("k1", side(["r3"]), side(["r2"])), pair("k2", side(["r5"]), side(["r2"]))],
@@ -74,11 +61,13 @@ describe("applyPairVerdicts", () => {
     expect(out.decisions).toEqual(windowsDiffer);
   });
 
-  it("applies this router's own different verdicts as constraints and returns them for later routers", () => {
+  it("never joins two descriptions of one target that the same request called different", () => {
     const out = apply([pair("k1", side(["r3"]), side(["r2"])), pair("k2", side(["r5"]), side(["r2"])), pair("k3", side(["r5"]), side(["r3"]))],
       { k1: "same", k2: "same", k3: "different" });
     expect(out.joined).toEqual([]);
-    expect(out.different).toEqual([{ a: ["r5"], b: ["r3"] }]);
+    expect(out.reasons).toEqual({ k1: "different", k2: "different" });
+    expect(together(out, "r3", "r5")).toBe(false);
+    expect(out.decisions).toEqual(decisions);
   });
 
   it("joins every description of one entity to it (a star at the target)", () => {
