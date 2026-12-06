@@ -14,11 +14,19 @@
  * unanswered connections, a long statement and an idle reserved connection
  * on an endpoint that still answers.
  *
+ * Two more cases cover a transaction whose connection is closed under it,
+ * which unpatched postgres.js 3.4.9 gets wrong (`patches/postgres@3.4.9.patch`):
+ * - closed during a statement, it wrote its rollback to the closed socket and
+ *   threw from a timer, ending the process;
+ * - closed between statements while a queued query reconnected the
+ *   connection, the callback's next statement ran on the new session outside
+ *   the transaction and was committed.
+ *
  * Opt-in: set DATABASE_CLIENT_TEST_DATABASE to a scratch database on the
  * local endpoint. The shared guard (`./test-support/live-database`) refuses
  * `postgres`, run databases and any database that holds knowledge. The suite
  * creates and drops one table, `public.lotm_client_bounds_rows`, and ends
- * only its own sessions in that database. It takes about 50 seconds, most of
+ * only its own sessions in that database. It takes about 55 seconds, most of
  * it the 30-second bound on `end()`.
  */
 import net from "node:net";
@@ -197,6 +205,90 @@ describe.skipIf(!scratch)("database pool bounds on a live endpoint", () => {
     }
     expect(await admin`select count(*)::int as rows from public.lotm_client_bounds_rows where tag = ${tag}`)
       .toEqual([{ rows: 0 }]);
+  }, 15_000);
+
+  /** Waits for the server to end the suite's open transactions, then counts `tag`'s committed rows. */
+  async function committedRows(tag: string) {
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      const open = await admin`
+        select 1 from pg_stat_activity
+        where datname = current_database() and application_name = ${APPLICATION_NAME}
+          and pid <> pg_backend_pid() and xact_start is not null
+      `;
+      if (open.length === 0) break;
+      await sleep(100);
+    }
+    const [row] = await admin<{ rows: number }[]>`
+      select count(*)::int as rows from public.lotm_client_bounds_rows where tag like ${`${tag}%`}
+    `;
+    return row?.rows;
+  }
+
+  /** Runs `body`, collecting any error that escapes to the process instead of a promise. */
+  async function withEscapes(body: (escaped: unknown[]) => Promise<void>) {
+    const escaped: unknown[] = [];
+    const record = (error: unknown) => escaped.push(error);
+    process.on("uncaughtExceptionMonitor", record);
+    try {
+      await body(escaped);
+    } finally {
+      process.off("uncaughtExceptionMonitor", record);
+    }
+  }
+
+  it("rejects a transaction whose connection is closed during a statement, and the process goes on", async () => {
+    await withEscapes(async (escaped) => {
+      proxy = await startProxy(target);
+      const { db, connection } = pool();
+      await connection`select 1`;
+      const tag = `closed-${process.pid}-${Date.now()}`;
+      const transaction = timed(db.transaction(async (tx) => {
+        await tx.execute(`insert into public.lotm_client_bounds_rows values ('${tag}')`);
+        await tx.execute("select pg_sleep(2)");
+        await tx.execute(`insert into public.lotm_client_bounds_rows values ('${tag}')`);
+      }));
+      await sleep(300);
+      proxy.closeAll();
+      const failed = await transaction;
+      expect(failed.error?.code).toBe("CONNECTION_CLOSED");
+      // The unpatched rollback threw on the next turn of the event loop.
+      await sleep(200);
+      expect(escaped).toEqual([]);
+      expect(await connection`select 1 as one`).toEqual([{ one: 1 }]);
+      expect(await committedRows(tag)).toBe(0);
+    });
+  }, 15_000);
+
+  it("sends nothing more from a transaction once its connection is closed between statements", async () => {
+    await withEscapes(async (escaped) => {
+      proxy = await startProxy(target);
+      // One connection, so the queued query below reconnects the transaction's own.
+      const { db, connection } = pool({ maxConnections: 1 });
+      await connection`select 1`;
+      const tag = `between-${process.pid}-${Date.now()}`;
+      // The transaction rejects when its connection closes; the callback runs on.
+      let callback: Promise<void> | undefined;
+      const transaction = timed(db.transaction((tx) => {
+        callback = (async () => {
+          await tx.execute(`insert into public.lotm_client_bounds_rows values ('${tag}-a')`);
+          await sleep(800);
+          await tx.execute(`insert into public.lotm_client_bounds_rows values ('${tag}-b')`);
+        })();
+        return callback;
+      }));
+      await sleep(300);
+      const queued = timed(connection`select 1 as one`);
+      proxy.closeAll();
+      const failed = await transaction;
+      expect(failed.error?.code).toBe("CONNECTION_CLOSED");
+      expect((await queued).value).toEqual([{ one: 1 }]);
+      // Drizzle wraps the driver's error in its own.
+      const second = await timed(callback!);
+      expect((second.error as { cause?: { code?: string } } | undefined)?.cause?.code).toBe("CONNECTION_CLOSED");
+      await sleep(200);
+      expect(escaped).toEqual([]);
+      expect(await committedRows(tag)).toBe(0);
+    });
   }, 15_000);
 
   it("keeps a long statement while the endpoint answers (control)", async () => {

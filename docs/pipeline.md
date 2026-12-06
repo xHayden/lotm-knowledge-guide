@@ -2239,16 +2239,21 @@ Nothing is retried: the failing statement's error ends the operation, as a
 database invariant failure does. A transaction that fails before its `COMMIT`
 is sent commits nothing. A chapter records `INGEST_CHAPTER_FAILED:<code>` when
 that failure write reaches the database, and the command exits 1 either way.
-Relaunch when the database answers. Two shapes stop differently:
+Relaunch when the database answers.
 
-- A transaction whose connection the server or forwarder closes mid-flight (a
-  container stop, kill or restart) ends the process at once with an uncaught
-  `TypeError` from postgres.js (exit 1): its rollback is written to the closed
-  socket. The chapter's failure is not recorded, so the next launch marks the
-  run `INGEST_PREVIOUS_RUN_INTERRUPTED`, as after a kill.
-- A connection the forwarder alone has lost, while the endpoint still
-  answers, is not detected. This was not observed: OrbStack closed the
-  client's side on every stop, kill and restart.
+A transaction whose connection the server or forwarder closes mid-flight (a
+container stop, kill or restart) stops the same way: it rejects with
+`CONNECTION_CLOSED`, and the server has already rolled it back. postgres.js
+3.4.9 is patched for this (`patches/postgres@3.4.9.patch`; upstream fixed it
+only in 4.x): once the connection has closed, the transaction sends nothing
+more, its rollback included. Unpatched, the rollback was written to the
+closed socket and threw from a timer, ending the process before the chapter
+recorded its failure. And a statement the callback sent after the pool had
+reconnected that connection ran outside the transaction and was committed.
+
+A connection the forwarder alone has lost, while the endpoint still answers,
+is not detected. This was not observed: OrbStack closed the client's side on
+every stop, kill and restart.
 
 PID files are operator state;
 database cursors and run rows are durable truth. A publication transaction can
