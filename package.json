@@ -48,6 +48,7 @@
     "audit:identity-batched": "pnpm --filter @lotm/ingest run audit:identity-batched",
     "audit:db": "pnpm --filter @lotm/ingest exec node --import tsx src/cli.ts database-audit",
     "audit:kinds": "pnpm exec tsx scripts/audit-entity-kinds.ts",
+    "audit:spoilers": "pnpm --filter @lotm/db exec node --import tsx ../../scripts/audit-spoilers.ts",
     "digests:backfill": "pnpm --filter @lotm/db exec node --import tsx ../../scripts/backfill-entity-digests.ts",
     "recaps:backfill": "pnpm --filter @lotm/db exec node --import tsx ../../scripts/backfill-chapter-recaps.ts",
     "project:slugs": "pnpm --filter @lotm/db exec node --import tsx ../../scripts/project-reader-slugs.ts",

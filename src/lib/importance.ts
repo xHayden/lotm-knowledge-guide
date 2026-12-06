@@ -6,6 +6,7 @@ import {
   readerImportanceScore,
   resolveReaderIdentityIndex,
   type ArticleVisibilitySignals,
+  type Database,
   type ReaderArticleVisibility,
   type ReaderScope,
 } from "@lotm/db";
@@ -34,11 +35,12 @@ type ReaderTopicRef = {
 async function loadDegreeSignals(
   scope: ReaderScope,
   topics: ReadonlyArray<ReaderTopicRef>,
+  database: Database = db,
 ) {
   const [edgeCounts, identity] = await Promise.all([
-    getVisibleReaderEdgeEndpointCounts(db, scope),
+    getVisibleReaderEdgeEndpointCounts(database, scope),
     resolveReaderIdentityIndex(
-      db,
+      database,
       scope,
       topics.map((topic) => ({ entityId: topic.entityId, name: topic.sourceName ?? topic.name })),
     ),
@@ -115,12 +117,18 @@ export async function readerTopicSignals(
      * passes false: it drops only "suppress", which the count never changes.
      */
     countPageContent?: boolean;
+    /**
+     * The connection to read (default: the app's). `pnpm audit:spoilers`
+     * passes its rolled-back transaction so it audits these exact signals.
+     */
+    database?: Database;
   } = {},
 ): Promise<{
   importance: Map<string, number>;
   visibility: Map<string, ReaderArticleVisibility>;
 }> {
-  const { degree, identity } = await loadDegreeSignals(scope, topics);
+  const database = options.database ?? db;
+  const { degree, identity } = await loadDegreeSignals(scope, topics, database);
   const importance = new Map<string, number>();
   const signals = new Map<string, ArticleVisibilitySignals>();
   for (const topic of topics) {
@@ -168,7 +176,7 @@ export async function readerTopicSignals(
     options.countPageContent !== false &&
     process.env.READER_HIDE_EMPTY_PAGES !== "0" &&
     unconnected.length > 0
-      ? await getReaderPagesWithContent(db, scope, identity, unconnected)
+      ? await getReaderPagesWithContent(database, scope, identity, unconnected)
       : null;
   const counted = new Set(unconnected);
   const visibility = new Map<string, ReaderArticleVisibility>();

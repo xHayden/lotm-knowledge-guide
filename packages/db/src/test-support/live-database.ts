@@ -41,12 +41,23 @@ const APP_SCHEMAS = ["source", "knowledge", "reader"] as const;
 /** ...except in these, which `pnpm db:migrate` seeds. */
 const SEEDED_TABLES: ReadonlySet<string> = new Set(["source.books", "reader.admin_emails"]);
 
-/** Why an opt-in suite must not use the database `name`, or null when the name is allowed. */
-export function testDatabaseNameRefusal(name: string): string | null {
+/**
+ * Why `name` is not a plain identifier or is the live or a template database,
+ * or null. The narrower rule for a tool that may READ a run database but never
+ * the live one: `pnpm audit:spoilers` applies it to the template it clones.
+ */
+export function liveDatabaseNameRefusal(name: string): string | null {
   // A bare lowercase identifier that starts with a letter. This also refuses
   // `_supabase`, and never echoes a value that might be a URL with a password.
   if (!/^[a-z][a-z0-9_]{0,62}$/u.test(name)) return "the database name is not a plain lowercase identifier";
   if (REFUSED_NAMES.has(name)) return `${name} is the live or a template database`;
+  return null;
+}
+
+/** Why an opt-in suite must not use the database `name`, or null when the name is allowed. */
+export function testDatabaseNameRefusal(name: string): string | null {
+  const refusal = liveDatabaseNameRefusal(name);
+  if (refusal) return refusal;
   const prefix = REFUSED_PREFIXES.find((candidate) => name.startsWith(candidate));
   return prefix ? `${name} belongs to the protected ${prefix}* databases` : null;
 }

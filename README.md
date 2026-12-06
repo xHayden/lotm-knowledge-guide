@@ -237,6 +237,10 @@ pnpm audit:review -- --chapter 2 --tools
 pnpm audit:search -- --chapter 2 --strict
 pnpm audit:boundary -- --chapter 2
 
+# Spoiler differential on a throwaway clone of a run database: each reader
+# surface at Chapter N against the corpus truncated to Chapter N.
+pnpm audit:spoilers -- --template <run database> --chapters 1:8
+
 # Measured tokens per stage, plus a metered-API projection in dollars per
 # million tokens across a chapter target.
 pnpm audit:usage
