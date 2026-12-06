@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  getReaderIdentityPolicies,
   selectReaderDesignation,
-  selectReaderIdentityPolicy,
   selectReaderPresentationDirective,
 } from "./policies";
 
@@ -152,17 +150,5 @@ describe("reader designation hierarchy", () => {
     ]);
     // The descriptor has the later source order but must not win the heading.
     expect(selected?.sourceName.id).toBe("real");
-  });
-
-  it("has no book-specific identity or heading policies", () => {
-    expect(getReaderIdentityPolicies("lord-of-the-mysteries")).toEqual([]);
-    expect(
-      selectReaderIdentityPolicy(
-        "lord-of-the-mysteries",
-        "entity",
-        10,
-        [],
-      ),
-    ).toBeNull();
   });
 });

@@ -1,21 +1,11 @@
 import { sql, type SQLWrapper } from "drizzle-orm";
 import type { EntityKind } from "../domain";
-import {
-  entities,
-  entityKindAssignmentEvidence,
-  entityKindAssignments,
-} from "../schema";
+import { entities, entityKindAssignments } from "../schema";
 import { activeClaimSql } from "./eligibility";
 
 export interface EntityKindBoundary {
   readonly bookId: string;
   readonly chapter: number;
-}
-
-export interface VisibleEntityKindEvidenceReference {
-  readonly evidenceSpanId: string;
-  readonly role: "primary" | "supporting";
-  readonly evidenceOrder: number;
 }
 
 function visibleEntityKindAssignmentFieldSql<Output>(
@@ -79,38 +69,4 @@ export function visibleEntityKindAssignmentIdSql(
     entityId,
     sql`kind_assignment.id`,
   );
-}
-
-/** Chapter provenance for the active visible kind assignment. */
-export function visibleEntityKindAssignmentChapterSql(
-  boundary: EntityKindBoundary,
-  entityId: SQLWrapper = sql`${entities.id}`,
-) {
-  return visibleEntityKindAssignmentFieldSql<number | null>(
-    boundary,
-    entityId,
-    sql`kind_assignment.visible_from_chapter`,
-  );
-}
-
-/** Ordered evidence for the active assignment selected at this boundary. */
-export function visibleEntityKindEvidenceSql(
-  boundary: EntityKindBoundary,
-  entityId: SQLWrapper = sql`${entities.id}`,
-) {
-  return sql<VisibleEntityKindEvidenceReference[]>`coalesce((
-    select jsonb_agg(
-      jsonb_build_object(
-        'evidenceSpanId', kind_evidence.evidence_span_id,
-        'role', kind_evidence.evidence_role,
-        'evidenceOrder', kind_evidence.evidence_order
-      )
-      order by kind_evidence.evidence_order
-    )
-    from ${entityKindAssignmentEvidence} kind_evidence
-    where kind_evidence.entity_kind_assignment_id = ${visibleEntityKindAssignmentIdSql(
-      boundary,
-      entityId,
-    )}
-  ), '[]'::jsonb)`;
 }

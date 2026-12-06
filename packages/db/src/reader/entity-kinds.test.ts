@@ -2,9 +2,7 @@ import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 import {
-  visibleEntityKindAssignmentChapterSql,
   visibleEntityKindAssignmentIdSql,
-  visibleEntityKindEvidenceSql,
   visibleEntityKindSql,
 } from "./entity-kinds";
 
@@ -67,36 +65,9 @@ describe("chapter-visible entity kind resolution", () => {
     const id = render(
       visibleEntityKindAssignmentIdSql({ bookId: "book-id", chapter: 14 }),
     );
-    const chapter = render(
-      visibleEntityKindAssignmentChapterSql({
-        bookId: "book-id",
-        chapter: 14,
-      }),
-    );
 
     expect(id.sql).toContain("select kind_assignment.id");
-    expect(chapter.sql).toContain(
-      "select kind_assignment.visible_from_chapter",
-    );
     expect(id.sql).not.toContain("internal_kind_hint");
     expect(id.params).toEqual(["book-id", 14, "entity_kind"]);
-  });
-
-  it("reads ordered multi-span provenance through the same active assignment selector", () => {
-    const query = render(
-      visibleEntityKindEvidenceSql({ bookId: "book-id", chapter: 14 }),
-    );
-
-    expect(query.sql).toContain(
-      'from "knowledge"."entity_kind_assignment_evidence" kind_evidence',
-    );
-    expect(query.sql).toContain("order by kind_evidence.evidence_order");
-    expect(query.sql).toContain(
-      'from "knowledge"."entity_kind_assignments" kind_assignment',
-    );
-    expect(query.sql).toContain(
-      'from "knowledge"."claim_adjudications" adjudication',
-    );
-    expect(query.params).toEqual(["book-id", 14, "entity_kind"]);
   });
 });
