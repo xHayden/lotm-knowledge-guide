@@ -1265,3 +1265,77 @@ writes went to two scratch restores, both dropped afterwards.
   Reverting the code needs the reverse statement in the pipeline map first.
   `lotm_identity_context_scratch_20260925_sol1` is at migration 36, so its
   opt-in tests need `db:migrate` before they can run.
+
+## December 6: per-chapter trail packs (`agent/trail-packs`)
+
+The private decision trail stored every object as its own file. Run f's first
+session (Chapters 1–8) held 54,220 files: 284 MB of content in 479 MB of disk.
+At that rate a full book needs 71–80 GB and about 9 million files. This change
+seals each committed chapter's trail objects into one SQLite pack of zstd
+blocks. Exact bytes stay recoverable. See
+[sealed packs](./decision-trail.md#sealed-packs) for the format and commands.
+
+- **One reader.** `openTrailStore` in `@lotm/llm/trail-store` now serves export,
+  verify, request reconstruction, the training inventory, identity replay,
+  the spend ledger and the `.replay-component-*` scripts. It reads loose files
+  first and packed bytes only after their SHA-256 matches the index.
+  `readTrailBlob` follows the model-call memo's `readAuditBlob` contract, so
+  the memo can read sealed blobs.
+- **One packer.** The packer writes, fsyncs, renames and registers the pack,
+  then re-reads every object through the catalog with a fresh reader. Only
+  when every SHA-256 matches the loose file are loose files removed. It packs
+  its own session in process, or another session only after a recorded writer
+  has exited. A session without that record needs a matching pid file; when
+  the state is unknown it refuses.
+- **Automatic seal.** `complete`, `baseline` and `ingest` seal after each
+  committed chapter (`TRAIL_PACK=0` keeps loose files). The seal is awaited
+  and fail-soft. A background seal was considered and rejected: it would
+  have saved 0.1–0.3% of chapter time, but it would block the event loop
+  during live model streams.
+
+*Real-data check on a scratch copy* of session `c83f3ff1`. The live trail was
+not packed. The copy shrank to 10 files: 34.7 MB of content, 38.2 MB
+allocated (12.6 times smaller). Per-chapter CLI seals took 5–23 s, mostly
+unlinking files. `--unpack` restored all 54,220 files in 6.0 minutes (11.4
+minutes before restores ran 32 at a time), with paths, sizes, modes,
+millisecond mtimes and digests identical to the original. Chapter 6 exports
+from the loose and the packed copy gave byte-identical `--verify` output,
+identical `--request` reconstructions, byte-identical training inventories,
+and identical blob sets and manifests apart from `createdAt`. The copy was
+deleted afterwards.
+
+*Tests* (invented content). A fast-check round trip; an object larger than a
+block; loose-versus-packed equivalence through export, verify and
+reconstruction; refusals for a live, foreign or legacy session; interruption
+at each of the eight pack steps and four unpack steps; a real SIGKILL at three
+steps; a blob shared across sessions; catalog loss and `--reindex`; the
+in-process seal with `TRAIL_PACK=0`; and the memo blob seam. Two mutants of the
+verify-before-delete line were killed: skipping the check, and comparing the
+pack with itself.
+
+*Open.* The projection is 5.6–6.4 GB for 1,430 chapters, above the 5 GB goal.
+The remaining lever is offline recompression of finished packs, which is not
+built. `node:sqlite` is still experimental; packs stay readable with the
+`sqlite3` and `zstd` tools. Private tools under `.data/` that open `blobs/` or
+`sessions/` directly must move to the accessor before they read a packed
+session.
+
+*Review fixes, same day.* An independent review found two ways to lose a
+shared blob's only copy. Locks were per session, but blob dedupe and pack
+retirement act on the whole archive. In one race, a pack of session B removed
+the loose copy that session A's unverified pack still relied on, and A's
+failed verification then retired that pack. In the other, a pack removed a
+shared blob between an unpack's verification and its retirement of the pack
+holding it. Pack, unpack, reindex and the seal now share one archive lock, an
+OS lock that the kernel frees when its holder dies, so there is no stale-lock
+takeover to race. The seal skips when the lock is busy. A failed verification
+now retires its pack only while every object is still loose. A lost catalog
+used to be recreated empty, so other sessions' packs vanished from listings
+without an error. Now every operation reconciles the catalog with all pack
+files first, and readers probe packs the catalog does not list. Regression
+tests for both races and both catalog cases fail at `c6a7f97` and pass now.
+With the lock disabled, the two race tests fail again: one loses the blob, the
+other is no longer refused. `engines` now requires Node 22.15, the first release
+with zstd in `node:zlib`. Memo response blobs are trail `response.raw` blobs,
+so `readAuditBlob` must delegate to `readTrailBlob` before or with the memo
+merge.

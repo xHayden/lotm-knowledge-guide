@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -68,6 +69,25 @@ export function auditHash(bytes: string | Uint8Array) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+let writerIdentity: { pid: number; host: string } | null = null;
+
+/**
+ * The writing process, recorded in session.json so a packer can decide
+ * mechanically whether a session can still grow. The host is hashed, not named.
+ * It is fixed at first use: macOS renames a host when its network changes, and
+ * the writer must still recognize its own session afterwards.
+ */
+export function auditWriterIdentity() {
+  if (writerIdentity?.pid !== process.pid) writerIdentity = { pid: process.pid, host: auditHash(hostname()).slice(0, 16) };
+  return { ...writerIdentity };
+}
+
+/** Where the current scope's records go; used only by the in-process chapter seal. */
+export function auditSessionLocation() {
+  const scope = settings();
+  return { enabled: scope.enabled, directory: scope.directory, sessionId: scope.sessionId };
+}
+
 function durableWrite(path: string, bytes: string | Uint8Array) {
   const temporary = `${path}.${randomUUID()}.tmp`;
   const fd = openSync(temporary, "wx", 0o600);
@@ -120,7 +140,7 @@ function initialize(scope: ReturnType<typeof settings>) {
     } catch { code = { status: "unavailable" }; }
     durableWrite(join(session, "session.json"), JSON.stringify({
       format: auditFormat, sessionId: scope.sessionId, startedAt: new Date().toISOString(),
-      node: process.version, code,
+      node: process.version, writer: auditWriterIdentity(), code,
       limits: ["Not a hermetic database/tool replay", "Model tags do not pin provider weights", "Missing terminal records mean unfinished or unavailable, not success"],
     }));
     initialized.add(session);

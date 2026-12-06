@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { auditHash } from "@lotm/llm/audit";
 import { verifyAuditBundle } from "@lotm/llm/audit-bundle";
+import { openTrailStore } from "@lotm/llm/trail-store";
 
 const blob = z.object({ hash: z.string().regex(/^[a-f0-9]{64}$/), bytes: z.number().int().nonnegative() });
 const recordSchema = z.object({ id: z.string(), parentId: z.string().nullable(), type: z.string(),
@@ -69,9 +70,10 @@ export async function auditTrainingData(directory: string) {
   if (verification.integrity !== "verified") throw new Error("TRAINING_AUDIT_CORRUPT_BUNDLE");
   const manifest = z.object({ records: z.array(z.object({ sessionId: z.string(), content: blob })) })
     .parse(JSON.parse(await readFile(join(directory, "manifest.json"), "utf8")));
+  const store = openTrailStore(directory);
   const read = async (reference: z.infer<typeof blob>) => {
-    const bytes = await readFile(join(directory, "blobs", reference.hash));
-    if (bytes.length !== reference.bytes || auditHash(bytes) !== reference.hash) throw new Error("TRAINING_AUDIT_CORRUPT_BLOB");
+    const bytes = store.readBlob(reference.hash);
+    if (!bytes || bytes.length !== reference.bytes || auditHash(bytes) !== reference.hash) throw new Error("TRAINING_AUDIT_CORRUPT_BLOB");
     return bytes.toString("utf8");
   };
   const records = new Map<string, TrailRecord>();

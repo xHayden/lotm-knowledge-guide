@@ -16,6 +16,7 @@
 // trail; their spend is documented in docs/jev-audit-findings-2026-09-19.md.
 import fs from "node:fs";
 import path from "node:path";
+import { openTrailStore } from "../packages/llm/src/trail-store.mjs";
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -24,20 +25,23 @@ const option = (name, fallback) => {
 };
 const root = path.resolve(option("--audit-root", ".data/model-audit"));
 const out = option("--out", null);
-const blob = (hash) => fs.readFileSync(path.join(root, "blobs", hash));
+// Loose and sealed (packed) sessions alike: the trail accessor is the only reader.
+const store = openTrailStore(root);
+const blob = (hash) => {
+  const bytes = store.readBlob(hash);
+  if (!bytes) throw new Error("TRAIL_BLOB_UNAVAILABLE");
+  return bytes;
+};
 
 const sessions = [];
-const sessionDir = path.join(root, "sessions");
-for (const id of fs.readdirSync(sessionDir).sort()) {
-  const dir = path.join(sessionDir, id);
+for (const id of store.listSessions()) {
   let meta;
   try {
-    meta = JSON.parse(fs.readFileSync(path.join(dir, "session.json"), "utf8"));
+    meta = JSON.parse(store.readSessionManifest(id).toString("utf8"));
   } catch {
     continue;
   }
-  const recordDir = path.join(dir, "records");
-  const names = fs.existsSync(recordDir) ? fs.readdirSync(recordDir) : [];
+  const stored = store.readSessionRecords(id);
   const commands = new Set();
   const chapters = new Set();
   const endpoints = new Map(); // request id -> endpoint host
@@ -47,9 +51,9 @@ for (const id of fs.readdirSync(sessionDir).sort()) {
   let requestFailures = 0;
   let operationFailures = 0;
   const records = [];
-  for (const name of names) {
+  for (const { bytes } of stored) {
     try {
-      records.push(JSON.parse(fs.readFileSync(path.join(recordDir, name), "utf8")));
+      records.push(JSON.parse(bytes.toString("utf8")));
     } catch {
       // A truncated record is an unfinished write; it is counted nowhere.
     }

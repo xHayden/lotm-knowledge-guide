@@ -5,7 +5,7 @@
 // Read-only historian at the Chapter N-1 boundary of DATABASE_URL.
 // Usage (from ROOT/packages/ingest, run env exported):
 //   ROOT=... node --import tsx cr-replay.mjs --session ID --chapter N --out DIR [--only-kind edge|entity]
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 const { values } = parseArgs({ options: {
@@ -22,12 +22,14 @@ const { and, asc, eq } = await import("drizzle-orm");
 
 const chapter = Number(values.chapter);
 const audit = "/Users/haydencarpenter/Books/LOTM/knowledge-tracker/.data/model-audit";
-const recordsDir = `${audit}/sessions/${values.session}/records`;
-const records = readdirSync(recordsDir)
-  .map((file) => JSON.parse(readFileSync(`${recordsDir}/${file}`, "utf8")))
+// Loose or sealed (packed) sessions alike, through the single trail accessor.
+const { openTrailStore } = await import(new URL("./packages/llm/src/trail-store.mjs", import.meta.url).href);
+const trail = openTrailStore(audit);
+const records = trail.readSessionRecords(values.session)
+  .map(({ bytes }) => JSON.parse(bytes.toString("utf8")))
   .filter((record) => record.context?.chapter === chapter)
   .sort((a, b) => a.sequence - b.sequence);
-const blobOf = (record) => JSON.parse(readFileSync(`${audit}/blobs/${record.payload.hash}`, "utf8"));
+const blobOf = (record) => JSON.parse(trail.readBlob(record.payload.hash).toString("utf8"));
 const inputRecord = records.filter((r) => r.type === "component_review_input").at(-1);
 const outputRecord = records.filter((r) => r.type === "component_review_output").at(-1);
 if (!inputRecord || !outputRecord) throw new Error("REPLAY_RECORDED_REVIEW_MISSING");

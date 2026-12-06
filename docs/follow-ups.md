@@ -146,6 +146,38 @@ re-measuring against a deployed auth server before calling it a problem. The
 fix, if ever needed, is a short-lived verification cache keyed on the token —
 never a switch to trusting decoded claims.
 
+## Decision-trail packs (December 6)
+
+`agent/trail-packs` seals each committed chapter's trail objects into a
+verified pack (see [sealed packs](./decision-trail.md#sealed-packs)).
+
+**The 5 GB goal is not met.** Packs project to 5.6–6.4 GB for 1,430 chapters.
+The remaining lever is offline recompression of finished packs, with larger
+blocks and a higher zstd level, through the same verify-before-replace path.
+*Done when:* a full-run projection measured on real packs is at most 5 GB and
+`--verify` output is unchanged.
+
+**Private tools still read loose files.** These tools open `blobs/` or
+`sessions/` directly, so they fail on a sealed session:
+`.data/closed-loop-runs/tools/window-repairs.mjs`, `gate.mjs` in
+`.data/replay-fixtures/batched-joint-gate/`, and `replay.mjs` in the
+`naming-continuation`, `recall-copies` and `persona-join` December 6 fixtures
+under `.data/replay-fixtures/`. Until they move, restore a sealed session with
+`--unpack` before running them. Automatic packing is opt-in (`TRAIL_PACK=1`)
+until those harnesses are retired, or until a pack keeps loose any blob that an
+unpacked session still references. An unreadable pack also stops `--list` and
+exports (reader probes of unlisted packs should be scoped to the session); fix
+that before turning packing on by default.
+*Done when:* each tool reads through `openTrailStore` or `readTrailBlob`.
+
+**The model-call memo must read sealed blobs.** `agent/request-memo` reads
+response blobs through `readAuditBlob(hash, directory)` in `audit.ts`, which
+opens `blobs/<hash>` directly. Memo response blobs are trail `response.raw`
+blobs, so a seal packs them, and the memo would miss every sealed chapter and
+pay for those calls again. Merge the two branches together, or make
+`readAuditBlob` delegate first. *Done when:* `readAuditBlob` returns
+`readTrailBlob(hash, directory)` and the memo's tests pass on a sealed archive.
+
 ## Pre-existing, not introduced here
 
 **Migration `20260726035210_backfill_claim_publications` has no snapshot.** A

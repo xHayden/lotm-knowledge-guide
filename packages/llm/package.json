@@ -6,6 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./trail-store": "./src/trail-store.mjs",
+    "./trail-pack": "./src/trail-pack.ts",
     "./audit": "./src/audit.ts",
     "./audit-bundle": "./src/audit-bundle.ts"
   },
@@ -23,6 +25,6 @@
     "typescript": "6.0.3"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.15.0"
   }
 }

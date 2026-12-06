@@ -93,6 +93,155 @@ explicit gaps, never evidence that a model found no defect. An unfinished
 operation may still be running; absence alone does not prove a crash. A failed
 operation with its complete trace is auditable, not an audit failure.
 
+## Sealed packs
+
+Loose files cost an inode and at least one 4 KiB allocation each. Run f's first
+session (Chapters 1–8) held 54,220 files: 284 MB of content in 479 MB of disk.
+At that rate 1,430 chapters need 71–80 GB and about 9 million files. After a
+chapter commits, the ingest process therefore seals its own records of that
+chapter into a pack:
+
+```text
+packs/catalog.sqlite                             derived routing table, rebuildable
+packs/archive.lock                               the archive-wide lock (an empty SQLite file)
+packs/<session>/chapter-NNNN.<part>.trailpack    one session-chapter
+packs/<session>/session.<part>.trailpack         session.json, chapterless records, partial captures
+```
+
+A pack is a self-describing SQLite file (`lotm-trail-pack-v1`). It holds 1 MiB
+zstd level-3 blocks with frame checksums, and an index from a compact object key
+to block, offset, size, SHA-256, file mode and millisecond mtime. The key is a
+blob hash, a record or partial-capture UUID, the manifest marker, or the
+verbatim path. Each record is stored next to the blobs it links mechanically:
+its payload, a response's raw bytes, and the manifest's code references. A blob
+that several sessions or chapters share stays in the pack that sealed it first;
+later loose copies are checked against that pack and then removed.
+
+**Reading.** `openTrailStore(directory)` in `@lotm/llm/trail-store` is the only
+reader of trail objects. It is plain ESM, so `node` scripts import it too. It
+serves export, verify, request reconstruction, the training inventory,
+identity replay, the spend ledger and the `.replay-component-*` scripts. It
+reads the loose file first, then any pack the catalog routes to. Packed bytes
+are returned only when their SHA-256 matches the index; otherwise it throws
+`TRAIL_PACK_OBJECT_CORRUPT`. The pack files, not the catalog, are the
+authority: a pack the catalog does not list (a lost catalog, one restored from
+an older backup, or one still being rebuilt) is probed directly, so packed
+data is never silently missing, only slower to find. A catalog replaced on
+disk is reopened. A pack that cannot be read makes a miss an error,
+`TRAIL_PACK_UNREADABLE`, because the reader cannot rule out that it holds the
+object. `readTrailBlob(hash, directory)` follows the model-call memo's
+`readAuditBlob` contract: verified bytes or null, never an error. A private
+tool that opens `sessions/` or `blobs/` directly must move to the accessor
+before it reads a packed session.
+
+**The model-call memo seam.** The memo (`agent/request-memo`) names response
+blobs by hash and reads them with `readAuditBlob(hash, directory)` in
+`audit.ts`, which opens `blobs/<hash>` directly. Those blobs are the same
+content-addressed bytes as trail `response.raw` blobs, so a seal packs them
+and removes the loose copy. Before or in the same merge as that branch,
+`readAuditBlob` must return `readTrailBlob(hash, directory)`. Otherwise every
+memo entry of a sealed chapter becomes a miss, and the call is paid for again.
+Memo blobs that no trail record references are never packed and stay loose.
+
+**Write order.** The packer writes a temporary file, fsyncs it, renames it,
+fsyncs the directory and registers the pack in the catalog. A fresh reader then
+re-reads every object and compares its SHA-256 with the loose file as it is on
+disk. Only then are loose files removed. A failed check removes nothing. The
+new pack is retired only while every object it holds is still loose with the
+bytes it was written from; if a loose copy has vanished or changed, the pack
+may be the last copy, so it stays registered and a rerun converges. A write
+error removes its temporary file. An interruption at any step leaves each
+object loose, packed, or both.
+
+**One archive lock.** Blob dedupe and pack retirement act on objects that
+several sessions share. Under per-session locks, a pack of one session could
+remove the loose copy of a shared blob while another session's operation was
+about to retire the only pack holding it. Pack, unpack, `--reindex` and the
+in-process seal therefore all hold `packs/archive.lock`, an exclusive SQLite
+transaction on an empty file. That is an OS file lock: the kernel releases it
+when its holder exits, even after `SIGKILL`, so there is no stale lock to
+detect or steal and no race between two takers. Nothing else may open that
+file, because closing any other descriptor of it would drop a POSIX lock. The
+lock never waits. A CLI command that finds it held fails with
+`TRAIL_PACK_BUSY`; rerun it later.
+
+**Catalog reconciliation.** Under the lock, every operation first sweeps dead
+temporaries and makes the catalog describe exactly the pack files on disk. A
+missing, unreadable or older-format catalog is rebuilt from every pack in a
+private file and renamed into place, so readers never see a partial one. An
+existing catalog gains each pack it does not list, re-registers a pack whose
+size or mtime differs from its row (a file replaced under a listed name), and
+drops rows whose file is gone. A lost catalog, or one restored from an older
+backup, is thus repaired by the next seal, pack, unpack or reindex before
+anything relies on it. Unreadable packs are reported in `unreadablePacks`, never
+removed.
+
+**Liveness.** New sessions record `writer: {pid, host}` in `session.json`; the
+host is a hash, not a name. A process fixes its identity at first use, so a
+host renamed mid-run (macOS renames hosts when the network changes) still
+recognizes its own session. The in-process seal packs only its own session.
+The CLI packs another session only after that writer has exited on this host.
+It refuses a running writer, another host, and a legacy session without
+`writer`. One exception is `--writer-pid-file`, naming that run's pid file: the
+pid must be dead, the session must start within the pid file's window, and no
+session file may have changed for ten minutes. The other is
+`--writer-same-host`: the operator asserts that a session recorded under
+another host hash was written on this machine under an earlier hostname. The
+recorded pid must still be dead, and the pack's evidence records the
+assertion. Use it only for a session this machine wrote. An unknown state is
+never treated as finished.
+
+```sh
+pnpm audit:trail -- --pack SESSION [--chapter N] [--writer-pid-file FILE] [--writer-same-host] [--trail DIR]
+pnpm audit:trail -- --unpack SESSION [--chapter N] [--trail DIR]
+pnpm audit:trail -- --reindex [--trail DIR]
+```
+
+`--trail DIR` selects another archive or a copy; `--list`, export and the
+commands above default to `.data/model-audit/`. The automatic seal runs only
+with `TRAIL_PACK=1`; unset or `0` leaves every file loose and reading unchanged. A failed seal prints
+`MODEL_AUDIT_PACK_FAILED: CODE; the trail remains readable` and never fails a
+committed chapter. While a CLI pack, unpack or reindex holds the archive lock,
+the seal neither waits nor fails: it prints `MODEL_AUDIT_PACK_SKIPPED:
+TRAIL_PACK_BUSY` and the next chapter's seal includes the skipped chapters.
+Each sealed chapter adds one `{"stage":"trail_pack",…}` line to the ingest
+log. The previous process's session is not sealed automatically; seal it with
+`--pack SESSION` once it has exited. `--reindex` rebuilds the catalog from
+every pack, reports unreadable packs, leaves them in place and exits non-zero
+when there are any. Packing needs Node 22.15 or later, the first release
+with zstd in `node:zlib`.
+
+**Unpacking.** `--unpack` restores the exact loose layout: bytes, file mode and
+millisecond mtime. It verifies every restored file by SHA-256 before it retires
+the pack and its catalog rows. It refuses a session whose writer is running.
+
+**Backups.** Back up all of `.data/model-audit/`, including `packs/`. Packs are
+immutable after their rename. Back up when no ingest process and no pack or
+unpack command is running, or take a filesystem snapshot. Otherwise copy
+`blobs/` and `sessions/` before `packs/`: a pack is registered before its
+loose files are removed, so this order captures each object at least once.
+The catalog is derived. Readers probe packs it does not list, and the next
+seal, pack or unpack repairs it; `--reindex --trail DIR` rebuilds it at once
+on a restored copy. Without this code, packs remain readable with the `sqlite3`
+and `zstd` command-line tools, because each block is a standard zstd frame.
+
+**Measured on a copy** of run f's session `c83f3ff1` (Chapters 1–8). The 54,220
+files (284.4 MB of content, 479 MB allocated) became 10 files (34.7 MB of
+content, 38.2 MB allocated), 12.6 times smaller on disk. That is 29.7 MB of
+compressed blocks, 4.1 MB of pack indexes and a 0.86 MB catalog. Sealing one
+chapter from the CLI took 5–23 s, mostly unlinking 2,600–11,800 files. Run f
+chapters took 31–145 minutes, so the awaited in-process seal adds about
+0.1–0.3%. Packing the whole finished session at once took 53 s. Unpacking the
+whole session restored all 54,220 files in 6.0 minutes, and their paths, sizes,
+modes, millisecond mtimes and SHA-256 digests matched the original copy.
+Chapter 6 exports from the loose and the packed copy matched: identical blob
+sets, identical manifests apart from `createdAt`, byte-identical `--verify`
+output, identical `--request` bodies and metadata, and byte-identical training
+inventories. The spend ledger's JSON and CSV were identical too. The projection
+for 1,430 chapters is 5.6–6.4 GB, above the 5 GB goal. The remaining lever is
+offline recompression of finished packs (larger blocks, a higher level); it is
+not built.
+
 ## Limits and operations
 
 This is exact **request reconstruction**, not a guarantee of identical model

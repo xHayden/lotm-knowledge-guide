@@ -16,7 +16,7 @@
 // Reports per run: request count, part sizes, per-candidate dispositions,
 // unanimity across runs, and agreement with the recorded component_review_output
 // for the same candidates when that chapter recorded one.
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 const { values } = parseArgs({
@@ -44,12 +44,14 @@ const { and, asc, eq } = await import("drizzle-orm");
 
 const chapter = Number(values.chapter);
 const audit = `${root}/.data/model-audit`;
-const recordsDir = `${audit}/sessions/${values.session}/records`;
-const records = readdirSync(recordsDir)
-  .map((file) => JSON.parse(readFileSync(`${recordsDir}/${file}`, "utf8")))
+// Loose or sealed (packed) sessions alike, through the single trail accessor.
+const { openTrailStore } = await import(new URL("./packages/llm/src/trail-store.mjs", import.meta.url).href);
+const trail = openTrailStore(audit);
+const records = trail.readSessionRecords(values.session)
+  .map(({ bytes }) => JSON.parse(bytes.toString("utf8")))
   .filter((record) => record.context?.chapter === chapter)
   .sort((a, b) => a.sequence - b.sequence);
-const blobOf = (record) => JSON.parse(readFileSync(`${audit}/blobs/${record.payload.hash}`, "utf8"));
+const blobOf = (record) => JSON.parse(trail.readBlob(record.payload.hash).toString("utf8"));
 const inputRecord = records.filter((record) => record.type === "component_review_input").at(-1);
 if (!inputRecord) throw new Error("REPLAY_COMPONENT_INPUT_MISSING");
 const recorded = blobOf(inputRecord);
