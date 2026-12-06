@@ -1,7 +1,7 @@
 ---
 import foolSymbol from "@/assets/fool-symbol.png";
 import { answerParagraphs, stepLabel, traceSummary } from "@/lib/ask-format";
-import type { ChatMessage } from "@/lib/chats";
+import { actionableFollowUps, type ChatMessage } from "@/lib/chats";
 
 /**
  * A stored conversation, rendered on the server.
@@ -16,9 +16,14 @@ interface Props {
   messages: ChatMessage[];
   /** The trailing question has no answer yet; the client will produce it. */
   pending: boolean;
+  /**
+   * Follow-ups from turns stored above this chapter are shown but inert: a
+   * click would send later-chapter model text as a new question.
+   */
+  followUpsThrough?: number;
 }
 
-const { messages, pending } = Astro.props;
+const { messages, pending, followUpsThrough = Number.POSITIVE_INFINITY } = Astro.props;
 const answered = pending ? messages.slice(0, -1) : messages;
 const trailing = pending ? messages.at(-1) : undefined;
 ---
@@ -136,13 +141,26 @@ const trailing = pending ? messages.at(-1) : undefined;
 
           {message.followUps.length > 0 && (
             <ul class="ask-followups">
-              {message.followUps.map((question) => (
-                <li>
-                  <button class="ask-chip" type="button" data-ask-followup>
-                    {question}
-                  </button>
-                </li>
-              ))}
+              {actionableFollowUps(message, followUpsThrough).length > 0
+                ? actionableFollowUps(message, followUpsThrough).map((question) => (
+                    <li>
+                      <button class="ask-chip" type="button" data-ask-followup>
+                        {question}
+                      </button>
+                    </li>
+                  ))
+                : message.followUps.map((question) => (
+                    <li>
+                      <button
+                        class="ask-chip"
+                        type="button"
+                        disabled
+                        title="Suggested at a later chapter than you are reading now"
+                      >
+                        {question}
+                      </button>
+                    </li>
+                  ))}
             </ul>
           )}
         </div>

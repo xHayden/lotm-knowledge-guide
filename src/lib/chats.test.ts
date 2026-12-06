@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 // transcript rules, which never touch it.
 vi.mock("./database", () => ({ db: {} }));
 
-const { chatHistory, chatTitle, pendingQuestion } = await import("./chats");
+const { actionableFollowUps, chatHistory, chatTitle, gatedAskInputs, pendingQuestion } = await import("./chats");
 type ChatMessage = Awaited<
   ReturnType<typeof import("./chats").getOwnedChat>
 > extends { messages: infer M } | null
@@ -161,5 +161,20 @@ describe("chatHistory spoiler gate", () => {
       "later question",
       "later answer",
     ]);
+  });
+});
+
+describe("gatedAskInputs and follow-ups", () => {
+  const at = (role: "user" | "assistant", chapter: number, followUps: string[] = []) =>
+    ({ ...turn(role, `${role}@${chapter}`), chapter, followUps }) as ChatMessage;
+
+  it("does not offer a later turn's follow-ups or resume a later question", () => {
+    const later = at("assistant", 8, ["Who is the Chapter 8 figure?"]);
+    expect(actionableFollowUps(later, 3)).toEqual([]);
+    expect(actionableFollowUps(at("assistant", 3, ["ok"]), 3)).toEqual(["ok"]);
+    const gate = gatedAskInputs([at("user", 2), at("assistant", 2), at("user", 8)], 3);
+    expect(gate.pending).toBeNull();
+    expect(gate.pendingAboveBound).toBe(true);
+    expect(gatedAskInputs([at("user", 3)], 3).pending).toEqual({ id: "user@3", content: "user@3" });
   });
 });

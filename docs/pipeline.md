@@ -1354,11 +1354,15 @@ stored digests whose input hash differs from the milestone page and, with
 database dump first).
 
 The interactive ask agent replays prior turns of a stored chat as history.
-`READER_ASK_HISTORY_GATED` defaults on: only turns (and their cited sources)
-stored at or below the reader's current chapter reach a new answer, so a
-reader who moves their progress back is not answered from a later scope's
-turns. The transcript itself still shows every turn. `0` restores the ungated
-history.
+`READER_ASK_HISTORY_GATED` defaults on. A reader can move their progress back,
+and a turn stored above the reader's current chapter holds what that later
+scope could see. Such turns never feed, seed or resume a new answer: they are
+excluded from history and cited sources, their model-written follow-up chips
+render disabled, and an unanswered question asked at a later chapter is not
+auto-resumed (`/api/ask` answers 409). One shared gate (`gatedAskInputs`,
+src/lib/chats.ts) serves the route and the chat page. By design the stored
+transcript still shows every turn, later ones included: it is a record of what
+the reader already saw, not a capability. `0` restores the ungated behavior.
 
 ### Live telemetry on `/maintenance`
 

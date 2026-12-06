@@ -220,6 +220,57 @@ export function pendingMessage(messages: readonly ChatMessage[]) {
   return last?.role === "user" ? { id: last.id, content: last.content } : null;
 }
 
+// Astro's import.meta.env first, then the process environment (tests, scripts).
+const askHistoryFlag = () =>
+  (import.meta as { env?: Record<string, string | undefined> }).env
+    ?.READER_ASK_HISTORY_GATED ?? process.env.READER_ASK_HISTORY_GATED;
+
+/**
+ * The highest chapter whose stored turns a new answer at `readerChapter` may
+ * draw on or act on. A reader can move their progress back, and a turn stored
+ * at a later chapter holds what that later scope could see — its text, cited
+ * sources, model-written follow-ups and an unanswered question alike. Those
+ * turns stay visible in the transcript (it is a record, not a capability) but
+ * never feed, resume or seed a new answer. READER_ASK_HISTORY_GATED=0 restores
+ * the ungated behavior.
+ */
+export function askHistoryThrough(readerChapter: number) {
+  return askHistoryFlag() === "0"
+    ? Number.POSITIVE_INFINITY
+    : readerChapter;
+}
+
+/** What a new answer at `readerChapter` may take from a stored chat. */
+export function gatedAskInputs(
+  messages: readonly ChatMessage[],
+  readerChapter: number,
+) {
+  const through = askHistoryThrough(readerChapter);
+  const last = messages.at(-1);
+  const trailingQuestion = last?.role === "user" ? last : undefined;
+  return {
+    through,
+    /** Sources cited by turns at or below the bound, for re-citation. */
+    priorSources: messages.flatMap((message) =>
+      message.role === "assistant" && message.chapter <= through
+        ? message.sources
+        : [],
+    ),
+    /** The unanswered trailing question, only if it was asked within the bound. */
+    pending:
+      trailingQuestion && trailingQuestion.chapter <= through
+        ? { id: trailingQuestion.id, content: trailingQuestion.content }
+        : null,
+    /** An unanswered question exists but was asked above the bound. */
+    pendingAboveBound: Boolean(trailingQuestion && trailingQuestion.chapter > through),
+  };
+}
+
+/** Follow-up chips a reader at the bound may click: none from a later turn. */
+export function actionableFollowUps(message: ChatMessage, through: number) {
+  return message.chapter <= through ? message.followUps : [];
+}
+
 /**
  * Prior turns as the agent consumes them, oldest first, bounded.
  *
