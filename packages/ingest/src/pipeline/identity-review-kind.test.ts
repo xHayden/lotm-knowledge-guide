@@ -517,6 +517,37 @@ describe("kind review eligibility and packet projection", () => {
     }] })).toThrow("IDENTITY_REVIEW_KIND_OUTPUT_EVIDENCE_INVALID");
   });
 
+  // b0eaef1 moved this gate onto the partition and added the label check: a
+  // decision's disposition must say whether it changes the kind. A "keep"
+  // that carries a different kind would otherwise publish an unlabelled
+  // change, and a "set" to the same kind an unsupported one.
+  it("rejects a disposition label that disagrees with whether the kind changed", () => {
+    const assignments = [assignment({
+      candidateId: "c:daly", ref: "new:daly", preferredName: "Daly Simone",
+      blockId: "b1", evidenceQuote: "Daly Simone", kind: "person",
+    })];
+    const items = buildChapterAssignmentReviewItems(assignments, blocks);
+    const decisions = buildDraftChapterAssignmentDecisions(items);
+    const partition = projectComponentKindReviewPartition({
+      items, decisions, draftDecisions: decisions, blocks, priorObjectHandle,
+    });
+    const packet = partition.requiredComponents[0]!;
+    const keep = keptKindDecision(packet);
+    const set: ReviewedComponentKindDecision = {
+      ...keep, disposition: "set", kind: "organization",
+      evidenceReferentHandle: packet.kindReviewHandle,
+      evidenceCandidateId: packet.members[0]!.evidenceCandidateId,
+      evidenceBlockId: "b1", evidenceQuote: "Daly Simone",
+    };
+    // Controls: correctly labelled keep and set both pass.
+    assertKindOutput({ partition, decisions: [keep] });
+    assertKindOutput({ partition, decisions: [set] });
+    expect(() => assertKindOutput({ partition, decisions: [{ ...set, disposition: "keep" }] }))
+      .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_EVIDENCE_INVALID");
+    expect(() => assertKindOutput({ partition, decisions: [{ ...keep, disposition: "set" }] }))
+      .toThrow("IDENTITY_REVIEW_KIND_OUTPUT_EVIDENCE_INVALID");
+  });
+
   it("holds the cross-component boundary invariants on a full projection", () => {
     // Production reviews one component per island call, so the donor's
     // cross-component arms (duplicate component/root/referent/evidence
