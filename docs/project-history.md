@@ -1074,3 +1074,53 @@ calls a lost listed copy "excused". 29 of the 38 accepted rescue variants
 have that shape, so its excused losses must be checked against the rescue
 list before an arm is adopted. Runs must come from the phase3 lineage, because
 `v3` still reviews every exact copy.
+
+## December 6: one GPU job runner (`agent/gpu-jobs`)
+
+Experiments were queued as bash scripts in the session scratchpad
+(`gpu-queue-*.sh`, `prot-queue-17`, `cr-queue-18`). They waited on each
+other's pid files and on the shared `lockf -k` GPU lock, and checked power
+with `pmset`.
+- Waiting work could not be reordered, because `lockf` waiters are unordered.
+- A running script could not be edited.
+- A job could hold the lock while waiting on a newer job's pid.
+- A reboot lost the queue.
+
+The orchestration research recommended launchd, `lockf`, a job directory and
+an AC check, with no new service. `scripts/gpu-jobs.mjs` (382 lines of code,
+plain Node) does exactly that.
+
+- **Shape.** JSON manifests in `.data/gpu-jobs/{queued,running,done,failed}`
+  run under one runner: priority, then first in first out, with `after`
+  dependencies.
+  - Each job runs under `lockf -k -t 0` on the same shared lock, plus
+    `caffeinate -i` and `nice`.
+  - The runner never holds the lock. Every wait (battery, an externally busy
+    pid, a live closed-loop or `.data/ingest.pid` ingest, the lock) happens
+    before the job's `lockf` exists.
+  - The CLI is `add`, `list` (with ETA hints), `status`, `bump`, `cancel` and
+    `run`.
+- **Durable by files.** The job wrapper writes a started marker once it holds
+  the lock, and an exit marker on exit.
+  - A busy lock is told apart from a job that exits 75.
+  - A job that outlives its runner is adopted with its real exit code.
+  - After a crash, an interrupted `idempotent` job is requeued, up to three
+    times, and any other job fails with a reason.
+  - `scripts/gpu-jobs.plist.example` starts `run` at login. It is not
+    installed, and FileVault still blocks resuming until someone logs in.
+- **One new guard.** Every replay harness re-takes the shared lock unless its
+  own `*_LOCK_HELD` variable is set. Inside a job, that waits forever behind the
+  job's own lock. The runner fails such a job as `self-deadlock` instead of
+  hanging the queue.
+- **Tests.** `pnpm test:gpu-jobs` runs 13 tests in about 9 s, using fake locks,
+  fake power and fake closed-loop directories, never the real lock. They cover:
+  - priority and FIFO order, and `bump`;
+  - battery refusal, busy pids, closed-loop and boot-stale pid files;
+  - `after` skips and `cancel`;
+  - crash requeue and failure, the restart cap, and adoption;
+  - an external `lockf` holder, and self-deadlock.
+
+  A mutation pass confirmed that each guard's test fails without that guard.
+
+The existing queue scripts and their waiters were not touched. New work should
+be added as manifests.

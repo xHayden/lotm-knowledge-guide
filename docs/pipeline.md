@@ -1563,6 +1563,80 @@ writes therefore update a run only while it is still `running`, so a committed
 `succeeded` run is never relabelled `failed`; the reader and identity cards
 select succeeded runs.
 
+## GPU job runner
+
+`scripts/gpu-jobs.mjs` runs GPU jobs (replays, batteries, timed experiments, and
+optionally a resumable ingest) one at a time, using only tools built into macOS:
+launchd, `lockf`, `caffeinate`, `nice` and `pmset`. Usage:
+`pnpm gpu-jobs add <manifest.json> | list | status | bump <id> <priority> | cancel <id> | run [--drain]`.
+
+- **Job directory.** Jobs live in `.data/gpu-jobs/{queued,running,done,failed}/<id>.json`
+  in the main checkout. It is private and Git-ignored, and worktrees share it.
+  Each job's log and markers are in `logs/`.
+  - A manifest has an `id`, an integer `priority`, an absolute `cwd`, a `command`
+    array and an `env` map.
+  - Optional fields: `requiresCommit` (`{repo, sha}`), `after` (job ids),
+    `idempotent`, `estimateMinutes`, `nice` (default 10) and `note`.
+  - `add` copies the manifest. Editing the source file afterwards changes nothing.
+- **Order.** Higher priority runs first, ties first in, first out. A job runs only
+  after every job in its `after` list is done. `bump` reorders a queued job; a
+  waiting dependent does not raise its dependency's priority.
+- **Gate.** Before each start, while holding nothing, the runner checks four
+  things. If any fails, it waits and checks again every 30 s:
+  1. The Mac is on AC power (`pmset -g ps`). Timed jobs never start on battery.
+  2. No live pid is listed in `.data/gpu-jobs/external-busy` (one pid or pid-file
+     path per line).
+  3. No `.data/ingest.pid` or `.data/closed-loop-runs/*/pid` names a live ingest.
+     This is the replay harnesses' own test.
+  4. The shared GPU lock is free.
+
+  Pid files written before the last boot are ignored.
+- **Run.** The runner starts
+  `lockf -k -t 0 <shared gpu.lock> caffeinate -i nice -n 10 <command>` in its own
+  process group, writing output to `logs/<id>.log`.
+  - The record stores the start and end times, exit code, power source at start
+    and end, HEAD and the number of dirty paths.
+  - Jobs see `GPU_JOB_ID` and `GPU_LOCK_HELD=1`.
+  - `nice` only lowers CPU-side client priority. For wall-clock comparisons under
+    CPU contention, set `"nice": 0`.
+- **Failure.**
+  - A non-zero exit, or a `requiresCommit` mismatch, moves the job to `failed/`.
+  - Jobs that list it in `after` are moved to `failed/` as skipped. Independent
+    jobs still run.
+  - `cancel` fails a queued job, or sends SIGTERM to a running job's process group.
+- **No deadlock by construction.** The runner never holds the lock; it waits only
+  before a job's `lockf` exists.
+  - A harness that takes the lock itself would wait forever behind its own job.
+    Set its lock-held variable in `env`, for example `REPLAY_LOCK_HELD=1`,
+    `PERSONA_JOIN_LOCK_HELD=1` or `CR_SHAPE_LOCKED=1`, and pass `--no-wait` where
+    the harness has it.
+  - If the runner sees a same-lock `lockf` inside the job in two consecutive
+    polls, it fails the job as `self-deadlock`.
+- **Crash and reboot.** At startup and after every job, the runner settles each
+  `running/` job whose processes are gone:
+  - It has an exit marker: the job goes to `done/` or `failed/` with its real code.
+    A job survives a runner restart and is adopted.
+  - It never acquired the lock: the job goes back to `queued/`.
+  - It was interrupted and declares `idempotent: true`: the job goes back to
+    `queued/` with a "restarted" note, at most three times.
+  - Anything else goes to `failed/` with the reason.
+
+  `scripts/gpu-jobs.plist.example` is a launchd user agent that starts `run` at
+  login (`RunAtLoad`, `KeepAlive` on crash). It is not installed; its header shows
+  how. With FileVault, nothing resumes after a reboot until someone logs in.
+
+It replaces these practices:
+- pid-chained scratchpad queue scripts, which start early when a pid file is
+  missing and are lost on reboot;
+- editing a queue script to reorder work, and the rule never to edit a running
+  queue script;
+- harness loops that wait for earlier GPU work while holding the lock;
+- `pmset -g batt` lines that only log battery power;
+- `| tail` as a job's only record;
+- the manual relaunch after a reboot.
+
+`supervise.mjs` still supervises an ingest run.
+
 ## Sensitive boundaries
 
 | Boundary | Failure risk | Containment |
