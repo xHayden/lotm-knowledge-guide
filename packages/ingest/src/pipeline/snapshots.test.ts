@@ -904,26 +904,10 @@ describe("editorial response normalization", () => {
         predicate: "owns_or_operates",
         relatedTopicName: "Wendy Smyrin",
         subjectName: "Smyrin Bakery",
-        safeInverse: true,
       }),
     ).toEqual({
       statement: "Smyrin Bakery is owned or operated by Wendy Smyrin.",
       contextual: false,
-    });
-    // "0" fallback: the same edge stays a contextual mention.
-    expect(
-      contextualizeRelationshipForEditorial({
-        statement: "Wendy Smyrin is the owner of Smyrin Bakery.",
-        direction: "incoming",
-        predicate: "owns_or_operates",
-        relatedTopicName: "Wendy Smyrin",
-        subjectName: "Smyrin Bakery",
-        safeInverse: false,
-      }),
-    ).toEqual({
-      statement:
-        "Wendy Smyrin: Wendy Smyrin is the owner of Smyrin Bakery.",
-      contextual: true,
     });
   });
 
@@ -950,7 +934,6 @@ describe("editorial response normalization", () => {
         predicate: "is_a",
         relatedTopicName: "Klein Moretti",
         subjectName: "Beyonder",
-        safeInverse: true,
       }),
     ).toEqual({
       statement: "Klein Moretti: Klein Moretti is a Beyonder.",
@@ -965,7 +948,6 @@ describe("editorial response normalization", () => {
         predicate: "is_citizen_of",
         relatedTopicName: "Mara",
         subjectName: "North Ward",
-        safeInverse: true,
       }),
     ).toEqual({
       statement:
@@ -1142,7 +1124,7 @@ describe("chapter-versioned entity presentations", () => {
   });
 
   it("deterministic builder cites the provisional fallback row", () => {
-    // The SNAPSHOT_PROVISIONAL_TITLE fallback hands the heading's own
+    // The provisional-title fallback hands the heading's own
     // designation row to the presentation path; the deterministic builder
     // must carry the row id (publication throws on empty sourceNameIds).
     expect(
@@ -1198,25 +1180,21 @@ describe("chapter-versioned entity presentations", () => {
     };
     const claims = [foreign, ownedEarly, ownedLate];
     // Foreign-subject claims are filtered out; list order is preserved.
-    expect(presentationEligibleClaims(claims, "brass key", true)).toEqual([
+    expect(presentationEligibleClaims(claims, "brass key")).toEqual([
       ownedEarly,
       ownedLate,
     ]);
     // An owned slate passes unchanged.
     expect(
-      presentationEligibleClaims([ownedEarly, ownedLate], "brass key", true),
+      presentationEligibleClaims([ownedEarly, ownedLate], "brass key"),
     ).toEqual([ownedEarly, ownedLate]);
     // Empty-after-filter falls back to the unfiltered slate: a contextual
     // title with a weak (foreign-perspective) attribute beats the writer
     // failing its contract against zero eligible claims and collapsing to
     // the generic deterministic fallback title.
-    expect(presentationEligibleClaims([foreign], "brass key", true)).toEqual([
+    expect(presentationEligibleClaims([foreign], "brass key")).toEqual([
       foreign,
     ]);
-    // "0" A/B arm is byte-identical: the exact input array, untouched.
-    expect(presentationEligibleClaims(claims, "brass key", false)).toBe(
-      claims,
-    );
   });
 
   it("curated directive fires for a provisional-only names list", () => {
@@ -2032,7 +2010,7 @@ describe("deterministic editorial fallback", () => {
       },
     ];
     // The owed boundary is the latest chapter holding an ownable claim.
-    expect(zeroSnapshotRecoveryClaimIds(claims, "Daly", true)).toEqual([
+    expect(zeroSnapshotRecoveryClaimIds(claims, "Daly")).toEqual([
       "latest",
     ]);
     // No ownable claim in any chapter: the entity stays unprojected — the
@@ -2041,13 +2019,8 @@ describe("deterministic editorial fallback", () => {
       zeroSnapshotRecoveryClaimIds(
         claims.filter((claim) => claim.id === "foreign"),
         "Daly",
-        true,
       ),
     ).toEqual([]);
-    // Gate off ("0" A/B arm semantics): contextual claims count again.
-    expect(
-      zeroSnapshotRecoveryClaimIds(claims, "Daly", false).sort(),
-    ).toEqual(["foreign", "latest"]);
   });
 
   it("builds an overview from a subject-defining contextual claim (incoming relationship)", () => {

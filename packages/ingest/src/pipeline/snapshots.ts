@@ -983,8 +983,7 @@ export function isOwnableEditorialClaim(
 
 /**
  * The presentation writer's claim slate, filtered through the SAME
- * isOwnableEditorialClaim gate its planner sibling uses
- * (EDITORIAL_PRESENTATION_OWNED_ONLY; "0" restores the unfiltered slate).
+ * isOwnableEditorialClaim gate its planner sibling uses.
  * Without it a foreign contextual claim — whose contextual/mentionSourceName
  * fields the writer packet strips, so the model cannot detect foreignness —
  * can supply the "stable distinguishing attribute" a contextual title
@@ -1002,9 +1001,7 @@ export function isOwnableEditorialClaim(
 export function presentationEligibleClaims(
   claims: EditorialClaim[],
   subjectName: string,
-  ownedOnlyGate: boolean,
 ): EditorialClaim[] {
-  if (!ownedOnlyGate) return claims;
   const ownable = claims.filter((claim) =>
     isOwnableEditorialClaim(claim, subjectName),
   );
@@ -1031,11 +1028,9 @@ export function validatedEditorialClaimForWriter(
 export function zeroSnapshotRecoveryClaimIds(
   claims: EditorialClaim[],
   subjectName: string,
-  ownedOnlyGate: boolean,
 ): string[] {
-  const ownable = claims.filter(
-    (claim) =>
-      !ownedOnlyGate || isOwnableEditorialClaim(claim, subjectName),
+  const ownable = claims.filter((claim) =>
+    isOwnableEditorialClaim(claim, subjectName),
   );
   const latestChapter = ownable.reduce(
     (max, claim) => Math.max(max, claim.chapter),
@@ -1364,11 +1359,11 @@ export function entityPresentationContentEqual(
 }
 
 /**
- * Last-resort presentation source for a descriptor-headed entity
- * (SNAPSHOT_PROVISIONAL_TITLE): prefer the row whose text is the selected
- * heading so the published title stays aligned with the page heading; fall
- * back to the earliest visible row (the query orders by visibility) so the
- * choice is deterministic when the heading text has no exact row.
+ * Last-resort presentation source for a descriptor-headed entity: prefer the
+ * row whose text is the selected heading so the published title stays aligned
+ * with the page heading; fall back to the earliest visible row (the query
+ * orders by visibility) so the choice is deterministic when the heading text
+ * has no exact row.
  */
 export function selectPresentationFallbackName(
   rows: readonly EditorialName[],
@@ -1479,18 +1474,9 @@ async function generateEntityPresentation(
     });
     return fallback;
   };
-  // EDITORIAL_PRESENTATION_OWNED_ONLY is registered in config.ts by the
-  // flag-registration change; the widened read is byte-equivalent to the
-  // plain `config.EDITORIAL_PRESENTATION_OWNED_ONLY` access once that lands
-  // and keeps this module compiling (default ON) beforehand.
-  const presentationOwnedOnlyGate =
-    (config as IngestionConfig & {
-      EDITORIAL_PRESENTATION_OWNED_ONLY?: "0" | "1";
-    }).EDITORIAL_PRESENTATION_OWNED_ONLY !== "0";
   const presentationClaims = presentationEligibleClaims(
     input.claims,
     input.name,
-    presentationOwnedOnlyGate,
   );
   const writerPacket = {
     task: editorialPresentationWriterTask,
@@ -2273,13 +2259,7 @@ export function deterministicChapterUpdatesAreSafe(
   });
 }
 
-export function pageClaims(
-  page: ReaderEntityPage,
-  options?: { safeInverse?: boolean },
-): EditorialClaim[] {
-  // pageClaims is a pure function without config access; the projection and
-  // audit call sites read EDITORIAL_SAFE_INVERSE and thread it through here.
-  const safeInverse = options?.safeInverse ?? true;
+export function pageClaims(page: ReaderEntityPage): EditorialClaim[] {
   return deduplicateEditorialClaims([
     ...page.observations.map((claim) => ({
       id: claim.id,
@@ -2320,7 +2300,6 @@ export function pageClaims(
           predicate: claim.predicate,
           relatedTopicName: claim.relatedTopic.name,
           subjectName: page.topic.sourceName ?? page.topic.name,
-          safeInverse,
         });
       return statement
         ? [{
@@ -2349,7 +2328,7 @@ export function pageClaims(
   ]);
 }
 
-// V1 safe-inverse template map (EDITORIAL_SAFE_INVERSE). One directed edge
+// V1 safe-inverse template map. One directed edge
 // genuinely asserts a fact about BOTH endpoints, but extraction stores only
 // the actor-perspective sentence, which statementDefinesSubject rightly
 // rejects on the object's page. For these predicates — and ONLY these — the
@@ -2414,7 +2393,6 @@ export function contextualizeRelationshipForEditorial(input: {
   relatedTopicName: string;
   subjectName: string;
   predicate?: string;
-  safeInverse?: boolean;
 }) {
   const foreignPerspective =
     input.direction === "incoming" &&
@@ -2427,7 +2405,7 @@ export function contextualizeRelationshipForEditorial(input: {
   // entities known only through such edges (Smyrin Bakery) can ground an
   // overview. The claim id/quote/status/importance carry through untouched.
   const inverse =
-    foreignPerspective && input.safeInverse && input.statement
+    foreignPerspective && input.statement
       ? safeIncomingInverseStatement({
           statement: input.statement,
           predicate: input.predicate,
@@ -3428,32 +3406,27 @@ export async function backfillPublishedSnapshots(
       // only re-entered this changed-entity population when a later chapter
       // happened to re-touch it — a black hole (7/308 entities in the 50/50
       // run). Such an entity is now always eligible for regeneration at the
-      // next boundary. Default ON; SNAPSHOT_ZERO_PUBLISHED_RETRY="0" restores
-      // the changed-entities-only population for A/B.
-      const zeroSnapshotRetry =
-        config.SNAPSHOT_ZERO_PUBLISHED_RETRY !== "0";
+      // next boundary.
       const zeroSnapshotEntityIds = new Set<string>();
-      if (zeroSnapshotRetry) {
-        const unsnapshotted = await db.execute<{ entityId: string }>(sql`
-          select distinct entity_id as "entityId"
-          from knowledge.entity_names
-          where book_id = ${book.id}
-            and publication_state = 'published'
-            and visible_from_chapter <= ${chapter}
-            and ${activeClaimSql("entity_name", entityNames.id)}
-            and not exists (
-              select 1
-              from knowledge.entity_snapshots
-              where entity_snapshots.book_id = ${book.id}
-                and entity_snapshots.entity_id = entity_names.entity_id
-                and entity_snapshots.publication_state = 'published'
-                and ${activeClaimSql("snapshot", entitySnapshots.id)}
-            )
-        `);
-        for (const row of Array.from(unsnapshotted)) {
-          zeroSnapshotEntityIds.add(row.entityId);
-          entityIdSet.add(row.entityId);
-        }
+      const unsnapshotted = await db.execute<{ entityId: string }>(sql`
+        select distinct entity_id as "entityId"
+        from knowledge.entity_names
+        where book_id = ${book.id}
+          and publication_state = 'published'
+          and visible_from_chapter <= ${chapter}
+          and ${activeClaimSql("entity_name", entityNames.id)}
+          and not exists (
+            select 1
+            from knowledge.entity_snapshots
+            where entity_snapshots.book_id = ${book.id}
+              and entity_snapshots.entity_id = entity_names.entity_id
+              and entity_snapshots.publication_state = 'published'
+              and ${activeClaimSql("snapshot", entitySnapshots.id)}
+          )
+      `);
+      for (const row of Array.from(unsnapshotted)) {
+        zeroSnapshotEntityIds.add(row.entityId);
+        entityIdSet.add(row.entityId);
       }
       const entityIds = [...entityIdSet];
       if (entityIds.length === 0) {
@@ -3561,8 +3534,6 @@ export async function backfillPublishedSnapshots(
       const staleProjectionRetractions: Array<
         typeof claimAdjudications.$inferInsert
       > = [];
-      const ownedOnlyGate = config.EDITORIAL_OWNED_ONLY !== "0";
-      const safeInverseGate = config.EDITORIAL_SAFE_INVERSE !== "0";
       for (const entityId of entityIds) {
         const name = selectedNameByEntity.get(entityId);
         if (!name) continue;
@@ -3579,7 +3550,7 @@ export async function backfillPublishedSnapshots(
         ) {
           continue;
         }
-        const claims = pageClaims(page, { safeInverse: safeInverseGate });
+        const claims = pageClaims(page);
         const subjectName = page.topic.sourceName ?? page.topic.name;
         // Only an OWNABLE claim this chapter — a fact genuinely about this
         // entity (its own claims, a subject-defining incoming relationship like
@@ -3594,8 +3565,7 @@ export async function backfillPublishedSnapshots(
           .filter(
             (claim) =>
               claim.chapter === chapter &&
-              (!ownedOnlyGate ||
-                isOwnableEditorialClaim(claim, subjectName)),
+              isOwnableEditorialClaim(claim, subjectName),
           )
           .map((claim) => claim.id);
         if (
@@ -3608,7 +3578,6 @@ export async function backfillPublishedSnapshots(
           currentClaimIds = zeroSnapshotRecoveryClaimIds(
             claims,
             subjectName,
-            ownedOnlyGate,
           );
         }
         if (currentClaimIds.length === 0) {
@@ -3617,27 +3586,25 @@ export async function backfillPublishedSnapshots(
           // fabricated-from-foreign-mentions class) — retract it so the reader
           // stops serving it, instead of leaving it live forever. Reversible
           // via the adjudication ledger (latest action wins).
-          if (ownedOnlyGate) {
-            for (const row of existingSnapshots) {
-              if (row.entityId !== page.topic.entityId) continue;
-              staleProjectionRetractions.push({
-                bookId: book.id,
-                claimKind: "snapshot",
-                claimId: row.id,
-                action: "retract",
-                reasonCode: "EDITORIAL_CONTEXTUAL_ONLY_RETRACTED",
-              });
-            }
-            for (const row of existingPresentations) {
-              if (row.entityId !== page.topic.entityId) continue;
-              staleProjectionRetractions.push({
-                bookId: book.id,
-                claimKind: "entity_presentation",
-                claimId: row.id,
-                action: "retract",
-                reasonCode: "EDITORIAL_CONTEXTUAL_ONLY_RETRACTED",
-              });
-            }
+          for (const row of existingSnapshots) {
+            if (row.entityId !== page.topic.entityId) continue;
+            staleProjectionRetractions.push({
+              bookId: book.id,
+              claimKind: "snapshot",
+              claimId: row.id,
+              action: "retract",
+              reasonCode: "EDITORIAL_CONTEXTUAL_ONLY_RETRACTED",
+            });
+          }
+          for (const row of existingPresentations) {
+            if (row.entityId !== page.topic.entityId) continue;
+            staleProjectionRetractions.push({
+              bookId: book.id,
+              claimKind: "entity_presentation",
+              claimId: row.id,
+              action: "retract",
+              reasonCode: "EDITORIAL_CONTEXTUAL_ONLY_RETRACTED",
+            });
           }
           continue;
         }
@@ -3684,10 +3651,7 @@ export async function backfillPublishedSnapshots(
             chapter: alias.chapter,
           }),
         );
-        if (
-          editorialNames.length === 0 &&
-          config.SNAPSHOT_PROVISIONAL_TITLE !== "0"
-        ) {
+        if (editorialNames.length === 0) {
           // Reader-visible aliases exclude descriptor designations, so an
           // entity whose only designations are provisional ("Klein's mother")
           // hands the presentation writer an empty source-name list and can
