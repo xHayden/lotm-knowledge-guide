@@ -109,6 +109,13 @@ export async function readerImportanceByEntity(
 export async function readerTopicSignals(
   scope: ReaderScope,
   topics: ReadonlyArray<ReaderTopicRef>,
+  options: {
+    /**
+     * Count what each unconnected listed page shows (default true). Search
+     * passes false: it drops only "suppress", which the count never changes.
+     */
+    countPageContent?: boolean;
+  } = {},
 ): Promise<{
   importance: Map<string, number>;
   visibility: Map<string, ReaderArticleVisibility>;
@@ -158,7 +165,9 @@ export async function readerTopicSignals(
     )
     .map(([entityId]) => entityId);
   const withContent =
-    process.env.READER_HIDE_EMPTY_PAGES !== "0" && unconnected.length > 0
+    options.countPageContent !== false &&
+    process.env.READER_HIDE_EMPTY_PAGES !== "0" &&
+    unconnected.length > 0
       ? await getReaderPagesWithContent(db, scope, identity, unconnected)
       : null;
   const counted = new Set(unconnected);

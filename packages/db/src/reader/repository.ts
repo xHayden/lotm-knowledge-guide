@@ -3,6 +3,7 @@ import {
   asc,
   desc,
   eq,
+  exists,
   inArray,
   isNotNull,
   lte,
@@ -67,25 +68,25 @@ const PUBLISHED = "published" as const;
  * names the page's heading or one of its reader-visible aliases. One
  * predicate serves the article's Context rows and the index's
  * nothing-to-show check (`getReaderPagesWithContent`), so the index lists a
- * page whenever its article would show a Context row. The name match does not
- * read `scope` or `memberEntityIds`; they are in the input so a binding by
+ * page whenever its article would show a Context row. The inputs are SQL
+ * array expressions so the same predicate covers one page (`getEntityPage`)
+ * or every candidate page in one statement. The name match does not read
+ * `scope` or `memberEntityIds`; they are in the input so a binding by
  * reviewed occurrence can replace the match without changing either caller.
  */
 export function contextMentionPredicate(input: {
   scope: ReaderScope;
-  memberEntityIds: readonly string[];
-  names: readonly string[];
+  /** A `uuid[]` expression: the page's member entities. */
+  memberEntityIds: SQL;
+  /** A `text[]` expression: `readerTextMentionPattern` of each name. */
+  mentionPatterns: SQL;
   readerText: AnyColumn;
-}): SQL | undefined {
-  return or(
-    ...input.names.map(
-      (name) => sql`${input.readerText} ~* ${readerTextMentionPattern(name)}`,
-    ),
-  );
+}): SQL {
+  return sql`${input.readerText} ~* any(${input.mentionPatterns})`;
 }
 
-/** The names the Context channel matches: the heading and every reader-visible alias. */
-function contextMentionNames(
+/** The mention patterns of the names the Context channel matches: the heading and every reader-visible alias. */
+function contextMentionPatterns(
   heading: string,
   aliases: ReadonlyArray<{ name: string; kind: string | null }>,
 ) {
@@ -96,7 +97,11 @@ function contextMentionNames(
         .filter((alias) => !isDescriptorDesignation(alias.name, alias.kind))
         .map((alias) => alias.name),
     ]),
-  ];
+  ].map(readerTextMentionPattern);
+}
+
+function sqlArray(values: readonly string[], type: "uuid" | "text") {
+  return sql`array[${sql.join(values.map((value) => sql`${value}`), sql`, `)}]::${sql.raw(type)}[]`;
 }
 
 function sourceParagraphSql() {
@@ -946,12 +951,16 @@ export async function getEntityPage(
     (alias) => !isDescriptorDesignation(alias.name, alias.kind),
   );
 
-  const contextualMentionNames = contextMentionNames(topic[0].name, aliasRows);
+  const memberEntityIdsSql = sqlArray(identityEntityIds, "uuid");
+  const mentionPatternsSql = sqlArray(
+    contextMentionPatterns(topic[0].name, aliasRows),
+    "text",
+  );
   const mentionsPage = (readerText: AnyColumn) =>
     contextMentionPredicate({
       scope,
-      memberEntityIds: identityEntityIds,
-      names: contextualMentionNames,
+      memberEntityIds: memberEntityIdsSql,
+      mentionPatterns: mentionPatternsSql,
       readerText,
     });
   const [structuredContextualRows, observationContextualRows] =
@@ -1266,13 +1275,13 @@ export async function getEntityPage(
 
 /**
  * The pages among `pageEntityIds` whose article has anything to show at the
- * scope: an own observation or structured detail, a relationship or
- * structured connection, a summary or chapter update, or a Context row
- * (selected by the predicate `getEntityPage` lists them by). These are
- * mechanical existence checks over the same chapter-gated, published, active
- * rows; a page outside the returned set renders its heading and nothing else.
- * Context rows are checked last, one page at a time, only for pages the
- * other checks left empty.
+ * scope besides its heading, Quick facts, aliases and digest: an own
+ * observation or structured detail, a relationship or structured connection,
+ * a summary, key point or chapter update, an image, or a Context row
+ * (selected by the predicate `getEntityPage` lists them by). Mechanical
+ * existence checks over the same chapter-gated, published, active rows, in a
+ * fixed number of statements whatever the number of pages: one per content
+ * source, then one batched Context check for the pages still empty.
  */
 export async function getReaderPagesWithContent(
   db: Database,
@@ -1280,11 +1289,13 @@ export async function getReaderPagesWithContent(
   identity: ReaderIdentityIndex,
   pageEntityIds: readonly string[],
 ): Promise<Set<string>> {
+  const pages = pageEntityIds.map((pageId) => ({
+    pageId,
+    resolution: identity.resolve(pageId),
+  }));
   const pageOf = new Map<string, string>();
-  for (const pageId of pageEntityIds) {
-    for (const member of identity.resolve(pageId).memberEntityIds) {
-      pageOf.set(member, pageId);
-    }
+  for (const { pageId, resolution } of pages) {
+    for (const member of resolution.memberEntityIds) pageOf.set(member, pageId);
   }
   const members = [...pageOf.keys()];
   const withContent = new Set<string>();
@@ -1296,160 +1307,183 @@ export async function getReaderPagesWithContent(
     }
   };
 
-  const [observationRows, structuredRows, relationshipRows, snapshotRows] =
-    await Promise.all([
-      db
-        .selectDistinct({ entityId: observations.entityId })
-        .from(observations)
-        .where(
-          and(
-            inArray(observations.entityId, members),
-            eq(observations.publicationState, PUBLISHED),
-            lte(observations.visibleFromChapter, scope.chapter),
-            activeClaimSql("observation", observations.id),
+  const [
+    observationRows,
+    structuredRows,
+    relationshipRows,
+    snapshotRows,
+    imageRows,
+    aliasRows,
+  ] = await Promise.all([
+    db
+      .selectDistinct({ entityId: observations.entityId })
+      .from(observations)
+      .where(
+        and(
+          inArray(observations.entityId, members),
+          eq(observations.publicationState, PUBLISHED),
+          lte(observations.visibleFromChapter, scope.chapter),
+          activeClaimSql("observation", observations.id),
+        ),
+      ),
+    db
+      .selectDistinct({
+        subjectEntityId: structuredObservations.subjectEntityId,
+        relatedEntityId: structuredObservations.relatedEntityId,
+      })
+      .from(structuredObservations)
+      .where(
+        and(
+          or(
+            inArray(structuredObservations.subjectEntityId, members),
+            inArray(structuredObservations.relatedEntityId, members),
+          ),
+          eq(structuredObservations.publicationState, PUBLISHED),
+          lte(structuredObservations.visibleFromChapter, scope.chapter),
+          activeClaimSql("structured_detail", structuredObservations.id),
+        ),
+      ),
+    db
+      .selectDistinct({
+        subjectEntityId: relationshipObservations.subjectEntityId,
+        objectEntityId: relationshipObservations.objectEntityId,
+      })
+      .from(relationshipObservations)
+      .where(
+        and(
+          or(
+            inArray(relationshipObservations.subjectEntityId, members),
+            inArray(relationshipObservations.objectEntityId, members),
+          ),
+          eq(relationshipObservations.publicationState, PUBLISHED),
+          lte(relationshipObservations.visibleFromChapter, scope.chapter),
+          activeClaimSql("relationship", relationshipObservations.id),
+        ),
+      ),
+    db
+      .selectDistinct({ entityId: entitySnapshots.entityId })
+      .from(entitySnapshots)
+      .where(
+        and(
+          inArray(entitySnapshots.entityId, members),
+          eq(entitySnapshots.publicationState, PUBLISHED),
+          lte(entitySnapshots.visibleFromChapter, scope.chapter),
+          activeClaimSql("snapshot", entitySnapshots.id),
+          or(
+            ne(entitySnapshots.summary, ""),
+            sql`jsonb_array_length(${entitySnapshots.chapterUpdate}) > 0`,
+            sql`cardinality(${entitySnapshots.keyPoints}) > 0`,
           ),
         ),
-      db
-        .selectDistinct({
-          subjectEntityId: structuredObservations.subjectEntityId,
-          relatedEntityId: structuredObservations.relatedEntityId,
-        })
-        .from(structuredObservations)
-        .where(
-          and(
-            or(
-              inArray(structuredObservations.subjectEntityId, members),
-              inArray(structuredObservations.relatedEntityId, members),
-            ),
-            eq(structuredObservations.publicationState, PUBLISHED),
-            lte(structuredObservations.visibleFromChapter, scope.chapter),
-            activeClaimSql("structured_detail", structuredObservations.id),
-          ),
+      ),
+    db
+      .selectDistinct({ entityId: assetEntities.entityId })
+      .from(assetEntities)
+      .innerJoin(assetAnnotations, eq(assetAnnotations.id, assetEntities.annotationId))
+      .innerJoin(assets, eq(assets.id, assetAnnotations.assetId))
+      .where(
+        and(
+          inArray(assetEntities.entityId, members),
+          eq(assetEntities.publicationState, PUBLISHED),
+          lte(assetEntities.visibleFromChapter, scope.chapter),
+          eq(assetAnnotations.bookId, scope.bookId),
+          eq(assetAnnotations.visibilityState, PUBLISHED),
+          lte(assetAnnotations.visibleFromChapter, scope.chapter),
+          activeClaimSql("image_annotation", assetAnnotations.id),
         ),
-      db
-        .selectDistinct({
-          subjectEntityId: relationshipObservations.subjectEntityId,
-          objectEntityId: relationshipObservations.objectEntityId,
-        })
-        .from(relationshipObservations)
-        .where(
-          and(
-            or(
-              inArray(relationshipObservations.subjectEntityId, members),
-              inArray(relationshipObservations.objectEntityId, members),
-            ),
-            eq(relationshipObservations.publicationState, PUBLISHED),
-            lte(relationshipObservations.visibleFromChapter, scope.chapter),
-            activeClaimSql("relationship", relationshipObservations.id),
-          ),
+      ),
+    db
+      .select({
+        entityId: entityNames.entityId,
+        name: entityNames.displayName,
+        kind: entityNames.nameKind,
+      })
+      .from(entityNames)
+      .where(
+        and(
+          inArray(entityNames.entityId, members),
+          eq(entityNames.publicationState, PUBLISHED),
+          lte(entityNames.visibleFromChapter, scope.chapter),
+          activeClaimSql("entity_name", entityNames.id),
         ),
-      db
-        .selectDistinct({ entityId: entitySnapshots.entityId })
-        .from(entitySnapshots)
-        .where(
-          and(
-            inArray(entitySnapshots.entityId, members),
-            eq(entitySnapshots.publicationState, PUBLISHED),
-            lte(entitySnapshots.visibleFromChapter, scope.chapter),
-            activeClaimSql("snapshot", entitySnapshots.id),
-            sql`(${entitySnapshots.summary} <> '' or jsonb_array_length(${entitySnapshots.chapterUpdate}) > 0)`,
-          ),
-        ),
-    ]);
+      ),
+  ]);
   mark(observationRows.map((row) => row.entityId));
   mark(structuredRows.flatMap((row) => [row.subjectEntityId, row.relatedEntityId]));
   mark(relationshipRows.flatMap((row) => [row.subjectEntityId, row.objectEntityId]));
   mark(snapshotRows.map((row) => row.entityId));
+  mark(imageRows.map((row) => row.entityId));
+  // Without a canonical name there is no article to judge; keep listing it.
+  for (const { pageId, resolution } of pages) {
+    if (!resolution.canonicalName) withContent.add(pageId);
+  }
 
-  const remaining = pageEntityIds.filter((pageId) => !withContent.has(pageId));
+  const remaining = pages.filter(({ pageId }) => !withContent.has(pageId));
   if (remaining.length === 0) return withContent;
-  const aliasRows = await db
-    .select({
-      entityId: entityNames.entityId,
-      name: entityNames.displayName,
-      kind: entityNames.nameKind,
-    })
-    .from(entityNames)
-    .where(
-      and(
-        inArray(
-          entityNames.entityId,
-          remaining.flatMap((pageId) => [...identity.resolve(pageId).memberEntityIds]),
-        ),
-        eq(entityNames.publicationState, PUBLISHED),
-        lte(entityNames.visibleFromChapter, scope.chapter),
-        activeClaimSql("entity_name", entityNames.id),
-      ),
-    );
-  await Promise.all(
-    remaining.map(async (pageId) => {
-      const resolution = identity.resolve(pageId);
-      const heading = resolution.canonicalName?.displayName;
-      // Without a canonical name there is no article to judge; keep listing it.
-      if (!heading) {
-        withContent.add(pageId);
-        return;
-      }
+  const contextPages = sql`(values ${sql.join(
+    remaining.map(({ pageId, resolution }) => {
       const memberSet = new Set(resolution.memberEntityIds);
-      const names = contextMentionNames(
-        heading,
+      const patterns = contextMentionPatterns(
+        resolution.canonicalName!.displayName,
         aliasRows.filter((row) => memberSet.has(row.entityId)),
       );
-      if (await hasContextRow(db, scope, resolution.memberEntityIds, names)) {
-        withContent.add(pageId);
-      }
+      return sql`(${pageId}::text, ${sqlArray(resolution.memberEntityIds, "uuid")}, ${sqlArray(patterns, "text")})`;
     }),
-  );
-  return withContent;
-}
-
-/** Whether any Context row of `getEntityPage` exists for these members. */
-async function hasContextRow(
-  db: Database,
-  scope: ReaderScope,
-  memberEntityIds: readonly string[],
-  names: readonly string[],
-) {
+    sql`, `,
+  )}) as context_page(page_id, member_ids, mention_patterns)`;
   const mentionsPage = (readerText: AnyColumn) =>
-    contextMentionPredicate({ scope, memberEntityIds, names, readerText });
-  const [observationRows, structuredRows] = await Promise.all([
-    db
-      .select({ id: observations.id })
-      .from(observations)
-      .innerJoin(evidenceSpans, eq(evidenceSpans.id, observations.evidenceSpanId))
-      .innerJoin(sourceBlocks, eq(sourceBlocks.id, evidenceSpans.sourceBlockId))
-      .where(
-        and(
-          eq(observations.bookId, scope.bookId),
-          notInArray(observations.entityId, [...memberEntityIds]),
-          eq(observations.publicationState, PUBLISHED),
-          lte(observations.visibleFromChapter, scope.chapter),
-          activeClaimSql("observation", observations.id),
-          mentionsPage(observations.readerText),
+    contextMentionPredicate({
+      scope,
+      memberEntityIds: sql`context_page.member_ids`,
+      mentionPatterns: sql`context_page.mention_patterns`,
+      readerText,
+    });
+  const mentioned = await db
+    .select({ pageId: sql<string>`context_page.page_id` })
+    .from(contextPages)
+    .where(
+      or(
+        exists(
+          db
+            .select({ id: observations.id })
+            .from(observations)
+            .innerJoin(evidenceSpans, eq(evidenceSpans.id, observations.evidenceSpanId))
+            .innerJoin(sourceBlocks, eq(sourceBlocks.id, evidenceSpans.sourceBlockId))
+            .where(
+              and(
+                eq(observations.bookId, scope.bookId),
+                sql`${observations.entityId} <> all(context_page.member_ids)`,
+                eq(observations.publicationState, PUBLISHED),
+                lte(observations.visibleFromChapter, scope.chapter),
+                activeClaimSql("observation", observations.id),
+                mentionsPage(observations.readerText),
+              ),
+            ),
         ),
-      )
-      .limit(1),
-    db
-      .select({ id: structuredObservations.id })
-      .from(structuredObservations)
-      .innerJoin(
-        evidenceSpans,
-        eq(evidenceSpans.id, structuredObservations.evidenceSpanId),
-      )
-      .innerJoin(sourceBlocks, eq(sourceBlocks.id, evidenceSpans.sourceBlockId))
-      .where(
-        and(
-          eq(structuredObservations.bookId, scope.bookId),
-          notInArray(structuredObservations.subjectEntityId, [...memberEntityIds]),
-          eq(structuredObservations.publicationState, PUBLISHED),
-          lte(structuredObservations.visibleFromChapter, scope.chapter),
-          activeClaimSql("structured_detail", structuredObservations.id),
-          mentionsPage(structuredObservations.readerText),
+        exists(
+          db
+            .select({ id: structuredObservations.id })
+            .from(structuredObservations)
+            .innerJoin(
+              evidenceSpans,
+              eq(evidenceSpans.id, structuredObservations.evidenceSpanId),
+            )
+            .innerJoin(sourceBlocks, eq(sourceBlocks.id, evidenceSpans.sourceBlockId))
+            .where(
+              and(
+                eq(structuredObservations.bookId, scope.bookId),
+                sql`${structuredObservations.subjectEntityId} <> all(context_page.member_ids)`,
+                eq(structuredObservations.publicationState, PUBLISHED),
+                lte(structuredObservations.visibleFromChapter, scope.chapter),
+                activeClaimSql("structured_detail", structuredObservations.id),
+                mentionsPage(structuredObservations.readerText),
+              ),
+            ),
         ),
-      )
-      .limit(1),
-  ]);
-  return observationRows.length > 0 || structuredRows.length > 0;
+      ),
+    );
+  for (const row of mentioned) withContent.add(row.pageId);
+  return withContent;
 }
 
 interface RankedDocument {

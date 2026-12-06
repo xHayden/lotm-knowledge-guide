@@ -155,4 +155,12 @@ describe("readerTopicSignals and pages with nothing to show", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it("skips the count for search, which drops only suppressed pages", async () => {
+    countedPages.length = 0;
+    const { visibility } = await readerTopicSignals({} as never, topics, { countPageContent: false });
+    expect(visibility.get("rome")).toBe("article");
+    expect(visibility.get("chair")).toBe("hide");
+    expect(countedPages).toEqual([]);
+  });
 });
