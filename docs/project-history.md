@@ -2525,8 +2525,45 @@ hazard; the forced test shows the hazard.
   - **Unregistered hint.** On real content-support and reference errors,
     the arm was favoured 4 times and production 12 (p = 0.077). One example:
     the arm accepted a claim that the source contradicts.
-- **Next.** A third chapter (run e Chapter 4) is queued. It firms up the
-  speed estimate and adds content-support flips. If production stays
-  favoured on content and reference errors, the arm is rejected even with
-  its speed-up. Private material is in
+- **Third chapter (run e Chapter 4): slower, not faster.** The arm took
+  45.5 model-min against 39.9 recorded (+14%), and 52 of 396 decisions
+  changed (13%). Over Chapters 3, 4 and 6 it took 121.0 against 137.6
+  model-min, a saving of about 12%. Private material is in
   `replay-fixtures/prefix-agent-judge-20261206/`.
+- **Decision: not adopted.** A 12% saving does not justify a 13–19% decision
+  churn when the blinded judgement found no gain and hints at loss on
+  content and reference errors. The follow-up register's condition now
+  applies: with the prefix agent rejected, `COMPONENT_REVIEW_SINGLE_CALL`
+  and its single-call request path can be removed.
+
+## December 6: R1, offering a person's nearest earlier person mentions in identity windows (FAIL, not adopted)
+
+- **Arm.** `IDENTITY_WINDOW_PERSON_ANCHORS=1` (`exp/window-person-anchors`,
+  `07b8f97`) affects person and identity referents that have no earlier
+  same-text mention. It adds their 3 nearest earlier person or identity
+  referents to `earlierMentions`. This is selection only: the prompt, the
+  checks and `mustCompare` are unchanged. With the flag off the bytes are
+  identical on 660 recorded requests, and a pre-run review found no defect.
+- **Screen.** 21 dev window units, 3 runs, scored with the new labels
+  (`cases.r1-20261206.json`, which adds 29 anchor controls). The pass rule
+  was written before any model call.
+
+| rule part | result |
+|---|---|
+| P1 W4 (the Fool, run f) | pass 3/3 |
+| P2 D9 (the Countess) | pass 3/3 |
+| P3 twins f-ch8-r44 | pass 3/3 |
+| P4 W5 ("Sir", run f) | **fail 3/3** (run g's W5 passes) |
+| P5 controls held, no errors | **fail**: 53 of 55. `persona:e-W4-positive` broke: run e's correct Fool→Zhou join became a split. `anchor:e-ch4-r125` broke because window e-ch4-w6 failed validation after both repairs in all 3 attempts, a new hard failure. |
+| P6 baseline passes kept | pass. All 5 kept, and e-ch8-k1, e-ch8-r44 and e-ch8-k3 also flipped to pass. |
+
+- **Decision.** FAIL under the preregistered rule. K, the kind gate, the
+  prompt and the labels are not retuned to rescue it.
+- **Reading.**
+  - The same Fool decision flips in both directions across runs: fixed in
+    run f, broken in run e. That points to a marginal decision that moves
+    with any change to the candidate list, not one R1 corrects.
+  - The new window failure means R1 can also stop a chapter.
+  - A placebo arm is queued after run h as a calibration. It changes one
+    token per entry on the same 21 units, so it measures how many flips any
+    window arm gets for free.
