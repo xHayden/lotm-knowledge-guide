@@ -10,7 +10,8 @@
     "./trail-pack": "./src/trail-pack.ts",
     "./audit": "./src/audit.ts",
     "./audit-bundle": "./src/audit-bundle.ts",
-    "./memo": "./src/memo.ts"
+    "./memo": "./src/memo.ts",
+    "./structured-decoder": "./src/structured-decoder.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

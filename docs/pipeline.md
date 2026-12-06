@@ -1581,10 +1581,7 @@ Every structured call receives the exact final JSON Schema in the system prompt
 and through the model transport's structured-format field. Trusted code parses
 the same schema. The shared structured-output protocol has an explicit version
 in every semantic model cache key, so changing this boundary cannot silently
-reuse artifacts generated under an older contract. The decoder flags below
-(`STRUCTURED_REJECT_*`) are not part of that version or of any cache key, so
-an A/B of their `0` arm must start from a fresh cache: cached artifacts parsed
-under the other arm are otherwise reused. Ordinary calls return their
+reuse artifacts generated under an older contract. Ordinary calls return their
 typed payload directly. Packet-specific closed sets such as opaque claim
 references are encoded as enums in that visible schema, not introduced only as
 a post-generation custom rejection. The
@@ -1645,6 +1642,29 @@ December 6, all 18 multi-value answers came from runtimes that do not enforce
 the format: Gateway Luna, with or without `response_format`, and gemma4 MLX,
 including formatted extraction calls. All 18 were refused before and after the
 flag, and 2 changed code from `SCHEMA_INVALID` to `JSON_INVALID`.
+
+**Decoder flags in cache keys.** The stage caches (`lib/cache.ts`) store the
+decoded answer, so the decoder arm is part of their identity.
+`cachedJsonArtifact` appends every `STRUCTURED_REJECT_*` flag set to `0` to
+the key's `structuredOutputProtocolVersion`, for example
+`prompt-grounded-json-schema-v1+STRUCTURED_REJECT_MULTIPLE_VALUES=0`. With
+every flag at its default nothing is appended, so default-arm keys and
+existing entries are unchanged. An A/B of a decoder flag can share one cache
+directory: neither arm is answered from the other's entries. The fold sits in
+`lib/cache.ts` rather than at the call sites because the stage modules'
+sources are hashed into their cache keys, and `packages/llm/src/index.ts` into
+identity review's. Editing them would make those caches cold.
+
+- **Model-call memo.** Needs nothing. It stores response bytes and parses them
+  again under the current arm on every use. An answer the current arm refuses
+  goes to repair, which is a different request.
+- **Jev shadow cache.** Unchanged. Its key has no protocol version, and Jev
+  does not use this decoder.
+- **Recaps and digests.** Database rows, not keyed on any model setting (by
+  policy), so A/B arms on separate databases never share them.
+- **A new decoder flag** goes in `@lotm/llm/structured-decoder`.
+  `structured-decoder.test.ts` fails if `index.ts` reads a
+  `STRUCTURED_REJECT_*` flag that the list does not name.
 
 ## Retry state
 
