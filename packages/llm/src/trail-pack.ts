@@ -9,6 +9,8 @@
  * through the catalog and compared by SHA-256 with the loose file. Only then are
  * the loose files removed. A kill at any step leaves the loose files, the pack,
  * or both; never neither. `unpackTrailSession` restores the exact loose layout.
+ * `recompressTrailPacks` later rewrites finished packs with 4 MiB zstd-19 blocks,
+ * replacing each file only after the new one is verified against the old.
  *
  * Blobs are shared across sessions, and tools at older commits read `blobs/`
  * directly. A pack therefore removes the loose copy of a blob only while no loose
@@ -27,14 +29,14 @@
  */
 import { randomUUID } from "node:crypto";
 import {
-  chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync,
+  chmodSync, closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync,
   renameSync, rmdirSync, statSync, unlinkSync,
 } from "node:fs";
 import { chmod, open, readFile, rename, unlink, utimes } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import { constants as zlib, zstdCompress, zstdDecompressSync } from "node:zlib";
+import { constants as zlib, zstdCompress, zstdDecompressSync, type ZstdOptions } from "node:zlib";
 import type { DatabaseSync } from "node:sqlite";
 import { auditSessionLocation, auditWriterIdentity } from "./audit";
 import {
@@ -47,8 +49,21 @@ import {
 } from "./trail-refs";
 
 const compress = promisify(zstdCompress);
+/**
+ * How a pack's blocks are cut and compressed, and how many compress at once. These are writer
+ * parameters, not format: a block is one standard zstd frame whatever its size or level, and
+ * every `lotm-trail-pack-v1` reader decodes it with default decoder limits (a frame's window is
+ * the smaller of its block and its level's window, which never exceeds zstd's default 128 MiB).
+ * `trailPackMaxBlockBytes` bounds what a reader decodes and caches to reach one object.
+ */
+export type TrailPackSettings = { level: number; blockBytes: number; width: number };
 export const trailPackBlockBytes = 1 << 20;
 export const trailPackLevel = 3;
+export const trailPackMaxBlockBytes = 64 << 20;
+/** The in-process seal: fast enough to run after every chapter. */
+const trailSealSettings: TrailPackSettings = { level: trailPackLevel, blockBytes: trailPackBlockBytes, width: 1 };
+/** Offline recompression of finished packs (`recompressTrailPacks`). */
+export const trailRecompressSettings: TrailPackSettings = { level: 19, blockBytes: 4 << 20, width: 4 };
 const hexHash = /^[0-9a-f]{64}$/;
 const sessionName = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -60,7 +75,9 @@ export type TrailPackAuthority = { kind: "writer_self" } | { kind: "finished"; w
 export type TrailPackStep = "selected" | "pack_written" | "pack_synced" | "pack_renamed" | "catalog_registered"
   | "verified" | "loose_removing" | "loose_removed" | "rechecked";
 export type TrailUnpackStep = "restored" | "restore_verified" | "pack_retired" | "catalog_unregistered" | "references_restored";
-export type TrailPackHooks = { step?: (step: TrailPackStep | TrailUnpackStep) => void | Promise<void> };
+export type TrailRecompressStep = "recompress_written" | "recompress_synced" | "recompress_verified" | "recompress_replaced"
+  | "recompress_registered" | "recompress_reader_verified";
+export type TrailPackHooks = { step?: (step: TrailPackStep | TrailUnpackStep | TrailRecompressStep) => void | Promise<void> };
 export type TrailWriterState = {
   state: "self" | "running" | "exited" | "unknown";
   reason: string;
@@ -225,7 +242,8 @@ const catalogVersion = 1;
 function catalogSchema(db: DatabaseSync) {
   db.exec("PRAGMA busy_timeout = 10000");
   // AUTOINCREMENT: a retired pack's id is never reused, so a reader's cached handle cannot alias a new pack.
-  // stored_bytes and mtime_ms identify the file a row describes; packs are immutable after their rename.
+  // stored_bytes and mtime_ms identify the file a row describes. A pack's objects never change after its rename;
+  // recompression replaces its file under the same name, and its row with it.
   db.exec(`CREATE TABLE IF NOT EXISTS packs(id INTEGER PRIMARY KEY AUTOINCREMENT, file TEXT NOT NULL UNIQUE, session TEXT NOT NULL,
       chapter INTEGER, part INTEGER NOT NULL, objects INTEGER NOT NULL, raw_bytes INTEGER NOT NULL,
       stored_bytes INTEGER NOT NULL, mtime_ms INTEGER NOT NULL, created_at TEXT NOT NULL);
@@ -289,21 +307,38 @@ function readPackIndex(directory: string, file: string): PackIndex {
 
 /** Register a pack from its own index; fresh packs, reconciliation and rebuilds share this. */
 function registerPack(catalog: DatabaseSync, directory: string, file: string, index = readPackIndex(directory, file)) {
-  return transaction(catalog, () => {
-    const id = Number(catalog.prepare(
-      "INSERT INTO packs(file, session, chapter, part, objects, raw_bytes, stored_bytes, mtime_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(file, index.session, index.chapter, index.part, index.keys.length, index.rawBytes, index.identity.size, index.identity.mtimeMs, index.createdAt).lastInsertRowid);
-    const route = catalog.prepare("INSERT OR IGNORE INTO routes(key, pack) VALUES (?, ?)");
-    for (const key of index.keys) route.run(trailRouteKey(trailObjectPath(key, index.session)), id);
-    return { id, objects: index.keys.length, rawBytes: index.rawBytes, storedBytes: index.identity.size };
-  });
+  return transaction(catalog, () => insertPackRow(catalog, file, index));
+}
+
+function insertPackRow(catalog: DatabaseSync, file: string, index: PackIndex) {
+  const id = Number(catalog.prepare(
+    "INSERT INTO packs(file, session, chapter, part, objects, raw_bytes, stored_bytes, mtime_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(file, index.session, index.chapter, index.part, index.keys.length, index.rawBytes, index.identity.size, index.identity.mtimeMs, index.createdAt).lastInsertRowid);
+  const route = catalog.prepare("INSERT OR IGNORE INTO routes(key, pack) VALUES (?, ?)");
+  for (const key of index.keys) route.run(trailRouteKey(trailObjectPath(key, index.session)), id);
+  return { id, objects: index.keys.length, rawBytes: index.rawBytes, storedBytes: index.identity.size };
 }
 
 function unregisterPack(catalog: DatabaseSync, id: number, keys: number[] | null) {
-  transaction(catalog, () => {
-    if (keys) { const drop = catalog.prepare("DELETE FROM routes WHERE key = ? AND pack = ?"); for (const key of keys) drop.run(key, id); }
-    else catalog.prepare("DELETE FROM routes WHERE pack = ?").run(id); // The file is gone or replaced; a full scan is rare and acceptable.
-    catalog.prepare("DELETE FROM packs WHERE id = ?").run(id);
+  transaction(catalog, () => deletePackRow(catalog, id, keys));
+}
+
+function deletePackRow(catalog: DatabaseSync, id: number, keys: number[] | null) {
+  if (keys) { const drop = catalog.prepare("DELETE FROM routes WHERE key = ? AND pack = ?"); for (const key of keys) drop.run(key, id); }
+  else catalog.prepare("DELETE FROM routes WHERE pack = ?").run(id); // The file is gone or replaced; a full scan is rare and acceptable.
+  catalog.prepare("DELETE FROM packs WHERE id = ?").run(id);
+}
+
+/**
+ * A file replaced under a listed name: its old row and routes go, and a new row (a new id, so
+ * a reader's cached handle on the old file never aliases the new one) comes from the file's own
+ * index, in one transaction. Readers never see the name unrouted.
+ */
+function replacePackRow(catalog: DatabaseSync, directory: string, id: number, file: string) {
+  const index = readPackIndex(directory, file);
+  return transaction(catalog, () => {
+    deletePackRow(catalog, id, index.keys.map((key) => trailRouteKey(trailObjectPath(key, index.session))));
+    return insertPackRow(catalog, file, index);
   });
 }
 
@@ -445,7 +480,19 @@ async function writePack(directory: string, sessionId: string, unit: Unit, part:
   const temporary = join(folder, `.${name}.${randomUUID()}.tmp`);
   const digests = new Map<string, Buffer>();
   try {
-    await writePackFile(directory, sessionId, unit, part, objects, evidence, temporary, digests);
+    const meta = { format: trailPackFormat, session: sessionId, chapter: unit.chapter ?? "", part,
+      created_at: new Date().toISOString(), evidence: JSON.stringify(evidence) };
+    await writePackFile(temporary, meta, trailSealSettings, (function* () {
+      for (const object of objects) {
+        const bytes = readFileSync(join(directory, object.path));
+        if (bytes.length !== object.size) throw new Error("TRAIL_PACK_LOOSE_CHANGED");
+        const key = trailObjectKey(object.path, sessionId);
+        const sha256 = trailSha256(bytes);
+        digests.set(object.path, sha256);
+        // A blob's key is its SHA-256; store a digest only when the loose bytes do not match their name.
+        yield { key, bytes, sha256: key.length === 32 && sha256.equals(key) ? null : sha256, mode: object.mode, mtimeMs: object.mtimeMs };
+      }
+    })());
     await hooks?.step?.("pack_written");
     chmodSync(temporary, 0o600);
     fsyncPath(temporary);
@@ -460,10 +507,18 @@ async function writePack(directory: string, sessionId: string, unit: Unit, part:
   return { file: `${sessionId}/${name}`, digests };
 }
 
-async function writePackFile(directory: string, sessionId: string, unit: Unit, part: number, objects: LooseObject[],
-  evidence: Record<string, unknown>, temporary: string, digests: Map<string, Buffer>) {
+/** One object as a pack stores it. `sha256` is null when the key is the blob's own digest. */
+type PackObject = { key: Buffer; bytes: Buffer; sha256: Buffer | null; mode: number; mtimeMs: number };
+
+/**
+ * Write a complete pack file: `meta`, then `objects` in the order given, cut into blocks of
+ * `settings.blockBytes`, each one standard zstd frame with its checksum. A large object gets a
+ * block of its own. Up to `settings.width` blocks compress at once; they are stored in order.
+ */
+async function writePackFile(temporary: string, meta: Record<string, string | number>, settings: TrailPackSettings, objects: Iterable<PackObject>) {
   const { DatabaseSync } = trailSqlite();
   const db = new DatabaseSync(temporary);
+  const queue: Array<{ id: number; rawSize: number; frame: Promise<Buffer> }> = [];
   try {
     db.exec("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA page_size = 4096;");
     db.exec(`CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -471,38 +526,43 @@ async function writePackFile(directory: string, sessionId: string, unit: Unit, p
       CREATE TABLE objects(key BLOB PRIMARY KEY, block INTEGER NOT NULL, offset INTEGER NOT NULL, size INTEGER NOT NULL,
         sha256 BLOB, mode INTEGER NOT NULL, mtime_ms INTEGER NOT NULL) WITHOUT ROWID;`);
     db.exec("BEGIN");
-    const meta = db.prepare("INSERT INTO meta(key, value) VALUES (?, ?)");
-    for (const [key, value] of Object.entries({ format: trailPackFormat, session: sessionId, chapter: unit.chapter ?? "",
-      part, created_at: new Date().toISOString(), codec: "zstd", level: trailPackLevel, block_bytes: trailPackBlockBytes,
-      node: process.version, evidence: JSON.stringify(evidence) })) meta.run(key, String(value));
+    const insertMeta = db.prepare("INSERT INTO meta(key, value) VALUES (?, ?)");
+    for (const [key, value] of Object.entries({ ...meta, codec: "zstd", level: settings.level, block_bytes: settings.blockBytes,
+      node: process.version })) insertMeta.run(key, String(value));
     const insertBlock = db.prepare("INSERT INTO blocks(id, raw_size, data) VALUES (?, ?, ?)");
     const insertObject = db.prepare("INSERT INTO objects(key, block, offset, size, sha256, mode, mtime_ms) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    const params = { [zlib.ZSTD_c_compressionLevel]: settings.level, [zlib.ZSTD_c_checksumFlag]: 1 };
     let block: Buffer[] = []; let blockSize = 0; let blockId = 0;
     const index: Array<[Buffer, number, number, number, Buffer | null, number, number]> = [];
+    const store = async (keep: number) => {
+      while (queue.length > keep) { const next = queue.shift()!; insertBlock.run(next.id, next.rawSize, await next.frame); }
+    };
     const flush = async () => {
       if (!block.length) return;
       const raw = Buffer.concat(block);
-      const frame = await compress(raw, { params: { [zlib.ZSTD_c_compressionLevel]: trailPackLevel, [zlib.ZSTD_c_checksumFlag]: 1 } });
-      insertBlock.run(blockId, raw.length, frame);
+      // The pledged size puts the content size in the frame header and caps the window at the
+      // block (Node 22.15+ honours it; its types do not declare it yet).
+      const frame = compress(raw, { params, pledgedSrcSize: raw.length } as ZstdOptions);
+      frame.catch(() => { /* Awaited in order by store(); this only keeps a later rejection handled. */ });
+      queue.push({ id: blockId, rawSize: raw.length, frame });
       blockId += 1; block = []; blockSize = 0;
+      await store(Math.max(1, settings.width) - 1);
     };
     for (const object of objects) {
-      const bytes = readFileSync(join(directory, object.path));
-      if (bytes.length !== object.size) throw new Error("TRAIL_PACK_LOOSE_CHANGED");
-      if (bytes.length >= trailPackBlockBytes) await flush(); // A large object gets its own block.
-      const key = trailObjectKey(object.path, sessionId);
-      const sha256 = trailSha256(bytes);
-      digests.set(object.path, sha256);
-      // A blob's key is its SHA-256; store a digest only when the loose bytes do not match their name.
-      index.push([key, blockId, blockSize, bytes.length, key.length === 32 && sha256.equals(key) ? null : sha256, object.mode, object.mtimeMs]);
-      block.push(bytes); blockSize += bytes.length;
-      if (blockSize >= trailPackBlockBytes) await flush();
+      if (object.bytes.length >= settings.blockBytes) await flush(); // A large object gets its own block.
+      index.push([object.key, blockId, blockSize, object.bytes.length, object.sha256, object.mode, object.mtimeMs]);
+      block.push(object.bytes); blockSize += object.bytes.length;
+      if (blockSize >= settings.blockBytes) await flush();
     }
     await flush();
+    await store(0);
     // Key-ordered inserts fill index pages completely (random order leaves them about 70% full).
     for (const row of index.sort((left, right) => Buffer.compare(left[0], right[0]))) insertObject.run(...row);
     db.exec("COMMIT");
-  } finally { db.close(); }
+  } finally {
+    await Promise.allSettled(queue.map((entry) => entry.frame)); // No compression outlives a failed write.
+    db.close();
+  }
 }
 
 function looseMatches(directory: string, path: string, digest: Buffer) {
@@ -912,6 +972,206 @@ export function reindexTrailPacks(directory: string) {
     const registered = rebuildCatalog(directory, unreadablePacks);
     return { registered, unreadablePacks };
   } finally { release(); }
+}
+
+export type TrailRecompressReport = {
+  sessionId: string;
+  settings: { level: number; blockBytes: number };
+  packs: Array<{ file: string; chapter: number | null; part: number; objects: number; rawBytes: number;
+    storedBefore: number; storedAfter: number; milliseconds: number }>;
+  /** Packs already written with these settings; left as they are. */
+  alreadyRecompressed: string[];
+  unreadablePacks: string[];
+  storedBefore: number;
+  storedAfter: number;
+  milliseconds: number;
+};
+
+type ExpectedObject = { size: number; stored: Buffer | null; digest: Buffer; mode: number; mtimeMs: number };
+/** Meta a recompression must carry over unchanged. */
+const identityMeta = ["format", "session", "chapter", "part", "created_at", "evidence"] as const;
+
+function packMeta(pack: DatabaseSync) {
+  return Object.fromEntries(pack.prepare("SELECT key, value FROM meta").all().map((row) => [String(row.key), String(row.value)]));
+}
+
+/**
+ * Every object of an old pack in storage order, each checked against the old index digest as
+ * it is decoded. Fills `expected` with what the new pack must hold.
+ */
+function* oldPackObjects(pack: DatabaseSync, expected: Map<string, ExpectedObject>): Generator<PackObject> {
+  const blocks = pack.prepare("SELECT data FROM blocks WHERE id = ?");
+  let current = -1; let block = Buffer.alloc(0);
+  for (const row of pack.prepare("SELECT key, block, offset, size, sha256, mode, mtime_ms FROM objects ORDER BY block, offset").all()) {
+    if (Number(row.block) !== current) {
+      current = Number(row.block);
+      const data = blocks.get(current)?.data as Uint8Array | undefined;
+      if (!data) throw new Error("TRAIL_RECOMPRESS_SOURCE_CORRUPT");
+      try { block = zstdDecompressSync(Buffer.from(data.buffer, data.byteOffset, data.byteLength)); } catch { throw new Error("TRAIL_RECOMPRESS_SOURCE_CORRUPT"); }
+    }
+    const offset = Number(row.offset); const size = Number(row.size);
+    const bytes = block.subarray(offset, offset + size);
+    const key = Buffer.from(row.key as Uint8Array);
+    const stored = row.sha256 ? Buffer.from(row.sha256 as Uint8Array) : null;
+    const digest = stored ?? key;
+    if (bytes.length !== size || !trailSha256(bytes).equals(digest)) throw new Error("TRAIL_RECOMPRESS_SOURCE_CORRUPT");
+    const object = { size, stored, digest, mode: Number(row.mode), mtimeMs: Number(row.mtime_ms) };
+    expected.set(key.toString("hex"), object);
+    yield { key, bytes, sha256: stored, mode: object.mode, mtimeMs: object.mtimeMs };
+  }
+}
+
+/**
+ * Decode a recompressed pack on its own and compare it with the old one, object by object: the
+ * same identity meta, the same key set, and for each key the same size, mode, mtime and stored
+ * digest, with bytes whose SHA-256 is the old digest. Any difference is TRAIL_RECOMPRESS_VERIFY_FAILED.
+ */
+function compareRecompressedPack(path: string, oldMeta: Record<string, string>, expected: Map<string, ExpectedObject>) {
+  const { DatabaseSync } = trailSqlite();
+  const fail = () => new Error("TRAIL_RECOMPRESS_VERIFY_FAILED");
+  let pack: DatabaseSync;
+  try { pack = new DatabaseSync(path, { readOnly: true }); } catch { throw fail(); }
+  try {
+    const meta = packMeta(pack);
+    if (identityMeta.some((key) => meta[key] !== oldMeta[key])) throw fail();
+    const rows = pack.prepare("SELECT key, block, offset, size, sha256, mode, mtime_ms FROM objects ORDER BY block, offset").all();
+    if (rows.length !== expected.size) throw fail(); // Keys are unique in both, so equal counts and all found is the same set.
+    const blocks = pack.prepare("SELECT data FROM blocks WHERE id = ?");
+    let current = -1; let block = Buffer.alloc(0);
+    for (const row of rows) {
+      const want = expected.get(Buffer.from(row.key as Uint8Array).toString("hex"));
+      const stored = row.sha256 ? Buffer.from(row.sha256 as Uint8Array) : null;
+      if (!want || Number(row.size) !== want.size || Number(row.mode) !== want.mode || Number(row.mtime_ms) !== want.mtimeMs
+        || (stored === null) !== (want.stored === null) || (stored && !stored.equals(want.stored!))) throw fail();
+      if (Number(row.block) !== current) {
+        current = Number(row.block);
+        const data = blocks.get(current)?.data as Uint8Array | undefined;
+        if (!data) throw fail();
+        // The reader's own decode: a plain zstd frame with default decoder limits.
+        block = zstdDecompressSync(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
+      }
+      const bytes = block.subarray(Number(row.offset), Number(row.offset) + want.size);
+      if (bytes.length !== want.size || !trailSha256(bytes).equals(want.digest)) throw fail();
+    }
+  } catch { throw fail(); } finally { pack.close(); }
+}
+
+function validSettings(settings: TrailPackSettings) {
+  return Number.isInteger(settings.level) && settings.level >= 1 && settings.level <= 22
+    && Number.isInteger(settings.blockBytes) && settings.blockBytes >= 4096 && settings.blockBytes <= trailPackMaxBlockBytes
+    && Number.isInteger(settings.width) && settings.width >= 1;
+}
+
+/**
+ * Rewrite a session's packs (or one chapter's) with larger blocks and a higher zstd level
+ * (`trailRecompressSettings`), through the same rule as a seal: nothing is replaced until the
+ * new copy is verified. A pack never changes after its rename, so every registered pack is
+ * finished; a running writer only adds new packs. For each pack:
+ *
+ * 1. decode every object of the old pack and check it against the old index digest;
+ * 2. write the same objects, in the same order and with the same keys, digests, modes and
+ *    mtimes, into a temporary file beside it, and fsync it;
+ * 3. decode the temporary file independently and compare it object by object with the old
+ *    index. A difference removes the temporary file and changes nothing;
+ * 4. keep a hard link to the old file, rename the new one over the name, fsync the folder,
+ *    and replace the catalog row in one transaction;
+ * 5. read every object back through a fresh reader. A failure puts the old file back.
+ *
+ * The pack keeps its name, `lotm-trail-pack-v1` format, identity meta and object set; only the
+ * blocks change, so readers at any commit read it. A kill at any step leaves the name holding
+ * the old pack or the verified new one; the next operation under the lock sweeps the temporary
+ * and the link, and reconciles a catalog row left describing the old file. A pack already
+ * written with these settings is skipped, so a rerun converges.
+ */
+export async function recompressTrailPacks(input: {
+  directory: string; sessionId: string; chapter?: number | null; hooks?: TrailPackHooks; settings?: TrailPackSettings;
+}): Promise<TrailRecompressReport> {
+  const started = performance.now();
+  const { directory, sessionId, hooks } = input;
+  const settings = input.settings ?? trailRecompressSettings;
+  if (!sessionName.test(sessionId)) throw new Error("TRAIL_SESSION_ID_INVALID");
+  if (!validSettings(settings)) throw new Error("TRAIL_RECOMPRESS_SETTINGS_INVALID");
+  const report: TrailRecompressReport = { sessionId, settings: { level: settings.level, blockBytes: settings.blockBytes },
+    packs: [], alreadyRecompressed: [], unreadablePacks: [], storedBefore: 0, storedAfter: 0, milliseconds: 0 };
+  await withTrailArchiveLock(directory, async () => {
+    const catalog = openCatalogWriter(directory, report.unreadablePacks);
+    const { DatabaseSync } = trailSqlite();
+    try {
+      const rows = catalog.prepare("SELECT id, file, chapter, part FROM packs WHERE session = ? ORDER BY chapter IS NULL, chapter, part").all(sessionId)
+        .filter((row) => input.chapter === undefined || (row.chapter === null ? null : Number(row.chapter)) === input.chapter);
+      for (const row of rows) {
+        const clock = performance.now();
+        const file = String(row.file);
+        const packPath = join(directory, "packs", file);
+        const folder = join(directory, "packs", sessionId);
+        const name = basename(file);
+        const storedBefore = statSync(packPath).size;
+        const expected = new Map<string, ExpectedObject>();
+        const temporary = join(folder, `.${name}.${randomUUID()}.tmp`);
+        let rawBytes = 0;
+        const old = new DatabaseSync(packPath, { readOnly: true });
+        try {
+          const oldMeta = packMeta(old);
+          if (oldMeta.format !== trailPackFormat) throw new Error("TRAIL_PACK_FORMAT_UNKNOWN");
+          if (oldMeta.level === String(settings.level) && oldMeta.block_bytes === String(settings.blockBytes)) {
+            report.alreadyRecompressed.push(file);
+            continue;
+          }
+          const carried = Object.fromEntries(Object.entries(oldMeta).filter(([key]) => !["codec", "level", "block_bytes", "node"].includes(key)));
+          const meta = { ...carried, recompressed_at: new Date().toISOString(),
+            recompressed_from: JSON.stringify({ level: Number(oldMeta.level), block_bytes: Number(oldMeta.block_bytes), stored_bytes: storedBefore }) };
+          try {
+            await writePackFile(temporary, meta, settings, oldPackObjects(old, expected));
+            await hooks?.step?.("recompress_written");
+            chmodSync(temporary, 0o600);
+            fsyncPath(temporary);
+            await hooks?.step?.("recompress_synced");
+            compareRecompressedPack(temporary, oldMeta, expected);
+            await hooks?.step?.("recompress_verified");
+          } catch (error) {
+            try { unlinkSync(temporary); } catch { /* Never created. */ }
+            throw error;
+          }
+        } finally { old.close(); }
+        for (const object of expected.values()) rawBytes += object.size;
+        // The old file stays reachable until the new one has been read back through the catalog.
+        const previous = join(folder, `.${name}.${randomUUID()}.replaced.tmp`);
+        try {
+          linkSync(packPath, previous);
+          renameSync(temporary, packPath);
+        } catch (error) {
+          for (const path of [temporary, previous]) { try { unlinkSync(path); } catch { /* Not created, or already renamed. */ } }
+          throw error;
+        }
+        fsyncPath(folder);
+        await hooks?.step?.("recompress_replaced");
+        const registered = replacePackRow(catalog, directory, Number(row.id), file);
+        await hooks?.step?.("recompress_registered");
+        const reader = openTrailStore(directory);
+        try {
+          for (const [key, object] of expected) {
+            let bytes: Buffer | null = null;
+            try { bytes = reader.readPacked(trailObjectPath(Buffer.from(key, "hex"), sessionId)); } catch { bytes = null; }
+            if (!bytes || !trailSha256(bytes).equals(object.digest)) throw new Error("TRAIL_RECOMPRESS_VERIFY_FAILED");
+          }
+        } catch (error) {
+          renameSync(previous, packPath);
+          fsyncPath(folder);
+          replacePackRow(catalog, directory, registered.id, file);
+          throw error;
+        } finally { reader.close(); }
+        await hooks?.step?.("recompress_reader_verified");
+        unlinkSync(previous);
+        fsyncPath(folder);
+        report.packs.push({ file, chapter: row.chapter === null ? null : Number(row.chapter), part: Number(row.part), objects: expected.size,
+          rawBytes, storedBefore, storedAfter: registered.storedBytes, milliseconds: Math.round(performance.now() - clock) });
+        report.storedBefore += storedBefore;
+        report.storedAfter += registered.storedBytes;
+      }
+    } finally { catalog.close(); }
+  });
+  report.milliseconds = Math.round(performance.now() - started);
+  return report;
 }
 
 /**

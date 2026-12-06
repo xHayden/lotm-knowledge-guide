@@ -5,14 +5,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { constants as zlib, zstdCompressSync, zstdDecompressSync } from "node:zlib";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { auditRecord, auditScope, auditWriterIdentity } from "@lotm/llm/audit";
 import { exportAuditBundle, listAuditSessions, reconstructAuditRequest, verifyAuditBundle } from "@lotm/llm/audit-bundle";
 import { openTrailStore, readTrailBlob, trailSqlite } from "@lotm/llm/trail-store";
 import {
-  indexTrailReferences, packTrailSession, reindexTrailPacks, sealAuditChapters, trailWriterState, unpackTrailSession,
-  type TrailPackStep, type TrailUnpackStep,
+  indexTrailReferences, packTrailSession, recompressTrailPacks, reindexTrailPacks, sealAuditChapters, trailRecompressSettings,
+  trailWriterState, unpackTrailSession, type TrailPackStep, type TrailRecompressStep, type TrailUnpackStep,
 } from "@lotm/llm/trail-pack";
 
 // Every byte below is invented test content; no source or model output is used.
@@ -932,6 +932,244 @@ describe("decision trail packs: every loose session stays readable as loose file
     } finally { stderr.mockRestore(); }
     expect(looseTree(directory)).toEqual(before);
     expect((await auditScope(scope, () => sealAuditChapters(1)))!.packs.map((pack) => pack.chapter)).toEqual([1]);
+    expectReadable(directory, before);
+  });
+});
+
+describe("decision trail packs: offline recompression", { timeout: 120_000 }, () => {
+  const finished = { kind: "finished" } as const;
+  // Small blocks, so invented fixtures span many blocks and some objects need a block of their own.
+  const small = { level: 19, blockBytes: 4096, width: 3 };
+  const uuidFolder = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+  /** Chapters 1-3 and chapterless records; some payloads and raw bodies exceed a small block. */
+  const invented = (count: number) => Array.from({ length: count }, (_, index): FixtureRecord => ({
+    chapter: index % 4 === 3 ? null : 1 + (index % 3), type: index % 3 ? "request" : "response",
+    payload: Buffer.from(`invented payload ${index} `.repeat(40 + index * 7)), raw: Buffer.from(`invented raw ${index} `.repeat(300)),
+    partial: index === 4 ? Buffer.from("an invented interrupted stream") : undefined }));
+
+  /** A finished session sealed into packs; `before` is its loose tree as written. */
+  async function packedSession(records: FixtureRecord[]) {
+    const directory = join(scratch(), "trail");
+    const { sessionId, ids } = writeSession(directory, records, { pid: exitedPid(), host: auditWriterIdentity().host });
+    const before = looseTree(directory);
+    await packTrailSession({ directory, sessionId, authority: finished });
+    return { directory, sessionId, ids, before };
+  }
+
+  /** Each pack file of a session: name -> SHA-256 of the file. */
+  function packFiles(directory: string, sessionId: string) {
+    const folder = join(directory, "packs", sessionId);
+    return new Map(readdirSync(folder).filter((name) => name.endsWith(".trailpack") && !name.startsWith("."))
+      .map((name) => [name, sha(readFileSync(join(folder, name)))]));
+  }
+
+  const leftovers = (directory: string, sessionId: string) => readdirSync(join(directory, "packs", sessionId)).filter((name) => name.startsWith("."));
+
+  function packMeta(directory: string, sessionId: string, name: string) {
+    const { DatabaseSync } = trailSqlite();
+    const db = new DatabaseSync(join(directory, "packs", sessionId, name), { readOnly: true });
+    try { return Object.fromEntries(db.prepare("SELECT key, value FROM meta").all().map((row) => [String(row.key), String(row.value)])); }
+    finally { db.close(); }
+  }
+
+  /** The catalog lists exactly the pack files on disk, with their size and mtime, and one route per object. */
+  function expectCatalogMatchesDisk(directory: string) {
+    const onDisk = readdirSync(join(directory, "packs")).filter((name) => uuidFolder.test(name)).flatMap((session) =>
+      readdirSync(join(directory, "packs", session)).filter((name) => name.endsWith(".trailpack") && !name.startsWith(".")).map((name) => `${session}/${name}`));
+    const { DatabaseSync } = trailSqlite();
+    const catalog = new DatabaseSync(join(directory, "packs", "catalog.sqlite"), { readOnly: true });
+    try {
+      const rows = catalog.prepare("SELECT id, file, objects, stored_bytes, mtime_ms FROM packs").all();
+      expect(rows.map((row) => String(row.file)).sort()).toEqual(onDisk.sort());
+      for (const row of rows) {
+        const stat = statSync(join(directory, "packs", String(row.file)));
+        expect([Number(row.stored_bytes), Number(row.mtime_ms)], String(row.file)).toEqual([stat.size, Math.round(stat.mtimeMs)]);
+        expect(Number(catalog.prepare("SELECT count(*) AS n FROM routes WHERE pack = ?").get(row.id)!.n)).toBe(Number(row.objects));
+      }
+    } finally { catalog.close(); }
+  }
+
+  it("round-trips random packs: the same objects, an exact unpack, and v1 blocks any reader decodes", async () => {
+    const bytes = fc.uint8Array({ minLength: 0, maxLength: 9000 });
+    const record = fc.record({ chapter: fc.option(fc.integer({ min: 0, max: 2 }), { nil: null }),
+      type: fc.constantFrom("request", "response", "operation_start"), payload: bytes, raw: bytes, partial: fc.option(bytes, { nil: undefined }) });
+    await fc.assert(fc.asyncProperty(fc.array(record, { minLength: 1, maxLength: 30 }), fc.constantFrom(1, 3, 19), async (records, level) => {
+      const { directory, sessionId, before } = await packedSession(records);
+      const files = packFiles(directory, sessionId);
+      const settings = { ...small, level };
+      const report = await recompressTrailPacks({ directory, sessionId, settings });
+      expect(report.packs.map((pack) => basename(pack.file)).sort()).toEqual([...files.keys()].sort());
+      expectReadable(directory, before);
+      expectCatalogMatchesDisk(directory);
+      expect(leftovers(directory, sessionId)).toEqual([]);
+      for (const name of files.keys()) {
+        expect(packMeta(directory, sessionId, name)).toMatchObject({ format: "lotm-trail-pack-v1", level: String(level), block_bytes: "4096" });
+        alterPack(directory, sessionId, (db) => {
+          // The unchanged reader's decode: one standard frame per block, default decoder limits.
+          for (const block of db.prepare("SELECT raw_size, data FROM blocks").all()) {
+            expect(zstdDecompressSync(block.data as Uint8Array).length).toBe(Number(block.raw_size));
+          }
+        }, name);
+      }
+      const again = await recompressTrailPacks({ directory, sessionId, settings });
+      expect(again.packs).toEqual([]);
+      expect(again.alreadyRecompressed.length).toBe(files.size);
+      await unpackTrailSession({ directory, sessionId });
+      expect(looseTree(directory)).toEqual(before); // Paths, bytes, modes and millisecond mtimes.
+    }), { numRuns: 10 });
+  });
+
+  it("leaves export, verify output and request reconstruction byte-identical (default settings)", async () => {
+    const root = scratch();
+    const records: FixtureRecord[] = [];
+    for (let index = 0; index < 24; index += 1) {
+      const chapter = index < 3 ? null : 1 + (index % 3);
+      const body = `{"invented":${index},"z":"key order kept","pad":"${"x".repeat(index * 40)}"}`;
+      records.push({ chapter, type: "request", payload: Buffer.from(JSON.stringify({ method: "POST", endpoint: "https://fixture.invalid/chat",
+        body, bodyHash: sha(body), bodyCoverage: "exact_utf8" })) });
+      records.push({ chapter, type: "response", payload: new Uint8Array(), raw: Buffer.from(`invented raw ${index}`) });
+    }
+    const { directory, sessionId } = await packedSession(records);
+    const exportAll = async (label: string) => {
+      const results = [];
+      for (const chapter of [undefined, 2]) {
+        const out = join(root, `bundle-${label}-${chapter}`);
+        const exported = await exportAuditBundle({ directory, out, chapter });
+        const manifest = { ...JSON.parse(readFileSync(join(out, "manifest.json"), "utf8")), createdAt: null };
+        const request = exported.requests.find((entry) => entry.exactBody)!;
+        results.push({ exported, manifest, verify: JSON.stringify(await verifyAuditBundle(out), null, 2),
+          request: await reconstructAuditRequest(out, request.id) });
+      }
+      return results;
+    };
+    const before = await exportAll("before");
+    const report = await recompressTrailPacks({ directory, sessionId });
+    expect(report.packs.length).toBe(4);
+    expect(packMeta(directory, sessionId, "chapter-0001.1.trailpack")).toMatchObject({
+      level: String(trailRecompressSettings.level), block_bytes: String(trailRecompressSettings.blockBytes) });
+    expect(await exportAll("after")).toEqual(before);
+  });
+
+  // A new pack that disagrees with the old one in any way the reader would notice.
+  const reframe = (db: import("node:sqlite").DatabaseSync, where: string) => {
+    const object = db.prepare(`SELECT key, block, offset, size FROM objects WHERE ${where} AND size > 0 LIMIT 1`).get()!;
+    const block = Buffer.from(zstdDecompressSync(db.prepare("SELECT data FROM blocks WHERE id = ?").get(object.block)!.data as Uint8Array));
+    block[Number(object.offset)] ^= 0xff;
+    db.prepare("UPDATE blocks SET data = ? WHERE id = ?").run(zstdCompressSync(block, { params: { [zlib.ZSTD_c_checksumFlag]: 1 } }), object.block);
+    return { key: object.key as Uint8Array, bytes: block.subarray(Number(object.offset), Number(object.offset) + Number(object.size)) };
+  };
+  const temporaryCorruptions = {
+    unreadable_block: (db: import("node:sqlite").DatabaseSync) => { db.prepare("UPDATE blocks SET data = ? WHERE id = 0").run(Buffer.from("not a zstd frame")); },
+    blob_bytes: (db: import("node:sqlite").DatabaseSync) => { reframe(db, "sha256 IS NULL"); },
+    record_bytes_with_matching_digest: (db: import("node:sqlite").DatabaseSync) => {
+      const changed = reframe(db, "sha256 IS NOT NULL");
+      db.prepare("UPDATE objects SET sha256 = ? WHERE key = ?").run(createHash("sha256").update(changed.bytes).digest(), changed.key);
+    },
+    digest_column: (db: import("node:sqlite").DatabaseSync) => { db.prepare("UPDATE objects SET sha256 = zeroblob(32) WHERE key = (SELECT key FROM objects WHERE sha256 IS NOT NULL LIMIT 1)").run(); },
+    object_dropped: (db: import("node:sqlite").DatabaseSync) => { db.prepare("DELETE FROM objects WHERE key = (SELECT key FROM objects LIMIT 1)").run(); },
+    mode: (db: import("node:sqlite").DatabaseSync) => { db.prepare("UPDATE objects SET mode = 420 WHERE key = (SELECT key FROM objects LIMIT 1)").run(); },
+    mtime: (db: import("node:sqlite").DatabaseSync) => { db.prepare("UPDATE objects SET mtime_ms = mtime_ms + 1 WHERE key = (SELECT key FROM objects LIMIT 1)").run(); },
+    identity_meta: (db: import("node:sqlite").DatabaseSync) => { db.prepare("UPDATE meta SET value = '7' WHERE key = 'part'").run(); },
+  };
+  it.each(Object.keys(temporaryCorruptions) as Array<keyof typeof temporaryCorruptions>)(
+    "replaces nothing when the new pack differs from the old one (%s)", async (kind) => {
+      const { directory, sessionId, before } = await packedSession(invented(16));
+      const files = packFiles(directory, sessionId);
+      const steps: string[] = [];
+      await expect(recompressTrailPacks({ directory, sessionId, settings: small, hooks: { step: (step) => {
+        steps.push(step);
+        if (step !== "recompress_synced") return;
+        const temporary = leftovers(directory, sessionId).find((name) => name.endsWith(".tmp"))!;
+        alterPack(directory, sessionId, temporaryCorruptions[kind], temporary);
+      } } })).rejects.toThrow("TRAIL_RECOMPRESS_VERIFY_FAILED");
+      expect(steps).toEqual(["recompress_written", "recompress_synced"]); // Refused before the replacement, not undone after it.
+      expect(packFiles(directory, sessionId)).toEqual(files);
+      expect(leftovers(directory, sessionId)).toEqual([]);
+      expectCatalogMatchesDisk(directory);
+      expectReadable(directory, before);
+      // A clean rerun recompresses every pack.
+      expect((await recompressTrailPacks({ directory, sessionId, settings: small })).packs.length).toBe(files.size);
+      expectReadable(directory, before);
+    });
+
+  const recompressSteps: TrailRecompressStep[] = ["recompress_written", "recompress_synced", "recompress_verified", "recompress_replaced",
+    "recompress_registered", "recompress_reader_verified"];
+  it.each(recompressSteps)("survives an interruption at %s: the name holds the old or the verified new pack; a rerun completes", async (step) => {
+    const { directory, sessionId, before } = await packedSession(invented(16));
+    const files = packFiles(directory, sessionId);
+    await expect(recompressTrailPacks({ directory, sessionId, settings: small,
+      hooks: { step: (name) => { if (name === step) throw new Error("SIMULATED_INTERRUPTION"); } } })).rejects.toThrow("SIMULATED_INTERRUPTION");
+    expectReadable(directory, before);
+    const report = await recompressTrailPacks({ directory, sessionId, settings: small });
+    expect(report.packs.length + report.alreadyRecompressed.length).toBe(files.size);
+    expect(leftovers(directory, sessionId)).toEqual([]); // The rerun swept the temporary and the link to the old file.
+    expectCatalogMatchesDisk(directory);
+    expectReadable(directory, before);
+    for (const name of files.keys()) expect(packMeta(directory, sessionId, name).block_bytes).toBe("4096");
+    await unpackTrailSession({ directory, sessionId });
+    expect(looseTree(directory)).toEqual(before);
+  });
+
+  it.each(["recompress_synced", "recompress_replaced"] as const)("survives a real SIGKILL at %s", async (step) => {
+    const root = scratch();
+    const { directory, sessionId, before } = await packedSession(invented(16));
+    const packer = fileURLToPath(new URL("../../../llm/src/trail-pack.ts", import.meta.url));
+    const script = join(root, "kill.mts");
+    writeFileSync(script, `import { recompressTrailPacks } from ${JSON.stringify(packer)};
+const [directory, sessionId, step] = process.argv.slice(2);
+await recompressTrailPacks({ directory, sessionId, settings: ${JSON.stringify(small)},
+  hooks: { step: (name) => { if (name === step) process.kill(process.pid, "SIGKILL"); } } });\n`);
+    const child = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "--import", "tsx", script, directory, sessionId, step],
+      { cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8" });
+    expect(child.signal).toBe("SIGKILL");
+    expect(leftovers(directory, sessionId).length).toBeGreaterThan(0);
+    expectReadable(directory, before);
+    await recompressTrailPacks({ directory, sessionId, settings: small });
+    expect(leftovers(directory, sessionId)).toEqual([]);
+    expectCatalogMatchesDisk(directory);
+    expectReadable(directory, before);
+  });
+
+  it("puts the old pack back when the new file does not read back through the catalog", async () => {
+    const { directory, sessionId, before } = await packedSession(invented(16));
+    const files = packFiles(directory, sessionId);
+    await expect(recompressTrailPacks({ directory, sessionId, settings: small, hooks: { step: (step) => {
+      // Damage after the replacement: only the read-back through a fresh reader can see it.
+      if (step === "recompress_registered") alterPack(directory, sessionId, (db) => { db.prepare("UPDATE blocks SET data = ?").run(Buffer.from("not a zstd frame")); }, "chapter-0001.1.trailpack");
+    } } })).rejects.toThrow("TRAIL_RECOMPRESS_VERIFY_FAILED");
+    expect(packFiles(directory, sessionId)).toEqual(files);
+    expect(leftovers(directory, sessionId)).toEqual([]);
+    expectCatalogMatchesDisk(directory);
+    expectReadable(directory, before);
+  });
+
+  it("refuses an old pack whose objects fail their digests and changes nothing", async () => {
+    const { directory, sessionId } = await packedSession(invented(8));
+    alterPack(directory, sessionId, (db) => { reframe(db, "sha256 IS NULL"); }, "chapter-0001.1.trailpack");
+    const files = packFiles(directory, sessionId);
+    await expect(recompressTrailPacks({ directory, sessionId, settings: small })).rejects.toThrow("TRAIL_RECOMPRESS_SOURCE_CORRUPT");
+    expect(packFiles(directory, sessionId)).toEqual(files);
+    expect(leftovers(directory, sessionId)).toEqual([]);
+  });
+
+  it("recompresses one chapter on request, rejects settings old readers could not decode, and keeps long-lived readers correct", async () => {
+    const { directory, sessionId, before } = await packedSession(invented(16));
+    const payload = Buffer.from(`invented raw 0 `.repeat(300)); // A raw response body sealed in chapter 1.
+    expect(readTrailBlob(sha(payload), directory)).toEqual(payload); // The process-wide memo store opens the old pack.
+    const store = openTrailStore(directory);
+    expect(store.readBlob(sha(payload))).toEqual(payload);
+    await expect(recompressTrailPacks({ directory, sessionId, settings: { ...small, blockBytes: 128 << 20 } })).rejects.toThrow("TRAIL_RECOMPRESS_SETTINGS_INVALID");
+    await expect(recompressTrailPacks({ directory, sessionId, settings: { ...small, level: 0 } })).rejects.toThrow("TRAIL_RECOMPRESS_SETTINGS_INVALID");
+    const report = await recompressTrailPacks({ directory, sessionId, chapter: 1, settings: small });
+    expect(report.packs.map((pack) => basename(pack.file))).toEqual(["chapter-0001.1.trailpack"]);
+    expect(packMeta(directory, sessionId, "chapter-0002.1.trailpack").level).toBe("3");
+    try {
+      expect(store.readBlob(sha(payload))).toEqual(payload);
+      for (const [path, file] of before) expect(sha(store.readFile(path)!), path).toBe(sha(file.bytes));
+    } finally { store.close(); }
+    expect(readTrailBlob(sha(payload), directory)).toEqual(payload);
+    expect(reindexTrailPacks(directory)).toEqual({ registered: 4, unreadablePacks: [] });
     expectReadable(directory, before);
   });
 });
