@@ -2133,3 +2133,34 @@ hazard; the forced test shows the hazard.
 - **Status.** Both flags stay off and the branches are kept as records.
 - **Lesson.** A label written from the trail inherits the window's
   misreadings. Write identity labels from the source text.
+
+## December 6: topic admission at extraction inventory (Luna rejected)
+
+- **Lead.** It came from a read-only trace of run e.
+  - Chapters 3 and 6 lost about 8% of their candidate facts the same way.
+    Their topic was something the passage explains, and inventory never
+    registered it: Sunday school, public primary schools, a palace,
+    potions, a cathedral bell.
+  - The observations pass must bind every fact to a registry ref, so those
+    facts landed on the nearest entity: a coin, a currency, a kingdom.
+    Review then rejected most of them.
+  - No code dropped anything; the model never proposed the topics.
+- **Arm.** `EXTRACTION_TOPIC_ADMISSION` (`exp/topic-admission` `5e49036`,
+  default off). It adds one admission clause and one invented demonstration
+  to both inventory tasks. With the flag off, the 24 recorded inventory
+  requests rebuild byte-identically.
+- **Luna screen: REJECT** (preregistered rule, 3 repeats, arms
+  interleaved, $0.14).
+  - **Targets:** slightly better. Two primary targets were unanimous
+    against one in the baseline.
+  - **Controls:** the calendar "Sunday" controls held, and no baseline
+    entity was lost.
+  - **Junk:** it grew by 5.67 registrations per run against a limit of
+    2.0. Examples are machine parts, tea leaves, and generic roles such as
+    "visitors".
+  - **Cost:** about 3–7% more GPU time per chapter, from the extra
+    objects.
+- **Status.** The flag stays off.
+- **Remaining narrow lead.** Show each recall gap inside its sentence. The
+  capitalized-word cue had cut "Sunday school" to "Sunday", and the model
+  then dismissed it as a calendar day.
