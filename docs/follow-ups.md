@@ -174,14 +174,14 @@ accessor. Outside `.data/`, `v3` has no trail store at all: on that branch
 `pnpm audit:trail`, `scripts/model-spend-ledger.mjs` and
 `.replay-component-bound.mjs` read loose files, and 47 of 51 worktrees are at
 commits without `trail-store.mjs`. An old checkout does not fail on a sealed
-chapter; it lists fewer records. `--unpack` is not a complete escape hatch
-either: blobs a session shares with an earlier-sealed session stay in that
-session's pack.
-Automatic packing stays opt-in (`TRAIL_PACK=1`) until the turn-on plan below
-is done. *Done when:* each tool reads through `openTrailStore` or
-`readTrailBlob`.
+chapter; it lists fewer records. Since `agent/trail-packs-3` a pack keeps loose
+every blob a loose session references, so these tools still read every session
+that is loose, and `--unpack` makes a sealed session fully loose-readable
+again. A tool needs the accessor only once it is pointed at a sealed run.
+*Done when:* each tool that reads a sealed run goes through `openTrailStore`
+or `readTrailBlob`.
 
-**Turning packing on by default (analysis, December 6; nothing built).**
+**Turning packing on by default (analysis, December 6; route (b) built).**
 Measured read-only on the live archive, which has never been packed: 584
 sessions, 554,606 records and 488,925 blobs in 9.3 GB allocated. Records
 average 460 bytes but take 4 KiB each, 2.3 GB in all; blobs hold 5.6 GB of
@@ -233,12 +233,24 @@ later chapters it is 1–5%.
 
 *Recommendation:* (b) is the condition for turning packing on by default,
 because it is the only route that protects code nobody can edit. Migrate the
-(a) scripts only when they are pointed at a sealed run. Before flipping the
-default, `v3` must carry the trail store. Do not CLI-pack runs e (`97de405f`,
-`e9e9866d`) or f (`c83f3ff1`) while fixtures read them loose. Disk space does
-not force the order. *Done when:* a seal keeps loose every blob that a loose
-session references, `--unpack` leaves a session fully readable as loose files,
-and both are tested against a lockless writer.
+(a) scripts only when they are pointed at a sealed run.
+
+*Status: (b) is built* (`agent/trail-packs-3`; see
+[loose sessions stay loose-readable](./decision-trail.md#loose-sessions-stay-loose-readable)),
+with tests against a lockless writer and a complete `--unpack`. On a copy of
+runs f and e, packing run f under the earlier rule left 4,289 and 1,349
+referenced paths of two loose sessions unreadable to a plain-file reader. Now
+none are, at a cost of 58 MiB (14%) of the 410 MiB that pack freed: 5,048
+shared blobs kept loose and a 10 MB index. Packing the last referrer returns
+the space.
+Packing stays opt-in. Before flipping the default, build the index on the
+archive with `pnpm audit:trail -- --index` while no pack runs. A cold build
+over today's 554,606 records should take 1.5–2 minutes, more than a seal's
+30 s budget, so without it the first few seals are skipped. Decide the `v3`
+trail-store question separately. Do not CLI-pack runs e (`97de405f`,
+`e9e9866d`) or f (`c83f3ff1`) while fixtures read them loose: packing a
+session itself still hides it from tools that read loose files. *Done when:*
+the default is flipped, or a decision to keep it opt-in is recorded here.
 
 ## Pre-existing, not introduced here
 

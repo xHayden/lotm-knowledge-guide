@@ -1360,6 +1360,78 @@ tools that read loose files. The live archive was measured read-only for the
 default-on decision; see the
 [follow-up](./follow-ups.md#decision-trail-packs-december-6).
 
+## December 6: loose sessions stay loose-readable (`agent/trail-packs-3`)
+
+Packing one session removed the loose copy of every blob it held, including
+blobs that sessions still loose share with it. Tools at older commits and
+private scripts read `blobs/` directly, so a pack of run f broke reads of run
+e. Now a pack removes a loose blob only while no loose file of any session
+references it. See
+[loose sessions stay loose-readable](./decision-trail.md#loose-sessions-stay-loose-readable).
+
+- **A derived index.** `packs/loose-refs.sqlite` lists the blobs that each
+  loose record and manifest links: the payload, a response's raw body, and
+  code files. Each record file is read once, by name. A session folder whose
+  inode, size and nanosecond mtime match its last complete scan is skipped.
+  The refresh runs only inside pack and seal, under the archive lock, so the
+  writer is unchanged. It commits every 500 files and takes a budget. The
+  in-process seal gets 30 s, and is skipped (`TRAIL_INDEX_INCOMPLETE`) until a
+  cold index is complete. The CLI is unbounded, and `--index` builds the index
+  ahead of a run.
+- **Writers take no lock.** A unit's session files are removed first, then its
+  blobs, so no loose file ever points at a removed blob. Removed blobs are
+  recorded as pending. After a one-second pause the pack refreshes the index
+  and writes back any blob that a new loose record references, from the pack,
+  with its recorded mode and mtime. The next pack settles an interrupted
+  pack's pending blobs.
+- **A complete unpack.** `--unpack` also makes loose every blob that the
+  session's loose files reference and another session's pack holds
+  (`sharedRestored`). It reports any that no pack holds (`missingBlobs`).
+
+*Tests* (invented content). Two sessions share a request payload, a response
+raw body and a code file. After one is packed, an old-style reader (plain file
+reads) still reads the other completely. Later packs see a session created
+after the index was built and a record added to a scanned one. A lockless
+writer that records a reference to a blob just removed gets it written back
+with its mtime. An interruption between the two removal steps leaves no loose
+record pointing at a removed blob. `--unpack` restores a blob held by another
+session's pack. A bounded cold build resumes without rereading any record. The
+in-process seal is skipped and then catches up. The index returns the pages of
+packed sessions to the filesystem.
+
+*Mutations.* Thirteen mutants, one per guard, are each killed by at least one
+test. They switch off the reference filter, response raw links and manifest
+code links; ignore the session signature; never refresh after the first build;
+skip the re-check; remove blobs before session files; skip settling leftover
+pending blobs; unpack without restoring shared blobs; ignore the seal budget;
+discard partial progress; count kept blobs per unit instead of at the end; and
+drop the index vacuum (two mutants). Two mutants were first written as no-ops
+and survived. One was `[] && x`, which returns `x`. The other swapped the
+removals on the same side of the interruption point. Rewritten faithfully,
+both are killed.
+
+*A lock fix.* The archive lock's SQLite connection was reachable only through
+the holding operation's suspended async chain. A holder parked on a promise
+that nothing resolves (the S1 test's hook) became garbage, and a collection
+closed the connection and freed the lock. The code dates from `agent/trail-packs`;
+the index refresh's extra allocation made S1 fail under parallel test load.
+Locks are now held in a module-level set until released. S1 forces a
+collection in the holder before reporting ready, and fails every time without
+the set.
+
+*Measured on a copy* of run f's session `c83f3ff1`, run e's `97de405f` and
+`49f1242d` (132,613 files, 887 MiB). The live trail was not touched. Packing
+run f under the earlier rule freed 410 MiB. A plain-file reader then failed on
+4,289 paths of `97de405f` and 1,349 of `49f1242d`. Under this rule the pack
+freed 352 MiB and both sessions read completely. The 58 MiB difference is
+5,048 shared blobs kept loose (48 MiB) and a 10 MB index. The cold index build
+read 61,397 files in 10–15 s. With all three sessions packed, both rules leave
+the same 65.4 MiB of packs, and the index is 28 KB. The copies were deleted.
+
+*Open.* Packing stays opt-in. Flipping the default needs `--index` run on the
+archive first and the separate `v3` trail-store decision; see the
+[follow-up](./follow-ups.md#decision-trail-packs-december-6).
+
 ## December 6: a request-bytes model-call memo, in shadow (`agent/request-memo`)
 
 A killed chapter re-asks the model for work it already finished. The stage

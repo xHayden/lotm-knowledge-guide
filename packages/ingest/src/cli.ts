@@ -132,6 +132,8 @@ async function main() {
       rawBytes: report.packs.reduce((sum, pack) => sum + pack.rawBytes, 0),
       storedBytes: report.packs.reduce((sum, pack) => sum + pack.storedBytes, 0),
       removedLoose: report.removedLoose,
+      keptShared: report.keptShared,
+      ...(report.recheckRestored ? { recheckRestored: report.recheckRestored } : {}),
       ...(report.unreadablePacks.length ? { unreadablePacks: report.unreadablePacks.length } : {}),
       milliseconds: Math.round(report.milliseconds.total),
     })}\n`);

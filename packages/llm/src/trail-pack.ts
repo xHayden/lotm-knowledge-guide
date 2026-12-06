@@ -10,6 +10,12 @@
  * the loose files removed. A kill at any step leaves the loose files, the pack,
  * or both; never neither. `unpackTrailSession` restores the exact loose layout.
  *
+ * Blobs are shared across sessions, and tools at older commits read `blobs/`
+ * directly. A pack therefore removes the loose copy of a blob only while no loose
+ * file of any session references it (`trail-refs.ts`), removes a unit's session
+ * files before its blobs, and re-checks the removed blobs afterwards against
+ * writers, which take no lock.
+ *
  * A session that may still grow is never packed by another process: the
  * session manifest names its writer (pid and hashed host), and a pack is made
  * only by that writer itself (its committed chapters) or after it has exited.
@@ -25,8 +31,9 @@ import {
   renameSync, rmdirSync, statSync, unlinkSync,
 } from "node:fs";
 import { chmod, open, readFile, rename, unlink, utimes } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import { constants as zlib, zstdCompress, zstdDecompressSync } from "node:zlib";
 import type { DatabaseSync } from "node:sqlite";
 import { auditSessionLocation, auditWriterIdentity } from "./audit";
@@ -34,6 +41,10 @@ import {
   openTrailStore, trailCatalogName, trailObjectKey, trailObjectPath, trailPackExtension, trailPackFormat,
   trailPaths, trailRouteKey, trailSha256, trailSqlite,
 } from "./trail-store.mjs";
+import {
+  codeReferences, manifestReferences, openTrailRefs, recordReferences, trailManifestName,
+  type TrailIndexBudget, type TrailIndexProgress, type TrailRefs,
+} from "./trail-refs";
 
 const compress = promisify(zstdCompress);
 export const trailPackBlockBytes = 1 << 20;
@@ -47,8 +58,8 @@ const sessionName = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
  */
 export type TrailPackAuthority = { kind: "writer_self" } | { kind: "finished"; writerPidFile?: string; sameHost?: boolean };
 export type TrailPackStep = "selected" | "pack_written" | "pack_synced" | "pack_renamed" | "catalog_registered"
-  | "verified" | "loose_removing" | "loose_removed";
-export type TrailUnpackStep = "restored" | "restore_verified" | "pack_retired" | "catalog_unregistered";
+  | "verified" | "loose_removing" | "loose_removed" | "rechecked";
+export type TrailUnpackStep = "restored" | "restore_verified" | "pack_retired" | "catalog_unregistered" | "references_restored";
 export type TrailPackHooks = { step?: (step: TrailPackStep | TrailUnpackStep) => void | Promise<void> };
 export type TrailWriterState = {
   state: "self" | "running" | "exited" | "unknown";
@@ -66,8 +77,24 @@ export type TrailPackReport = {
   conflicts: string[];
   /** Pack files the catalog could not index; they stay on disk and are reported, never removed. */
   unreadablePacks: string[];
+  /** Packed blobs whose loose copy this pack left, because a loose file of another session or unit still references it. */
+  keptShared: number;
+  keptSharedBytes: number;
+  /** Removed blobs written back after the re-check found a new loose reference (a writer raced the removal). */
+  recheckRestored: number;
+  /** The loose-reference refresh that preceded every removal decision. */
+  index: TrailIndexProgress | null;
   milliseconds: { select: number; write: number; verify: number; remove: number; total: number };
 };
+
+/**
+ * Pause before re-checking removed blobs. Writers take no lock: one that found a blob
+ * loose just before a pack removed it writes its record a few milliseconds later. The
+ * re-check catches any record that lands within this pause (`TRAIL_PACK_RECHECK_MS`).
+ */
+export const trailRecheckDelayMs = 1000;
+/** Loose-reference indexing budget of one in-process seal; a cold index is built over several seals. */
+export const trailSealIndexBudgetMs = 30_000;
 
 function processRunning(pid: number) {
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
@@ -160,6 +187,13 @@ export const trailLockName = "archive.lock";
  * steal, and no window in which two takers both win. Nothing may open that file except
  * through this function: closing any other descriptor of it would drop a POSIX lock.
  */
+/**
+ * Archive locks this process holds. Collecting a connection closes it and drops its lock, and
+ * an operation's suspended chain can become unreachable (a hook parked on a promise that
+ * nothing resolves). The lock is released only by its release function.
+ */
+const heldLocks = new Set<DatabaseSync>();
+
 function lockTrailArchive(directory: string): () => void {
   const packs = join(directory, "packs");
   mkdirSync(packs, { recursive: true, mode: 0o700 });
@@ -174,8 +208,10 @@ function lockTrailArchive(directory: string): () => void {
     if (code === 5 || code === 6) throw new Error("TRAIL_PACK_BUSY"); // SQLITE_BUSY, SQLITE_LOCKED
     throw error;
   }
-  chmodSync(path, 0o600);
-  return () => { try { lock.exec("ROLLBACK"); } finally { lock.close(); } };
+  heldLocks.add(lock);
+  const release = () => { try { lock.exec("ROLLBACK"); } finally { heldLocks.delete(lock); lock.close(); } };
+  try { chmodSync(path, 0o600); } catch (error) { release(); throw error; }
+  return release;
 }
 
 async function withTrailArchiveLock<T>(directory: string, run: () => Promise<T>): Promise<T> {
@@ -352,14 +388,6 @@ function openCatalogWriter(directory: string, unreadable: string[]) {
   return catalog;
 }
 
-/** Mechanical blob links, exactly those the writer creates: payload, response raw, manifest code refs. */
-function codeReferences(value: unknown): string[] {
-  if (!value || typeof value !== "object") return [];
-  const ref = value as { hash?: unknown; bytes?: unknown };
-  if (typeof ref.hash === "string" && hexHash.test(ref.hash) && Number.isInteger(ref.bytes) && (ref.bytes as number) >= 0) return [ref.hash];
-  return Object.values(value).flatMap(codeReferences);
-}
-
 function looseRecords(directory: string, sessionId: string): LooseRecord[] {
   const folder = `sessions/${sessionId}/records`;
   const records: LooseRecord[] = [];
@@ -490,15 +518,117 @@ function nextPart(directory: string, sessionId: string, unitName: string) {
   return part + 1;
 }
 
+/** The file mode and millisecond mtime a pack recorded for an object, from the first pack the catalog routes it to. */
+function packedObjectMeta(directory: string, catalog: DatabaseSync, path: string) {
+  const { DatabaseSync } = trailSqlite();
+  const routes = catalog.prepare("SELECT p.file AS file, p.session AS session FROM routes r JOIN packs p ON p.id = r.pack WHERE r.key = ? ORDER BY p.id")
+    .all(trailRouteKey(path));
+  for (const route of routes) {
+    let pack: DatabaseSync;
+    try { pack = new DatabaseSync(join(directory, "packs", String(route.file)), { readOnly: true }); } catch { continue; }
+    try {
+      const object = pack.prepare("SELECT mode, mtime_ms FROM objects WHERE key = ?").get(trailObjectKey(path, String(route.session)));
+      if (object) return { mode: Number(object.mode) || 0o600, mtimeMs: Number(object.mtime_ms) };
+    } catch { /* An unreadable pack describes nothing. */ } finally { pack.close(); }
+  }
+  return null;
+}
+
+/**
+ * Make a blob loose again from whichever pack holds it: verified bytes, with the mode and
+ * mtime the pack recorded. "present" if it is loose already; "missing" if no pack holds it.
+ * The caller fsyncs `blobs/`.
+ */
+async function restoreLooseBlob(directory: string, catalog: DatabaseSync, store: ReturnType<typeof openTrailStore>, hash: string) {
+  const path = trailPaths.blob(hash);
+  const target = join(directory, path);
+  if (existsSync(target)) return "present" as const;
+  const bytes = store.readPacked(path);
+  if (!bytes) return "missing" as const;
+  const meta = packedObjectMeta(directory, catalog, path);
+  mkdirSync(join(directory, "blobs"), { recursive: true, mode: 0o700 });
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  const handle = await open(temporary, "wx", meta?.mode ?? 0o600);
+  try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+  await chmod(temporary, meta?.mode ?? 0o600);
+  if (meta) await utimes(temporary, meta.mtimeMs / 1000, meta.mtimeMs / 1000);
+  // A writer may have re-created it meanwhile: the content address makes both copies identical.
+  await rename(temporary, target);
+  return "restored" as const;
+}
+
+const blobFolder = "blobs/";
+const hashOf = (object: LooseObject) => object.path.slice(blobFolder.length);
+
+/**
+ * Blobs that an earlier pack removed, or was about to remove, when it was interrupted before
+ * its re-check. Still loose and referenced by no loose file: removed now (against a verified
+ * packed copy) and re-checked with this pack's own removals. Still needed, or with no packed
+ * copy left: kept and settled.
+ */
+async function settleLeftoverPending(directory: string, refs: TrailRefs, report: TrailPackReport) {
+  const leftover = refs.pending();
+  if (!leftover.length) return;
+  const store = openTrailStore(directory);
+  try {
+    const settled: string[] = []; const remove: string[] = [];
+    for (const hash of leftover) {
+      let loose: Buffer;
+      try { loose = readFileSync(join(directory, trailPaths.blob(hash))); } catch (error) { if (missing(error)) continue; throw error; }
+      if (refs.referrers(hash).length) { settled.push(hash); continue; }
+      let packed: Buffer | null = null;
+      try { packed = store.readPacked(trailPaths.blob(hash)); } catch { packed = null; }
+      if (packed && trailSha256(packed).equals(trailSha256(loose))) remove.push(hash);
+      else settled.push(hash);
+    }
+    refs.clearPending(settled);
+    await concurrently(remove, 32, async (hash) => {
+      try { await unlink(join(directory, trailPaths.blob(hash))); report.removedLoose += 1; } catch (error) { if (!missing(error)) throw error; }
+    });
+    if (remove.length) fsyncPath(join(directory, "blobs"));
+  } finally { store.close(); }
+}
+
+/**
+ * The re-check. Writers take no lock and skip a blob they find loose, so one that checked a
+ * blob just before this pack removed it may record a reference to it now. After a pause,
+ * refresh the index and write back every removed blob that a loose file references.
+ */
+async function recheckRemovedBlobs(directory: string, catalog: DatabaseSync, refs: TrailRefs, report: TrailPackReport, delayMs: number) {
+  const pending = refs.pending();
+  if (!pending.length) return false;
+  if (delayMs > 0) await delay(delayMs);
+  const store = openTrailStore(directory);
+  try {
+    refs.refresh(store);
+    let restored = 0;
+    for (const hash of pending) {
+      if (!refs.referrers(hash).length) continue;
+      const outcome = await restoreLooseBlob(directory, catalog, store, hash);
+      if (outcome === "missing") throw new Error("TRAIL_PACK_RECHECK_MISSING"); // Pending stays; a rerun retries.
+      if (outcome === "restored") restored += 1;
+    }
+    if (restored) fsyncPath(join(directory, "blobs"));
+    report.recheckRestored += restored;
+  } finally { store.close(); }
+  refs.clearPending(pending);
+  return true;
+}
+
 /**
  * Pack one session-chapter (`chapter`), the writer's own committed chapters
  * (`throughChapter`, writer_self only), or a whole finished session (neither).
  * Idempotent: objects already in a registered pack are verified and their loose
- * copies removed; nothing is packed twice by the same session.
+ * copies removed; nothing is packed twice by the same session. A blob that a loose
+ * file of another session or unit references keeps its loose copy.
+ *
+ * `indexBudget` bounds the loose-reference refresh that must complete before any
+ * removal; when it runs out, nothing is packed (`TRAIL_INDEX_INCOMPLETE`) and the
+ * progress is kept for the next call. Unbounded by default.
  */
 export async function packTrailSession(input: {
   directory: string; sessionId: string; chapter?: number; throughChapter?: number;
-  authority: TrailPackAuthority; hooks?: TrailPackHooks;
+  authority: TrailPackAuthority; hooks?: TrailPackHooks; indexBudget?: TrailIndexBudget; recheckDelayMs?: number;
 }): Promise<TrailPackReport> {
   const started = performance.now();
   const { directory, sessionId, hooks } = input;
@@ -513,12 +643,23 @@ export async function packTrailSession(input: {
     throw new Error(writer.state === "running" || writer.state === "self" ? "TRAIL_PACK_SESSION_LIVE" : `TRAIL_PACK_SESSION_STATE_UNKNOWN:${writer.reason}`);
   }
   const evidence = { ...writer.evidence, reason: writer.reason };
+  const recheckDelay = input.recheckDelayMs ?? Number(process.env.TRAIL_PACK_RECHECK_MS ?? trailRecheckDelayMs);
   const report: TrailPackReport = { sessionId, evidence, packs: [], alreadyPacked: 0, removedLoose: 0, conflicts: [],
-    unreadablePacks: [], milliseconds: { select: 0, write: 0, verify: 0, remove: 0, total: 0 } };
+    unreadablePacks: [], keptShared: 0, keptSharedBytes: 0, recheckRestored: 0, index: null,
+    milliseconds: { select: 0, write: 0, verify: 0, remove: 0, total: 0 } };
   await withTrailArchiveLock(directory, async () => {
     const catalog = openCatalogWriter(directory, report.unreadablePacks);
+    let refs: TrailRefs | null = null;
+    // Blobs kept loose so far, by hash. A later unit of the same pack may remove one.
+    const kept = new Map<string, number>();
     try {
       let clock = performance.now();
+      refs = openTrailRefs(directory);
+      // No removal may rely on an index that has not seen every loose file.
+      const indexer = openTrailStore(directory);
+      try { report.index = refs.refresh(indexer, input.indexBudget); } finally { indexer.close(); }
+      if (!report.index.complete) throw new Error("TRAIL_INDEX_INCOMPLETE");
+      await settleLeftoverPending(directory, refs, report);
       const records = looseRecords(directory, sessionId);
       const units = new Map<string, Unit>();
       for (const record of records) {
@@ -595,37 +736,73 @@ export async function packTrailSession(input: {
         report.milliseconds.verify += performance.now() - clock;
         clock = performance.now();
         const removable = [...added, ...already];
-        const parents = new Set(removable.map((object) => join(directory, object.path, "..")));
+        const files = removable.filter((object) => !object.path.startsWith(blobFolder));
+        // This unit's own session files leave with it; every other loose file still counts.
+        const leaving = new Set(files.map((object) => basename(object.path)));
+        const blobs = removable.filter((object) => {
+          if (!object.path.startsWith(blobFolder)) return false;
+          const needed = refs!.referrers(hashOf(object)).some((file) => file.session !== sessionId || !leaving.has(file.name));
+          if (needed) kept.set(hashOf(object), object.size); else kept.delete(hashOf(object));
+          return !needed;
+        });
         const remove = (objects: LooseObject[]) => concurrently(objects, 32, async (object) => {
           try { await unlink(join(directory, object.path)); report.removedLoose += 1; } catch (error) { if (!missing(error)) throw error; }
         });
-        const half = Math.floor(removable.length / 2);
-        await remove(removable.slice(0, half));
+        // Recorded first, so an interruption leaves these blobs for the next pack to settle.
+        refs.addPending(blobs.map(hashOf));
+        // Session files before blobs: no loose file is ever left pointing at a removed blob.
+        await remove(files);
+        for (const parent of new Set(files.map((object) => join(directory, object.path, "..")))) fsyncPath(parent);
+        refs.forgetFiles(sessionId, [...leaving]);
         await hooks?.step?.("loose_removing");
-        await remove(removable.slice(half));
-        for (const parent of parents) fsyncPath(parent);
+        await remove(blobs);
+        if (blobs.length) fsyncPath(join(directory, "blobs"));
         report.alreadyPacked += already.length;
         await hooks?.step?.("loose_removed");
         report.milliseconds.remove += performance.now() - clock;
       }
+      report.keptShared = kept.size;
+      report.keptSharedBytes = [...kept.values()].reduce((sum, size) => sum + size, 0);
+      clock = performance.now();
+      if (await recheckRemovedBlobs(directory, catalog, refs, report, recheckDelay)) await hooks?.step?.("rechecked");
+      report.milliseconds.remove += performance.now() - clock;
       if (whole) {
         for (const folder of [join(directory, "sessions", sessionId, "records"), join(directory, "sessions", sessionId)]) {
           try { rmdirSync(folder); } catch (error) { if (!missing(error) && (error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error; }
         }
       }
-    } finally { catalog.close(); }
+    } finally { refs?.close(); catalog.close(); }
   });
   report.milliseconds.total = performance.now() - started;
   return report;
 }
 
-/** Restore the exact loose files (bytes, mode, mtime to the millisecond) of a session's packs, then retire the packs. */
+/**
+ * Refresh the loose-reference index without packing (`--index`): a pack that follows
+ * removes nothing until this has seen every loose file, so building it ahead of a run keeps
+ * the first in-process seals from being skipped.
+ */
+export async function indexTrailReferences(directory: string) {
+  return withTrailArchiveLock(directory, async () => {
+    const refs = openTrailRefs(directory);
+    const store = openTrailStore(directory);
+    try { return { ...refs.refresh(store), ...refs.counts() }; } finally { store.close(); refs.close(); }
+  });
+}
+
+/**
+ * Restore the exact loose files (bytes, mode, mtime to the millisecond) of a session's packs,
+ * then retire the packs. Then make loose again every blob that the session's loose files
+ * reference and another session's pack holds, so the session reads completely as loose
+ * files (`sharedRestored`). A referenced blob that no pack holds is reported, not invented.
+ */
 export async function unpackTrailSession(input: { directory: string; sessionId: string; chapter?: number | null; hooks?: TrailPackHooks }) {
   const { directory, sessionId, hooks } = input;
   if (!sessionName.test(sessionId)) throw new Error("TRAIL_SESSION_ID_INVALID");
   const writer = trailWriterState(directory, sessionId);
   if (writer.state === "running") throw new Error("TRAIL_UNPACK_SESSION_LIVE");
-  const report = { sessionId, packs: [] as string[], restored: 0, alreadyLoose: 0, unreadablePacks: [] as string[] };
+  const report = { sessionId, packs: [] as string[], restored: 0, alreadyLoose: 0, unreadablePacks: [] as string[],
+    sharedRestored: 0, missingBlobs: [] as string[] };
   await withTrailArchiveLock(directory, async () => {
     const catalog = openCatalogWriter(directory, report.unreadablePacks);
     try {
@@ -696,6 +873,27 @@ export async function unpackTrailSession(input: { directory: string; sessionId: 
         unlinkSync(retired);
         report.packs.push(file);
       }
+      // Shared blobs stayed in the pack that sealed them first, often another session's.
+      const store = openTrailStore(directory);
+      try {
+        const hashes = new Set<string>();
+        const folder = join(directory, "sessions", sessionId);
+        try { for (const hash of manifestReferences(readFileSync(join(folder, trailManifestName)))) hashes.add(hash); }
+        catch (error) { if (!missing(error)) throw error; }
+        for (const name of children(join(folder, "records"))) {
+          if (!name.endsWith(".json") || name.startsWith(".")) continue;
+          let bytes: Buffer;
+          try { bytes = readFileSync(join(folder, "records", name)); } catch (error) { if (missing(error)) continue; throw error; }
+          for (const hash of recordReferences(store, bytes)) hashes.add(hash);
+        }
+        for (const hash of hashes) {
+          const outcome = await restoreLooseBlob(directory, catalog, store, hash);
+          if (outcome === "restored") report.sharedRestored += 1;
+          else if (outcome === "missing") report.missingBlobs.push(hash);
+        }
+        if (report.sharedRestored) fsyncPath(join(directory, "blobs"));
+      } finally { store.close(); }
+      await hooks?.step?.("references_restored");
     } finally { catalog.close(); }
     try { rmdirSync(join(directory, "packs", sessionId)); } catch { /* Other packs remain. */ }
   });
@@ -719,24 +917,29 @@ export function reindexTrailPacks(directory: string) {
 /**
  * In-process seal after a chapter commits: the writer packs its own session's
  * loose records of chapters <= `throughChapter`, only when `TRAIL_PACK=1`
- * (opt-in: replay harnesses pinned to older commits read loose blobs, and blobs
- * are shared across sessions). Unset or `0` keeps loose files. Fail-soft: a failed seal never fails a committed chapter, and
- * every loose file it removed was first verified in a registered pack. It never
- * waits for the archive lock: while another operation holds it, the seal is
- * skipped, and a later chapter's seal includes these chapters.
+ * (opt-in). Unset or `0` keeps loose files. Fail-soft: a failed seal never fails a
+ * committed chapter, and every loose file it removed was first verified in a
+ * registered pack. It never waits for the archive lock: while another operation
+ * holds it, the seal is skipped, and a later chapter's seal includes these chapters.
+ * The loose-reference refresh gets `trailSealIndexBudgetMs` per seal; a cold index
+ * that needs longer is built over several seals, each skipped (and kept) meanwhile.
  */
-export async function sealAuditChapters(throughChapter: number, hooks?: TrailPackHooks) {
+export async function sealAuditChapters(throughChapter: number, hooks?: TrailPackHooks,
+  options: { indexBudget?: TrailIndexBudget; recheckDelayMs?: number } = {}) {
   if (process.env.TRAIL_PACK !== "1") return null;
   const location = auditSessionLocation();
   if (!location.enabled || !existsSync(join(location.directory, trailPaths.session(location.sessionId)))) return null;
   try {
     return await packTrailSession({ directory: location.directory, sessionId: location.sessionId, throughChapter,
-      authority: { kind: "writer_self" }, hooks });
+      authority: { kind: "writer_self" }, hooks, indexBudget: options.indexBudget ?? { milliseconds: trailSealIndexBudgetMs },
+      recheckDelayMs: options.recheckDelayMs });
   } catch (error) {
     const code = error instanceof Error && /^[A-Z_:a-z0-9]+$/.test(error.message) ? error.message : "TRAIL_PACK_FAILED";
     process.stderr.write(code === "TRAIL_PACK_BUSY"
       ? "MODEL_AUDIT_PACK_SKIPPED: TRAIL_PACK_BUSY; another pack, unpack or reindex holds the archive, and a later seal includes these chapters\n"
-      : `MODEL_AUDIT_PACK_FAILED: ${code}; the trail remains readable\n`);
+      : code === "TRAIL_INDEX_INCOMPLETE"
+        ? "MODEL_AUDIT_PACK_SKIPPED: TRAIL_INDEX_INCOMPLETE; the loose-reference index is still being built (its progress is kept), and a later seal includes these chapters\n"
+        : `MODEL_AUDIT_PACK_FAILED: ${code}; the trail remains readable\n`);
     return null;
   }
 }
