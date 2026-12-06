@@ -1929,7 +1929,7 @@ dead tuples from interrupted runs; it passed again after `VACUUM FULL`.
   - **Controls:** the control (`ch3-w1`) and every control label held. The
     arm did no harm and fixed nothing.
 - **Status.** The flag stays off, and the branch is kept as the record.
-- **Lesson.** Three wording-level attempts on this repair have now failed to
-  change the model's choice. The next lever is structural, about what the
-  repair is asked to decide; another sentence in the message is unlikely to
-  help.
+- **Lesson.** Giving the model the option to correct the bridge did not
+  change its choice. The next lever is structural, about what the repair
+  turn is asked to decide, rather than more wording in the repair
+  message.
