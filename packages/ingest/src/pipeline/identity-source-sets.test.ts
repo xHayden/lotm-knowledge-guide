@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { books, createDatabase, createReaderScope, documents, ingestionRuns, modelVersions,
+import { books, createReaderScope, documents, ingestionRuns, modelVersions,
   reviewedIdentityOccurrences, reviewedIdentitySourceSets, sourceBlocks, type Database } from "@lotm/db";
+import { openScratchDatabase } from "@lotm/db/test-support/live-database";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { getConfig, type IngestionConfig } from "../config";
@@ -23,8 +24,8 @@ vi.mock("./ollama", async (original) => ({ ...await original<typeof import("./ol
 }));
 
 // Opt-in only: point IDENTITY_SOURCE_SETS_DATABASE_URL at a local scratch
-// database with migrations applied. Every fixture row rolls back; the suite
-// never reads whatever DATABASE_URL names.
+// database with migrations applied, which the shared guard checks. Every
+// fixture row rolls back; the suite never reads whatever DATABASE_URL names.
 const databaseUrl = process.env.IDENTITY_SOURCE_SETS_DATABASE_URL;
 const migration = readFileSync(new URL(
   "../../../db/drizzle/20261206052302_reviewed_identity_source_sets.sql", import.meta.url), "utf8");
@@ -47,12 +48,7 @@ const rollback = new Error("EXPECTED_SOURCE_SET_FIXTURE_ROLLBACK");
 async function inRolledBackFixture(flag: "0" | "1", body: (input: {
   tx: Database; bookId: string; blockIds: string[]; comparisonsConfig: IngestionConfig;
 }) => Promise<void>) {
-  const url = new URL(databaseUrl!);
-  const name = url.pathname.slice(1);
-  if (!["127.0.0.1", "localhost"].includes(url.hostname) || name === "postgres" ||
-    /^lotm_(batched_closed_loop|agent)_/.test(name))
-    throw new Error("IDENTITY_SOURCE_SETS_TEST_DATABASE_REFUSED");
-  const { db, connection } = createDatabase(databaseUrl, { maxConnections: 1 });
+  const { db, connection } = await openScratchDatabase(databaseUrl!);
   const config = { ...getConfig(), DATABASE_URL: databaseUrl!, MODEL_AUDIT: "0" as const,
     IDENTITY_REVIEW_PERSISTENT_CONTEXT: "1" as const, IDENTITY_SOURCE_SETS: flag };
   const ids = { book: randomUUID(), document: randomUUID(), run: randomUUID(), model: randomUUID(),

@@ -14,6 +14,7 @@ import runtimeDefaults from "../../../../config/runtime-defaults.json" with {
   type: "json",
 };
 import { createDatabase } from "../client";
+import { checkedLocalTestDatabaseUrl } from "../test-support/live-database";
 import { getAllReaderTopics, getEntityPage, resolveReaderScope } from "./repository";
 import {
   firstPerPage,
@@ -103,7 +104,12 @@ describe("firstPerPage", () => {
 
 // Opt-in only: point READER_SEARCH_CORPUS_DATABASE_URL at a scratch clone of a
 // finished run. The suite must never read whatever database DATABASE_URL names.
-const databaseUrl = process.env.READER_SEARCH_CORPUS_DATABASE_URL;
+// It only reads and needs a corpus, so the shared guard's name and endpoint
+// policy applies (no `postgres`, run, legacy or restore database) but not its
+// empty-database check.
+const databaseUrl = process.env.READER_SEARCH_CORPUS_DATABASE_URL
+  ? checkedLocalTestDatabaseUrl(process.env.READER_SEARCH_CORPUS_DATABASE_URL)
+  : undefined;
 const probe = databaseUrl ? postgres(databaseUrl, { max: 1, connect_timeout: 3, onnotice: () => {} }) : null;
 const reachable = probe ? await probe`select 1`.then(() => true, () => false) : false;
 await probe?.end();

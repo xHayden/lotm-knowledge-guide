@@ -383,15 +383,16 @@ accepts.
 *Done when:* a long run measures the probe's share of book time. Adopt inline
 storage if that share exceeds 1%.
 
-**The opt-in database test guards disagree.** Each live-database suite
-refuses unsafe targets with its own rule. `retrieval-order.db.test.ts` refuses
-any `lotm_agent_*` name, so it cannot run on an agent scratch database without
-a local edit. `compiler-lock.db.test.ts` refuses only `postgres` and run
-names. `semantic-lane.db.test.ts` refuses run, legacy and `postgres` names and
-any database that holds a search document. Left alone because each guard is
-safe for its own suite.
-*Done when:* one shared guard, refusing by content rather than name prefix,
-serves every opt-in suite.
+**Two always-on suites still reach whatever `DATABASE_URL` names.** The
+opt-in suites share one guard (`@lotm/db/test-support/live-database`), but
+`src/lib/chats.db.test.ts` runs whenever a database answers. It writes chats
+for the first book it finds and deletes them afterwards, so with the default
+URL it writes to the live `postgres` database. `mention-patterns.property.test.ts`
+connects the same way but reads no table: it only evaluates regexes in
+Postgres. Left alone because neither is opt-in, and the chat suite needs a
+book row, which the guard's empty-database rule does not allow to pre-exist.
+*Done when:* both are opt-in through the shared guard, with the chat suite
+creating its book inside its own rolled-back fixture.
 
 **The lexical name lanes have no total order.** `search_prior_entities`
 orders the exact-designation lane and the substring lane by

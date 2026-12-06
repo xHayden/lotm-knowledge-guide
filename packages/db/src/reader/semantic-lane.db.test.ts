@@ -16,9 +16,9 @@
  * is no later page to cover.
  *
  * Opt-in: set RETRIEVAL_ORDER_TEST_DATABASE to a migrated, empty scratch
- * database on the local endpoint. Every fixture row is rolled back; `postgres`,
- * the closed-loop and legacy databases, and any database that holds a search
- * document are refused.
+ * database on the local endpoint. Every fixture row is rolled back; the shared
+ * guard (`test-support/live-database.ts`) refuses `postgres`, run databases
+ * and any database that already holds knowledge or a search document.
  */
 import { randomUUID } from "node:crypto";
 import fc from "fast-check";
@@ -27,7 +27,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import runtimeDefaults from "../../../../config/runtime-defaults.json" with {
   type: "json",
 };
-import { createDatabase, type Database } from "../client";
+import type { Database } from "../client";
 import {
   books,
   claimAdjudications,
@@ -37,32 +37,14 @@ import {
 } from "../schema";
 import { searchReaderSemanticLane, type ReaderSemanticLaneRow } from "./repository";
 import { createReaderScope } from "./scope";
+import { localTestDatabaseUrl, openScratchDatabase } from "../test-support/live-database";
 
 const scratch = process.env.RETRIEVAL_ORDER_TEST_DATABASE;
 const DIMENSIONS = 1024;
 const SCOPE_CHAPTER = 3;
 
-async function scratchDatabase(name: string) {
-  if (
-    !/^[a-z0-9_]+$/u.test(name) ||
-    name === "postgres" ||
-    /^lotm_(batched_closed_loop|legacy)_/u.test(name)
-  ) {
-    throw new Error("RETRIEVAL_ORDER_TEST_DATABASE_REFUSED");
-  }
-  const url = new URL(process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl);
-  if (!["127.0.0.1", "localhost"].includes(url.hostname)) {
-    throw new Error("RETRIEVAL_ORDER_TEST_ENDPOINT_NOT_LOCAL");
-  }
-  url.pathname = `/${name}`;
-  const database = createDatabase(url.toString(), { maxConnections: 1 });
-  const [held] = await database.db.select({ id: searchDocuments.id }).from(searchDocuments).limit(1);
-  if (held) {
-    await database.connection.end();
-    throw new Error("RETRIEVAL_ORDER_TEST_DATABASE_NOT_EMPTY");
-  }
-  return database;
-}
+const scratchDatabase = (name: string) =>
+  openScratchDatabase(localTestDatabaseUrl(name, process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl));
 
 /** Unit vector at `rank` hundredths of a radian from the query axis. */
 function vectorAt(rank: number) {

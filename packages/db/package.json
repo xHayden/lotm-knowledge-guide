@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./schema": "./src/schema/index.ts",
-    "./reader": "./src/reader/index.ts"
+    "./reader": "./src/reader/index.ts",
+    "./test-support/live-database": "./src/test-support/live-database.ts"
   },
   "scripts": {
     "db:generate": "drizzle-kit generate",

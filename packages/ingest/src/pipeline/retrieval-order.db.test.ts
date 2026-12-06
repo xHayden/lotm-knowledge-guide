@@ -14,15 +14,15 @@
  * prefix cannot prove them.
  *
  * Opt-in: set RETRIEVAL_ORDER_TEST_DATABASE to a migrated scratch database on
- * the local endpoint. Every fixture row is rolled back; the corpus databases
- * and `postgres` are refused.
+ * the local endpoint. Every fixture row is rolled back; the shared guard
+ * (`@lotm/db/test-support/live-database`) refuses `postgres`, run databases
+ * and any database that already holds knowledge or a search document.
  */
 import { randomUUID } from "node:crypto";
 import fc from "fast-check";
 import {
   books,
   claimAdjudications,
-  createDatabase,
   createReaderScope,
   documents,
   entities,
@@ -30,6 +30,7 @@ import {
   searchReaderSemanticLane,
   type Database,
 } from "@lotm/db";
+import { localTestDatabaseUrl, openScratchDatabase } from "@lotm/db/test-support/live-database";
 import { eq, sql, type SQL } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import runtimeDefaults from "../../../../config/runtime-defaults.json" with {
@@ -41,21 +42,8 @@ const scratch = process.env.RETRIEVAL_ORDER_TEST_DATABASE;
 const DIMENSIONS = 1024;
 const SCOPE_CHAPTER = 3;
 
-function scratchDatabase(name: string) {
-  if (
-    !/^[a-z0-9_]+$/u.test(name) ||
-    name === "postgres" ||
-    /^lotm_(batched_closed_loop|agent)_/u.test(name)
-  ) {
-    throw new Error("RETRIEVAL_ORDER_TEST_DATABASE_REFUSED");
-  }
-  const url = new URL(process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl);
-  if (!["127.0.0.1", "localhost"].includes(url.hostname)) {
-    throw new Error("RETRIEVAL_ORDER_TEST_ENDPOINT_NOT_LOCAL");
-  }
-  url.pathname = `/${name}`;
-  return createDatabase(url.toString(), { maxConnections: 1 });
-}
+const scratchDatabase = (name: string) =>
+  openScratchDatabase(localTestDatabaseUrl(name, process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl));
 
 /** Unit vector at `rank` hundredths of a radian from the query axis. */
 function vectorAt(rank: number) {
@@ -337,7 +325,7 @@ function reference(corpus: Corpus, entityIds: string[], distances: Map<string, n
 
 describe.skipIf(!scratch)("vector retrieval total order (live pgvector)", () => {
   it("returns the total order for tied embeddings whatever the heap order", async () => {
-    const { db, connection } = scratchDatabase(scratch!);
+    const { db, connection } = await scratchDatabase(scratch!);
     try {
       await fc.assert(
         fc.asyncProperty(tiedCorpus, async (corpus) => {
@@ -361,7 +349,7 @@ describe.skipIf(!scratch)("vector retrieval total order (live pgvector)", () => 
   }, 300_000);
 
   it("changes nothing when no two documents tie", async () => {
-    const { db, connection } = scratchDatabase(scratch!);
+    const { db, connection } = await scratchDatabase(scratch!);
     try {
       await fc.assert(
         fc.asyncProperty(untiedCorpus, async (corpus) => {
@@ -382,7 +370,7 @@ describe.skipIf(!scratch)("vector retrieval total order (live pgvector)", () => 
   }, 300_000);
 
   it("shows the hole: without the tiebreak, heap order picks the tied survivors", async () => {
-    const { db, connection } = scratchDatabase(scratch!);
+    const { db, connection } = await scratchDatabase(scratch!);
     try {
       // 195 near documents of one entity, then ten identical embeddings on
       // ten entities: five of the ten fit the 200-document window.
@@ -403,7 +391,7 @@ describe.skipIf(!scratch)("vector retrieval total order (live pgvector)", () => 
   }, 120_000);
 
   it("ranks first and returns the exact rows under retractions", async () => {
-    const { db, connection } = scratchDatabase(scratch!);
+    const { db, connection } = await scratchDatabase(scratch!);
     const paths = { proven: 0, fallback: 0 };
     try {
       await fc.assert(
@@ -425,7 +413,7 @@ describe.skipIf(!scratch)("vector retrieval total order (live pgvector)", () => 
   }, 600_000);
 
   it("falls back exactly when one survivor short of the window", async () => {
-    const { db, connection } = scratchDatabase(scratch!);
+    const { db, connection } = await scratchDatabase(scratch!);
     try {
       // 450 distinct distances. With the nearest k retracted, the 400-document
       // prefix keeps 400 - k survivors: k = 200 proves the 200-document
@@ -453,7 +441,7 @@ describe.skipIf(!scratch)("vector retrieval total order (live pgvector)", () => 
   }, 300_000);
 
   it("keeps the rank-first rows when a vector index could order the scan", async () => {
-    const { db, connection } = scratchDatabase(scratch!);
+    const { db, connection } = await scratchDatabase(scratch!);
     try {
       // There is no vector index. An approximate one returns at most
       // `ef_search` rows: a short prefix the "every eligible document"

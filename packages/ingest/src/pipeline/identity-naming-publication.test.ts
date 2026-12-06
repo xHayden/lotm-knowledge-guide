@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import { books, createDatabase, documents, entityNames, evidenceSpans, ingestionRuns, modelVersions, searchDocuments, sourceBlocks } from "@lotm/db";
+import { books, documents, entityNames, evidenceSpans, ingestionRuns, modelVersions, searchDocuments, sourceBlocks } from "@lotm/db";
+import { openScratchDatabase } from "@lotm/db/test-support/live-database";
 import { createReaderScope, loadEntityDesignationNames, loadVisiblePreferredNameRows, reviewedDesignationSql } from "@lotm/db/reader";
 import { getConfig } from "../config";
 import { sha256 } from "../lib/hash";
@@ -13,13 +14,13 @@ vi.mock("./ollama", async original => ({ ...await original<typeof import("./olla
   embedTexts: vi.fn(async (_config, texts: string[]) => texts.map(() => [1, ...Array(1023).fill(0)])),
 }));
 
-// Opt-in local integration: all fixture writes (including publication's nested
-// transaction) roll back. No existing book, source, model, or run is modified.
+// Opt-in local integration: DATABASE_URL must name a migrated scratch database,
+// which the shared guard checks (it refuses `postgres` and run databases). All
+// fixture writes (including publication's nested transaction) roll back.
 describe.skipIf(process.env.NAMING_DB_TEST !== "1")("reviewed naming SQL publication", () => {
   it.each(["1", "0"] as const)("preserves the reviewed contract and legacy rollback (flag %s)", async flag => {
     const config = { ...getConfig(), IDENTITY_REVIEW_DESIGNATION_SCOPE: flag, IDENTITY_REVIEW_PERSISTENT_CONTEXT: "0" as const };
-    expect(["localhost", "127.0.0.1"]).toContain(new URL(config.DATABASE_URL).hostname);
-    const { db, connection } = createDatabase(config.DATABASE_URL, { maxConnections: 1 });
+    const { db, connection } = await openScratchDatabase(config.DATABASE_URL);
     const bookId = randomUUID(), rollback = new Error("EXPECTED_NAMING_FIXTURE_ROLLBACK");
     const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("NO_MODEL_CALLS_IN_PUBLICATION_TEST"));
     try {
