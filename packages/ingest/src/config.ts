@@ -146,14 +146,6 @@ const environmentSchema = z.object({
   // repair/retry path instead of being concatenated with every item
   // duplicated. Only that case changes; "0" restores concatenation.
   STRUCTURED_REJECT_REPEATED_FRAGMENTS: z.enum(["0", "1"]).optional(),
-  // Editorial optimization feature flag. Default ON (undefined -> enabled) so the
-  // new implementation is exercised during testing; set to "0" to fall back to
-  // the prior per-sentence implementation for a head-to-head comparison before we
-  // delete the loser. See snapshots.ts.
-  // (Reuse-when-unchanged was investigated and NOT added: entities with no new
-  // claim are already skipped, and a changed entity needs a fresh chapterUpdate,
-  // so the writer can't be skipped without first splitting it — deferred.)
-  EDITORIAL_VERIFIER_BATCH: z.enum(["0", "1"]).optional(),
   // Gates the ownable-claims projection population (which entities get generated
   // overviews + retraction of stale contextual-only snapshots). "0" restores the
   // legacy any-current-claim population for A/B. The summary-CONTENT owned-only
@@ -168,14 +160,6 @@ const environmentSchema = z.object({
   // allowlist + the edge text naming the subject); the ownable-claims gate
   // itself is unchanged. "0" restores contextual-only rendering for A/B.
   EDITORIAL_SAFE_INVERSE: z.enum(["0", "1"]).optional(),
-  // Rich cumulative summaries: mass-scaled unit budgets (6 -> up to 14 with
-  // claim history), arc-coverage + previous-summary continuity planner
-  // guidance, multi-claim units (up to 4), and compact multi-sentence unit
-  // realizations (one to three sentences) verified per-unit against the
-  // unit's own evidence. Fixes the one-line surface-fact leads on deep
-  // entities (Klein at ch155 = three sentences of recent trivia). "0"
-  // restores the legacy one-sentence-per-unit contract byte-for-byte.
-  EDITORIAL_RICH_SUMMARY: z.enum(["0", "1"]).optional(),
   // Presentation-writer claim slate filtered through the SAME
   // isOwnableEditorialClaim gate its planner sibling received after the
   // fabricated-other-topic-summary failure (snapshots.ts). Without it a

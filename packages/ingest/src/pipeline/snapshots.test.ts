@@ -17,9 +17,7 @@ import {
   boundEditorialPlanningSlate,
   maximumEditorialPlanningSlate,
   editorialPlanTask,
-  editorialPlanTaskRich,
   editorialRealizationTask,
-  editorialRealizationTaskRich,
   editorialSummaryLengthCap,
   editorialUnitClaimBound,
   compactEditorialSummary,
@@ -30,7 +28,6 @@ import {
   deterministicEditorialFallbackFailure,
   deterministicChapterUpdatesAreSafe,
   deterministicChapterUpdateText,
-  editorialGroundingVerificationSchema,
   editorialGroundingBatchVerificationSchema,
   editorialProjectionInputHash,
   editorialPlanIsStructurallyValid,
@@ -1035,28 +1032,6 @@ describe("editorial response normalization", () => {
         [[4], [7]],
       ),
     ).toThrow("EDITORIAL_REALIZATION_CARDINALITY_INVALID");
-  });
-
-  it("normalizes only exact equivalent grounding verdict envelopes", () => {
-    expect(
-      editorialGroundingVerificationSchema.parse({
-        supported: true,
-      }),
-    ).toEqual({ supported: true });
-    expect(editorialGroundingVerificationSchema.parse(true)).toEqual({
-      supported: true,
-    });
-    expect(
-      editorialGroundingVerificationSchema.parse("supported"),
-    ).toEqual({ supported: true });
-    expect(
-      editorialGroundingVerificationSchema.parse("unsupported"),
-    ).toEqual({ supported: false });
-    expect(() =>
-      editorialGroundingVerificationSchema.parse(
-        "The summary seems supported.",
-      ),
-    ).toThrow();
   });
 
   it("parses batched grounding verdicts and coerces string supported", () => {
@@ -2808,28 +2783,22 @@ describe("deterministic editorial fallback", () => {
   });
 });
 
-describe("rich summary arms (EDITORIAL_RICH_SUMMARY)", () => {
-  it("scales plan budgets with claim mass and preserves legacy at rich-off", () => {
-    expect(editorialPlanBudgetsFor(400, false)).toEqual({
+describe("cumulative summary contract", () => {
+  it("scales plan budgets with claim mass", () => {
+    expect(editorialPlanBudgetsFor(10)).toEqual({
       selections: 6,
       core: 4,
     });
-    expect(editorialPlanBudgetsFor(10, true)).toEqual({
-      selections: 6,
-      core: 4,
-    });
-    expect(editorialPlanBudgetsFor(80, true)).toEqual({
+    expect(editorialPlanBudgetsFor(80)).toEqual({
       selections: 9,
       core: 4,
     });
-    expect(editorialPlanBudgetsFor(400, true)).toEqual({
+    expect(editorialPlanBudgetsFor(400)).toEqual({
       selections: 14,
       core: 4,
     });
-    expect(editorialUnitClaimBound(false)).toBe(2);
-    expect(editorialUnitClaimBound(true)).toBe(4);
-    expect(editorialSummaryLengthCap(false)).toBe(900);
-    expect(editorialSummaryLengthCap(true)).toBe(1_600);
+    expect(editorialUnitClaimBound).toBe(4);
+    expect(editorialSummaryLengthCap).toBe(1_600);
   });
 
   it("groups up to four adjacent stable claims into one rich unit", () => {
@@ -2845,7 +2814,7 @@ describe("rich summary arms (EDITORIAL_RICH_SUMMARY)", () => {
     ).toEqual([[0, 1, 2, 3], [4]]);
   });
 
-  it("accepts a multi-sentence unit realization within the rich cap only", () => {
+  it("accepts a multi-sentence unit realization within the cap only", () => {
     const twoSentences =
       "Klein joined the Nighthawks as a civilian clerk. He later became an official member while secretly convening the Tarot Club.";
     const padded = twoSentences + " Filler.".repeat(200);
@@ -2853,41 +2822,35 @@ describe("rich summary arms (EDITORIAL_RICH_SUMMARY)", () => {
       bindEditorialRealizations(
         { realizations: [[0, twoSentences]] },
         [[0, 1]],
-        editorialSummaryLengthCap(true),
+        editorialSummaryLengthCap,
       ).sentences[0]?.text,
     ).toBe(twoSentences);
     expect(() =>
       bindEditorialRealizations(
         { realizations: [[0, padded]] },
         [[0, 1]],
-        editorialSummaryLengthCap(true),
+        editorialSummaryLengthCap,
       ),
     ).toThrow("EDITORIAL_REALIZATION_TOO_LONG");
   });
 
-  it("keeps the legacy task strings byte-stable and the rich arms distinct", () => {
+  it("asks for whole-development coverage and compact multi-sentence units", () => {
     expect(editorialPlanTask).toContain(
-      "Rank up to eight nonredundant stable orientation candidates",
-    );
-    expect(editorialRealizationTask).toContain(
-      "Return exactly one natural-language sentence for every unit",
-    );
-    expect(editorialPlanTaskRich).toContain(
       "select stable facts from its early, middle, and recent spans",
     );
-    expect(editorialPlanTaskRich).toContain(
+    expect(editorialPlanTask).toContain(
       "Stable facts carried by previousSummary remain summary-worthy",
     );
-    expect(editorialRealizationTaskRich).toContain(
+    expect(editorialRealizationTask).toContain(
       "at most three short sentences when clarity requires",
     );
-    expect(editorialRealizationTaskRich).toContain(
+    expect(editorialRealizationTask).toContain(
       "Do not merge, omit, or add units.",
     );
   });
 });
 
-describe("bounded planning slate (EDITORIAL_RICH_SUMMARY)", () => {
+describe("bounded planning slate", () => {
   const claim = (chapter: number, importance: string, id: string) => ({
     chapter,
     importance,
@@ -2899,16 +2862,13 @@ describe("bounded planning slate (EDITORIAL_RICH_SUMMARY)", () => {
     ...Array.from({ length: 200 }, (_, i) => claim(110 + (i % 45), "context", `late-${i}`)),
   ];
 
-  it("returns small and legacy slates unchanged", () => {
+  it("returns a small slate unchanged", () => {
     const small = deep.slice(0, 50);
-    expect(boundEditorialPlanningSlate(small, true)).toEqual(small);
-    const legacy = boundEditorialPlanningSlate(deep, false);
-    expect(legacy).toHaveLength(deep.length);
-    expect(legacy).toEqual(deep);
+    expect(boundEditorialPlanningSlate(small)).toEqual(small);
   });
 
   it("caps a deep slate with every chapter tercile represented, order preserved", () => {
-    const bounded = boundEditorialPlanningSlate(deep, true);
+    const bounded = boundEditorialPlanningSlate(deep);
     expect(bounded).toHaveLength(maximumEditorialPlanningSlate);
     const spanMin = 1;
     const span = Math.max(...deep.map((c) => c.chapter)) - spanMin;
@@ -2923,7 +2883,7 @@ describe("bounded planning slate (EDITORIAL_RICH_SUMMARY)", () => {
     const criticalEarly = deep.filter((c) => c.importance === "critical");
     expect(criticalEarly.every((c) => bounded.includes(c))).toBe(true);
     // deterministic
-    expect(boundEditorialPlanningSlate(deep, true)).toEqual(bounded);
+    expect(boundEditorialPlanningSlate(deep)).toEqual(bounded);
   });
 
   it("routes model salience: anchor and current claims always survive", () => {
@@ -2932,7 +2892,7 @@ describe("bounded planning slate (EDITORIAL_RICH_SUMMARY)", () => {
     // the bound even though the fill policy would have dropped them.
     const anchors = new Set(["mid-3", "mid-11"]);
     const current = new Set(["late-7"]);
-    const bounded = boundEditorialPlanningSlate(deep, true, {
+    const bounded = boundEditorialPlanningSlate(deep, {
       previousSummaryClaimIds: anchors,
       currentClaimIds: current,
     });
@@ -2945,7 +2905,7 @@ describe("bounded planning slate (EDITORIAL_RICH_SUMMARY)", () => {
     const positions = bounded.map((c) => deep.indexOf(c));
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     expect(
-      boundEditorialPlanningSlate(deep, true, {
+      boundEditorialPlanningSlate(deep, {
         previousSummaryClaimIds: anchors,
         currentClaimIds: current,
       }),

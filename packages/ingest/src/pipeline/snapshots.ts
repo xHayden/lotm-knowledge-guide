@@ -369,31 +369,10 @@ export function compileEditorialRealizationClaimGroups(
   return groups.map((group) => group.claimIndexes);
 }
 
-export const editorialGroundingVerificationFormatSchema = z.object({
-  supported: z.boolean(),
-});
-
-export const editorialGroundingVerificationSchema = z.preprocess(
-  (value) => {
-    if (typeof value === "boolean") return { supported: value };
-    if (typeof value !== "string") return value;
-    const normalized = value.trim().toLocaleLowerCase();
-    if (normalized === "supported" || normalized === "true") {
-      return { supported: true };
-    }
-    if (normalized === "unsupported" || normalized === "false") {
-      return { supported: false };
-    }
-    return value;
-  },
-  editorialGroundingVerificationFormatSchema,
-);
-
-// Batched form of the per-sentence grounding verifier: one call judges an ordered
-// array of atomic sentences and returns exactly one verdict per input sentence.
-// Same semantic checks as the single-sentence verifier; the caller enforces exact
-// cardinality (fail-closed) so a missing/extra verdict makes the summary
-// unsupported. Gated behind EDITORIAL_VERIFIER_BATCH.
+// Grounding verifier: one call judges an ordered array of unit realizations
+// and returns exactly one verdict per input. The caller enforces exact
+// cardinality (fail-closed), so a missing or extra verdict makes the summary
+// unsupported.
 export const editorialGroundingBatchVerificationFormatSchema = z.object({
   verdicts: z.array(
     z.object({
@@ -461,23 +440,20 @@ export const defaultEditorialPlanBudgets: EditorialPlanBudgets = {
 };
 
 /**
- * EDITORIAL_RICH_SUMMARY: the fixed 6-unit budget forces a 155-chapter
- * protagonist into the same lead as a one-scene shopkeeper, so the planner
- * fills it with recent surface facts. Scale the unit budget with the ownable
- * claim mass (deterministic; the model still chooses WHICH claims fill it).
- * Rich-off returns the legacy constants byte-for-byte.
+ * A fixed 6-unit budget forces a 155-chapter protagonist into the same lead
+ * as a one-scene shopkeeper, so the planner fills it with recent surface
+ * facts. Scale the unit budget with the ownable claim mass (deterministic;
+ * the model still chooses WHICH claims fill it).
  */
 export function editorialPlanBudgetsFor(
   claimCount: number,
-  richSummary: boolean,
 ): EditorialPlanBudgets {
-  if (!richSummary) return defaultEditorialPlanBudgets;
   return {
     selections: Math.min(
       14,
       maximumEditorialPlanSelections + Math.floor(claimCount / 25),
     ),
-    // Core stays at the legacy 4 even in rich mode: core units are the
+    // Core stays at 4 while selections scale: core units are the
     // must-cover set the summary-coverage validator enforces, and raising it
     // to 8 doubled CORE_PLAN_OMITTED hard-failures in the battery (Dunn 3/3,
     // Audrey 1/3). Richness comes from MORE SUPPORTING units and larger
@@ -486,13 +462,11 @@ export function editorialPlanBudgetsFor(
   };
 }
 
-/** Unit size bound for compileEditorialRealizationClaimGroups (rich: 4). */
-export function editorialUnitClaimBound(richSummary: boolean) {
-  return richSummary ? 4 : 2;
-}
+/** Unit size bound for compileEditorialRealizationClaimGroups. */
+export const editorialUnitClaimBound = 4;
 
 /**
- * Deterministic bounded planning slate (EDITORIAL_RICH_SUMMARY). The planner
+ * Deterministic bounded planning slate. The planner
  * packet previously carried the ENTIRE ownable claim history — 1,500+ claims
  * for a ch155 protagonist, 50-90k input tokens against the 120s editorial
  * timeout, so content selection ALWAYS timed out for deep entities and every
@@ -501,15 +475,13 @@ export function editorialUnitClaimBound(richSummary: boolean) {
  * cap what the planner reads, stratified for arc coverage so early-span
  * facts survive alongside recent ones. Order within the slate preserves the
  * original claim order (the planner's claimIndexes are positions in what it
- * sees). Legacy arm returns the slate unchanged (the known-broken unbounded
- * behavior, byte-for-byte).
+ * sees).
  */
 export const maximumEditorialPlanningSlate = 120;
 export function boundEditorialPlanningSlate<
   T extends { id: string; chapter: number; importance: string },
 >(
   claims: readonly T[],
-  richSummary: boolean,
   anchors: {
     /** Claims the previous summary cited: the model's accumulated salience. */
     previousSummaryClaimIds?: ReadonlySet<string>;
@@ -517,7 +489,7 @@ export function boundEditorialPlanningSlate<
     currentClaimIds?: ReadonlySet<string>;
   } = {},
 ): T[] {
-  if (!richSummary || claims.length <= maximumEditorialPlanningSlate) {
+  if (claims.length <= maximumEditorialPlanningSlate) {
     return [...claims];
   }
   // MODEL-SALIENCE-LED composition (the deterministic stratification below is
@@ -583,10 +555,8 @@ export function boundEditorialPlanningSlate<
   return claims.filter((claim) => selected.has(claim));
 }
 
-/** Summary length cap (rich: a fuller but still compact lead). */
-export function editorialSummaryLengthCap(richSummary: boolean) {
-  return richSummary ? 1_600 : maximumEditorialSummaryLength;
-}
+/** Summary length cap: a fuller but still compact lead. */
+export const editorialSummaryLengthCap = 1_600;
 
 const editorialPlanSchema = z.object({
   selections: z
@@ -1140,41 +1110,20 @@ resolves indexes to claim IDs and rejects out-of-range or empty citations.`;
 export const editorialSystemPrompt =
   `${editorialProtocol}\n\n${editorialDemonstrationGuide}`;
 
+// The planner ranks a larger candidate set, covers the subject's whole
+// development with adjacency ordering (trusted code groups adjacent stable
+// claims into one richer unit), and keeps previous-summary continuity.
 export const editorialPlanTask =
-  "Create the content plan for a concise cumulative encyclopedia lead. Each eligible claim has a dense local claimIndex; return those exact claimIndex values, never array positions from another list or source identifiers. Rank up to eight nonredundant stable orientation candidates and then up to four episodic candidates. Stable orientation includes identity, definition, role, location, background, family, education, affiliation, ownership, or use. Episodic means status, injury, appearance, isolated action, event, mystery, or another transient detail. Narrative importance is not editorial salience: a critical episode must not displace available stable context. Preserve intended lead order within each list. Return exactly {stableClaimIndexes:number[],episodicClaimIndexes:number[]}. Trusted code bounds the final selection and assigns priority.";
-
-// EDITORIAL_RICH_SUMMARY planner arm: same contract as editorialPlanTask with
-// three additions — a larger candidate rank, whole-development coverage with
-// adjacency ordering (trusted code groups adjacent stable claims into one
-// richer unit), and previous-summary continuity. The legacy string above is
-// the "0" arm byte-for-byte.
-export const editorialPlanTaskRich =
   "Create the content plan for a compact cumulative encyclopedia lead. Each eligible claim has a dense local claimIndex; return those exact claimIndex values, never array positions from another list or source identifiers. Rank up to sixteen nonredundant stable orientation candidates and then up to six episodic candidates. Stable orientation includes identity, definition, role, location, background, family, education, affiliation, ownership, or use. Episodic means status, injury, appearance, isolated action, event, mystery, or another transient detail. Narrative importance is not editorial salience: a critical episode must not displace available stable context. Cover the subject's whole development: when the claim history spans many chapters, select stable facts from its early, middle, and recent spans rather than only the latest, and order closely related claims adjacently so trusted code can group them into one richer unit. Stable facts carried by previousSummary remain summary-worthy unless a later claim contradicts them. Preserve intended lead order within each list. Return exactly {stableClaimIndexes:number[],episodicClaimIndexes:number[]}. Trusted code bounds the final selection and assigns priority.";
 
+// Units realize as compact prose (one to three short sentences): a
+// one-sentence lock made leads choppy and forced the verifier to reject clear
+// multi-fact prose.
 export const editorialRealizationTask =
-  "Realize the supplied attributed units as a concise cumulative encyclopedia lead. Return exactly one natural-language sentence for every unit, preserving unit order and expressing all and only the facts in that unit's claims. Closely related facts in one unit should be synthesized rather than repeated. The first sentence must use the canonical subject name and orient the reader to what or who it is. Later sentences may use a clear pronoun or the subject name. Write finished encyclopedia prose, never commentary about the text, chapter, evidence, extraction, renaming process, candidate profile, or what a claim establishes. Preserve uncertainty. For an object, explain its supported stable story context rather than merely its appearance. For a sparse term or contextual place, explain its supported role in the named subject's situation without inventing inverse containment, ownership, identity, affiliation, purpose, or importance. When requiredContextNames is nonempty, naturally name one of those supplied contextual subjects. Use the canonical name except where a supplied alias is necessary to explain identity or preserve the historical designation used by an event; never substitute the canonical name when doing so would change name chronology. Never reproduce a direct quotation or use quotation marks. Do not merge, omit, or add units. Return exactly {realizations:[[unitIndex,text],...]}.";
-
-
-// EDITORIAL_RICH_SUMMARY realization arm: units realize as compact prose
-// (one to three short sentences) instead of exactly one sentence — the
-// one-line lock is what made leads choppy and forced the verifier to reject
-// clear multi-fact prose. Everything else is the legacy contract verbatim.
-export const editorialRealizationTaskRich =
   "Realize the supplied attributed units as a compact cumulative encyclopedia lead. Realize every unit as compact prose \u2014 one sentence when it suffices, at most three short sentences when clarity requires; never pad. Preserve unit order and express all and only the facts in that unit's claims. Closely related facts in one unit should be synthesized rather than repeated. The first sentence of the lead must use the canonical subject name and orient the reader to what or who it is. Later sentences may use a clear pronoun or the subject name. Write finished encyclopedia prose, never commentary about the text, chapter, evidence, extraction, renaming process, candidate profile, or what a claim establishes. Preserve uncertainty. For an object, explain its supported stable story context rather than merely its appearance. For a sparse term or contextual place, explain its supported role in the named subject's situation without inventing inverse containment, ownership, identity, affiliation, purpose, or importance. When requiredContextNames is nonempty, naturally name one of those supplied contextual subjects. Use the canonical name except where a supplied alias is necessary to explain identity or preserve the historical designation used by an event; never substitute the canonical name when doing so would change name chronology. Never reproduce a direct quotation or use quotation marks. Do not merge, omit, or add units. Return exactly {realizations:[[unitIndex,text],...]}.";
 
-export const editorialGroundingVerifierSystemPrompt =
-  'You are a fail-closed grounding and attribution verifier for one atomic encyclopedia sentence. proposition is the complete sentence and evidence is its complete compiler-assigned fact set. supported=true only when (1) every proposition follows from the evidence and (2) the proposition materially expresses every evidence item; extra unused evidence is unsupported. subjectName and subjectKind may support only tautological orientation, never ownership, location, affiliation, purpose, importance, or events. A supported paraphrase may combine the supplied evidence and need not copy wording. Do not judge prose style or infer from outside knowledge. Example: proposition "Oren is Mara’s elder brother and an archivist at the Lantern Archive." with evidence "Oren is Mara’s elder brother." and "Oren works as an archivist at the Lantern Archive." => supported. Proposition "Oren is Mara’s elder brother." with those same two evidence statements => unsupported because the workplace fact is omitted. Proposition "Oren owns the Lantern Archive." with evidence "Oren works at the Lantern Archive." => unsupported. Proposition "North Ward is located inside Orvale City." with evidence "Mara is a citizen of Orvale, North Ward, Orvale City." => unsupported because a citizenship description does not establish geographic containment or its direction. Return exactly {supported:boolean}.';
-
+// The judged proposition is a unit realization (one to three sentences).
 export const editorialGroundingBatchVerifierSystemPrompt =
-  'You are a fail-closed grounding and attribution verifier for an ordered array of atomic encyclopedia sentences about one subject. Input sentences is an array; each has a sentenceIndex, a proposition (the complete sentence), and evidence (its complete compiler-assigned fact set). For EVERY input sentence return exactly one verdict {sentenceIndex, supported}, preserving that sentenceIndex; return one verdict per input sentence and no extras. Judge each sentence independently against its OWN evidence only. supported=true only when (1) the proposition follows from its evidence and (2) the proposition materially expresses every evidence item; extra unused evidence is unsupported. subjectName and subjectKind may support only tautological orientation, never ownership, location, affiliation, purpose, importance, or events. A supported paraphrase may combine the supplied evidence and need not copy wording. Do not judge prose style or infer from outside knowledge. Example: proposition "Oren is Mara’s elder brother and an archivist at the Lantern Archive." with evidence "Oren is Mara’s elder brother." and "Oren works as an archivist at the Lantern Archive." => supported. Proposition "Oren is Mara’s elder brother." with those same two evidence statements => unsupported because the workplace fact is omitted. Proposition "Oren owns the Lantern Archive." with evidence "Oren works at the Lantern Archive." => unsupported. Proposition "North Ward is located inside Orvale City." with evidence "Mara is a citizen of Orvale, North Ward, Orvale City." => unsupported because a citizenship description does not establish geographic containment. Return exactly {verdicts:[{sentenceIndex,supported}]} with one entry per input sentence.';
-
-// EDITORIAL_RICH_SUMMARY verifier arms: identical fail-closed semantics; the
-// judged proposition is a unit REALIZATION (one to three sentences), not a
-// single atomic sentence. Legacy prompts above are the "0" arms verbatim.
-export const editorialGroundingVerifierSystemPromptRich =
-  'You are a fail-closed grounding and attribution verifier for one encyclopedia unit realization. proposition is the complete realization for one unit (one to three sentences) and evidence is its complete compiler-assigned fact set. supported=true only when (1) every proposition follows from the evidence and (2) the proposition materially expresses every evidence item; extra unused evidence is unsupported. subjectName and subjectKind may support only tautological orientation, never ownership, location, affiliation, purpose, importance, or events. A supported paraphrase may combine the supplied evidence and need not copy wording. Do not judge prose style or infer from outside knowledge. Example: proposition "Oren is Mara’s elder brother and an archivist at the Lantern Archive." with evidence "Oren is Mara’s elder brother." and "Oren works as an archivist at the Lantern Archive." => supported. Proposition "Oren is Mara’s elder brother." with those same two evidence statements => unsupported because the workplace fact is omitted. Proposition "Oren owns the Lantern Archive." with evidence "Oren works at the Lantern Archive." => unsupported. Proposition "North Ward is located inside Orvale City." with evidence "Mara is a citizen of Orvale, North Ward, Orvale City." => unsupported because a citizenship description does not establish geographic containment or its direction. Return exactly {supported:boolean}.';
-
-export const editorialGroundingBatchVerifierSystemPromptRich =
   'You are a fail-closed grounding and attribution verifier for an ordered array of encyclopedia unit realizations about one subject. Input sentences is an array; each has a sentenceIndex, a proposition (the complete realization for one unit, one to three sentences), and evidence (its complete compiler-assigned fact set). For EVERY input sentence return exactly one verdict {sentenceIndex, supported}, preserving that sentenceIndex; return one verdict per input sentence and no extras. Judge each sentence independently against its OWN evidence only. supported=true only when (1) the proposition follows from its evidence and (2) the proposition materially expresses every evidence item; extra unused evidence is unsupported. subjectName and subjectKind may support only tautological orientation, never ownership, location, affiliation, purpose, importance, or events. A supported paraphrase may combine the supplied evidence and need not copy wording. Do not judge prose style or infer from outside knowledge. Example: proposition "Oren is Mara’s elder brother and an archivist at the Lantern Archive." with evidence "Oren is Mara’s elder brother." and "Oren works as an archivist at the Lantern Archive." => supported. Proposition "Oren is Mara’s elder brother." with those same two evidence statements => unsupported because the workplace fact is omitted. Proposition "Oren owns the Lantern Archive." with evidence "Oren works at the Lantern Archive." => unsupported. Proposition "North Ward is located inside Orvale City." with evidence "Mara is a citizen of Orvale, North Ward, Orvale City." => unsupported because a citizenship description does not establish geographic containment. Return exactly {verdicts:[{sentenceIndex,supported}]} with one entry per input sentence.';
 
 export const editorialPresentationWriterTask =
@@ -1204,12 +1153,10 @@ function needsEditorialReasoning(input: EditorialInput) {
 // Output ceilings calibrated per editorial call to its valid response shape,
 // well below the former flat 8192 so a runaway generation is capped near a
 // predictable length-stop instead of running until the request deadline aborts
-// it (measured: writer p95 ~378 tokens over <=6 units, yet 5 calls hit 8192 and
-// timed out). Each is generous headroom over the valid maximum; the length-stop
-// retry that a too-tight ceiling would cause is far cheaper than a 120s abort.
+// it. Each is generous headroom over the valid maximum; the length-stop retry
+// that a too-tight ceiling would cause is far cheaper than a 120s abort. The
+// planner (4,096) and writer (3,072) ceilings are set at their call sites.
 export const editorialNumPredict = {
-  planner: 2_048,
-  writer: 2_048,
   presentation: 1_536,
   verifier: 1_024,
 } as const;
@@ -2584,13 +2531,11 @@ export async function generateEditorialBatch(
   // never reaches here (the projection gate skips it and it renders as
   // overviewStatus: "evidence_fallback").
   const planningClaimsBeforeQuotePolicy = directPlanningClaims;
-  const richSummaryEnabled = config.EDITORIAL_RICH_SUMMARY !== "0";
   const planningClaims = boundEditorialPlanningSlate(
     leadEligibleEditorialClaims(
       planningClaimsBeforeQuotePolicy,
       input.name,
     ),
-    richSummaryEnabled,
     {
       previousSummaryClaimIds: new Set(input.previousSummaryClaimIds ?? []),
       currentClaimIds: new Set(input.currentClaimIds),
@@ -2632,17 +2577,11 @@ export async function generateEditorialBatch(
     })),
     currentClaimIds: input.currentClaimIds,
   };
-  // EDITORIAL_RICH_SUMMARY (default ON, "0" restores the legacy one-line
-  // contract byte-for-byte): mass-scaled unit budgets, arc-coverage planner
-  // guidance, multi-claim units, and compact multi-sentence unit realizations
-  // verified per-unit.
-  const richSummary = richSummaryEnabled;
-  const planBudgets = editorialPlanBudgetsFor(
-    planningCandidates.length,
-    richSummary,
-  );
+  // Mass-scaled unit budgets, arc-coverage planner guidance, multi-claim
+  // units, and compact multi-sentence unit realizations verified per unit.
+  const planBudgets = editorialPlanBudgetsFor(planningCandidates.length);
   const planPacket = {
-    task: richSummary ? editorialPlanTaskRich : editorialPlanTask,
+    task: editorialPlanTask,
     subject: editorialSubject,
   };
   const generatePlan = (
@@ -2675,7 +2614,7 @@ export async function generateEditorialBatch(
             // that one boundary, and the next boundary's changed packet
             // cold-evaluates and retries fresh. Headroom only; the loop is
             // seed-robust so more retries would not help.
-            numPredict: richSummary ? 4_096 : editorialNumPredict.planner,
+            numPredict: 4_096,
           },
         ),
     );
@@ -2751,7 +2690,7 @@ export async function generateEditorialBatch(
           claim.contextual ? [claimIndex] : [],
         ),
       ),
-      editorialUnitClaimBound(richSummary),
+      editorialUnitClaimBound,
     );
   const plannedEditorialSubject = {
     ...editorialSubjectWithoutPlanningClaims,
@@ -2775,9 +2714,7 @@ export async function generateEditorialBatch(
     ),
   };
   const summaryPacket = {
-    task: richSummary
-      ? editorialRealizationTaskRich
-      : editorialRealizationTask,
+    task: editorialRealizationTask,
     subject: plannedEditorialSubject,
   };
   let summaryResult: {
@@ -2841,14 +2778,14 @@ export async function generateEditorialBatch(
             reasoning: Boolean(reasoning),
             operation: "editorial:writer-attributed-units",
             formatSchema: editorialRealizationBatchSchema,
-            numPredict: richSummary ? 3_072 : editorialNumPredict.writer,
+            numPredict: 3_072,
           },
         ),
     );
     summaryResult = bindEditorialRealizations(
       realizationResult,
       realizationClaimIndexGroups,
-      editorialSummaryLengthCap(richSummary),
+      editorialSummaryLengthCap,
     );
   } catch (error) {
     reportSnapshotProgress({
@@ -3073,111 +3010,67 @@ export async function generateEditorialBatch(
         };
       },
     );
-    if (config.EDITORIAL_VERIFIER_BATCH !== "0") {
-      const packet = {
-        subjectName: input.name,
-        subjectKind: input.kind,
-        sentences: items.map((item) => ({
-          sentenceIndex: item.sentenceIndex,
-          proposition: item.proposition,
-          evidence: item.evidence,
-        })),
-      };
-      // Cache-key note: the verifier SYSTEM prompt is not part of the key
-      // (protocol keys the shared editorialSystemPrompt), so an identical
-      // {proposition, evidence} packet can share a verdict across the
-      // legacy/rich arms. Deliberate: both arms apply identical fail-closed
-      // judgment semantics — the rich prompt only relabels the proposition
-      // shape — so a shared verdict is correct for both.
-      const result = await cachedStructured(
-        config,
-        `${namespace}-summary-batch`,
-        editorialGroundingBatchVerificationSchema,
-        packet,
-        () =>
-          editorialStructuredChat(
-            config,
-            editorialGroundingBatchVerificationSchema,
-            [
-              {
-                role: "system",
-                content: richSummary
-                  ? editorialGroundingBatchVerifierSystemPromptRich
-                  : editorialGroundingBatchVerifierSystemPrompt,
-              },
-              {
-                role: "user",
-                content: JSON.stringify(packet),
-              },
-            ],
+    const packet = {
+      subjectName: input.name,
+      subjectKind: input.kind,
+      sentences: items.map((item) => ({
+        sentenceIndex: item.sentenceIndex,
+        proposition: item.proposition,
+        evidence: item.evidence,
+      })),
+    };
+    const result = await cachedStructured(
+      config,
+      `${namespace}-summary-batch`,
+      editorialGroundingBatchVerificationSchema,
+      packet,
+      () =>
+        editorialStructuredChat(
+          config,
+          editorialGroundingBatchVerificationSchema,
+          [
             {
-              reasoning: Boolean(reasoning),
-              operation: `editorial:${namespace}-summary-batch`,
-              formatSchema:
-                editorialGroundingBatchVerificationFormatSchema,
-              numPredict: Math.max(
-                editorialNumPredict.verifier,
-                256 + items.length * 48,
-              ),
+              role: "system",
+              content: editorialGroundingBatchVerifierSystemPrompt,
             },
-          ),
-      );
-      // Exact-cardinality, fail-closed: every input sentence must receive exactly
-      // one verdict and every verdict must be supported; a missing, duplicate, or
-      // extra verdict makes the whole summary unsupported (it then falls back to
-      // the deterministic article). This preserves the per-sentence grounding
-      // guarantee instead of trusting an incomplete batch response.
-      const supportedByIndex = new Map(
-        result.verdicts.map((verdict) => [
-          verdict.sentenceIndex,
-          verdict.supported,
-        ]),
-      );
-      if (
-        result.verdicts.length !== items.length ||
-        supportedByIndex.size !== items.length
-      ) {
-        return { summarySupported: false };
-      }
-      for (const item of items) {
-        if (supportedByIndex.get(item.sentenceIndex) !== true) {
-          return { summarySupported: false };
-        }
-      }
-      return { summarySupported: true };
+            {
+              role: "user",
+              content: JSON.stringify(packet),
+            },
+          ],
+          {
+            reasoning: Boolean(reasoning),
+            operation: `editorial:${namespace}-summary-batch`,
+            formatSchema:
+              editorialGroundingBatchVerificationFormatSchema,
+            numPredict: Math.max(
+              editorialNumPredict.verifier,
+              256 + items.length * 48,
+            ),
+          },
+        ),
+    );
+    // Exact-cardinality, fail-closed: every input sentence must receive exactly
+    // one verdict and every verdict must be supported; a missing, duplicate, or
+    // extra verdict makes the whole summary unsupported (it then falls back to
+    // the deterministic article). This preserves the per-sentence grounding
+    // guarantee instead of trusting an incomplete batch response.
+    const supportedByIndex = new Map(
+      result.verdicts.map((verdict) => [
+        verdict.sentenceIndex,
+        verdict.supported,
+      ]),
+    );
+    if (
+      result.verdicts.length !== items.length ||
+      supportedByIndex.size !== items.length
+    ) {
+      return { summarySupported: false };
     }
     for (const item of items) {
-      const verdict = await cachedStructured(
-        config,
-        `${namespace}-summary-sentence`,
-        editorialGroundingVerificationSchema,
-        item,
-        () =>
-          editorialStructuredChat(
-            config,
-            editorialGroundingVerificationSchema,
-            [
-              {
-                role: "system",
-                content: richSummary
-                  ? editorialGroundingVerifierSystemPromptRich
-                  : editorialGroundingVerifierSystemPrompt,
-              },
-              {
-                role: "user",
-                content: JSON.stringify(item),
-              },
-            ],
-            {
-              reasoning: Boolean(reasoning),
-              operation: `editorial:${namespace}-summary-sentence`,
-              formatSchema:
-                editorialGroundingVerificationFormatSchema,
-              numPredict: editorialNumPredict.verifier,
-            },
-          ),
-      );
-      if (!verdict.supported) return { summarySupported: false };
+      if (supportedByIndex.get(item.sentenceIndex) !== true) {
+        return { summarySupported: false };
+      }
     }
     return { summarySupported: true };
   };
