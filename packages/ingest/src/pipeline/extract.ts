@@ -287,6 +287,29 @@ export function gapResolutionIdsAreComplete(
   );
 }
 
+/**
+ * Counts what a gap-resolution answer left out, for the coverage checkpoint.
+ * Mechanical only: which supplied gap ids received no resolution, and how many
+ * resolutions name an id that was not supplied or repeat one. It decides
+ * nothing about a gap; the checkpoint used to record [] and 0 without counting.
+ */
+export function gapResolutionAccounting(
+  expectedIds: readonly string[],
+  actualIds: readonly string[],
+) {
+  const expected = new Set(expectedIds);
+  const seen = new Set<string>();
+  let rejectedResolutionCount = 0;
+  for (const gapId of actualIds) {
+    if (!expected.has(gapId) || seen.has(gapId)) rejectedResolutionCount += 1;
+    seen.add(gapId);
+  }
+  return {
+    unresolvedGapIds: [...expected].filter((gapId) => !seen.has(gapId)),
+    rejectedResolutionCount,
+  };
+}
+
 export function withExactGapResolutionIds<
   Schema extends z.ZodObject,
 >(
@@ -2585,6 +2608,10 @@ export async function extractChapter(input: {
         )
         .map((resolution) => resolution.gapId),
     );
+    const recallGapAccounting = gapResolutionAccounting(
+      packetGapIds(entityRecallPhase.requestPacket, "referentGaps"),
+      referentGapResolutions.map((resolution) => resolution.gapId),
+    );
     const primaryCandidateCount =
       entityPhase.output.entities.length + entityPhase.output.aliases.length;
     const recallCandidateCount =
@@ -2611,7 +2638,7 @@ export async function extractChapter(input: {
         output: {
           ...entityRecallPhase.output,
           gapResolutions: referentGapResolutions,
-          unresolvedGapIds: [],
+          unresolvedGapIds: recallGapAccounting.unresolvedGapIds,
         },
         cacheHit: entityRecallPhase.cacheHit,
         candidateCount: recallCandidateCount,
@@ -2619,8 +2646,8 @@ export async function extractChapter(input: {
         auditPayload: {
           referentGaps: chunkReferentGaps,
           gapResolutions: referentGapResolutions,
-          unresolvedGapIds: [],
-          rejectedResolutionCount: 0,
+          unresolvedGapIds: recallGapAccounting.unresolvedGapIds,
+          rejectedResolutionCount: recallGapAccounting.rejectedResolutionCount,
         },
       }),
     );

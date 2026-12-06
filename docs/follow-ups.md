@@ -604,3 +604,22 @@ were not checked.
 outside a clean sequence is refused before jsonrepair runs, or decoded
 exactly behind a flag. A property in `parse-structured.property.test.ts` must
 cover all three shapes.
+
+## Gateway structured output is not strict (found December 6)
+
+- **The gap.** The Gateway transport sends `response_format` as json_schema
+  without `strict` (`packages/llm/src/index.ts:1036-1044`). So a Gateway
+  model can ignore item counts and enums that Ollama enforces as a decoding
+  grammar.
+- **Measured.** Luna left 110 of 2,922 recall gaps unresolved, in 14 of 72
+  calls. Two of those calls returned an entirely empty answer for 48 gaps.
+  Inkling production left 0 of 2,931 unresolved, in runs e, f and g.
+- **Effect.** Luna screens can fail for a reason production never has. The
+  tolerant parse accepts the shortfall without a repair, and the recall
+  checkpoint now records it (`gapResolutionAccounting`).
+- **Options if a Gateway model ever becomes a production path:**
+  - send `strict` where the provider supports the schema subset;
+  - or pass the missing gap ids to the existing repair turn as a
+    completeness check.
+- **Until then.** Read unresolved counts in a Luna screen as screen noise,
+  not as evidence about the arm.
