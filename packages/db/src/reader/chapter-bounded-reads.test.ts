@@ -1,15 +1,24 @@
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import { describe, expect, it } from "vitest";
 import type { Database } from "../client";
+import * as schema from "../schema";
+import { loadReviewedIdentityDuplicatePairs, resolveReaderIdentityIndex } from "./identity";
 import {
   getAllReaderTopics,
   getEntityPage,
   getEntityPageForEntity,
+  getMentionedReaderTopics,
+  getReaderGraph,
+  getReaderImageAsset,
+  getReaderImages,
   getVisibleReaderEdgeEndpointCounts,
   getVisibleReaderEdgeLedger,
+  resolveReaderPageSourceName,
   searchReaderKnowledge,
 } from "./repository";
 import { createReaderScope } from "./scope";
+import { loadEntityDesignationNames, loadVisibleReaderTopics } from "./topics";
 
 const chapter = 7;
 const scope = createReaderScope({
@@ -19,15 +28,15 @@ const scope = createReaderScope({
   publishedThroughChapter: 300,
 });
 
-// Tables whose rows carry the chapter a reader may first see them in.
-const chapterStamped = new Set([
-  "search_documents",
-  "entity_names",
-  "observations",
-  "relationship_observations",
-  "structured_observations",
-  "entity_kind_assignments",
-]);
+// Tables whose rows carry the chapter a reader may first see them in: every
+// knowledge table with a visible_from_chapter column, read from the schema.
+const chapterStamped = new Set(
+  Object.values(schema)
+    .filter((value): value is PgTable => value instanceof PgTable)
+    .map((table) => getTableConfig(table))
+    .filter((config) => config.schema === "knowledge" && config.columns.some((column) => column.name === "visible_from_chapter"))
+    .map((config) => config.name),
+);
 
 /**
  * Chapter-stamped tables a statement reads without bounding them by the
@@ -81,16 +90,34 @@ describe("reader reads are bounded by the reader's chapter", () => {
     }
   });
 
-  it("the edge, topic and article reads consult only rows visible at the reader's chapter", async () => {
+  it("knows the chapter-stamped tables from the schema", () => {
+    for (const table of ["search_documents", "entity_names", "observations", "relationship_observations",
+      "structured_observations", "entity_kind_assignments", "reviewed_identity_duplicates", "asset_annotations"]) {
+      expect(chapterStamped.has(table), table).toBe(true);
+    }
+  });
+
+  it.each<[string, (db: Database) => Promise<unknown>]>([
+    ["edge counts", (db) => getVisibleReaderEdgeEndpointCounts(db, scope)],
+    ["edge ledger", (db) => getVisibleReaderEdgeLedger(db, scope)],
+    ["graph", (db) => getReaderGraph(db, scope)],
+    ["all topics", (db) => getAllReaderTopics(db, scope)],
+    ["visible topics", (db) => loadVisibleReaderTopics(db, scope)],
+    ["mentioned topics", (db) => getMentionedReaderTopics(db, scope, ["Zzlater Alias went home."])],
+    ["designation names", (db) => loadEntityDesignationNames(db, scope, ["entity-1"])],
+    ["reviewed duplicates", (db) => loadReviewedIdentityDuplicatePairs(db, scope)],
+    ["identity index", (db) => resolveReaderIdentityIndex(db, scope, [{ entityId: "entity-1", name: "Zzlater Alias" }])],
+    ["page by entity", (db) => getEntityPageForEntity(db, scope, "entity-1")],
+    ["page by slug", (db) => getEntityPage(db, scope, "zzlater-alias")],
+    ["page source name", (db) => resolveReaderPageSourceName(db, scope, "zzlater-alias")],
+    ["images", (db) => getReaderImages(db, scope)],
+    ["image asset", (db) => getReaderImageAsset(db, scope, "00000000-0000-4000-8000-000000000000")],
+  ])("%s consults only rows visible at the reader's chapter", async (_name, read) => {
     const { db, statements } = recordingDatabase();
-    await getVisibleReaderEdgeEndpointCounts(db, scope);
-    await getVisibleReaderEdgeLedger(db, scope);
-    await getAllReaderTopics(db, scope);
-    await getEntityPageForEntity(db, scope, "entity-1");
-    await getEntityPage(db, scope, "zzlater-alias");
+    await read(db);
     expect(statements.length).toBeGreaterThan(0);
     for (const statement of statements) {
-      expect(unboundedReads(statement.sql, statement.params)).toEqual([]);
+      expect(unboundedReads(statement.sql, statement.params), statement.sql).toEqual([]);
     }
   });
 
