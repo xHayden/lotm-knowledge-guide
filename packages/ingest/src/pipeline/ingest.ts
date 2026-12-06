@@ -65,7 +65,9 @@ import { Historian } from "./historian";
 import type { ReviewedEntityKindAssignment } from "./identity-review-kind";
 import type { ReviewedMentionBinding } from "./identity-review";
 import type { ChapterAssignmentDecision } from "./identity-review";
-import { buildReviewedIdentityContext, type AcceptedIdentityComparison, type PriorDuplicateSignal } from "./identity-context";
+import { buildReviewedIdentityContext, type AcceptedIdentityComparison, type PriorDuplicateSignal,
+  type ReviewedIdentityOccurrenceRecord } from "./identity-context";
+import { storeReviewedIdentitySourceSets } from "./identity-context-data";
 import { publishChapterImages } from "./images";
 import { modelUsageLedger } from "./model-usage";
 import {
@@ -1288,10 +1290,27 @@ export async function publishChapter(input: {
     if (reviewedIdentityContext) {
       const occurrenceIds = new Map<string, string>();
       if (reviewedIdentityContext.occurrences.length > 0) {
+        // A chapter's occurrences share their complete-source lists: store
+        // each distinct list once and reference it by content address. "0"
+        // restores the per-row copies; readers return the same bytes for both.
+        const sourceSetHash = new Map<string, string>();
+        if (input.config.IDENTITY_SOURCE_SETS !== "0") {
+          const lists = new Map(reviewedIdentityContext.occurrences.flatMap((record) => [
+            record.shownCompleteCurrentSources, record.inspectedCompleteCurrentSources,
+          ].map((list) => [JSON.stringify(list), list] as const)));
+          const hashes = await storeReviewedIdentitySourceSets(transaction, input.bookId, [...lists.values()]);
+          for (const [index, key] of [...lists.keys()].entries()) sourceSetHash.set(key, hashes[index]!);
+        }
+        const sources = (list: ReviewedIdentityOccurrenceRecord["shownCompleteCurrentSources"]) =>
+          input.config.IDENTITY_SOURCE_SETS !== "0"
+            ? { copy: null, hash: sourceSetHash.get(JSON.stringify(list))! }
+            : { copy: [...list], hash: null };
         await transaction.insert(reviewedIdentityOccurrences).values(
           reviewedIdentityContext.occurrences.map((record) => {
             const id = randomUUID();
             occurrenceIds.set(record.referentHandle, id);
+            const shown = sources(record.shownCompleteCurrentSources);
+            const inspected = sources(record.inspectedCompleteCurrentSources);
             return {
               id,
               bookId: record.bookId,
@@ -1314,8 +1333,10 @@ export async function publishChapter(input: {
               endCodePoint: record.endCodePoint,
               designation: record.designation,
               reviewedMeaning: record.reviewedMeaning,
-              shownCompleteCurrentSources: [...record.shownCompleteCurrentSources],
-              inspectedCompleteCurrentSources: [...record.inspectedCompleteCurrentSources],
+              shownCompleteCurrentSources: shown.copy,
+              inspectedCompleteCurrentSources: inspected.copy,
+              shownSourcesHash: shown.hash,
+              inspectedSourcesHash: inspected.hash,
             };
           }),
         );

@@ -199,28 +199,19 @@ gating (exact by construction; coordinate with the reader-perf memoisation),
 or Hayden approves a flagged behaviour change that re-tries a never-snapshotted
 entity only when something touching it changed, validated by a run comparison.
 
-**`reviewed_identity_occurrences` copies the chapter's source list onto every
-row.** `shown_complete_current_sources` holds one distinct value per chapter,
-8–14 KB per row and about 95% of the row. Run f: 912 rows, 11 MB, about
-1.9 GB projected at 1,430 chapters. `inspected_complete_current_sources` is
-`[]` on every run f row. The schema change: a content-addressed
-`knowledge.reviewed_identity_source_sets (id, book_id, sources_hash unique per
-book, sources jsonb)` table. The two jsonb columns become foreign keys, and
-the source lists stay jsonb so reads return the same key and element order.
-Readers: `identity-context-data.ts` (`loadReviewedIdentityContextForCandidates`
-via `getTableColumns`, and `loadLatestDistinctions`), the
-`inspect_prior_target` tool result in `identity-review-comparisons.ts`, which
-is model-facing and must stay byte-identical, `audit/database-inspector.ts`
-(`select *`), `audit/identity-batched-cli.ts` (raw SQL), and the writer in
-`ingest.ts`. Migration risks:
-- The backfill rewrites the whole table.
-- Dropped columns keep their space until the table is rewritten.
-- `identity-context-data.ts` is part of the identity-review context
-  fingerprint, so its caches rotate.
-- Revised distinction rows carry their own copy in
-  `candidate_binding.judgmentContext`.
-*Done when:* the migration ships with a test that shows the tool result and
-audit output byte-identical before and after on a run's rows.
+**The identity occurrence ledger keeps its old per-row source columns.**
+`agent/source-sets` moved the complete-source lists to the content-addressed
+`reviewed_identity_source_sets` table (see the
+[December 6 entry](./project-history.md#december-6-content-addressed-identity-source-lists-agentsource-sets)).
+`shown_complete_current_sources` and `inspected_complete_current_sources`
+stay, nullable, because `IDENTITY_SOURCE_SETS=0` still writes them and
+readers fall back to them. A migrated database holds the cleared copies as
+dead TOAST until VACUUM, and its heap until a rewrite. Revised distinction
+rows still carry their own lists in `candidate_binding.judgmentContext`
+(none in run f; 17 of 6,704 in the legacy database).
+*Done when:* Hayden retires the `0` arm. Then one migration drops both
+columns, the flag and the reader fallback, and the operator runs
+`VACUUM FULL knowledge.reviewed_identity_occurrences` in a quiet window.
 
 **The historian's semantic probe scans every eligible document.** It
 computes cosine distance for every eligible `search_documents` row, every

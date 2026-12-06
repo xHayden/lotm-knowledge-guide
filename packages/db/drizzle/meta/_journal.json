@@ -281,6 +281,13 @@
       "when": 1796530902961,
       "tag": "20261206042142_drop_unused_embedding_hnsw",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796534582701,
+      "tag": "20261206052302_reviewed_identity_source_sets",
+      "breakpoints": true
     }
   ]
 }

@@ -132,6 +132,11 @@ const environmentSchema = z.object({
   // operational Chapter N-1 context. "0" preserves the old request and
   // publication behavior for A/B; MODEL_AUDIT does not control this ledger.
   IDENTITY_REVIEW_PERSISTENT_CONTEXT: z.enum(["0", "1"]).optional(),
+  // Storage only: write each chapter's identity complete-source lists once to
+  // reviewed_identity_source_sets and reference them by content hash from
+  // reviewed_identity_occurrences. Readers return identical bytes from either
+  // form, so no request changes. "0" restores the per-row copies.
+  IDENTITY_SOURCE_SETS: z.enum(["0", "1"]).optional(),
   // Resolve contextual mentions without admitting them as reusable names.
   // "0" restores the comparison owner's former naming contract.
   IDENTITY_REVIEW_DESIGNATION_SCOPE: z.enum(["0", "1"]).optional(),

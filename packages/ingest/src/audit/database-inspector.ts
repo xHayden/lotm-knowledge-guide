@@ -31,6 +31,14 @@ import {
 } from "drizzle-orm";
 import type { IngestionConfig } from "../config";
 import { sha256 } from "../lib/hash";
+import {
+  reviewedIdentityInspectedSourceSet,
+  reviewedIdentityInspectedSourceSetJoin,
+  reviewedIdentityOccurrenceColumns,
+  reviewedIdentityShownSourceSet,
+  reviewedIdentityShownSourceSetJoin,
+  type ReviewedIdentityOccurrenceRow,
+} from "../pipeline/identity-context-data";
 import { auditEntityResolution } from "./entity-resolution";
 
 function edgeKey(
@@ -50,7 +58,7 @@ function objectRecord(value: unknown) {
 }
 
 const identityHistoryDisplayLimit = 100;
-type IdentityOccurrence = typeof reviewedIdentityOccurrences.$inferSelect;
+type IdentityOccurrence = Omit<ReviewedIdentityOccurrenceRow, "sourceBlockText">;
 type IdentityDistinction = typeof reviewedIdentityDistinctions.$inferSelect;
 type IdentityDuplicate = typeof reviewedIdentityDuplicates.$inferSelect;
 type SourceIntegrity = { valid: boolean; gaps: string[] };
@@ -170,9 +178,12 @@ export function projectReviewedIdentityHistory(input: {
   };
 }
 
-async function loadReviewedIdentityHistory(db: Database, scope: ReaderScope, rawEntityId: string) {
+export async function loadReviewedIdentityHistory(db: Database, scope: ReaderScope, rawEntityId: string) {
   const [occurrences, distinctions, duplicates] = await Promise.all([
-    db.select().from(reviewedIdentityOccurrences).where(and(
+    db.select(reviewedIdentityOccurrenceColumns()).from(reviewedIdentityOccurrences)
+      .leftJoin(reviewedIdentityShownSourceSet, reviewedIdentityShownSourceSetJoin)
+      .leftJoin(reviewedIdentityInspectedSourceSet, reviewedIdentityInspectedSourceSetJoin)
+      .where(and(
       eq(reviewedIdentityOccurrences.bookId, scope.bookId),
       eq(reviewedIdentityOccurrences.entityId, rawEntityId),
       lte(reviewedIdentityOccurrences.visibleFromChapter, scope.chapter),
@@ -198,7 +209,11 @@ async function loadReviewedIdentityHistory(db: Database, scope: ReaderScope, raw
   const originIds = [...distinctions.slice(0, identityHistoryDisplayLimit),
     ...duplicates.slice(0, identityHistoryDisplayLimit)].map((row) => row.originOccurrenceId);
   const missingOriginIds = originIds.filter((id) => !occurrences.some((row) => row.id === id));
-  const origins = missingOriginIds.length ? await db.select().from(reviewedIdentityOccurrences).where(and(
+  const origins = missingOriginIds.length ? await db.select(reviewedIdentityOccurrenceColumns())
+    .from(reviewedIdentityOccurrences)
+    .leftJoin(reviewedIdentityShownSourceSet, reviewedIdentityShownSourceSetJoin)
+    .leftJoin(reviewedIdentityInspectedSourceSet, reviewedIdentityInspectedSourceSetJoin)
+    .where(and(
     eq(reviewedIdentityOccurrences.bookId, scope.bookId),
     lte(reviewedIdentityOccurrences.visibleFromChapter, scope.chapter),
     inArray(reviewedIdentityOccurrences.id, missingOriginIds),

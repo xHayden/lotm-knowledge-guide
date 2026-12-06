@@ -1,6 +1,72 @@
-import { books, documents, entities, ingestionRuns, reviewedIdentityDistinctions, reviewedIdentityOccurrences, sourceBlocks, type Database } from "@lotm/db";
-import { and, eq, getTableColumns, inArray, lte, or, sql } from "drizzle-orm";
+import { books, documents, entities, ingestionRuns, reviewedIdentityDistinctions, reviewedIdentityOccurrences,
+  reviewedIdentitySourceSets, sourceBlocks, type Database } from "@lotm/db";
+import { and, eq, getTableColumns, inArray, lte, or, sql, type AnyColumn } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
+
+type SourceList = NonNullable<typeof reviewedIdentityOccurrences.$inferSelect["shownCompleteCurrentSources"]>;
+
+/** Join targets for an occurrence's two source lists (see the schema note). */
+export const reviewedIdentityShownSourceSet = alias(reviewedIdentitySourceSets, "shown_source_set");
+export const reviewedIdentityInspectedSourceSet = alias(reviewedIdentitySourceSets, "inspected_source_set");
+export const reviewedIdentityShownSourceSetJoin = and(
+  eq(reviewedIdentityShownSourceSet.bookId, reviewedIdentityOccurrences.bookId),
+  eq(reviewedIdentityShownSourceSet.sourcesHash, reviewedIdentityOccurrences.shownSourcesHash));
+export const reviewedIdentityInspectedSourceSetJoin = and(
+  eq(reviewedIdentityInspectedSourceSet.bookId, reviewedIdentityOccurrences.bookId),
+  eq(reviewedIdentityInspectedSourceSet.sourcesHash, reviewedIdentityOccurrences.inspectedSourcesHash));
+
+// Decoded by the copy column's own mapper, exactly as a direct column read was.
+const sourceList = (setSources: AnyColumn, copy: typeof reviewedIdentityOccurrences.shownCompleteCurrentSources |
+  typeof reviewedIdentityOccurrences.inspectedCompleteCurrentSources, name: string) =>
+  sql`coalesce(${setSources}, ${copy})`
+    .mapWith((value: unknown) => copy.mapFromDriverValue(value) as SourceList).as(name);
+
+/**
+ * Occurrence columns exactly as the per-row copies returned them: each source
+ * list comes from its shared set when the row holds a hash, else from the
+ * row's own copy (the schema allows exactly one). The hashes are storage
+ * detail and are not returned, so callers and model-facing projections see
+ * the same keys, order and jsonb bytes in both storage forms. Use with both
+ * left joins above.
+ */
+export function reviewedIdentityOccurrenceColumns() {
+  const { shownSourcesHash: _shown, inspectedSourcesHash: _inspected, ...columns } =
+    getTableColumns(reviewedIdentityOccurrences);
+  return {
+    ...columns,
+    shownCompleteCurrentSources: sourceList(reviewedIdentityShownSourceSet.sources,
+      columns.shownCompleteCurrentSources, "shown_complete_current_sources"),
+    inspectedCompleteCurrentSources: sourceList(reviewedIdentityInspectedSourceSet.sources,
+      columns.inspectedCompleteCurrentSources, "inspected_complete_current_sources"),
+  };
+}
+
+/**
+ * Store each distinct source list once per book and return its content
+ * address, in input order. Postgres computes the address from the stored
+ * jsonb's canonical text, as the backfill migration did, so equal lists share
+ * one row across chapters, retries and both writers.
+ */
+export async function storeReviewedIdentitySourceSets(
+  db: Pick<Database, "execute">,
+  bookId: string,
+  lists: readonly (readonly SourceList[number][])[],
+): Promise<string[]> {
+  if (lists.length === 0) return [];
+  const rows = await db.execute<{ sources_hash: string }>(sql`
+    with input as (
+      select ordinality, value as sources,
+        encode(sha256(convert_to(value::text, 'UTF8')), 'hex') as sources_hash
+      from jsonb_array_elements(${JSON.stringify(lists)}::jsonb) with ordinality
+    ), stored as (
+      insert into ${reviewedIdentitySourceSets} (book_id, sources_hash, sources)
+      select distinct on (sources_hash) ${bookId}::uuid, sources_hash, sources from input
+      on conflict (book_id, sources_hash) do nothing
+    )
+    select sources_hash from input order by ordinality`);
+  return [...rows].map((row) => row.sources_hash);
+}
 
 const distinctionJudgmentSourceSchema = z.object({
   sourceBlockId: z.string().min(1),
@@ -39,7 +105,12 @@ type Input = {
   entityIds: readonly string[];
   memberEntityIdsByCandidateId: ReadonlyMap<string, readonly string[]>;
 };
-export type ReviewedIdentityOccurrenceRow = typeof reviewedIdentityOccurrences.$inferSelect & { sourceBlockText: string };
+export type ReviewedIdentityOccurrenceRow = Omit<typeof reviewedIdentityOccurrences.$inferSelect,
+  "shownSourcesHash" | "inspectedSourcesHash" | "shownCompleteCurrentSources" | "inspectedCompleteCurrentSources"> & {
+  shownCompleteCurrentSources: SourceList;
+  inspectedCompleteCurrentSources: SourceList;
+  sourceBlockText: string;
+};
 type Entry = { availability: "recorded" | "legacy_unavailable"; occurrenceCount: number; origin: ReviewedIdentityOccurrenceRow | null; latest: ReviewedIdentityOccurrenceRow | null };
 
 /** Private, chapter-gated operational history, never a binding identity rule. */
@@ -91,7 +162,7 @@ export async function loadReviewedIdentityContextForCandidates(db: Database, inp
     memberIds.map((id) => sql`when ${id}::uuid then ${keyByMemberId.get(id)!}`), sql` `,
   )} end`;
   const rankedOccurrences = db.select({
-    ...getTableColumns(occurrence), sourceBlockText: sql<string>`${sourceBlocks.exactText}`.as("source_block_text"),
+    ...reviewedIdentityOccurrenceColumns(), sourceBlockText: sql<string>`${sourceBlocks.exactText}`.as("source_block_text"),
     componentKey: componentCase.as("component_key"),
     occurrenceCount: sql<number>`count(*) over (partition by ${componentCase})`.as("occurrence_count"),
     originRank: sql<number>`row_number() over (partition by ${componentCase} order by ${occurrence.visibleFromChapter} asc, ${sourceBlocks.order} asc, ${occurrence.startCodePoint} asc, ${occurrence.id} asc)`.as("origin_rank"),
@@ -100,6 +171,8 @@ export async function loadReviewedIdentityContextForCandidates(db: Database, inp
     .innerJoin(ingestionRuns, eq(ingestionRuns.id, occurrence.ingestionRunId))
     .innerJoin(documents, eq(documents.id, occurrence.sourceDocumentId))
     .innerJoin(sourceBlocks, eq(sourceBlocks.id, occurrence.sourceBlockId))
+    .leftJoin(reviewedIdentityShownSourceSet, reviewedIdentityShownSourceSetJoin)
+    .leftJoin(reviewedIdentityInspectedSourceSet, reviewedIdentityInspectedSourceSetJoin)
     .where(and(eq(occurrence.bookId, input.bookId), inArray(occurrence.entityId, memberIds),
       lte(occurrence.visibleFromChapter, input.boundaryChapter),
       eq(ingestionRuns.bookId, input.bookId), eq(ingestionRuns.chapter, occurrence.visibleFromChapter),
@@ -166,6 +239,7 @@ export async function loadReviewedIdentityContextForCandidates(db: Database, inp
 async function loadLatestDistinctions(db: Database, input: Input, memberIds: readonly string[]) {
   const distinction = reviewedIdentityDistinctions;
   const occurrence = reviewedIdentityOccurrences;
+  const sources = reviewedIdentityOccurrenceColumns();
   const ranked = db.select({
     ...getTableColumns(distinction), currentMeaning: occurrence.reviewedMeaning,
     originOccurrenceCandidateId: occurrence.candidateId,
@@ -175,8 +249,8 @@ async function loadLatestDistinctions(db: Database, input: Input, memberIds: rea
     originExactTextHash: occurrence.exactTextHash,
     originStartCodePoint: occurrence.startCodePoint,
     originEndCodePoint: occurrence.endCodePoint,
-    shownCompleteCurrentSources: occurrence.shownCompleteCurrentSources,
-    inspectedCompleteCurrentSources: occurrence.inspectedCompleteCurrentSources,
+    shownCompleteCurrentSources: sources.shownCompleteCurrentSources,
+    inspectedCompleteCurrentSources: sources.inspectedCompleteCurrentSources,
     sourceBlockOrder: sourceBlocks.order,
     rawPairRank: sql<number>`row_number() over (partition by ${distinction.leftEntityId}, ${distinction.rightEntityId} order by ${distinction.visibleFromChapter} desc, ${sourceBlocks.order} desc, ${occurrence.startCodePoint} desc, ${distinction.comparisonIndex} desc, ${distinction.id} desc)`.as("raw_pair_rank"),
   }).from(distinction)
@@ -184,6 +258,8 @@ async function loadLatestDistinctions(db: Database, input: Input, memberIds: rea
     .innerJoin(ingestionRuns, eq(ingestionRuns.id, distinction.ingestionRunId))
     .innerJoin(documents, eq(documents.id, occurrence.sourceDocumentId))
     .innerJoin(sourceBlocks, eq(sourceBlocks.id, occurrence.sourceBlockId))
+    .leftJoin(reviewedIdentityShownSourceSet, reviewedIdentityShownSourceSetJoin)
+    .leftJoin(reviewedIdentityInspectedSourceSet, reviewedIdentityInspectedSourceSetJoin)
     .where(and(eq(distinction.bookId, input.bookId),
       inArray(distinction.leftEntityId, memberIds),
       inArray(distinction.rightEntityId, memberIds),
