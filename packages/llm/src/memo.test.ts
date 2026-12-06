@@ -801,6 +801,11 @@ describe("answer comparison and stream capture", () => {
     const withCall = (id: string) => JSON.stringify({ id, choices: [{ message: { role: "assistant", content: null,
       tool_calls: [{ id, type: "function", function: { name: "lookup", arguments: '{"query":"lantern"}' } }] }, finish_reason: "tool_calls" }] });
     expect(fingerprint(withCall("call-1"))).toBe(fingerprint(withCall("call-2")));
+    // Ollama mints `call_` plus 8 random characters per call; the December 6 memo study miscounted on it.
+    const ollamaCall = (id: string, query: string) => JSON.stringify({ message: { role: "assistant", content: "",
+      tool_calls: [{ id, function: { index: 0, name: "lookup", arguments: { query } } }] }, done_reason: "stop" });
+    expect(fingerprint(ollamaCall("call_ab12cd34", "lantern"))).toBe(fingerprint(ollamaCall("call_zz98yy76", "lantern")));
+    expect(fingerprint(ollamaCall("call_ab12cd34", "lantern"))).not.toBe(fingerprint(ollamaCall("call_ab12cd34", "harbor")));
     expect(fingerprint(JSON.stringify(chatReply("same", { created_at: "2026-02-02T00:00:00Z", total_duration: 9 }))))
       .toBe(fingerprint(JSON.stringify(chatReply("same"))));
     expect(fingerprint(JSON.stringify(chatReply("same")))).not.toBe(fingerprint(JSON.stringify(chatReply("other"))));

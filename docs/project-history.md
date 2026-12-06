@@ -1469,14 +1469,21 @@ records lack runtime identity, so these keys reduce to endpoint and body.
     cache had already served 30 component reviews and 136 naming answers from
     the killed session.
   - Masking UUIDs and timestamps found no further matches in any resume.
-- **Same bytes do not mean the same answer:**
+- **Same bytes gave the same local answer; the Gateway differed** (corrected
+  December 6, see below):
+  - Across lineages, local component review gave the same answer on all 114
+    (run e) and all 16 (run f) byte-identical requests: content, thinking,
+    tool-call names and arguments, and finish reason. Each pair also had the
+    same prompt-cache state. A first count of 57 of 114 and 8 of 16 compared
+    whole messages, and every mismatch was a tool call that differed only in
+    the random `id` Ollama gives each call.
   - In two September Gateway resumes, the memo would have served 1 and 3
-    identity reviews from byte-identical requests. All 4 recorded answers
-    differed from the live ones.
-  - Across lineages, local component review gave the same answer on only 57
-    of 114 (run e) and 8 of 16 (run f) byte-identical requests.
-  - Serving a recorded answer is therefore a choice to keep the killed run's
-    decision, not a reproduction.
+    identity reviews from byte-identical requests. Two of those live calls
+    returned an HTTP quota error, not an answer. The other 2, and the retry
+    after the second error, all chose a different tool argument or tool than
+    the recorded answer.
+  - Serving a recorded Gateway answer is therefore a choice to keep the killed
+    run's decision, not a reproduction.
 - **Repeats within a session:** run e had 4,136 requests and 4,135 distinct
   keys (1 entity-digest repeat with an identical answer). Run f had 3,916 of
   3,916 distinct, and run g (live, read only) 3,060 of 3,060. Slots almost never
@@ -2672,13 +2679,14 @@ decode acceleration could cut the book's roughly 940 decode GPU-hours.
   on earlier traffic.
   - Inkling verifies at most 8 rows on a row-stable kernel
     (`shortTargetRows = 8`), so its greedy output does not depend on the
-    depth. That does not make it deterministic across server states: across
-    run lineages, local component review gave the same answer to only 57 of
-    114 (run e) and 8 of 16 (run f) byte-identical requests (memo study,
-    above). Prefix-cache state changes prefill chunking, and inkling's results
-    depend on batch width. Its repeats are identical only from the same cache
-    state. (The memo study's 57 of 114 may share the tool-call-id artifact
-    found in the PR #20056 check; it is being re-checked.)
+    depth. Measured: across run lineages, local component review gave the
+    same answer on all 114 (run e) and 16 (run f) byte-identical requests
+    once Ollama's random tool-call id is excluded, and stock cold equalled
+    warm on 40 of 40 in the PR #20056 check. (An earlier version of this
+    entry said "57 of 114" and "identical only from the same cache state";
+    both came from the tool-call id.) Inkling's results do depend on batch
+    width, so a runtime change that splits prefill differently can still move
+    them: the PR build differed from stock on 14 of 40.
   - gemma4:31b-mlx verifies up to 22 rows with no row-stable path. Its greedy
     output can therefore plausibly change with timing and history. This is a
     hypothesis, not yet tested.

@@ -52,8 +52,19 @@ export function inspectTrainingResponse(raw: string | undefined, status: number 
   return { representation, reasons, transport: response.transport, inputTokens: response.inputTokens ?? null, outputTokens: response.outputTokens ?? null,
     // Provider metadata and auxiliary reasoning are not portable assistant targets.
     // The complete raw response remains available under the candidate's responseHash.
-    doneReason: response.doneReason ?? null, assistantHash: auditHash(JSON.stringify({ role: message.role, content: message.content, tool_calls: message.tool_calls })),
+    doneReason: response.doneReason ?? null, assistantHash: auditHash(JSON.stringify({ role: message.role, content: message.content, tool_calls: withoutCallIds(message.tool_calls) })),
     hasThinking: Boolean(message.thinking || message.reasoning || message.reasoning_details), toolCallCount: message.tool_calls?.length ?? 0 };
+}
+
+// Ollama and the Gateway mint a random id for every tool call (Ollama: `call_`
+// plus 8 characters). It is server metadata, not model output, so two equal
+// answers must hash equal. All other call fields are kept.
+function withoutCallIds(calls: unknown[] | undefined) {
+  return calls?.map((call) => {
+    if (call === null || typeof call !== "object" || Array.isArray(call)) return call;
+    const { id: _id, ...rest } = call as Record<string, unknown>;
+    return rest;
+  });
 }
 
 export function trainingStateHash(body: string) {

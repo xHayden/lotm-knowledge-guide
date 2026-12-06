@@ -41,6 +41,18 @@ describe("training-data mechanical triage", { timeout: 30_000 }, () => {
     expect(inspectTrainingResponse(enriched, 200, true).assistantHash).toBe(inspectTrainingResponse(raw, 200, true).assistantHash);
     expect(inspectTrainingResponse(enriched, 200, true).hasThinking).toBe(true);
   });
+  it("hashes equal tool-call answers equally whatever random call id the server minted", () => {
+    const ollama = (id: string, args: object) => JSON.stringify({ message: { role: "assistant", content: "",
+      tool_calls: [{ id, function: { index: 0, name: "inspect_source", arguments: args } }] }, done_reason: "stop" });
+    const first = inspectTrainingResponse(ollama("call_ab12cd34", { block: 3 }), 200, true).assistantHash;
+    expect(inspectTrainingResponse(ollama("call_zz98yy76", { block: 3 }), 200, true).assistantHash).toBe(first);
+    expect(inspectTrainingResponse(ollama("call_ab12cd34", { block: 4 }), 200, true).assistantHash).not.toBe(first);
+    const gateway = (id: string, name: string) => JSON.stringify({ choices: [{ finish_reason: "tool_calls", message: { role: "assistant",
+      content: null, tool_calls: [{ id, type: "function", function: { name, arguments: "{}" } }] } }] });
+    const gatewayHash = inspectTrainingResponse(gateway("call_0123456789abcdefghijklmn", "inspect"), 200, true).assistantHash;
+    expect(inspectTrainingResponse(gateway("call_nmlkjihgfedcba9876543210", "inspect"), 200, true).assistantHash).toBe(gatewayHash);
+    expect(inspectTrainingResponse(gateway("call_0123456789abcdefghijklmn", "search"), 200, true).assistantHash).not.toBe(gatewayHash);
+  });
   it("groups model/seed retries but retains exact prompt, tool, and key ordering", () => {
     const base = { model: "one", messages: [{ role: "user", content: "source" }], tools: [{ a: 1, b: 2 }], options: { seed: 42 } };
     const fingerprint = trainingStateHash(JSON.stringify(base));

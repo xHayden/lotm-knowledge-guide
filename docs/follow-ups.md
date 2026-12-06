@@ -652,8 +652,10 @@ no-draft variant never flips, drafting is the cause on that model. On
 inkling, varying draft state left output bytes identical in 40 of 40 cold
 and warm pairs (PR #20056 check, once Ollama's random tool-call `id` is
 excluded from the comparison). The memo study's 57 of 114 cross-lineage
-mismatch is being re-checked for the same artifact. Keep the three-repeat
-rule until then. The prepared check is
+mismatch was the same artifact: 114 of 114 and 16 of 16 match with the id
+excluded. The three-repeat rule stays: it is the working agreement's rule,
+gemma4's flips are real, and a runtime change still moves inkling's answers
+(the PR #20056 build differed from stock on 14 of 40). The prepared check is
 `gemma4-flip-cause-20261206` (about 65 GPU-minutes); it needs a no-draft
 manifest installed beside the default model, with no weight copy. Record the
 result in the model-default decision.

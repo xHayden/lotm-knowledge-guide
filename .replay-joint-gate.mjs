@@ -850,7 +850,11 @@ async function run(keys, { dry, runs, armName, extraCases }) {
     for (const result of results) {
       const verdicts = result.runs.map((r) => r.verdict);
       const stable = new Set(
-        result.runs.map((r) => JSON.stringify(r.parsed)),
+        // Ollama mints a random id per tool call; it is not part of the answer.
+        result.runs.map((r) => JSON.stringify(r.parsed, (key, value) =>
+          key === "toolCalls" && Array.isArray(value)
+            ? value.map(({ id: _id, ...call }) => call)
+            : value)),
       ).size === 1;
       const converged = verdicts.every((verdict) =>
         verdict.startsWith("PASS"),
