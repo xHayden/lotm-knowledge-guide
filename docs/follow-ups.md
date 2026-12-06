@@ -383,23 +383,6 @@ accepts.
 *Done when:* a long run measures the probe's share of book time. Adopt inline
 storage if that share exceeds 1%.
 
-**Two always-on suites still reach whatever `DATABASE_URL` names.** Every
-opt-in suite opens its database through one guard
-(`@lotm/db/test-support/live-database`): name, local endpoint, no query
-string, and no row outside the seeded books and administrators. The one
-exception is `search-pages.property.test.ts`, which reads a corpus clone and
-so applies only the guard's URL checks. But
-`src/lib/chats.db.test.ts` runs whenever a database answers. It writes chats
-for the first book it finds and deletes them afterwards, so with the default
-URL it writes to the live `postgres` database. `mention-patterns.property.test.ts`
-connects the same way but reads no table: it only evaluates regexes in
-Postgres. Left alone because neither is opt-in. The guard allows a migrated
-scratch database's seeded book row, but it refuses a database holding any
-other app row, so the chat suite's own rows must stay inside a rolled-back
-fixture.
-*Done when:* both are opt-in through the shared guard, with the chat suite
-creating its book inside its own rolled-back fixture.
-
 **The lexical name lanes have no total order.** `search_prior_entities`
 orders the exact-designation lane and the substring lane by
 `visible_from_chapter` only, and the final card sort falls back to that SQL
@@ -529,7 +512,15 @@ before it becomes the default.
   by the signed `lotm-auth-next` cookie (sameSite lax — a magic-link click is
   a cross-site top-level navigation, so strict would never be sent).
 - The chat ownership boundary and the two-question resume race are pinned by
-  `src/lib/chats.db.test.ts` against the real database.
+  `src/lib/chats.db.test.ts`. It is opt-in (`CHATS_TEST_DATABASE_URL`, a
+  migrated local scratch database) through the shared guard
+  (`@lotm/db/test-support/live-database`), which refuses the live and run
+  databases before any write. Its rows are committed and then deleted, not
+  rolled back; the file header says why. Its race case now opens both
+  sessions first: before that, it still passed 5 of 5 runs with the row lock
+  removed. `mention-patterns.property.test.ts` runs its Postgres check only
+  under `RETRIEVAL_ORDER_TEST_DATABASE`. No always-on suite connects to a
+  database now.
 - Timestamp column helpers are shared (`packages/db/src/schema/helpers.ts`).
 
 ## Architecture research leads not yet started (December 6)
