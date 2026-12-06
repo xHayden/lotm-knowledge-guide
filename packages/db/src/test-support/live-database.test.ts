@@ -95,6 +95,25 @@ describe("opt-in test database URLs", () => {
     }
   });
 
+  // postgres.js sends unknown query parameters as startup parameters, so
+  // `?database=` would connect to a database the path check never saw.
+  it.each(["?database=postgres", "?options=-c%20search_path%3Dknowledge", "?"])(
+    "refuses a URL with a query string (%s), in a complete URL and in a base URL",
+    (query) => {
+      const scratch = base.replace(/\/postgres$/u, "/lotm_agent_scratch");
+      for (const check of [() => checkedLocalTestDatabaseUrl(`${scratch}${query}`),
+        () => localTestDatabaseUrl("lotm_agent_scratch", `${base}${query}`)]) {
+        let message = "";
+        try {
+          check();
+        } catch (error) {
+          message = (error as Error).message;
+        }
+        expect(message).toBe("TEST_DATABASE_REFUSED: the database URL has a query string");
+      }
+    },
+  );
+
   it("never echoes an unparsable value, which may carry a password", () => {
     const secret = "invented-secret";
     for (const value of [`${secret}`, `postgresql://u:${secret}@`, `//u:${secret}@127.0.0.1/x`]) {
@@ -115,6 +134,45 @@ describe("opt-in test database URLs", () => {
     }
     expect(message).not.toContain(secret);
   });
+});
+
+describe("opt-in test database content check (catalog-driven)", () => {
+  // A stand-in connection: the database name, the app tables the catalog
+  // lists, and which of them hold a row.
+  function fakeConnection(tables: string[], held: string[]) {
+    const statements: string[] = [];
+    const unsafe = async (statement: string) => {
+      statements.push(statement);
+      if (statement.includes("current_database()")) return [{ name: "lotm_agent_scratch" }];
+      if (statement.includes("pg_catalog.pg_class")) return tables.map((relation) => ({ relation }));
+      const relation = /from (\S+)\) as held$/u.exec(statement)?.[1];
+      return [{ held: held.includes(relation ?? "") }];
+    };
+    return { sql: { unsafe } as unknown as Parameters<typeof assertScratchDatabase>[0], statements };
+  }
+  const tables = ["knowledge.ingestion_runs", "knowledge.model_versions", "reader.accounts", "reader.admin_emails",
+    "source.books", "source.documents"];
+
+  it("lists every table of the source, knowledge and reader schemas from the catalog", async () => {
+    const { sql, statements } = fakeConnection(tables, []);
+    await expect(assertScratchDatabase(sql)).resolves.toBeUndefined();
+    expect(statements[1]).toMatch(/n\.nspname in \('source', 'knowledge', 'reader'\) and c\.relkind in \('r', 'p'\)/u);
+  });
+
+  it("allows rows only in the seeded books and administrators", async () => {
+    await expect(assertScratchDatabase(fakeConnection(tables, ["source.books", "reader.admin_emails"]).sql))
+      .resolves.toBeUndefined();
+  });
+
+  // A fresh or just-started run database holds run bookkeeping before any knowledge.
+  it.each(["knowledge.ingestion_runs", "knowledge.model_versions", "reader.accounts", "source.documents"])(
+    "refuses a database with a row in %s",
+    async (table) => {
+      await expect(assertScratchDatabase(fakeConnection(tables, ["source.books", table]).sql)).rejects.toThrow(
+        `TEST_DATABASE_REFUSED: lotm_agent_scratch already holds rows in ${table}`,
+      );
+    },
+  );
 });
 
 // Opt-in: RETRIEVAL_ORDER_TEST_DATABASE names a migrated local scratch
@@ -140,6 +198,30 @@ describe.skipIf(!scratch)("opt-in test database content check (live)", () => {
             values (${bookId}, 1, 'invented-1', 'chapter', 1, ${"0".repeat(64)}, 'An invented line.', 'parsed')`;
           await expect(assertScratchDatabase(sql)).rejects.toThrow(
             `TEST_DATABASE_REFUSED: ${scratch} already holds rows in source.documents`,
+          );
+          throw rollback;
+        }),
+      ).rejects.toBe(rollback);
+      await expect(assertScratchDatabase(connection)).resolves.toBeUndefined();
+    } finally {
+      await connection.end();
+    }
+  });
+
+  it("accepts the seeded administrators and refuses run bookkeeping without any knowledge", async () => {
+    const { connection } = await openScratchDatabase(
+      localTestDatabaseUrl(scratch!, process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl),
+    );
+    const rollback = new Error("EXPECTED_GUARD_FIXTURE_ROLLBACK");
+    try {
+      await expect(
+        connection.begin(async (sql) => {
+          await sql`insert into reader.admin_emails (email) values (${`guard-${randomUUID()}@example.invalid`})`;
+          await expect(assertScratchDatabase(sql)).resolves.toBeUndefined();
+          await sql`insert into knowledge.model_versions (role, provider, model_tag, configuration_hash)
+            values ('extraction', 'fixture', ${`guard-${randomUUID()}`}, 'invented')`;
+          await expect(assertScratchDatabase(sql)).rejects.toThrow(
+            `TEST_DATABASE_REFUSED: ${scratch} already holds rows in knowledge.model_versions`,
           );
           throw rollback;
         }),

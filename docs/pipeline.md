@@ -730,7 +730,9 @@ The meaning-reference review (`IDENTITY_MEANING_REFERENCE_REVIEW`), a second
 pair router selected by names inside window meanings, failed its dev battery
 and was removed. Its record is in the project history (December 6) and on
 `exp/meaning-router`; the last `phase3-scale-fixes` commit with the code is
-`55e28f0`.
+`55e28f0`. Config refuses the flag set to anything but unset or `0`
+(`REMOVED_FLAGS` in `packages/ingest/src/config.ts`), so a resumed run's env
+cannot carry it silently.
 
 ##### Batched joint gate (`.replay-batched-gate.mjs`)
 
@@ -1201,7 +1203,8 @@ reasoning turn checks ownership), so neither is a replacement.
 Reviewing all relationships of one ordered endpoint pair as one edge component
 (`COMPONENT_REVIEW_EDGE_GROUPS`) was rejected on the December 5 inkling replay
 and removed. Its record is in the project history (queue 7); the last
-`phase3-scale-fixes` commit with the code is `55e28f0`.
+`phase3-scale-fixes` commit with the code is `55e28f0`. Config refuses the
+flag set to anything but unset or `0` (`REMOVED_FLAGS`).
 
 `COMPONENT_REVIEW_CONTEXT_CACHE` (default on) keys the exact ordered source
 payload available to `get_component_source`, including target ±1 adjacent
@@ -2035,21 +2038,37 @@ launchd, `lockf`, `caffeinate`, `nice` and `pmset`. Usage:
 - **Preflight.** `preflight` is `{command, cwd?, env?, timeoutMinutes?, staleHours?}`.
   It is a dry check that must exit 0 **without the GPU**.
   - It runs outside the GPU lock, in its own process group, at `nice` 10. It is
-    killed at `timeoutMinutes` (default 10).
-  - Its environment is a launch's: the runner's PATH, the job's `env`, then the
-    preflight's `env`, `GPU_JOB_ID` and `GPU_JOB_PREFLIGHT=1`, but never
+    killed at `timeoutMinutes` (default 10, at most 1440; `add` refuses more, even
+    with `--force`, and `lint` reports it).
+  - Its environment starts from the process that runs it: at `add`, the caller's
+    shell; before a launch, the runner's. Only PATH comes from the runner (its
+    recorded `runner.path`, else the caller's). Then come the job's `env`, then
+    the preflight's `env`, `GPU_JOB_ID` and `GPU_JOB_PREFLIGHT=1`, but never
     `GPU_LOCK_HELD`. Harness lock-held variables in the job's `env` therefore
     apply, so pass `--no-wait` there too.
-  - `cwd` defaults to the job's.
+  - Credentials are stripped before the preflight's own `env` is applied: every
+    variable named `*_API_KEY`, `*_TOKEN` or `*_SECRET` (any case), and every
+    `AI_GATEWAY_*`, whether from the shell, the runner or the job's `env`. A
+    Gateway job's key therefore never reaches its preflight. Naming one in the
+    preflight's own `env` is the explicit opt-in. Stripping covers the
+    environment only: a command that loads `.env.local` (the ingest config does)
+    refills unset variables from that file, and the provider selector
+    (`LLM_CHAT_PROVIDER`) is not stripped. Keep the dead-port convention below.
+  - `cwd` defaults to the job's. A missing `cwd` fails the preflight as
+    `cwd missing (<path>)`, without starting it.
+  - SIGINT, SIGTERM or SIGHUP while a preflight runs kills its process group, and
+    the process exits 130, 143 or 129.
   - The runner cannot enforce "no model calls". By convention, set
     `"OLLAMA_BASE_URL": "http://127.0.0.1:9"` (a dead port) in the preflight's `env`.
   - `add` runs it first and refuses on failure, printing the output's tail. Output
     goes to `logs/<id>.preflight.log`. `--no-preflight` skips this, with a note in
-    the record.
-  - Just before launch, the runner re-runs it if it last passed, or the job was
-    queued, more than `staleHours` ago. The default is `GPU_JOBS_PREFLIGHT_STALE_HOURS`,
-    or 6; `0` means before every launch. Worktrees, databases and env change while
-    a job waits.
+    the record; the runner then runs it before launch.
+  - Just before launch, the runner runs it again if it last passed more than
+    `staleHours` ago, and always if it never passed (`--no-preflight`). The default
+    is `GPU_JOBS_PREFLIGHT_STALE_HOURS`, or 6; `0` means before every launch.
+    Worktrees, databases and env change while a job waits. A pass the runner
+    records belongs to that queued record: a job queued again with `add --replace`
+    starts from its own `add` result.
   - A failure moves the job to `failed/` with reason `preflight: …`. It is not a
     GPU attempt: `attempt` and `restarts` are unchanged and nothing was claimed.
     Dependents are skipped, and the runner moves on.
@@ -2228,8 +2247,12 @@ occurrence or distinction table reports the whole history that way.
 current context query, so use a checkout from before that migration.
 
 `--claims` lists every stored observation, relationship and structured-detail
-claim visible from Chapter N, plus each decision of the latest extraction run's
-component review (`semantic_validation` audit payload). Each row carries the
+claim visible from Chapter N, plus each component-review decision
+(`semantic_validation` audit payload) of the latest extraction run and of each
+run whose claims are listed. Every decision is one row named by its run
+(`extractionRunId`), and joins only its own run's claims, so a later blocked
+run's decisions never repeat an earlier run's claims; `coverage.reviewRuns`
+lists each run with its state. Each row carries the
 owner's reader slug and name, predicate, status (`published`, `retracted`,
 `superseded` from the latest adjudication; `accepted`/`rejected` for review
 decisions without a joined claim), decision, rationale and source block ID. The

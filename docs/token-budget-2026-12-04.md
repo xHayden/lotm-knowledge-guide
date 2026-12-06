@@ -106,7 +106,7 @@ pointer-output design.
 | Reader prose after ingestion | existing `READER_BOUNDARY_CONTENT=0` plus backfill |
 | Single-call component review | measured on Ch 6: 2–3× cheaper, but accepts wrong-owner claims; not a replacement (below) |
 | Blind ownership question as a review router | measured on Ch 6 (Luna): no variant routes well; parked (below) |
-| Edge components by ordered endpoint pair | `COMPONENT_REVIEW_EDGE_GROUPS=1`, default off; replay pending |
+| Edge components by ordered endpoint pair | `COMPONENT_REVIEW_EDGE_GROUPS=1`, default off; replay pending. *December 6:* rejected on the December 5 inkling replay and removed; see [project history, queue 7](./project-history.md#december-5-afternoon-queue-7-replays-of-the-refactor-branches) |
 | mustCompare capped at the cmp row limit | `IDENTITY_MUST_COMPARE_CAP`, default on (liveness fix; byte-identical below the cap) |
 | Chapter-prefix layout for naming | `IDENTITY_NAMING_CHAPTER_PREFIX=1`, default off; Luna changes headings beyond noise both ways; inkling replay queued |
 | Cap component-review working turns under think:low | `COMPONENT_REVIEW_TURN_BUDGET`, default on: 6,144 instead of 12,288; halves each thinking-loop stop (14 of 2,433 turns, all exact loops); recovery request byte-identical |

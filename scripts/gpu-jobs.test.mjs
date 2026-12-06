@@ -341,6 +341,100 @@ describe.skipIf(process.platform !== "darwin")("gpu-jobs", { timeout: 20_000 }, 
     expect(record("done", "stale").attempt).toBe(1);
   });
 
+  test("a job queued with --no-preflight runs its preflight before launch, however recently it was queued", async () => {
+    const failing = ["/bin/sh", "-c", 'echo "$GPU_JOB_ID" >> preflights.txt; exit 3'];
+    cli("add", "--no-preflight", manifest("unchecked", { preflight: { command: failing } }));
+    addJob("plain");
+    const { output } = await drain();
+    expect(order()).toEqual(["plain"]); // the unchecked job's command never ran
+    expect(record("failed", "unchecked")).toMatchObject({ reason: "preflight: exit 3" });
+    expect(record("failed", "unchecked").attempt).toBeUndefined();
+    expect(readFileSync(join(root, "preflights.txt"), "utf8").trim()).toBe("unchecked");
+    expect(output).toMatch(/unchecked preflight never passed; running it before launch/);
+  });
+
+  test("a job queued again with add --replace does not inherit the runner's earlier preflight pass", async () => {
+    writeFileSync(join(root, "ok"), "");
+    const preflight = { command: ["/bin/sh", "-c", 'echo "$GPU_JOB_ID" >> preflights.txt; test -f ok'] };
+    const fails = { preflight, command: ["/bin/sh", "-c", 'echo "$GPU_JOB_ID" >> order.txt; exit 3'] };
+    cli("add", "--no-preflight", manifest("again", fails));
+    runner(); // one runner throughout, so its in-memory passes persist
+    const failedWith = (pattern) => existsSync(join(jobsDir(), "failed", "again.json")) && pattern.test(record("failed", "again").reason ?? "");
+    await waitFor(() => failedWith(/^exit 3$/)); // its preflight passed in this runner, then the job failed
+    rmSync(join(root, "ok"));
+    cli("add", "--replace", "--no-preflight", manifest("again", fails));
+    await waitFor(() => failedWith(/^preflight: exit 1$/));
+    expect(order()).toEqual(["again"]); // only the first record launched
+    expect(readFileSync(join(root, "preflights.txt"), "utf8").trim().split("\n")).toEqual(["again", "again"]);
+  });
+
+  test("add refuses a preflight timeout above 24 h, even with --force, and lint reports one already queued", () => {
+    expect(addJob("a-day", { preflight: { command: ["true"], timeoutMinutes: 1440 } })).toMatch(/queued a-day .*preflight passed/);
+    for (const minutes of [1440.5, 35_792]) {
+      for (const flags of [[], ["--force"]]) {
+        expect(cliError("add", ...flags, manifest("too-long", { preflight: { command: ["true"], timeoutMinutes: minutes } })))
+          .toMatch(/preflight must be .*timeoutMinutes\?: > 0 and <= 1440/);
+      }
+    }
+    expect(existsSync(join(jobsDir(), "queued", "too-long.json"))).toBe(false);
+    rewrite("queued", "a-day", { preflight: { command: ["true"], timeoutMinutes: 35_792 } }); // as queued before the bound
+    const linted = spawnSync("node", [SCRIPT, "lint", "a-day"], { env, encoding: "utf8" });
+    expect(linted.status).toBe(1);
+    expect(linted.stdout).toBe("a-day: preflight timeoutMinutes 35792 is not > 0 and <= 1440\n");
+  });
+
+  test("a signal during add's preflight kills its process group and exits as the signal would", async () => {
+    for (const [signal, code] of [["SIGHUP", 129], ["SIGTERM", 143], ["SIGINT", 130]]) {
+      const pidPath = join(root, `bg-${signal}.pid`);
+      const hang = `sleep 30 & echo $! > '${pidPath}'; wait`;
+      const child = spawn("node", [SCRIPT, "add", manifest(`sig-${signal}`, { preflight: { command: ["/bin/sh", "-c", hang] } })],
+        { env, stdio: "ignore" });
+      cleanup.push(child);
+      const exited = new Promise((resolve) => child.once("exit", (exitCode, exitSignal) => resolve({ exitCode, exitSignal })));
+      await waitFor(() => existsSync(pidPath) && readFileSync(pidPath, "utf8").trim() !== "");
+      child.kill(signal);
+      expect(await exited).toEqual({ exitCode: code, exitSignal: null });
+      await waitFor(() => !alive(Number(readFileSync(pidPath, "utf8"))));
+      expect(existsSync(join(jobsDir(), "queued", `sig-${signal}.json`))).toBe(false);
+    }
+  });
+
+  test("a preflight never inherits API keys, tokens, secrets or AI_GATEWAY_* variables; the job still does", async () => {
+    Object.assign(env, { AI_GATEWAY_API_KEY: "shell-key", AI_GATEWAY_MODEL: "m", GITHUB_TOKEN: "t", COOKIE_SECRET: "s", KEPT: "kept" });
+    const jobEnv = { AI_GATEWAY_API_KEY: "job-key", OPENAI_API_KEY: "o", LLM_CHAT_PROVIDER: "vercel-ai-gateway" };
+    const dump = (file) => ["/bin/sh", "-c", `/usr/bin/env -0 > ${file}`];
+    const preflight = { command: dump("preflight-env"), env: { OPTED_IN_TOKEN: "explicit" }, staleHours: 0 };
+    const read = (file) => Object.fromEntries(readFileSync(join(root, file), "utf8").split("\0").filter(Boolean)
+      .map((entry) => [entry.slice(0, entry.indexOf("=")), entry.slice(entry.indexOf("=") + 1)]));
+    const credential = /(^|_)(API_KEY|TOKEN|SECRET)$|^AI_GATEWAY_/i;
+    const checkPreflight = () => {
+      const seen = read("preflight-env");
+      expect(Object.keys(seen).filter((name) => credential.test(name))).toEqual(["OPTED_IN_TOKEN"]); // only its own env's
+      expect(seen).toMatchObject({ OPTED_IN_TOKEN: "explicit", KEPT: "kept", LLM_CHAT_PROVIDER: "vercel-ai-gateway", GPU_JOB_PREFLIGHT: "1" });
+    };
+    addJob("keyed", { env: jobEnv, command: dump("job-env"), preflight }); // at add: the caller's shell plus the job env
+    checkPreflight();
+    rmSync(join(root, "preflight-env"));
+    await drain(); // before launch (staleHours 0): the runner's environment plus the job env
+    checkPreflight();
+    expect(read("job-env")).toMatchObject({ AI_GATEWAY_API_KEY: "job-key", OPENAI_API_KEY: "o", GITHUB_TOKEN: "t", COOKIE_SECRET: "s" });
+  });
+
+  test("a preflight whose cwd is gone reports a missing cwd, at add with --force and before launch", async () => {
+    const forced = spawnSync("node", [SCRIPT, "add", "--force", manifest("gone", { preflight: { command: ["true"], cwd: join(root, "gone") } })],
+      { env, encoding: "utf8" });
+    expect(forced.status).toBe(1);
+    expect(forced.stderr).toMatch(/gone: preflight cwd missing \(.*gone\); not queued/);
+    mkdirSync(join(root, "pre"));
+    addJob("moved", { preflight: { command: ["true"], cwd: join(root, "pre"), staleHours: 0 } });
+    rmSync(join(root, "pre"), { recursive: true });
+    await drain();
+    const moved = record("failed", "moved");
+    expect(moved.reason).toBe(`preflight: cwd missing (${join(root, "pre")})`);
+    expect(order()).toEqual([]);
+    expect(readFileSync(join(jobsDir(), "logs", "moved.preflight.log"), "utf8")).toMatch(/preflight cwd .*pre is missing; not run/);
+  });
+
   test("add --replace archives a failed or cancelled job, and refuses a queued, running or done one", async () => {
     addJob("broken", { command: ["/bin/sh", "-c", "exit 3"] });
     addJob("dropped");
