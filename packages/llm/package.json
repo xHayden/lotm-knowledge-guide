@@ -6,6 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./trail-store": "./src/trail-store.mjs",
+    "./trail-pack": "./src/trail-pack.ts",
     "./audit": "./src/audit.ts",
     "./audit-bundle": "./src/audit-bundle.ts"
   },

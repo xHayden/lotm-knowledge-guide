@@ -1,9 +1,10 @@
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { exportAuditBundle, listAuditSessions, reconstructAuditRequest, verifyAuditBundle } from "@lotm/llm/audit-bundle";
 import { modelAuditRoot } from "@lotm/llm/audit";
+import { packTrailSession, reindexTrailPacks, unpackTrailSession } from "@lotm/llm/trail-pack";
 import { auditTrainingData } from "./training-data";
 
 const workspace = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -30,19 +31,48 @@ async function privatePath(value: string) {
   return path;
 }
 
+/** Private outputs never land inside the live archive or the archive being read. */
+function outsideArchives(out: string, trail: string) {
+  for (const archive of new Set([modelAuditRoot, trail])) {
+    if (relative(archive, out) === "" || !relative(archive, out).startsWith("..")) throw new Error("AUDIT_EXPORT_OUTSIDE_LIVE_ARCHIVE_REQUIRED");
+  }
+}
+
 async function main() {
   const { values } = parseArgs({ args: process.argv.slice(2).filter((arg) => arg !== "--"), options: {
     list: { type: "boolean" }, chapter: { type: "string" }, book: { type: "string" }, session: { type: "string" },
     out: { type: "string" }, verify: { type: "string" }, request: { type: "string" },
     "with-corpus": { type: "boolean" }, "training-inventory": { type: "boolean" }, help: { type: "boolean" },
+    trail: { type: "string" }, pack: { type: "string" }, unpack: { type: "string" }, reindex: { type: "boolean" },
+    "writer-pid-file": { type: "string" },
   } });
+  // The archive to read (and, for --pack/--unpack/--reindex, to seal). Default: the live trail.
+  const trail = values.trail ? resolve(values.trail) : modelAuditRoot;
+  if (values.trail && !(await stat(trail).catch(() => null))?.isDirectory()) throw new Error("AUDIT_TRAIL_DIRECTORY_REQUIRED");
   if (values.help) {
     console.log("Private read-only decision trail (no model calls):\n--list\n--chapter N [--book SLUG_OR_ID] [--session UUID] [--with-corpus] --out .data/audit-bundles/NAME\n--verify .data/audit-bundles/NAME\n--verify .data/audit-bundles/NAME --request UUID --out .data/replay/NAME\nRequest reconstruction writes exact body.json plus metadata.json, never sends it. Credentials are not included.\nWithout --with-corpus, export/verify/reconstruction needs no database. Bundles may explicitly report missing historical origins or unfinished work.");
     console.log("--verify BUNDLE --training-inventory --out .data/training-audits/NAME: private mechanical candidate inventory; no model calls, labels, training, or corpus writes.");
+    console.log("--pack SESSION [--chapter N] [--writer-pid-file RUN/pid]: seal a finished session (or one chapter) into verified packs; refuses a session that may still be written.\n--unpack SESSION [--chapter N]: restore the exact loose files and retire the packs.\n--reindex: rebuild packs/catalog.sqlite from the pack files.\n--trail DIR: read or seal another archive copy instead of .data/model-audit.");
+    return;
+  }
+  const chapterOption = values.chapter === undefined ? undefined : Number(values.chapter);
+  if (chapterOption !== undefined && (!Number.isSafeInteger(chapterOption) || chapterOption < 0)) throw new Error("AUDIT_CHAPTER_INVALID");
+  if (values.pack) {
+    const report = await packTrailSession({ directory: trail, sessionId: values.pack, chapter: chapterOption,
+      authority: { kind: "finished", writerPidFile: values["writer-pid-file"] && resolve(values["writer-pid-file"]) } });
+    console.log(JSON.stringify(report, null, 2));
+    return;
+  }
+  if (values.unpack) {
+    console.log(JSON.stringify(await unpackTrailSession({ directory: trail, sessionId: values.unpack, chapter: chapterOption }), null, 2));
+    return;
+  }
+  if (values.reindex) {
+    console.log(JSON.stringify(reindexTrailPacks(trail), null, 2));
     return;
   }
   if (values.list) {
-    const sessions = await listAuditSessions();
+    const sessions = await listAuditSessions(trail);
     console.log(JSON.stringify(sessions.map(({ id, records, session }) => ({ id, records, startedAt: session.startedAt, revision: session.code?.revision })), null, 2));
     return;
   }
@@ -52,7 +82,7 @@ async function main() {
       if (!values.out || values.request) throw new Error("TRAINING_INVENTORY_OUTPUT_REQUIRED_NO_REQUEST");
       const result = await auditTrainingData(directory);
       const out = await privatePath(values.out);
-      if (relative(modelAuditRoot, out) === "" || !relative(modelAuditRoot, out).startsWith("..")) throw new Error("AUDIT_EXPORT_OUTSIDE_LIVE_ARCHIVE_REQUIRED");
+      outsideArchives(out, trail);
       await mkdir(dirname(out), { recursive: true, mode: 0o700 });
       await mkdir(out, { mode: 0o700 });
       await writeFile(resolve(out, "inventory.json"), JSON.stringify(result, null, 2), { flag: "wx", mode: 0o600 });
@@ -92,13 +122,13 @@ async function main() {
     attachments.push({ name: "corpus_at_export", value: corpus }, { name: "database_trace_at_export", value: trace });
   }
   const out = await privatePath(values.out);
-  if (relative(modelAuditRoot, out) === "" || !relative(modelAuditRoot, out).startsWith("..")) throw new Error("AUDIT_EXPORT_OUTSIDE_LIVE_ARCHIVE_REQUIRED");
+  outsideArchives(out, trail);
   await mkdir(dirname(out), { recursive: true, mode: 0o700 });
-  const result = await exportAuditBundle({ out, chapter, book: values.book, sessionId: values.session, attachments });
+  const result = await exportAuditBundle({ directory: trail, out, chapter, book: values.book, sessionId: values.session, attachments });
   console.log(JSON.stringify({ bundle: basename(out), out, ...result }, null, 2));
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : "AUDIT_TRAIL_FAILED");
+  console.error(error instanceof Error && /^[A-Z_]+(:[a-z_]+)?$/.test(error.message) ? error.message : "AUDIT_TRAIL_FAILED");
   process.exitCode = 1;
 });

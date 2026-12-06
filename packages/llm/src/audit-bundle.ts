@@ -1,7 +1,8 @@
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { auditFormat, auditHash, modelAuditRoot } from "./audit";
+import { openTrailStore, type TrailStore } from "./trail-store.mjs";
 
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const idSchema = z.uuid();
@@ -21,13 +22,6 @@ const bundleSchema = z.object({
   blobs: z.array(hashSchema), gaps: z.array(z.string()),
 });
 
-async function children(directory: string) {
-  try { return await readdir(directory); } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-}
-
 /** Blob links have one mechanical representation; text, paths and URLs are never followed. */
 function references(value: unknown): Array<z.infer<typeof blobSchema>> {
   if (!value || typeof value !== "object") return [];
@@ -36,19 +30,32 @@ function references(value: unknown): Array<z.infer<typeof blobSchema>> {
   return Object.values(value).flatMap(references);
 }
 
+/** Loose and packed sessions alike, read through the single trail accessor. */
 export async function listAuditSessions(directory = modelAuditRoot) {
-  const ids = (await children(join(directory, "sessions"))).filter((id) => idSchema.safeParse(id).success);
-  return Promise.all(ids.sort().map(async (id) => ({ id,
-    session: JSON.parse(await readFile(join(directory, "sessions", id, "session.json"), "utf8")),
-    records: (await children(join(directory, "sessions", id, "records"))).filter((name) => name.endsWith(".json")).length,
-  })));
+  const store = openTrailStore(directory);
+  try {
+    return store.listSessions().filter((id) => idSchema.safeParse(id).success).map((id) => {
+      const manifest = store.readSessionManifest(id);
+      if (!manifest) throw new Error("AUDIT_SESSION_MANIFEST_UNAVAILABLE");
+      return { id, session: JSON.parse(manifest.toString("utf8")), records: store.listRecordIds(id).length };
+    });
+  } finally { store.close(); }
 }
 
-/** Read-only source, new private destination; no model, database or cache is needed. */
-export async function exportAuditBundle(input: {
+type ExportInput = {
   directory?: string; out: string; chapter?: number; book?: string; sessionId?: string;
   attachments?: Array<{ name: string; value: unknown }>;
-}) {
+};
+
+/** Read-only source, new private destination; no model, database or cache is needed. */
+export async function exportAuditBundle(input: ExportInput) {
+  const store = openTrailStore(input.directory ?? modelAuditRoot);
+  try { await writeAuditBundle(store, input); } finally { store.close(); }
+  return verifyAuditBundle(input.out);
+}
+
+/** Loose and packed records alike: every trail read goes through the accessor. */
+async function writeAuditBundle(store: TrailStore, input: ExportInput) {
   const directory = input.directory ?? modelAuditRoot;
   if (input.sessionId) idSchema.parse(input.sessionId);
   if (input.chapter !== undefined && (!Number.isSafeInteger(input.chapter) || input.chapter < 1)) throw new Error("AUDIT_CHAPTER_INVALID");
@@ -56,9 +63,7 @@ export async function exportAuditBundle(input: {
   const entries = new Map<string, { sessionId: string; record: RecordEntry; bytes: Buffer }>();
   const sessions = await listAuditSessions(directory);
   for (const session of sessions) {
-    for (const name of await children(join(directory, "sessions", session.id, "records"))) {
-      if (!name.endsWith(".json")) continue;
-      const bytes = await readFile(join(directory, "sessions", session.id, "records", name));
+    for (const { bytes } of store.readSessionRecords(session.id)) {
       const record = recordSchema.parse(JSON.parse(bytes.toString("utf8")));
       if (entries.has(record.id)) throw new Error("AUDIT_DUPLICATE_RECORD");
       entries.set(record.id, { sessionId: session.id, record, bytes });
@@ -70,7 +75,7 @@ export async function exportAuditBundle(input: {
     && (!input.book || record.context.book === input.book || record.context.bookId === input.book),
   ).map(({ record }) => record.id));
   const gaps: string[] = [];
-  if ((await children(directory)).includes("capture-incomplete")) gaps.push("archive_reported_capture_failure");
+  if (store.hasCaptureIncompleteMarker()) gaps.push("archive_reported_capture_failure");
   if (!selected.size) gaps.push("no_matching_records");
   const byParent = new Map<string, string[]>();
   for (const { record } of entries.values()) {
@@ -82,8 +87,8 @@ export async function exportAuditBundle(input: {
   }
   const rawPayload = async (record: RecordEntry) => {
     try {
-      const bytes = await readFile(join(directory, "blobs", record.payload.hash));
-      if (auditHash(bytes) !== record.payload.hash) throw new Error("AUDIT_BLOB_CORRUPT");
+      const bytes = store.readBlob(record.payload.hash);
+      if (!bytes || auditHash(bytes) !== record.payload.hash) throw new Error("AUDIT_BLOB_CORRUPT");
       return JSON.parse(bytes.toString("utf8"));
     } catch { gaps.push(`payload_unavailable:${record.id}`); return null; }
   };
@@ -123,8 +128,8 @@ export async function exportAuditBundle(input: {
   const copy = async (ref: z.infer<typeof blobSchema>) => {
     if (copied.has(ref.hash)) return;
     try {
-      const bytes = await readFile(join(directory, "blobs", ref.hash));
-      if (auditHash(bytes) !== ref.hash || bytes.length !== ref.bytes) throw new Error("AUDIT_BLOB_CORRUPT");
+      const bytes = store.readBlob(ref.hash);
+      if (!bytes || auditHash(bytes) !== ref.hash || bytes.length !== ref.bytes) throw new Error("AUDIT_BLOB_CORRUPT");
       await put(bytes);
     } catch { gaps.push(`blob_unavailable:${ref.hash}`); }
   };
@@ -145,17 +150,15 @@ export async function exportAuditBundle(input: {
       if (raw.success) await copy(raw.data);
     }
     if (entry.record.type === "request") {
-      const partial = join(directory, "sessions", entry.sessionId, `${id}.response.partial`);
-      try {
-        const bytes = await readFile(partial);
-        // Interrupted streams are explicitly incomplete, never an invented response.
-        additionalAttachments.push({ name: `incomplete-response:${id}`, value: { requestId: id, complete: false, base64: bytes.toString("base64") } });
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      const bytes = store.readPartialResponse(entry.sessionId, id);
+      // Interrupted streams are explicitly incomplete, never an invented response.
+      if (bytes) additionalAttachments.push({ name: `incomplete-response:${id}`, value: { requestId: id, complete: false, base64: bytes.toString("base64") } });
     }
   }
   const manifests = [];
   for (const id of includedSessions) {
-    const bytes = await readFile(join(directory, "sessions", id, "session.json"));
+    const bytes = store.readSessionManifest(id);
+    if (!bytes) throw new Error("AUDIT_SESSION_MANIFEST_UNAVAILABLE");
     const manifest = JSON.parse(bytes.toString("utf8"));
     for (const ref of references(manifest.code)) await copy(ref);
     manifests.push({ id, content: await put(bytes) });
@@ -166,7 +169,6 @@ export async function exportAuditBundle(input: {
   const bundle = bundleSchema.parse({ format: "lotm-audit-bundle-v1", createdAt: new Date().toISOString(),
     selection, sessions: manifests, records, attachments, blobs: [...copied].sort(), gaps: [...new Set(gaps)] });
   await writeFile(join(input.out, "manifest.json"), JSON.stringify(bundle, null, 2), { flag: "wx", mode: 0o600 });
-  return verifyAuditBundle(input.out);
 }
 
 /** Verify integrity and coverage from the bundle alone. Success is not a semantic-quality verdict. */
@@ -175,9 +177,11 @@ export async function verifyAuditBundle(directory: string) {
   const gaps = [...bundle.gaps];
   const invalid = new Set<string>();
   const sizes = new Map<string, number>();
+  const store = openTrailStore(directory);
   for (const hash of bundle.blobs) {
     try {
-      const bytes = await readFile(join(directory, "blobs", hash));
+      const bytes = store.readBlob(hash);
+      if (!bytes) throw new Error("AUDIT_BLOB_UNAVAILABLE");
       if (auditHash(bytes) !== hash) invalid.add(hash);
       sizes.set(hash, bytes.length);
     }
@@ -185,7 +189,7 @@ export async function verifyAuditBundle(directory: string) {
   }
   const read = async (ref: z.infer<typeof blobSchema>): Promise<Record<string, any> | null> => {
     if (!sizes.has(ref.hash) || invalid.has(ref.hash)) { gaps.push(`blob_unavailable:${ref.hash}`); return null; }
-    const bytes = await readFile(join(directory, "blobs", ref.hash));
+    const bytes = store.readBlob(ref.hash)!;
     if (bytes.length !== ref.bytes) { gaps.push(`blob_size_invalid:${ref.hash}`); return null; }
     return JSON.parse(bytes.toString("utf8"));
   };
@@ -222,6 +226,7 @@ export async function verifyAuditBundle(directory: string) {
     requests.push({ id: record.id, context: record.context, endpoint: payload?.endpoint, exactBody: exact,
       outcome: failures.has(record.id) ? "failed" : response?.complete ? "response_recorded" : "unfinished" });
   }
+  store.close();
   return { integrity: invalid.size ? "invalid" : "verified", invalidBlobs: [...invalid],
     coverage: gaps.length ? "incomplete" : "recorded", gaps: [...new Set(gaps)],
     sessions: bundle.sessions.length, records: records.length, requests };
@@ -233,14 +238,16 @@ export async function reconstructAuditRequest(directory: string, requestId: stri
   const bundle = bundleSchema.parse(JSON.parse(await readFile(join(directory, "manifest.json"), "utf8")));
   const entry = bundle.records.find((record) => record.id === requestId);
   if (!entry) throw new Error("AUDIT_REQUEST_UNAVAILABLE");
+  const store = openTrailStore(directory);
   const read = async (ref: z.infer<typeof blobSchema>) => {
-    const bytes = await readFile(join(directory, "blobs", ref.hash));
-    if (auditHash(bytes) !== ref.hash || bytes.length !== ref.bytes) throw new Error("AUDIT_BLOB_CORRUPT");
+    const bytes = store.readBlob(ref.hash);
+    if (!bytes || auditHash(bytes) !== ref.hash || bytes.length !== ref.bytes) throw new Error("AUDIT_BLOB_CORRUPT");
     return JSON.parse(bytes.toString("utf8"));
   };
   const record = recordSchema.parse(await read(entry.content));
   if (record.type !== "request") throw new Error("AUDIT_RECORD_NOT_REQUEST");
   const payload = await read(record.payload);
+  store.close();
   if (typeof payload.body !== "string" || auditHash(payload.body) !== payload.bodyHash) throw new Error("AUDIT_REQUEST_BODY_UNAVAILABLE");
   return { method: payload.method as string, endpoint: payload.endpoint as string,
     body: payload.body as string, bodyHash: payload.bodyHash as string };

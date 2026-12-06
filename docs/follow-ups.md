@@ -146,6 +146,26 @@ re-measuring against a deployed auth server before calling it a problem. The
 fix, if ever needed, is a short-lived verification cache keyed on the token —
 never a switch to trusting decoded claims.
 
+## Decision-trail packs (December 6)
+
+`agent/trail-packs` seals each committed chapter's trail objects into a
+verified pack (see [sealed packs](./decision-trail.md#sealed-packs)).
+
+**The 5 GB goal is not met.** Packs project to 5.6–6.4 GB for 1,430 chapters.
+The remaining lever is offline recompression of finished packs, with larger
+blocks and a higher zstd level, through the same verify-before-replace path.
+*Done when:* a full-run projection measured on real packs is at most 5 GB and
+`--verify` output is unchanged.
+
+**Private tools still read loose files.** These tools open `blobs/` or
+`sessions/` directly, so they fail on a sealed session:
+`.data/closed-loop-runs/tools/window-repairs.mjs`, `gate.mjs` in
+`.data/replay-fixtures/batched-joint-gate/`, and `replay.mjs` in the
+`naming-continuation`, `recall-copies` and `persona-join` December 6 fixtures
+under `.data/replay-fixtures/`. Until they move, restore a sealed session with
+`--unpack` before running them, or run its ingestion with `TRAIL_PACK=0`.
+*Done when:* each tool reads through `openTrailStore` or `readTrailBlob`.
+
 ## Pre-existing, not introduced here
 
 **Migration `20260726035210_backfill_claim_publications` has no snapshot.** A

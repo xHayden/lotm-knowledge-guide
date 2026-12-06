@@ -1591,6 +1591,20 @@ requirements, coverage, and the distinction between request reconstruction
 and hermetic historical controller replay. Legacy missing traces remain
 missing; no new archive proves extraction completeness or model correctness.
 
+Sealing is the last step of each chapter. After `complete` writes a chapter's
+state line, after `baseline` projects reader slugs, and after a published
+`ingest` range, the process packs its own session's loose records of chapters
+up to N into per-chapter packs (`TRAIL_PACK`, default on; `0` keeps loose files).
+It verifies every object by SHA-256 through the catalog before removing loose
+files, and logs one `{"stage":"trail_pack",…}` line. The seal is awaited, so the
+next chapter starts after it, but it has no retry and no corpus authority.
+A failure prints `MODEL_AUDIT_PACK_FAILED` and leaves the chapter committed and
+the trail readable. A restart starts a new session. The previous one stays
+loose until `pnpm audit:trail -- --pack SESSION` seals it, which happens only
+after its writer process has exited. Every trail reader goes through
+`openTrailStore`, so loose and packed objects read identically. See
+[sealed packs](./decision-trail.md#sealed-packs).
+
 Use typed read-only commands:
 
 1. `pnpm ingest:status`

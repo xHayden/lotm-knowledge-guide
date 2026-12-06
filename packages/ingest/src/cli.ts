@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { auditScope, auditOperation, auditConfiguration } from "@lotm/llm/audit";
+import { sealAuditChapters } from "@lotm/llm/trail-pack";
 import {
   books,
   createDatabase,
@@ -115,6 +116,24 @@ async function main() {
       new URL(config.BOOK_SOURCE, `file://${workspaceRoot}/`),
     );
     return parseEpub(sourcePath, parseEpubOptions(config));
+  };
+
+  // After a chapter (and its reader boundary) commits, this process seals its own
+  // decision-trail records of chapters <= N into verified packs (TRAIL_PACK=0: loose only).
+  // Fail-soft and observational: it never changes corpus state or a chapter's outcome.
+  const sealTrail = async (chapter: number) => {
+    const report = await sealAuditChapters(chapter);
+    if (!report) return;
+    process.stdout.write(`${JSON.stringify({
+      stage: "trail_pack",
+      chapter,
+      packs: report.packs.length,
+      objects: report.packs.reduce((sum, pack) => sum + pack.objects, 0),
+      rawBytes: report.packs.reduce((sum, pack) => sum + pack.rawBytes, 0),
+      storedBytes: report.packs.reduce((sum, pack) => sum + pack.storedBytes, 0),
+      removedLoose: report.removedLoose,
+      milliseconds: Math.round(report.milliseconds.total),
+    })}\n`);
   };
 
   const executeCommand = () => auditScope({ context: { command, book: config.BOOK_SLUG } }, () =>
@@ -299,6 +318,7 @@ async function main() {
       // Baseline publishes designations exactly like `complete` does; the
       // public-URL projection has to follow or every article serves hashed.
       await projectReaderSlugBoundary(config, target);
+      await sealTrail(target);
       const [coverage, articles] = await Promise.all([
         auditChapterCoverage(config, target),
         auditReaderArticles(config, target, false),
@@ -400,6 +420,7 @@ async function main() {
             readerBlockedAtChapter,
           })}\n`,
         );
+        await sealTrail(chapter);
       }
       process.stdout.write(
         `${JSON.stringify(
@@ -424,6 +445,7 @@ async function main() {
         from: readIntegerOption("--from"),
         to: readIntegerOption("--to") ?? config.INGEST_TARGET_CHAPTER,
       });
+      if (result.status === "published") await sealTrail(result.to);
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return;
     }

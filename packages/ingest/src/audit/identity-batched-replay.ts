@@ -11,8 +11,7 @@
  * window; it says nothing about model output, which is not deterministic.
  */
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { openTrailStore } from "@lotm/llm/trail-store";
 import {
   buildWindowMessages,
   planWindows,
@@ -61,10 +60,11 @@ export type RecordedBatchedReview = {
  * listed with cacheHit true and no wire requests.
  */
 export async function readRecordedBatchedReviews(input: { auditRoot: string; sessionId: string }) {
-  const directory = join(input.auditRoot, "sessions", input.sessionId, "records");
-  const records: TrailRecord[] = [];
-  for (const file of (await readdir(directory)).filter((name) => name.endsWith(".json")))
-    records.push(JSON.parse(await readFile(join(directory, file), "utf8")) as TrailRecord);
+  // Loose or packed alike: the trail accessor is the only reader of trail files.
+  const store = openTrailStore(input.auditRoot);
+  const stored = store.readSessionRecords(input.sessionId);
+  if (!stored.length && !store.readSessionManifest(input.sessionId)) throw new Error("IDENTITY_REPLAY_SESSION_UNAVAILABLE");
+  const records = stored.map(({ bytes }) => JSON.parse(bytes.toString("utf8")) as TrailRecord);
   records.sort((left, right) => left.sequence - right.sequence);
   const children = new Map<string, TrailRecord[]>();
   for (const record of records) {
@@ -75,7 +75,11 @@ export async function readRecordedBatchedReviews(input: { auditRoot: string; ses
   }
   const blobs = new Map<string, unknown>();
   const blob = async (hash: string) => {
-    if (!blobs.has(hash)) blobs.set(hash, JSON.parse(await readFile(join(input.auditRoot, "blobs", hash), "utf8")));
+    if (!blobs.has(hash)) {
+      const bytes = store.readBlob(hash);
+      if (!bytes) throw new Error("IDENTITY_REPLAY_BLOB_UNAVAILABLE");
+      blobs.set(hash, JSON.parse(bytes.toString("utf8")));
+    }
     return blobs.get(hash) as Record<string, unknown>;
   };
   const endOf = (id: string) => (children.get(id) ?? [])
