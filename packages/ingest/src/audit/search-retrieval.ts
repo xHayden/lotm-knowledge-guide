@@ -8,7 +8,7 @@ import {
   searchDocuments,
 } from "@lotm/db";
 import { embedText } from "@lotm/llm";
-import { and, desc, eq, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, lte, sql } from "drizzle-orm";
 import type { IngestionConfig } from "../config";
 
 const defaultQueries = [
@@ -97,6 +97,8 @@ export async function auditSemanticRetrieval(
         .orderBy(
           sql`${searchDocuments.embedding} <=> ${JSON.stringify(embedding)}::vector`,
           desc(searchDocuments.visibleFromChapter),
+          // Exact embedding ties are common; the id makes the report repeatable.
+          asc(searchDocuments.id),
         )
         .limit(limit);
       report.push({

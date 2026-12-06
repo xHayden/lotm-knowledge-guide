@@ -172,6 +172,27 @@ evidence, bounded adjacent story context, plausible earlier Chapter N
 referents, and up to eight Chapter N−1 candidates returned by the Historian's
 lexical/vector lookup. It may inspect prior facts and neighbors.
 
+The vector lane of that lookup (`semanticPriorProbe`) is an exact scan. It
+takes the 200 nearest chapter-visible, active, non-name documents, keeps each
+entity's nearest one, and returns the nearest 32 entities. `search_documents`
+has no vector index: no query ever planned the former HNSW index, and a plan
+forced onto it returned 4 of 32 rows, because `hnsw.ef_search` (default 40)
+bounds the candidates before the chapter and claim filters run. Migration
+`20261206042142_drop_unused_embedding_hnsw` removed it. A future vector index
+needs its own recall gate. Exact embedding ties are common, because identical
+title and body text embeds identically (18% of run f's documents repeat
+another's embedding). With default-on `RETRIEVAL_TOTAL_ORDER`, ties break by
+earliest visible chapter, then document id, both at the 200-document cut and
+for each entity's row. That is the order the reader's semantic lane already
+used. Which tied documents the model sees then no longer depends on heap
+order, which VACUUM, updates or a dump/restore can change. On run f's 850
+recorded probes, 157 had a tie across the 200-document cut. The tiebreak
+changed the vector lane's 32 entities in 2 probes (reversing it changed 6),
+and changed no final candidate list. The flag is recorded in
+publication provenance as `retrievalTotalOrder`. `0` restores the
+distance-only order for A/B. The two lexical name lanes still order by first
+visible chapter only (see [follow-ups](./follow-ups.md)).
+
 `IDENTITY_REVIEW_PERSISTENT_CONTEXT` defaults on. For each exposed prior
 candidate, the historian chapter-gates operational review history to the
 published N−1 boundary, then shows the originating and latest reviewed
@@ -1109,6 +1130,14 @@ introduced. Search keeps the independently admitted names on their entity IDs.
 All other aliases, titles/personas, translations, and provisional headings
 remain searchable.
 
+Reader search, and the ask agent's search tool, fuse a full-text lane and a
+semantic lane (`searchReaderSemanticLane`). Both are exact scans over
+chapter-gated documents in a total order: text rank then latest chapter, or
+cosine distance then earliest chapter, and finally document id. Tied
+embeddings therefore never leave the 200-row cut to heap order. The
+historian's vector probe uses the same tiebreak, and there is no vector index
+(see [Stage 3](#3-per-referent-identity-proposal)).
+
 The two edge stores are relationship observations and structured details with
 a related endpoint. `getVisibleReaderEdgeLedger` combines them for the full
 graph and graph audit (earliest 1,500 rows, for display).
@@ -1158,7 +1187,8 @@ December 2026; every rendered byte was unchanged on run f, Chapters 4 and 8):
   from a fact, relation or Context row, or whose two latest snapshots tie
   on their order key.
 - **Exact semantic lane.** The semantic lane still ranks by exact distance.
-  A materialized scan keeps the approximate HNSW index out of the plan.
+  The approximate HNSW index was dropped on December 6, and the materialized
+  scan would keep any later vector index out of the plan.
 - **Adjudication lookup.** The claim-status check finds the latest
   adjudication through an index that ends in its `id` tie-breaker.
 - **Duplicate facts.** The article's duplicate-fact filter compares a fact

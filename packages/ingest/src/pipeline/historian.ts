@@ -288,6 +288,94 @@ function isDegradableEmbeddingFailure(code: string): boolean {
   );
 }
 
+export type SemanticPriorProbeRow = {
+  entityId: string;
+  body: string;
+  distance: number;
+};
+
+/**
+ * The vector lane of `search_prior_entities`: the nearest chapter-visible
+ * documents, then one row (the entity's nearest document) per entity.
+ *
+ * This is an exact nearest-neighbour scan; `search_documents` has no vector
+ * index (20261206042142_drop_unused_embedding_hnsw). The planner never chose
+ * the former HNSW index for this query. Forced to use it, the probe returned
+ * 4 of 32 rows, because `hnsw.ef_search` (default 40) bounds the candidates
+ * before the chapter, entity and adjudication filters run. A future index
+ * here needs its own recall gate.
+ *
+ * Exact embedding ties are common: two documents with the same title and
+ * body embed identically, and 18% of run f's documents repeat another's
+ * embedding. With `distance` as the only key, which tied documents survive
+ * the probe LIMIT, and which row each entity keeps, follow the heap's scan
+ * order, which VACUUM, updates or a dump/restore can change. `totalOrder`
+ * (`RETRIEVAL_TOTAL_ORDER`, default on) breaks every tie by earliest visible
+ * chapter, then document id, the order the reader's semantic lane already
+ * uses. Ordering is mechanical retrieval, not a judgment. `false` restores the
+ * former statement for A/B.
+ */
+export async function semanticPriorProbe(
+  db: Database,
+  scope: ReaderScope,
+  embedding: readonly number[],
+  candidateLimit: number,
+  totalOrder: boolean,
+): Promise<SemanticPriorProbeRow[]> {
+  // Over-fetch documents so the per-entity dedup still yields enough
+  // distinct candidates when one entity owns many near documents.
+  const annProbeLimit = Math.max(candidateLimit * 6, 200);
+  const query = sql`${JSON.stringify(embedding)}::vector`;
+  const tieColumns = totalOrder
+    ? sql`,
+        ${searchDocuments.id} as id,
+        ${searchDocuments.visibleFromChapter} as visible_from_chapter`
+    : sql``;
+  const documentTiebreak = totalOrder
+    ? sql`, ${searchDocuments.visibleFromChapter} asc, ${searchDocuments.id} asc`
+    : sql``;
+  const entityTiebreak = totalOrder
+    ? sql`, visible_from_chapter asc, id asc`
+    : sql``;
+  const rows = await db.execute<SemanticPriorProbeRow>(sql`
+    with ann as (
+      select
+        ${searchDocuments.entityId} as entity_id,
+        ${searchDocuments.body} as body,
+        ${searchDocuments.embedding} <=> ${query} as distance${tieColumns}
+      from ${searchDocuments}
+      where ${searchDocuments.bookId} = ${scope.bookId}
+        and ${searchDocuments.publicationState} = 'published'
+        and ${searchDocuments.visibleFromChapter} <= ${scope.chapter}
+        and ${searchDocuments.entityId} is not null
+        and ${searchDocuments.embedding} is not null
+        and ${searchDocuments.documentKind} <> 'entity_name'
+        and ${activeClaimSql(
+          sql`${searchDocuments.sourceClaimKind}`,
+          searchDocuments.sourceClaimId,
+        )}
+      order by ${searchDocuments.embedding} <=> ${query}${documentTiebreak}
+      limit ${annProbeLimit}
+    ),
+    deduped as (
+      select distinct on (entity_id)
+        entity_id,
+        body,
+        distance
+      from ann
+      order by entity_id, distance${entityTiebreak}
+    )
+    select
+      entity_id as "entityId",
+      body,
+      distance
+    from deduped
+    order by distance asc, entity_id asc
+    limit ${candidateLimit}
+  `);
+  return Array.from(rows);
+}
+
 export function projectReviewedIdentityCardContext(
   entry: {
     availability: "recorded" | "legacy_unavailable";
@@ -1039,75 +1127,18 @@ export class Historian {
             })}\n`,
           );
         }
-        // Index-routable ANN probe. The previous shape computed the distance
-        // inside a `row_number() OVER (... ORDER BY embedding <=> q)` window over
-        // a MATERIALIZED CTE, which forces Postgres to seq-scan every eligible
-        // published document and compute a cosine distance per row — O(corpus)
-        // per referent, so extract grows strictly costlier every chapter. A
-        // top-level `ORDER BY embedding <=> $const LIMIT` lets pgvector serve the
-        // probe from the HNSW index (search_documents_embedding_idx), turning
-        // per-search cost from O(corpus) into ~O(log corpus + N). The inner
-        // probe over-fetches (annProbeLimit >> candidateLimit) so the
-        // per-entity dedup and any post-filter attrition still yield enough
-        // distinct candidates. Measured December 5, 2026 on pgvector 0.8.0: the
-        // planner still seq-scans this query at 290 chapters (18k documents),
-        // so recall equals the exact scan. If it ever routes to HNSW, the
-        // post-filters (entity_name excluded, chapter, adjudication) can make
-        // the default ef_search=40 under-return; set hnsw.iterative_scan =
-        // strict_order for the query. Raising ef_search alone is not a fix: on
-        // a simplified probe it made the planner pick the index and return 34
-        // of 200 rows. This candidate set is
+        // Exact vector lane (see semanticPriorProbe). This candidate set is
         // non-authoritative (the chapter identity reviewer adjudicates it) and
         // the lexical name path below is a recall backstop.
-        let semantic: Array<{
-          entityId: string;
-          body: string;
-          distance: number;
-        }> = [];
-        if (embedding) {
-        const annProbeLimit = Math.max(candidateLimit * 6, 200);
-        const semanticRows = await this.db.execute<{
-          entityId: string;
-          body: string;
-          distance: number;
-        }>(sql`
-          with ann as (
-            select
-              ${searchDocuments.entityId} as entity_id,
-              ${searchDocuments.body} as body,
-              ${searchDocuments.embedding} <=> ${JSON.stringify(embedding)}::vector as distance
-            from ${searchDocuments}
-            where ${searchDocuments.bookId} = ${this.scope.bookId}
-              and ${searchDocuments.publicationState} = 'published'
-              and ${searchDocuments.visibleFromChapter} <= ${this.scope.chapter}
-              and ${searchDocuments.entityId} is not null
-              and ${searchDocuments.embedding} is not null
-              and ${searchDocuments.documentKind} <> 'entity_name'
-              and ${activeClaimSql(
-                sql`${searchDocuments.sourceClaimKind}`,
-                searchDocuments.sourceClaimId,
-              )}
-            order by ${searchDocuments.embedding} <=> ${JSON.stringify(embedding)}::vector
-            limit ${annProbeLimit}
-          ),
-          deduped as (
-            select distinct on (entity_id)
-              entity_id,
-              body,
-              distance
-            from ann
-            order by entity_id, distance
-          )
-          select
-            entity_id as "entityId",
-            body,
-            distance
-          from deduped
-          order by distance asc, entity_id asc
-          limit ${candidateLimit}
-        `);
-        semantic = Array.from(semanticRows);
-        }
+        const semantic = embedding
+          ? await semanticPriorProbe(
+              this.db,
+              this.scope,
+              embedding,
+              candidateLimit,
+              this.config.RETRIEVAL_TOTAL_ORDER !== "0",
+            )
+          : [];
         const exactLaneEnabled =
           this.config.HISTORIAN_EXACT_DESIGNATION_LANE !== "0";
         const { normalizedMention, usefulTokens: usefulMentionTokens } =

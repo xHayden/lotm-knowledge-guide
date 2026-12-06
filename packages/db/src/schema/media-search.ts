@@ -186,11 +186,10 @@ export const searchDocuments = knowledgeSchema.table(
     index("search_documents_fts_idx")
       .using("gin", table.fts)
       .where(sql`${table.publicationState} = 'published'`),
-    index("search_documents_embedding_idx")
-      .using("hnsw", table.embedding.op("vector_cosine_ops"))
-      .where(
-        sql`${table.publicationState} = 'published' and ${table.embedding} is not null`,
-      ),
+    // No vector index: both semantic lanes are exact scans. The former HNSW
+    // index was never chosen by either query, and a plan that did use it
+    // returned at most `hnsw.ef_search` (40) rows before the chapter and
+    // claim filters (dropped by 20261206042142_drop_unused_embedding_hnsw).
     check(
       "search_documents_kind_known",
       sql`${table.documentKind} in ('entity_name', 'observation', 'relationship', 'structured_detail', 'snapshot', 'image_caption')`,

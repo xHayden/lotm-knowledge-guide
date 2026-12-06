@@ -1570,6 +1570,77 @@ function reciprocalRankFuse(
   return [...fused.values()].sort((a, b) => b.score - a.score);
 }
 
+export type ReaderSemanticLaneRow = {
+  id: string;
+  entityId: string | null;
+  body: string;
+  chapter: number;
+  distance: number;
+};
+
+/**
+ * The semantic lane of reader search (and the ask agent's search tool): an
+ * exact scan over chapter-visible documents in a total order. Exact embedding
+ * ties are common (identical title and body text embeds identically), so the
+ * order continues past distance to the earliest visible chapter, then the
+ * document id; the documents that survive `limit` never depend on heap scan
+ * order. The historian's prior probe uses the same tiebreak.
+ *
+ * There is no vector index, and the materialized CTE keeps this an exact
+ * scan even if one is added. It carries the distance, not the embedding or
+ * body, and a claim's adjudication is read in distance order only until the
+ * limit is met, not for every document: a condition with a subquery is never
+ * pushed into the ordered subquery. Because the order is total, the rows
+ * equal filtering every document first. The body is joined back by id; its
+ * chapter bound holds for every ranked row and keeps the read visibly bounded
+ * (chapter-bounded-reads.test.ts).
+ */
+export async function searchReaderSemanticLane(
+  db: Database,
+  scope: ReaderScope,
+  embedding: readonly number[],
+  limit: number,
+): Promise<ReaderSemanticLaneRow[]> {
+  const rows = await db.execute<ReaderSemanticLaneRow>(sql`
+    with ranked as materialized (
+      select
+        ${searchDocuments.id} as id,
+        ${searchDocuments.entityId} as entity_id,
+        ${searchDocuments.visibleFromChapter} as visible_from_chapter,
+        ${searchDocuments.sourceClaimKind} as source_claim_kind,
+        ${searchDocuments.sourceClaimId} as source_claim_id,
+        ${searchDocuments.embedding} <=> ${JSON.stringify(embedding)}::vector as distance
+      from ${searchDocuments}
+      where
+        ${searchDocuments.bookId} = ${scope.bookId}
+        and ${searchDocuments.publicationState} = ${PUBLISHED}
+        and ${searchDocuments.visibleFromChapter} <= ${scope.chapter}
+        and ${searchDocuments.embedding} is not null
+        and ${searchDocuments.documentKind} <> 'entity_name'
+    )
+    select
+      ordered.id,
+      ordered.entity_id as "entityId",
+      document.body,
+      ordered.visible_from_chapter as chapter,
+      ordered.distance
+    from (
+      select * from ranked
+      order by distance asc, visible_from_chapter asc, id asc
+    ) as ordered
+    inner join ${searchDocuments} document
+      on document.id = ordered.id
+      and document.visible_from_chapter <= ${scope.chapter}
+    where ${activeClaimSql(
+      sql`ordered.source_claim_kind`,
+      sql`ordered.source_claim_id`,
+    )}
+    order by ordered.distance asc, ordered.visible_from_chapter asc, ordered.id asc
+    limit ${limit}
+  `);
+  return Array.from(rows);
+}
+
 export async function searchReaderKnowledge(
   db: Database,
   scope: ReaderScope,
@@ -1605,68 +1676,8 @@ export async function searchReaderKnowledge(
     )
     .limit(candidateLimit);
 
-  const semanticPromise: Promise<
-    Array<{
-      id: string;
-      entityId: string | null;
-      body: string;
-      chapter: number;
-      distance: number;
-    }>
-  > = input.embedding
-    ? // The materialized CTE keeps the scan exact (the HNSW index would
-      // answer approximately). It carries the distance, not the embedding or
-      // body, and a claim's adjudication is read in distance order only until
-      // the limit is met, not for every document: a condition with a subquery
-      // is never pushed into the ordered subquery. The order is total (id
-      // last), so the rows equal filtering every document first. The body is
-      // joined back by id; its chapter bound holds for every ranked row and
-      // keeps the read visibly bounded (chapter-bounded-reads.test.ts).
-      db
-        .execute<{
-          id: string;
-          entityId: string | null;
-          body: string;
-          chapter: number;
-          distance: number;
-        }>(sql`
-          with ranked as materialized (
-            select
-              ${searchDocuments.id} as id,
-              ${searchDocuments.entityId} as entity_id,
-              ${searchDocuments.visibleFromChapter} as visible_from_chapter,
-              ${searchDocuments.sourceClaimKind} as source_claim_kind,
-              ${searchDocuments.sourceClaimId} as source_claim_id,
-              ${searchDocuments.embedding} <=> ${JSON.stringify(input.embedding)}::vector as distance
-            from ${searchDocuments}
-            where
-              ${searchDocuments.bookId} = ${scope.bookId}
-              and ${searchDocuments.publicationState} = ${PUBLISHED}
-              and ${searchDocuments.visibleFromChapter} <= ${scope.chapter}
-              and ${searchDocuments.embedding} is not null
-              and ${searchDocuments.documentKind} <> 'entity_name'
-          )
-          select
-            ordered.id,
-            ordered.entity_id as "entityId",
-            document.body,
-            ordered.visible_from_chapter as chapter,
-            ordered.distance
-          from (
-            select * from ranked
-            order by distance asc, visible_from_chapter asc, id asc
-          ) as ordered
-          inner join ${searchDocuments} document
-            on document.id = ordered.id
-            and document.visible_from_chapter <= ${scope.chapter}
-          where ${activeClaimSql(
-            sql`ordered.source_claim_kind`,
-            sql`ordered.source_claim_id`,
-          )}
-          order by ordered.distance asc, ordered.visible_from_chapter asc, ordered.id asc
-          limit ${candidateLimit}
-        `)
-        .then((rows) => Array.from(rows))
+  const semanticPromise = input.embedding
+    ? searchReaderSemanticLane(db, scope, input.embedding, candidateLimit)
     : Promise.resolve([]);
 
   const [fullTextRows, semanticRows] = await Promise.all([
