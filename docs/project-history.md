@@ -1833,3 +1833,32 @@ ranking, but it sorts every eligible document: about 1 s per search at
 306,390 documents (50 ms at 14,590). The existing "shows the hole" database
 test depends on heap placement and failed once on a test database full of
 dead tuples from interrupted runs; it passed again after `VACUUM FULL`.
+
+## December 6: the page policy in the window prompt (exp/page-policy, not adopted)
+
+- **Policy.** Hayden decided on Dec 6:
+  - the transmigrated protagonist and the body's former owner share one page;
+  - a persona joins its holder's page once the story discloses the holder.
+- **First attempt.** Routing the pairs into forced comparison rows
+  (`IDENTITY_PRIOR_CROSS_NAMES`) gave `different` in 18 of 18 runs. The
+  policy was not in what the model saw.
+- **Arm.** `IDENTITY_PAGE_POLICY` stated entry rules in the batched window
+  prompt, and from v2 also in the arm's repair text, with the default bytes
+  pinned. There were three wordings (v1–v3) on `exp/page-policy`, screened on
+  Luna (within-model, against a Luna baseline) under a preregistered rule.
+- **Result.** None passed. The best wording, v2, joined 1 of 4 target pairs
+  3/3. Persona/holder pairs (Fool/Klein, Alger/The Hanged Man) did not join
+  under v1 or v2, and Alger/The Hanged Man never joined under any wording.
+  Across the arms, no control pair joined: the persona before disclosure, the
+  twins, a shared office, object versus kind.
+  - The model's descriptions state the relationship ("The Fool, held by …").
+    It then writes `uncertain` against the second prior and leaves the pair
+    out of `priorDuplicates`.
+  - v3 also joined pairs no control covered, across a recorded distinction.
+- **Reading.** A persona is literally not the same entity as its holder, and
+  the window's join path for two priors (`priorDuplicates`) is the
+  bottleneck. A fourth wording is unlikely to help. The next lever is the
+  claims layer: the reader already unions pages joined by confirmed
+  identity-predicate claims. That is being investigated (`exp/page-claims`).
+- **Cost.** $0.47 of Gateway calls (315). No GPU. Battery and results are in
+  ignored `.data/replay-fixtures/page-policy-20261206/`.
