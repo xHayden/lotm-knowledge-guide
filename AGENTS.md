@@ -56,7 +56,11 @@ that depends on layered flags, run the standing joint gate
 (`.replay-joint-gate.mjs`, frozen fixture with its own DB provenance because
 rebuilds wipe the audit rows it was built from) and converge it first. Its
 fixture carries source excerpts, so it lives in the private, git-ignored
-`.data/replay-fixtures/` directory, never in the tree.
+`.data/replay-fixtures/` directory, never in the tree. That gate replays
+per-referent resolver requests, so it covers only the windows-off arm; for
+`IDENTITY_BATCHED_WINDOWS=1` the standing gate is `.replay-batched-gate.mjs`
+(windows and heading-collision requests; see "Batched joint gate" in the
+pipeline map for its coverage gaps).
 
 The combined gate uses the production request builder, including response-enum
 ordering before display-card sorting. Include the private item-continuity
