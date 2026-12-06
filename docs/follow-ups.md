@@ -374,13 +374,24 @@ the default 40), and has no per-query certificate. A sign-bit prefilter must
 keep up to 41% of the corpus to contain the exact window, with no bound.
 Deduplicating probe texts saves nothing: the historian's result cache
 already does, and no chapter repeated a text.
-The reader's lane (`searchReaderSemanticLane`) already ranks before the
-adjudication test, but it sorts every eligible document instead of keeping
-a bounded prefix: about 1 s per search at 306,000 documents.
-*Done when:* the reader lane keeps a bounded, certified prefix like the
-historian's (its own flag, property test and search replay), and a long run
-measures the probe's share of book time. Adopt inline storage if that share
-exceeds 1%.
+The reader's lane (`searchReaderSemanticLane`) now keeps a bounded,
+certified prefix too (`READER_SEMANTIC_PREFIX`, see the
+[December 6 entry](./project-history.md#december-6-the-readers-semantic-lane-from-a-certified-prefix-agentreader-lane-prefix)).
+Both prefixes compute distance as `cosine_distance(...)`, which no vector
+index can order by, so an index cannot shorten a prefix the certificate
+accepts.
+*Done when:* a long run measures the probe's share of book time. Adopt inline
+storage if that share exceeds 1%.
+
+**The opt-in database test guards disagree.** Each live-database suite
+refuses unsafe targets with its own rule. `retrieval-order.db.test.ts` refuses
+any `lotm_agent_*` name, so it cannot run on an agent scratch database without
+a local edit. `compiler-lock.db.test.ts` refuses only `postgres` and run
+names. `semantic-lane.db.test.ts` refuses run, legacy and `postgres` names and
+any database that holds a search document. Left alone because each guard is
+safe for its own suite.
+*Done when:* one shared guard, refusing by content rather than name prefix,
+serves every opt-in suite.
 
 **The lexical name lanes have no total order.** `search_prior_entities`
 orders the exact-designation lane and the substring lane by

@@ -408,9 +408,17 @@ export async function semanticPriorProbe(
  * them is inside the prefix, so the window holds the same documents in the
  * same order. When the prefix holds every eligible document, it trivially
  * does. Otherwise (more than half the nearest documents retracted) this
- * returns null and the caller runs the exact statement. Distances come from
- * the same `<=>` on the same stored vectors. Without a total order the window
- * is not unique, so this path requires one.
+ * returns null and the caller runs the exact statement. Without a total order
+ * the window is not unique, so this path requires one.
+ *
+ * The distance is `cosine_distance`, the function pgvector's `<=>` calls on
+ * two vectors, on the same stored vectors and query text, so it is the same
+ * float8. As a function call it is not an index ordering operator, so no
+ * vector index can supply the prefix's order. One would return at most
+ * `hnsw.ef_search` rows, a short prefix the "every eligible document" case
+ * would certify: on a scratch HNSW index the `<=>` form certified 14 entities
+ * where the exact probe returns 32. The reader's semantic lane does the same
+ * (`prefixedReaderSemanticLane`).
  */
 async function rankFirstPriorProbe(
   db: Database,
@@ -430,7 +438,7 @@ async function rankFirstPriorProbe(
       select
         ${searchDocuments.entityId} as entity_id,
         ${searchDocuments.body} as body,
-        ${searchDocuments.embedding} <=> ${JSON.stringify(embedding)}::vector as distance,
+        cosine_distance(${searchDocuments.embedding}, ${JSON.stringify(embedding)}::vector) as distance,
         ${searchDocuments.id} as id,
         ${searchDocuments.visibleFromChapter} as visible_from_chapter,
         ${searchDocuments.sourceClaimKind} as source_claim_kind,
