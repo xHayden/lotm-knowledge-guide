@@ -622,6 +622,22 @@ the latest closed-loop run. Alternatively, a model-owned ownership judgment
 replaces the same-name borrowing. In either case, the arm needs a reader pass
 before it becomes the default.
 
+## Decoder follow-ups from the December 6 review
+
+- **A clean sequence of two different answers is still joined.** The exact
+  sequence decoder turns `{"items":[a]}` then `{"items":[b]}` on the next line
+  into one answer with items `[a, b]`. If the second value is the model's
+  correction of the first, that join is the kind of judgment the multi-value
+  refusal declines to make. It predates the refusal (the repeated-fragment
+  fix). *Done when:* the recorded trail shows how often clean sequences of
+  distinct values occur and from which runtimes, and either they are refused
+  behind a flag or the join is shown to be the fragments case only.
+- **Decoder flags are not in any cache identity.** `STRUCTURED_REJECT_*`
+  changes what an answer decodes to, but neither the structured-output
+  protocol version nor any cache key records it. The pipeline map now says an
+  A/B needs a fresh cache. *Done when:* the flags are folded into the
+  protocol version, or the A/B harnesses enforce a fresh cache.
+
 ## Recently closed (context for the next reader)
 
 - **Multi-value answers that are not a clean sequence** (found December 6)
@@ -647,6 +663,15 @@ before it becomes the default.
     both are among the 18 multi-value answers and were refused either way.
     Their code changes from `SCHEMA_INVALID` to `JSON_INVALID`. None held the
     trigger.
+  - **Narrowed after review (December 6).** The first version also scanned
+    the first-to-last-brace slice and counted scalar arrays. It refused single
+    answers jsonrepair used to fix: a bare root array with one fixable
+    element, prose citing `[1]` and `[2]` before one fixable object, and an
+    object closed early by a stray quote. It now counts only objects, or
+    arrays holding an object, in the whole answer text. Regression tests pin
+    all three shapes and a property checks a single answer amid citations
+    against `0`. The narrowed refusal set is a subset of the first version's,
+    so the trail result above still bounds it.
 
 - The model-call memo reads sealed blobs: `readAuditBlob` returns
   `readTrailBlob(hash, directory)`, and a memo test serves an answer whose

@@ -1556,7 +1556,10 @@ Every structured call receives the exact final JSON Schema in the system prompt
 and through the model transport's structured-format field. Trusted code parses
 the same schema. The shared structured-output protocol has an explicit version
 in every semantic model cache key, so changing this boundary cannot silently
-reuse artifacts generated under an older contract. Ordinary calls return their
+reuse artifacts generated under an older contract. The decoder flags below
+(`STRUCTURED_REJECT_*`) are not part of that version or of any cache key, so
+an A/B of their `0` arm must start from a fresh cache: cached artifacts parsed
+under the other arm are otherwise reused. Ordinary calls return their
 typed payload directly. Packet-specific closed sets such as opaque claim
 references are encoded as enums in that visible schema, not introduced only as
 a post-generation custom rejection. The
@@ -1576,13 +1579,20 @@ merge two copies into one corrupted object). Every other decoded answer is
 unchanged. `STRUCTURED_REJECT_REPEATED_FRAGMENTS=0` restores concatenation.
 
 With default-on `STRUCTURED_REJECT_MULTIPLE_VALUES`, any other answer text
-that holds two or more complete top-level JSON values never reaches
-jsonrepair. This covers copies separated only by spaces, copies in separate
-fences, and prose between copies. Such a text is refused as
+that holds two or more complete top-level answers never reaches jsonrepair.
+This covers copies separated only by spaces, copies in separate fences, and
+prose between copies. An answer here is a span that parses exactly and is an
+object or an array holding an object, counted in the whole answer text. Scalar
+arrays (a `[1]` citation in prose) and the elements of one malformed root
+array do not count, so a single fixable answer decodes exactly as with the
+flag at `0`. Known limit: a stray unescaped quote can close a malformed object
+early and expose two later object members; that answer is refused and
+repaired, not merged. Such a text is refused as
 `OLLAMA_STRUCTURED_JSON_INVALID`, the code an undecodable answer already
 gets. Code only detects the values; it never picks one or joins them.
-Every path repairs and retries that code as it does
-`OLLAMA_STRUCTURED_SCHEMA_INVALID`; only one repair text differs:
+Every path repairs that code as it does `OLLAMA_STRUCTURED_SCHEMA_INVALID`,
+and retries it wherever that code is retried (the reader's ask agent has one
+repair turn and no whole-operation retry); only one repair text differs:
 
 - **`structuredChat`.** Its in-context repair turn uses the generic "return
   only one JSON object" text. A caller's `repairFeedback` maps only its own

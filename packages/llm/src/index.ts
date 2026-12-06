@@ -1282,9 +1282,9 @@ export function parseStructuredContent<Output>(
   // complete values is decoded exactly too, before jsonrepair's own
   // newline-delimited repair can misread one of their strings.
   //
-  // Any other text holding two or more complete top-level JSON values (copies
-  // separated only by spaces, each in its own fence, or with prose between)
-  // never reaches jsonrepair: it can merge two copies into one schema-valid
+  // Any other text holding two or more complete top-level answers (objects,
+  // or arrays holding an object; copies separated only by spaces, each in its
+  // own fence, or with prose between) never reaches jsonrepair: it can merge two copies into one schema-valid
   // object with a corrupted extra item. Such a text is refused as
   // OLLAMA_STRUCTURED_JSON_INVALID, the code an undecodable answer already
   // gets; every caller repairs and retries it as it does a schema failure
@@ -1299,7 +1299,7 @@ export function parseStructuredContent<Output>(
     (text: string) => {
       severalValues ??=
         process.env.STRUCTURED_REJECT_MULTIPLE_VALUES !== "0" &&
-        jsonCandidates.some(holdsSeveralJsonValues);
+        holdsSeveralJsonAnswers(trimmed);
       if (severalValues) throw new Error("SEVERAL_JSON_VALUES");
       return JSON.parse(jsonrepair(text));
     },
@@ -1446,14 +1446,24 @@ function jsonSpanEnd(text: string, start: number): number {
 }
 
 /**
- * Whether two or more complete JSON objects/arrays stand at the top level of
- * `text`: spans that open outside any other span and pass exact JSON.parse.
- * Text between spans (spaces, fences, prose) is skipped unread. A span that
- * closes but does not parse is skipped whole, so the nested objects of one
- * malformed answer never count as top-level values; a span that never closes
- * ends the scan.
+ * Whether two or more complete answer-shaped JSON values stand at the top
+ * level of `text`. Callers pass the whole trimmed answer, never the
+ * first-to-last-brace slice: that slice strips a root array's brackets and
+ * would expose its elements as separate values.
+ *
+ * A top-level span opens at "{" or "[" outside any other span and runs to its
+ * closer at depth zero (outside JSON strings). It counts only when it passes
+ * exact JSON.parse and is an object, or an array holding an object, so a
+ * scalar array such as a "[1]" citation in prose never counts. Text between
+ * spans is skipped unread. A span that closes but does not parse is skipped
+ * whole, so one malformed answer's nested objects never count; a span that
+ * never closes ends the scan.
+ *
+ * Known limit: an unescaped quote can close a malformed object early and
+ * expose two later object members, which then count. That answer is refused
+ * and repaired by the model, not merged.
  */
-function holdsSeveralJsonValues(text: string): boolean {
+function holdsSeveralJsonAnswers(text: string): boolean {
   let complete = 0;
   for (let index = 0; index < text.length; ) {
     if (text[index] !== "{" && text[index] !== "[") {
@@ -1462,14 +1472,21 @@ function holdsSeveralJsonValues(text: string): boolean {
     }
     const end = jsonSpanEnd(text, index);
     try {
-      JSON.parse(text.slice(index, end));
-      if (++complete >= 2) return true;
+      const value: unknown = JSON.parse(text.slice(index, end));
+      const answerShaped = Array.isArray(value)
+        ? value.some(isPlainJsonObject)
+        : isPlainJsonObject(value);
+      if (answerShaped && ++complete >= 2) return true;
     } catch {
       // Malformed or unterminated: not a complete value.
     }
     index = end;
   }
   return false;
+}
+
+function isPlainJsonObject(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 type JsonSchemaNode = {

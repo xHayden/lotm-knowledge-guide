@@ -237,6 +237,57 @@ describe("parseStructuredContent", () => {
     }
   });
 
+  // Regression (independent review, December 6): the first version of the
+  // multi-value detector also scanned the first-to-last-brace slice and
+  // counted scalar arrays. It refused single answers jsonrepair used to fix:
+  // a bare root array with one fixable element (the slice exposed its
+  // elements), prose citing "[1]" and "[2]" before one fixable object, and a
+  // malformed object closed early by a stray quote with scalar-array members
+  // after it. A single answer must decode exactly as it does with =0.
+  const withFlag = (flag: "0" | undefined, run: () => unknown) => {
+    if (flag) vi.stubEnv("STRUCTURED_REJECT_MULTIPLE_VALUES", flag);
+    try {
+      return { value: run() };
+    } catch (error) {
+      return { error: (error as Error).message };
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  };
+  const verdicts = z.object({ verdicts: z.array(z.object({ sentenceIndex: z.number().int(), supported: z.boolean() })) });
+
+  it("decodes a single fixable answer exactly as =0 does when brackets surround or split it", () => {
+    const flat = z.object({ r: z.string(), x: z.array(z.number()), y: z.array(z.number()) });
+    const cases: Array<[z.ZodType, string]> = [
+      [verdicts, '[{"sentenceIndex":0,"supported":true},{"sentenceIndex":1,"supported":true},{"sentenceIndex":2,"supported":True}]'],
+      [verdicts, '[{"sentenceIndex":0,"supported":true},{"sentenceIndex":1,"supported":false},]'],
+      [schema, 'According to [1] and [2], the answer is {"items": [], "note": null,}'],
+      [flat, '{"r": "5" tall}", "x": [1], "y": [2]}'],
+    ];
+    for (const [caseSchema, text] of cases) {
+      const restored = withFlag("0", () => parseStructuredContent(caseSchema, text));
+      expect(restored).toHaveProperty("value");
+      expect(withFlag(undefined, () => parseStructuredContent(caseSchema, text))).toEqual(restored);
+    }
+  });
+
+  it("decodes one answer amid bracketed citations exactly as =0 does", () => {
+    const citations = fc
+      .tuple(prose, fc.array(fc.nat(20), { maxLength: 3 }))
+      .map(([text, numbers]) => [text, ...numbers.map((n) => `[${n}]`)].join(" "));
+    fc.assert(fc.property(value, citations, citations, fc.boolean(), (input, before, after, trailingComma) => {
+      const answer = JSON.stringify(input).replace(/\}$/, trailingComma ? ",}" : "}");
+      const text = `${before}\n${answer}\n${after}`;
+      expect(withFlag(undefined, () => parseStructuredContent(schema, text)))
+        .toEqual(withFlag("0", () => parseStructuredContent(schema, text)));
+    }), runs);
+  });
+
+  it("refuses a repeated bare root array of objects", () => {
+    const once = JSON.stringify([{ sentenceIndex: 0, supported: true }]);
+    expect(() => parseStructuredContent(verdicts, `${once} ${once}`)).toThrow(/^OLLAMA_STRUCTURED_JSON_INVALID$/);
+  });
+
   it("refuses a repeated answer through the schema-invalid repair path, and =0 restores concatenation", () => {
     const arrayOnly = z.object({ items: z.array(itemSchema) });
     const x = { id: "x", n: 1, tags: [] };
