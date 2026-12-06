@@ -623,6 +623,37 @@ changed are named again. The request, verdicts, joins and conflicts are an
 `.data/identity-heading-collision-cache/`. With the flag off nothing runs; the
 identity-review module fingerprint still changes the review cache key.
 
+##### Meaning-reference review (`IDENTITY_MEANING_REFERENCE_REVIEW`, experimental, default off)
+
+Same arm and requirement as the heading-collision review (batched windows,
+naming, `COMPONENT_KIND_REVIEW=0`). `identity-pair-review.ts` runs both pair
+routers after naming, heading collisions first. `identity-meaning-reference.ts`
+selects a pair when a member of a new object has a window meaning `m` that
+contains another object's name as whole `identityText` tokens. The other
+object is either a named object of the chapter or a prior that a member
+retrieved and no object continues. Its names are:
+
+- the naming heading, when naming marks it a name;
+- the prior card's name, when its name kind is name, alias, title or
+  translation;
+- the card's designations;
+- the member wordings that naming admitted as reusable.
+
+Extraction kinds must be equal, or identity and person. A pair that any window
+row (same, different or uncertain) already connects is not asked, and neither
+is one the heading-collision review selected or distinguished. At most 24 pairs
+per chapter are asked, in source order. The rest are listed as `capped` in the
+trace.
+
+The request is the heading-collision request without the window meanings,
+since they are the cue that selected the pair. Its prompt names only the exact
+quote. The verdict, its application, conflicts and partition rebuild are the
+heading-collision ones. Added rows carry the meaning-reference rationale. The
+trace entry is `identity_meaning_reference` (pairs, capped, request hash,
+verdicts, joins and conflicts). The verdicts are cached under
+`.data/identity-meaning-reference-cache/`. With the flag off, the
+heading-collision request is byte-identical to its parent commit.
+
 #### Component-kind review (`COMPONENT_KIND_REVIEW`, default on)
 
 `COMPONENT_KIND_POTION_SCOPE` defaults on. Only an accepted

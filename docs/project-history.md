@@ -515,3 +515,58 @@ measuring. None is validated against the model yet; their replays are queued
     marked it different.
 - **Status.** Not adopted. Validation is a closed-loop run against run f:
   duplicate titles, identity F1 against the frozen labels, and repairs.
+
+## December 5, afternoon: meaning references as a second router (exp/meaning-router, offline only)
+
+- **Shape.** Run f wrote a window meaning that named the entity, compared
+  nothing and decided the referent new: "Sir" for Zhou (f4), "The Fool" for
+  Zhou (f6). Heading equality cannot see these, because naming gives each one
+  its own heading.
+- **Rule.** A new object is paired with another object when its member's own
+  meaning contains that object's name as whole `identityText` tokens. Names
+  are a name heading, prior card names and designations, and reusable
+  admissions. Extraction kinds must be equal or identity/person, and no window
+  row may connect the pair. HC-owned pairs are skipped, and at most 24 are
+  asked per chapter. The request is the HC request without meanings. Flag
+  `IDENTITY_MEANING_REFERENCE_REVIEW`, default off. No model call was made.
+- **Selection on recorded runs (files only).** These counts are for the
+  combined configuration, which skips HC pairs:
+
+  | Run | Chapters | Pairs per chapter | Total | Without the HC skip |
+  | --- | --- | --- | --- | --- |
+  | e | 1–8 | 0, 0, 10, 9, 1, 7, 4, 2 | 33 | 42 |
+  | f | 1–8 | 1, 0, 2, 16, 11, 5, 5, 8 | 48 | 56 |
+  | g | 1–6 | 1, 0, 4, 14, 8, 3 | 30 | 36 |
+
+  The cap never bound; the largest chapter had 17. HC selected 13 pairs in
+  run e, 12 in run f and 7 in run g.
+- **Labels from source** (111 combined pairs):
+  - 24 same (3 of them reach a duplicate prior);
+  - 82 different;
+  - 2 policy (Zhou vs Klein, Chapter 1);
+  - 3 ambiguous.
+
+  About 22% are positives; HC's are about 85–90%. Negatives are a possessor
+  or interlocutor named in the meaning (mother/Melissa, mentor/Klein), a
+  container (square/streets, Feysac/Intis), a card and its deck, a chant and
+  its deity, and a coin and its currency.
+- **Covered:**
+  - f4/e4/g4 "Sir" → Zhou;
+  - f6/g6 "The Fool" → Zhou;
+  - a third e3 Melissa page ("Zhou Mingrui's sister");
+  - e7 Justice → Audrey;
+  - f7 Hanged Man and partner → Alger;
+  - Countess → Mrs. Hall;
+  - The Pritz → Pritz.
+
+  The e3 Melissa twins and e8/f8 Annie are selected only without the HC skip;
+  in the combined configuration HC owns them. MR does not cover:
+  - f7 Justice, which the windows compared;
+  - targets whose heading is provisional;
+  - pairs whose meaning names neither side (Prime Minister, the notebooks).
+- **Cost estimate.** One request per chapter, about 12–15 GPU seconds and
+  at most about 33. This is two to three times HC's cost per chapter, plus
+  re-naming for each join.
+- **Status.** Prototype only. A labeled battery and controls are in the
+  ignored `.data/replay-fixtures/meaning-reference-20261206/`. The next step
+  is a three-repeat replay, dev chapters first, with the combined HC+MR flags.
