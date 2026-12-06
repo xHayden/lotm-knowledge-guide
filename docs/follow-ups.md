@@ -339,6 +339,26 @@ No evaluation is recorded anywhere, so it is neither rejected nor adopted. The
 sparse-cmp prompt rewrite is shared with the offline `identity-batched-cli`
 arms.
 
+**Evidence found December 6.** An unwritten December 4 Luna run (four arms,
+11 dev chapters, 2 repeats; `.data/identity-batched-eval/ch1-21-20261203/runs/`)
+scored compact below decided. F1 was 0.838 against 0.856 and recall 0.780
+against 0.801. Compact was lower in 8 of 11 chapters (sign test p ≈ 0.055),
+and its empty comparison lists rose from 12.9% to 21.8%. Luna's repeat noise
+reaches 0.09 F1, so the evidence of harm is weak.
+
+On inkling's recorded runs f and g, optional `different` rows are 30.5% of
+first-attempt window output. Compact would save about 25–50 book GPU-h (1–2.4%).
+But 28% of decisions with a `same` row (137 of 488 per run) rest only on
+optional rows, which compact puts at risk. Fewer stored `different` rows would
+also mean fewer later prior distinctions, and more pairs sent to the
+heading-collision review.
+
+A preregistered inkling screen is prepared but not queued (private
+`RULE-compact.md`, manifest `compact-screen.json`, about 2 GPU-h). It
+waits on R1 (`exp/window-person-anchors`). R1's new anchor rows are optional
+and mostly `different`, exactly what compact suppresses. If R1 heads for the
+default, write a joint R1+compact rule instead.
+
 *Done when:* it is replayed and decided, or the production value is removed
 as abandoned (the offline CLI arm can stay).
 
