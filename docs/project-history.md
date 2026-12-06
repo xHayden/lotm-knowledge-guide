@@ -2189,3 +2189,30 @@ hazard; the forced test shows the hazard.
   recall prefill.
 - **Lead.** An empty recall answer that resolves none of the gaps it was
   shown is accepted silently. That needs measuring in production.
+
+## December 6: the batched joint gate's first live run (dev chapters, PASS)
+
+- **What ran.** `.replay-batched-gate.mjs live --set dev --runs 3`
+  (`kt-agent-batched-gate` at `9ef8cf0`) on inkling
+  (`inkling-2-mini:26b-a5b-nvfp4`, digest `d183b132…`, Ollama 0.40.19)
+  under `scripts/gpu-jobs.mjs`. It replays 39 recorded window, heading-
+  collision and twin units from runs e and f through the current default
+  configuration. Each unit ran 3 times and passed only if all 3 agreed.
+  The time was 2 h 12 min.
+- **Labels first.** Before this first live run, the W6 and D2 labels were
+  corrected from the source. The old labels had copied a window's misreading.
+- **Result: PASS.**
+  - All 54 controls held unanimously. No attempt errored.
+  - 6 of 20 recorded failures now pass unanimously: heading collisions
+    e-ch3-k1, k5, k6 and e-ch6-k1, and twins e-ch3-r67 and r139.
+  - 14 failures still fail unanimously:
+    - collisions e-ch3-k3, k4, e-ch4-k1, e-ch8-k1, k2, k3;
+    - twins e-ch3-r57, e-ch8-r44, f-ch8-r44, f-ch8-r114;
+    - personas W4 (the Fool), W5, D9;
+    - heading-collision unit e-ch4-k1.
+  - 7 diagnostic targets are reported without a label.
+- **What it does not show.** The gate holds every control and fixes some
+  failures. It does not show that the batched arm beats run g end to end;
+  closed-loop run h and its paired score answer that. The held-out set
+  (33 units, 45 controls) is queued as an evaluation of the same frozen
+  configuration and is not used for tuning.
