@@ -193,11 +193,24 @@ never a switch to trusting decoded claims.
 `agent/trail-packs` seals each committed chapter's trail objects into a
 verified pack (see [sealed packs](./decision-trail.md#sealed-packs)).
 
-**The 5 GB goal is not met.** Packs project to 5.6–6.4 GB for 1,430 chapters.
-The remaining lever is offline recompression of finished packs, with larger
-blocks and a higher zstd level, through the same verify-before-replace path.
-*Done when:* a full-run projection measured on real packs is at most 5 GB and
-`--verify` output is unchanged.
+**The 5 GB goal is met on the measured chapters (December 6).** Sealed packs
+projected to 5.6–6.4 GB for 1,430 chapters. `agent/trail-recompress` adds
+`--recompress SESSION [--chapter N]`, which rewrites finished packs with 4 MiB
+zstd-19 blocks through the same verify-before-replace path (see
+[recompressing finished packs](./decision-trail.md#recompressing-finished-packs)).
+On copies of runs f and g (Chapters 1–8) the packs shrank 27–28% and the
+full-run projection fell from 6.0–6.3 GB to 4.4–4.6 GB. All nine run f bundles
+gave byte-identical `--verify` output before and after. Two limits remain.
+The projection rests on Chapters 1–8, the only chapters the current pipeline's
+full runs have covered: a book whose chapters resemble the September runs' Chapters 4–20
+(an older pipeline, a third more objects per chapter) would project to 5.3–5.6
+GB, because the per-object index, about 22% of those packs, is stored
+uncompressed.
+And recompression is a manual step after a run; the seal still writes level 3.
+It could write level 19 itself, at about 3 s of CPU per chapter at the
+December mean, but that is not measured in a run. *Done when:* a projection
+from the current pipeline's packs beyond Chapter 8, after `--recompress`, is at
+most 5 GB, or a decision to rely on the Chapters 1–8 basis is recorded here.
 
 **Private tools still read loose files.** Nineteen private scripts under
 `.data/` open `blobs/` or `sessions/` directly; eighteen date from December

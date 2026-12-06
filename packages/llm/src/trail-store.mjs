@@ -16,7 +16,8 @@
  *   packs/catalog.sqlite                        derived routing table (rebuildable)
  *   packs/<session>/<unit>.<part>.trailpack     self-describing SQLite pack
  *
- * A pack stores 1 MiB zstd-3 blocks (frame checksums on) and an index from a
+ * A pack stores zstd blocks (frame checksums on; 1 MiB at level 3 when sealed,
+ * 4 MiB at level 19 once recompressed; any size decodes the same way) and an index from a
  * compact object key to (block, offset, size, sha256, mode, mtime); a blob's
  * digest is its key unless its loose bytes did not match their name. The catalog
  * routes a 48-bit hash of the loose relative path to the packs that hold it.

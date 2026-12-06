@@ -134,9 +134,11 @@ packs/<session>/chapter-NNNN.<part>.trailpack    one session-chapter
 packs/<session>/session.<part>.trailpack         session.json, chapterless records, partial captures
 ```
 
-A pack is a self-describing SQLite file (`lotm-trail-pack-v1`). It holds 1 MiB
-zstd level-3 blocks with frame checksums, and an index from a compact object key
-to block, offset, size, SHA-256, file mode and millisecond mtime. The key is a
+A pack is a self-describing SQLite file (`lotm-trail-pack-v1`). It holds zstd
+blocks with frame checksums (the seal writes 1 MiB blocks at level 3;
+[recompression](#recompressing-finished-packs) rewrites them as 4 MiB blocks at
+level 19), and an index from a compact object key to block, offset, size,
+SHA-256, file mode and millisecond mtime. The key is a
 blob hash, a record or partial-capture UUID, the manifest marker, or the
 verbatim path. Each record is stored next to the blobs it links mechanically:
 its payload, a response's raw bytes, and the manifest's code references. A blob
@@ -243,8 +245,8 @@ again; this works on a session that has no packs.
 **One archive lock.** Blob dedupe and pack retirement act on objects that
 several sessions share. Under per-session locks, a pack of one session could
 remove the loose copy of a shared blob while another session's operation was
-about to retire the only pack holding it. Pack, unpack, `--reindex` and the
-in-process seal therefore all hold `packs/archive.lock`, an exclusive SQLite
+about to retire the only pack holding it. Pack, unpack, recompress, `--reindex`
+and the in-process seal therefore all hold `packs/archive.lock`, an exclusive SQLite
 transaction on an empty file. That is an OS file lock: the kernel releases it
 when its holder exits, even after `SIGKILL`, so there is no stale lock to
 detect or steal and no race between two takers. Nothing else may open that
@@ -282,6 +284,7 @@ never treated as finished.
 ```sh
 pnpm audit:trail -- --pack SESSION [--chapter N] [--writer-pid-file FILE] [--writer-same-host] [--trail DIR]
 pnpm audit:trail -- --unpack SESSION [--chapter N] [--trail DIR]
+pnpm audit:trail -- --recompress SESSION [--chapter N] [--trail DIR]
 pnpm audit:trail -- --reindex [--trail DIR]
 pnpm audit:trail -- --index [--trail DIR]
 ```
@@ -311,9 +314,11 @@ invented. Unpacking a session that has no packs repairs it the same way, for
 blobs that a pack made before this rule removed. It refuses a session whose
 writer is running.
 
-**Backups.** Back up all of `.data/model-audit/`, including `packs/`. Packs are
-immutable after their rename. Back up when no ingest process and no pack or
-unpack command is running, or take a filesystem snapshot. Otherwise copy
+**Backups.** Back up all of `.data/model-audit/`, including `packs/`. A pack's
+objects never change after its rename; `--recompress` may replace its file once,
+under the same name, with a verified smaller copy, so back up again after
+recompressing. Back up when no ingest process and no pack, unpack or recompress
+command is running, or take a filesystem snapshot. Otherwise copy
 `blobs/` and `sessions/` before `packs/`: a pack is registered before its
 loose files are removed, so this order captures each object at least once.
 The catalog is derived. Readers probe packs it does not list, and the next
@@ -335,10 +340,9 @@ modes, millisecond mtimes and SHA-256 digests matched the original copy.
 Chapter 6 exports from the loose and the packed copy matched: identical blob
 sets, identical manifests apart from `createdAt`, byte-identical `--verify`
 output, identical `--request` bodies and metadata, and byte-identical training
-inventories. The spend ledger's JSON and CSV were identical too. The projection
-for 1,430 chapters is 5.6–6.4 GB, above the 5 GB goal. The remaining lever is
-offline recompression of finished packs (larger blocks, a higher level); it is
-not built.
+inventories. The spend ledger's JSON and CSV were identical too. At the seal's
+settings the projection for 1,430 chapters is 5.6–6.4 GB, above the 5 GB goal;
+[recompression](#recompressing-finished-packs) brings it under.
 
 **Measured: what keeping shared blobs costs.** A second copy held run f's
 session `c83f3ff1` with run e's `97de405f` and `49f1242d` (132,613 files, 887
@@ -355,6 +359,126 @@ Packing `49f1242d` released them. With all three packed, both rules leave the
 same 65.4 MiB of packs, and the index has shrunk to 28 KB. At about 290 bytes
 per record file, today's 554,606 loose records need an index of about 160 MB
 and a cold build of 1.5–2 minutes.
+
+### Recompressing finished packs
+
+The seal writes 1 MiB blocks at zstd level 3 so that it costs little after
+every chapter. `--recompress SESSION [--chapter N]` later rewrites a session's
+packs with 4 MiB blocks at level 19. A pack's objects never change after its
+rename, so every registered pack is finished; a running writer only adds new
+packs. The command holds the archive lock throughout: an in-process seal that
+comes due meanwhile is skipped and caught up by a later one.
+
+Each pack goes through the same verify-before-replace rule as a seal:
+
+1. Every object of the old pack is decoded and checked against its index
+   digest. A pack that fails stops the command with
+   `TRAIL_RECOMPRESS_SOURCE_CORRUPT` and is left as it is.
+2. The same objects, in the same order and with the same keys, digests, file
+   modes and mtimes, are written to a temporary file beside it, which is
+   fsynced.
+3. The temporary file is decoded on its own and compared object by object with
+   the old index: the same key set, and for each key the same size, mode,
+   mtime and stored digest, with bytes whose SHA-256 is the old digest. Format,
+   session, chapter, part, `created_at` and evidence must match too. Any
+   difference removes the temporary file, changes nothing, and fails with
+   `TRAIL_RECOMPRESS_VERIFY_FAILED`.
+4. A hard link keeps the old file, the new file is renamed over the name, the
+   folder is fsynced, and the catalog row is replaced (new id, same routes) in
+   one transaction.
+5. Every object is read back through a fresh reader. A failure renames the old
+   file back and re-registers it.
+
+A kill at any step leaves the name holding the old pack or the verified new
+one. The next operation under the lock sweeps the temporary file and the link,
+and re-registers a row that still describes the old file. A pack whose meta
+already records level 19 and 4 MiB blocks is skipped, so a rerun converges.
+The pack keeps its name; its meta gains `recompressed_at` and
+`recompressed_from` (the old level, block size and file size). A process that
+had the old file open keeps reading it until it closes the handle, and its
+disk space returns then.
+
+**No format change.** Block size and level are writer parameters. A block is
+one standard zstd frame whatever its size; its header records its content
+size, and its window is the smaller of the block and the level's own window
+(8 MiB at level 19; no level exceeds zstd's default 128 MiB decoder limit).
+The reader and `--unpack` code is unchanged, so checkouts at older commits
+decode recompressed packs, and so do the `sqlite3` and `zstd` tools (checked
+on a recompressed block). The format name therefore stays
+`lotm-trail-pack-v1`. The tests read recompressed packs through the reader and
+decode every block with default limits.
+
+**Measured settings.** Both runs' packs (18 packs, 581.7 MB of objects) were
+re-laid out in memory exactly as a pack stores them and compressed on one
+thread. Read cost is the mean time to decode the block holding a random
+object. Timings are indicative: another job shared the CPU.
+
+| Blocks | Level | Compressed | Change | Compress, one thread | Read cost |
+|---|---|---|---|---|---|
+| 1 MiB | 3 (seal) | 60.3 MB | | 765 MB/s | 0.5 ms |
+| 1 MiB | 19 | 50.6 MB | −16% | 10.7 MB/s | 0.5 ms |
+| 2 MiB | 19 | 42.7 MB | −29% | 10.7 MB/s | 1.0 ms |
+| 4 MiB | 19 | 41.5 MB | −31% | 10.5 MB/s | 1.7 ms |
+| 8 MiB | 19 | 39.5 MB | −35% | 9.8 MB/s | 3.4 ms |
+| 16 MiB | 19 | 38.4 MB | −36% | 10.6 MB/s | 6.3 ms |
+
+On run f's Chapter 4 alone, levels 20–22 and zstd long-distance matching each
+changed the size by under 1%, and so did storing records ahead of blobs. A
+single block for the whole 55 MB pack (with long-distance matching) saved 39%
+but cost 15 ms per read. 4 MiB at level 19 is the default: larger blocks save at most five more
+points and cost two to four times as much per read.
+
+**Measured on copies** of runs f (`c83f3ff1`) and g (`9d19b58b`), Chapters
+1–8, each packed by the seal's settings and then recompressed with the CLI:
+
+| | Seal | Recompressed | Time |
+|---|---|---|---|
+| Run f, 9 packs | 33.84 MB | 24.60 MB (−27.3%) | 16.7 s |
+| Run g, 9 packs | 35.28 MB | 25.42 MB (−27.9%) | 18.6 s |
+
+The index and SQLite overhead barely moves (run g: 4.41 to 4.23 MB, 79 bytes
+per object), so whole packs shrink less than their blocks. For all nine run f
+bundles (Chapters 1–8 and the whole session), exports from the copy before and
+after recompression had byte-identical `--verify` output, byte-identical files
+and identical manifests apart from `createdAt`; a `--request` reconstruction
+matched byte for byte. A rerun skipped all nine packs, and every catalog row
+matched its file. `--list` output was identical. Unpacking the recompressed
+copy restored the same 54,220 files as unpacking the seal's copy, with
+identical paths, sizes, modes, mtimes and SHA-256 digests (the copy carried
+whole-second mtimes; the tests cover millisecond ones).
+
+Reads cost more per object. Through `openTrailStore`, reading one random
+object with a fresh accessor took 1.3–1.8 ms on average instead of 0.6–0.9 ms
+(95th percentile 2.3–2.9 ms instead of 1.0–1.6 ms). A long-lived accessor
+reading 2,000 random objects took 1.2–1.6 ms each instead of 0.3 ms, because
+its 64 MiB block cache holds fewer, larger blocks. Reading all of a session's
+28,000 records took 0.30–0.43 s instead of 0.25–0.32 s, and a Chapter 4 export
+took 2.8–3.2 s instead of 2.7–2.9 s.
+
+Four blocks compress at once: one run's eight chapters took 17–19 s of wall
+time and 31–36 s of CPU, about 16 MB of objects per second. A book at the
+December mean (35 MB of objects per chapter, about 50 GB) would take about 50
+minutes; `--chapter N` keeps each call, and its hold on the archive lock,
+short.
+
+**Projection.** A full run is 1,430 × (the mean size of a chapter pack + the
+catalog's size per chapter), plus one session pack (about 0.7 MB) per process
+session. Over the 16 session-chapters above, chapter packs average 3.04 MB
+(2.99 MB for run f, 3.09 MB for run g) and the catalog 0.107 MB (16 bytes per
+object, unchanged by recompression). That projects 4.50 GB (4.42–4.57 GB by
+run), against 6.0–6.3 GB at the seal's settings by the same method. A fully
+packed archive's loose-reference index is about 28 KB.
+
+This rests on Chapters 1–8 of two December runs, the only chapters the current
+pipeline's full runs have covered. Their packed chapters range from 1.3 to 4.8
+MB. Two September runs (an older pipeline) recorded more per chapter over Chapters
+4–20: 14–169 MB of objects and 9,100 objects on average, against 14–57 MB and
+6,700. Laid out and compressed the same way in memory (a method that
+reproduces run f's Chapter 4 blocks to 0.01 MB), their 28 chapters would pack
+to 3.8 MB each with index and catalog, and a book like them to 5.3–5.6 GB
+(7.8 GB at the seal's settings). The index, about 95 bytes per object with the
+catalog, is then 22% of the total; it is stored uncompressed and cannot shrink
+without a new format.
 
 ## Limits and operations
 
