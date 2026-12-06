@@ -2088,3 +2088,48 @@ returned the same entities from the function form, the former `<=>` prefix and
 the exact statement: zero differences, zero fallbacks. The planner did not
 choose the index at 1,678 documents, so this replay shows equivalence, not the
 hazard; the forced test shows the hazard.
+
+## December 6: meaning-reference review and combined identity-component review fail on inkling (not adopted)
+
+- **What was tested.** Two designs for the duplicates a heading collision
+  cannot route, both on the preregistered dev batteries (Chapters 3, 4, 6
+  and 8 of runs e, f and g; 3 repeats; entity-level scoring):
+  - `IDENTITY_MEANING_REFERENCE_REVIEW`, which routes pairs by recorded
+    window meaning (pin c49ffb0);
+  - a combined identity-component review (pin 91d5e91).
+- **Meaning-reference: FAIL.**
+  - False merges on "different" labels, all 3/3 unanimous:
+    - `e6-k1` and `e6-k3`: one misreading under two labels;
+    - `f8-k1`: a borough merged into its city;
+    - `e4-k2`: a bread price merged into the currency.
+  - Three of seven controls failed.
+- **Combined component review: FAIL.**
+  - Higher entity recall than its comparison arm: 25/26 against 23/26.
+  - Faster: 16.7 s against 18.4 s per dev chapter.
+  - False merges, 3/3: `e6-k1` and `e6-k3`, plus `g4-k4` (a square merged
+    into the street intersection it sits on).
+  - The same three controls failed.
+- **Source audit of every failure.** It was blind to the labels and the
+  model answers, and checked against the EPUB.
+  - **The shared false merge is genuine.** `e6-k1`/`e6-k3` is a "Mister"
+    that Audrey addresses to Alger right after he speaks. Both designs,
+    and the production windows of runs e, f and g, read it as Zhou.
+    `C-mister-alger-e6` is the same occurrence, so both designs also miss
+    the true Alger join.
+  - **Two control labels were wrong.** `C-sir-to-teller-*-f5`: the "Sir" at
+    the end of Ch5 is Audrey and Alger addressing Zhou in the gray fog, not
+    the fortune-teller. The label had copied the window's own misreading,
+    and the model was right both times.
+  - **Policy.** No failure depends on Hayden's December 6 page policy.
+  - **The verdicts stand.** Correcting the two Sir labels would not rescue
+    either design, because the Mister false merge remains.
+- **Joint-gate labels corrected before its first live run.** The same two
+  misreadings were in `batched-joint-gate/cases.json`:
+  - `persona:W6` expected the fortune-teller; it now expects Zhou.
+  - `persona:D2` expected Zhou; it now expects Alger, as a recorded failure.
+
+  Labels never enter requests. The dry check is unchanged: no fidelity
+  differences, no label leaks.
+- **Status.** Both flags stay off and the branches are kept as records.
+- **Lesson.** A label written from the trail inherits the window's
+  misreadings. Write identity labels from the source text.
