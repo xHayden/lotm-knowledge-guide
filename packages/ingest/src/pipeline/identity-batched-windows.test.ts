@@ -17,6 +17,7 @@ import {
   toReviewHandles,
 } from "./identity-batched-windows";
 import { objectNamingAdmissionPrompt, objectNamingHeadingPrompt } from "./identity-review-naming";
+import { chapterDistinctions } from "./identity-batched-core";
 import { identityReviewTestConfig } from "./identity-review-test-support";
 
 const texts = [
@@ -171,6 +172,31 @@ describe("batched identity windows", () => {
     expect(chapter.source).toEqual(blocks.map((block) => ({ b: block.id, text: block.text })));
     expect([...itemByReferent].map(([r, item]) => [r, item.handle])).toEqual([["r1", "r0"], ["r2", "r1"], ["r3", "r2"]]);
     expect(Object.fromEntries(reviewPriorByWindowPrior)).toEqual({ p1: "p0", p2: "p1" });
+  });
+
+  it("orders distinctions latest chapter first, then by first exposure, keeping the first orientation", () => {
+    // The freezer assembles through the same chapterDistinctions; this order
+    // is what a frozen chapter must reproduce byte for byte.
+    const distinction = (left: string, right: string, chapter: number) => ({
+      leftCandidateHandle: left, rightCandidateHandle: right, chapter,
+      recordId: `record:${left}:${right}`, status: "historical_review_not_binding" as const,
+    });
+    const items = buildChapterAssignmentReviewItems([
+      assignment(0, "Zhou Mingrui", "Zhou Mingrui", [
+        card("prior:zhou", "Zhou Mingrui", true), card("prior:lantern", "Lantern Keeper", false), card("prior:mirror", "Mirror", false),
+      ], [distinction("prior:lantern", "prior:zhou", 1), distinction("prior:mirror", "prior:lantern", 2)]),
+      assignment(1, "Klein Moretti", "Klein Moretti", [
+        card("prior:mirror", "Mirror", false), card("prior:zhou", "Zhou Mingrui", false), card("prior:lantern", "Lantern Keeper", false),
+      ], [distinction("prior:zhou", "prior:lantern", 1), distinction("prior:mirror", "prior:zhou", 2)]),
+      assignment(2, "Benson", "Benson", []),
+    ], blocks, sharedPrior);
+    const { chapter } = buildBatchedChapterInput({ chapter: 3, blocks, items });
+    expect(chapter.priors.map((prior) => [prior.p, prior.name])).toEqual([["p1", "Zhou Mingrui"], ["p2", "Lantern Keeper"], ["p3", "Mirror"]]);
+    // Chapter 2 rows in item order, then chapter 1; Klein's reversed
+    // repeat of the Zhou/Lantern pair keeps Zhou's orientation.
+    expect(chapter.distinctions).toEqual([{ a: "p3", b: "p2", ch: 2 }, { a: "p3", b: "p1", ch: 2 }, { a: "p2", b: "p1", ch: 1 }]);
+    expect(chapterDistinctions([{ a: "p2", b: "p1", ch: 1 }, { a: "p3", b: "p2", ch: 2 }, { a: "p1", b: "p2", ch: 1 }, { a: "p3", b: "p1", ch: 2 }]))
+      .toEqual(chapter.distinctions);
   });
 
   it("maps window decisions onto the comparison owner's decisions and comparison records", () => {

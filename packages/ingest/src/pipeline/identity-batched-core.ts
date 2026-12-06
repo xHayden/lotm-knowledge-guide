@@ -306,6 +306,25 @@ export function mustCompareFor(chapter: FrozenChapter, r: string, arm: RequestAr
   return [...exact.slice(0, maxCmpRows), ...(room > 0 ? earlier.slice(-room) : [])];
 }
 
+/**
+ * The chapter's historical distinctions, from each referent's own
+ * candidate-set distinctions (referents in source order, each set's rows in
+ * the order the historian returned them): latest chapter first, then first
+ * exposure; one row per unordered pair, oriented as first exposed. Production
+ * (buildBatchedChapterInput) and the offline freezer both assemble through
+ * this, so a frozen chapter renders production's priorDistinctions bytes.
+ * Ordering and exact-pair deduplication only.
+ */
+export function chapterDistinctions(links: readonly FrozenDistinction[]): FrozenDistinction[] {
+  const seen = new Set<string>();
+  return [...links].sort((left, right) => right.ch - left.ch).filter((row) => {
+    const key = [row.a, row.b].sort().join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** A window's retrieved and exact-name priors, in the chapter's prior order. */
 export function windowPriorsFor(chapter: FrozenChapter, window: readonly string[]) {
   const byHandle = new Map(chapter.referents.map((referent) => [referent.r, referent]));

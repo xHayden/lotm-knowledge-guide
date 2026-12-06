@@ -17,6 +17,14 @@
  *   score --in NAME --run RUN_ID
  *       Compares a run with NAME/labels at entity level; the reference is not
  *       gold, so every disagreement is listed for triage.
+ *   verify-requests --in NAME --session UUID [--chapter N ...] [--audit-root DIR]
+ *       [--uncapped-must-compare] (runs whose code predates IDENTITY_MUST_COMPARE_CAP, e.g. e and f)
+ *       No model or database calls. Rebuilds every window request of the
+ *       recorded batched review that produced each frozen chapter (decision
+ *       trail session UUID, matched by the freeze's resolver run ID) with the
+ *       production builder, the recorded arm and the recorded accepted earlier
+ *       windows, and compares sha256 with the recorded requestSha256. Exits 1
+ *       on any mismatch.
  */
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -26,12 +34,14 @@ import { parseArgs } from "node:util";
 import { createDatabase } from "@lotm/db";
 import { setModelUsageObserver, structuredChat, type ModelUsageEvent } from "@lotm/llm";
 import { getConfig } from "../config";
+import { Historian } from "../pipeline/historian";
 import {
   assemblePrediction,
   BATCHED_INPUT_FORMAT,
   BATCHED_PROMPT_VERSION,
   batchedWindowOutputSchema,
   buildWindowMessages,
+  chapterDistinctions,
   opaqueIdentifiersIn,
   planWindows,
   windowIssues,
@@ -52,6 +62,8 @@ import {
   consolidationIssues,
   consolidationOutputSchema,
 } from "../pipeline/identity-batched-core";
+import { modelAuditRoot } from "@lotm/llm/audit";
+import { readRecordedBatchedReviews, rebuildRecordedWindows } from "./identity-batched-replay";
 import { scoreChapter, type ChapterLabels } from "./identity-batched-score";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -83,6 +95,13 @@ type DecisionRow = {
 
 const asString = (value: unknown) => (typeof value === "string" ? value : null);
 
+/** The same database with every session read only at the server (a postgres.js startup parameter). */
+function readOnlySessionUrl(databaseUrl: string) {
+  const url = new URL(databaseUrl);
+  url.searchParams.set("default_transaction_read_only", "on");
+  return url.toString();
+}
+
 async function freeze(chapters: number[], name: string) {
   const config = getConfig();
   const out = privateDir(name);
@@ -90,7 +109,9 @@ async function freeze(chapters: number[], name: string) {
   await mkdir(out, { mode: 0o700 });
   await mkdir(join(out, "inputs"), { mode: 0o700 });
   await mkdir(join(out, "labels"), { mode: 0o700 });
-  const { connection } = createDatabase(config.DATABASE_URL, { maxConnections: 1 });
+  // Every session is read only at the server; the historian reads below run
+  // outside the raw-SQL transaction, so the pool needs a second connection.
+  const { connection, db } = createDatabase(readOnlySessionUrl(config.DATABASE_URL), { maxConnections: 2 });
   const provenance: unknown[] = [];
   try {
     for (const chapter of chapters) {
@@ -129,11 +150,15 @@ async function freeze(chapters: number[], name: string) {
         const priorByEntity = new Map<string, FrozenPrior & { entityId: string }>();
         const referents: FrozenReferent[] = [];
         const candidateIdByHandle: Record<string, string> = {};
+        // Per referent: the prior each shown candidate entity became.
+        const shownPriorByEntity: Array<Map<string, string>> = [];
         ordered.forEach((row, index) => {
           const r = `r${index + 1}`;
           candidateIdByHandle[r] = row.referent_candidate_id;
           const candidates: string[] = [];
           const exact: string[] = [];
+          const shown = new Map<string, string>();
+          shownPriorByEntity.push(shown);
           row.candidate_set.forEach((card) => {
             const handle = asString(card.candidateHandle) ?? "";
             const match = /^candidate:(\d+)$/u.exec(handle);
@@ -146,6 +171,7 @@ async function freeze(chapters: number[], name: string) {
               priorByEntity.set(entityId, prior);
             }
             addCandidateCardExcerpt(prior, card);
+            shown.set(entityId, prior.p);
             if (!candidates.includes(prior.p)) candidates.push(prior.p);
             if (card.exactMatch === true && !exact.includes(prior.p)) exact.push(prior.p);
           });
@@ -157,32 +183,29 @@ async function freeze(chapters: number[], name: string) {
         for (const prior of priorByEntity.values()) collapseRepeatedHistory(prior);
 
         const entityIds = [...priorByEntity.keys()];
-        const handleByEntity = new Map([...priorByEntity.values()].map((prior) => [prior.entityId, prior.p]));
-        const distinctionRows = entityIds.length === 0 ? [] : await sql<{
-          left_entity_id: string; right_entity_id: string; subject_entity_id: string; visible_from_chapter: number;
-        }[]>`
-          select left_entity_id, right_entity_id, subject_entity_id, visible_from_chapter
-          from knowledge.reviewed_identity_distinctions
-          where visible_from_chapter < ${chapter}
-            and left_entity_id = any(${sql.array(entityIds)}::uuid[]) and right_entity_id = any(${sql.array(entityIds)}::uuid[])
-          order by visible_from_chapter desc, created_at desc`;
-        // Only pairs retrieved together for at least one referent, as compact
-        // triples: production shows distinctions between co-retrieved
-        // candidates, not every historical pair among the chapter's priors.
-        const coExposed = new Set(referents.flatMap((referent) =>
-          referent.candidates.flatMap((a) => referent.candidates.filter((b) => a < b).map((b) => `${a}|${b}`))));
-        const seenPairs = new Set<string>();
-        const distinctions: FrozenDistinction[] = [];
-        for (const row of distinctionRows) {
-          const subject = row.subject_entity_id === row.right_entity_id ? row.right_entity_id : row.left_entity_id;
-          const other = subject === row.left_entity_id ? row.right_entity_id : row.left_entity_id;
-          const a = handleByEntity.get(subject)!;
-          const b = handleByEntity.get(other)!;
-          const key = [a, b].sort().join("|");
-          if (a === b || seenPairs.has(key) || !coExposed.has(key)) continue;
-          seenPairs.add(key);
-          distinctions.push({ a, b, ch: row.visible_from_chapter });
+        // Distinctions: production's own path, not a separate query. Each
+        // referent's candidate set loads the reviewed identity context the
+        // historian loaded for it (its candidates in retrieval order, the N-1
+        // boundary and N-1 identity components, latest record per pair, stored
+        // orientation); chapterDistinctions then orders the chapter list as
+        // buildBatchedChapterInput does.
+        const links: FrozenDistinction[] = [];
+        if (ordered.length > 0 && chapter > 1) {
+          const historian = await Historian.createReadOnly(db, config, chapter - 1, ordered[0]!.book_id);
+          for (const [index, row] of ordered.entries()) {
+            const retrieved = (row.historian_candidates ?? []).map((card) => asString(card.entityRef));
+            if (retrieved.length === 0) continue;
+            if (retrieved.some((entityId) => entityId === null)) throw new Error(`BATCHED_PRIOR_ENTITY_MISSING:${chapter}:${row.referent_candidate_id}`);
+            const context = await historian.loadReviewedIdentityContextForEntities(retrieved as string[]);
+            const shown = shownPriorByEntity[index]!;
+            for (const record of context?.distinctions ?? []) {
+              const a = shown.get(record.leftCandidateId);
+              const b = shown.get(record.rightCandidateId);
+              if (a && b && a !== b) links.push({ a, b, ch: record.visibleFromChapter });
+            }
+          }
         }
+        const distinctions = chapterDistinctions(links);
 
         const frozen: FrozenChapter = {
           format: BATCHED_INPUT_FORMAT,
@@ -241,6 +264,10 @@ async function freeze(chapters: number[], name: string) {
     format: BATCHED_INPUT_FORMAT,
     frozenAt: new Date().toISOString(),
     database: new URL(config.DATABASE_URL).pathname.slice(1),
+    // Freezes without this field derived distinctions from a direct
+    // entity-pair query (other order, orientation and no identity
+    // components); their priorDistinctions do not reproduce production's.
+    distinctionSource: "historian-candidate-sets",
     chapters: provenance,
   });
 }
@@ -471,6 +498,45 @@ async function score(name: string, runId: string) {
   console.log(JSON.stringify(summary));
 }
 
+// ---------------------------------------------------------------- verify-requests
+
+async function verifyRequests(input: {
+  name: string; sessionId: string; auditRoot: string; chapters: number[] | null; uncappedMustCompare: boolean;
+}) {
+  const dir = privateDir(input.name);
+  const provenance = JSON.parse(await readFile(join(dir, "provenance.json"), "utf8")) as {
+    chapters: Array<{ chapter: number; resolverRunId: string }>;
+  };
+  const reviews = await readRecordedBatchedReviews({ auditRoot: input.auditRoot, sessionId: input.sessionId });
+  let windows = 0;
+  let mismatched = 0;
+  for (const frozen of provenance.chapters) {
+    if (input.chapters && !input.chapters.includes(frozen.chapter)) continue;
+    const chapter = JSON.parse(await readFile(join(dir, "inputs", `chapter-${frozen.chapter}.json`), "utf8")) as FrozenChapter;
+    // Only the review of the run the freeze read; another run's review of the
+    // same chapter saw other inputs and proves nothing about this freeze.
+    const matching = reviews.filter((review) => review.chapter === frozen.chapter && review.ingestionRunId === frozen.resolverRunId);
+    if (matching.length === 0) {
+      console.log(JSON.stringify({ phase: "verify", chapter: frozen.chapter, status: "no_recorded_batched_review", resolverRunId: frozen.resolverRunId }));
+      continue;
+    }
+    for (const review of matching) {
+      const arm: RequestArm = { ...(review.arm ?? {}), ...(input.uncappedMustCompare ? { uncappedMustCompare: true } : {}) };
+      const rebuilt = rebuildRecordedWindows(chapter, review, arm);
+      const failed = rebuilt.filter((window) => !window.equal);
+      windows += rebuilt.length;
+      mismatched += failed.length;
+      console.log(JSON.stringify({
+        phase: "verify", chapter: frozen.chapter, ingestionRunId: review.ingestionRunId, cacheHit: review.cacheHit, arm,
+        equal: `${rebuilt.length - failed.length}/${rebuilt.length}`,
+        mismatched: failed.map((window) => ({ window: window.label, referentsMatch: window.referentsMatch, rebuilt: window.requestSha256, recorded: window.recordedSha256 })),
+      }));
+    }
+  }
+  console.log(JSON.stringify({ phase: "verify_done", windows, mismatched }));
+  if (mismatched > 0 || windows === 0) process.exitCode = 1;
+}
+
 // ---------------------------------------------------------------- main
 
 function thinkOption(value: string | undefined): Think {
@@ -485,6 +551,7 @@ async function main() {
     chapter: { type: "string", multiple: true }, out: { type: "string" }, in: { type: "string" },
     model: { type: "string" }, repeat: { type: "string" }, "window-size": { type: "string" }, run: { type: "string" },
     think: { type: "string" }, consolidate: { type: "boolean" }, compact: { type: "boolean" }, "decided-list": { type: "boolean" }, "sparse-cmp": { type: "boolean" }, "uncapped-must-compare": { type: "boolean" }, "reuse-windows": { type: "string" },
+    session: { type: "string" }, "audit-root": { type: "string" },
   } });
   const integer = (value: string | undefined, fallback?: number) => {
     const n = value === undefined ? fallback : Number(value);
@@ -508,8 +575,15 @@ async function main() {
   } else if (command === "score") {
     if (!values.in || !values.run) throw new Error("usage: score --in NAME --run RUN_ID");
     await score(values.in, values.run);
+  } else if (command === "verify-requests") {
+    if (!values.in || !values.session) throw new Error("usage: verify-requests --in NAME --session UUID [--chapter N ...]");
+    await verifyRequests({
+      name: values.in, sessionId: values.session, auditRoot: values["audit-root"] ?? modelAuditRoot,
+      chapters: values.chapter?.length ? values.chapter.map((value) => integer(value)) : null,
+      uncappedMustCompare: Boolean(values["uncapped-must-compare"]),
+    });
   } else {
-    console.log("identity-batched: freeze | run | score (see file header)");
+    console.log("identity-batched: freeze | run | score | verify-requests (see file header)");
   }
 }
 

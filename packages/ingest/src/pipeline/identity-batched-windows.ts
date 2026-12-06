@@ -20,6 +20,7 @@ import {
   BATCHED_PROMPT_VERSION,
   batchedWindowOutputSchema,
   buildWindowMessages,
+  chapterDistinctions,
   collapseRepeatedHistory,
   componentsOf,
   opaqueIdentifiersIn,
@@ -119,7 +120,7 @@ const priorTargetsOf = (item: ChapterAssignmentReviewItem) =>
  * first-exposure order, the shape the offline prototype was validated on;
  * priors are keyed by the review's chapter-wide shared pN, so one stored prior
  * object is one window prior. Distinctions are the historian's, mapped onto
- * those priors, latest chapter first, one per pair.
+ * those priors and ordered by chapterDistinctions (shared with the freezer).
  */
 export function buildBatchedChapterInput(input: {
   chapter: number;
@@ -170,19 +171,12 @@ export function buildBatchedChapterInput(input: {
       if (a && b && a !== b) links.push({ a, b, ch: link.chapter });
     }
   }
-  const seen = new Set<string>();
-  const distinctions = [...links].sort((left, right) => right.ch - left.ch).filter((row) => {
-    const key = [row.a, row.b].sort().join("|");
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
   const chapter: FrozenChapter = {
     format: BATCHED_INPUT_FORMAT,
     chapter: input.chapter,
     source: input.blocks.map((block) => ({ b: block.id, text: block.text })),
     priors: [...priors.values()],
-    distinctions,
+    distinctions: chapterDistinctions(links),
     referents,
   };
   const reviewPriorByWindowPrior = new Map([...windowPriorByReviewPrior].map(([review, window]) => [window, review]));
@@ -314,6 +308,52 @@ class BatchedWindowIssues extends Error {
 }
 
 /**
+ * One window's request through the production controller: the request
+ * builder, the opaque-identifier check, structured output with the mechanical
+ * windowIssues repair turns, and the transport's whole-operation retries.
+ * `config` is already the window transport (windowChatConfig). Shared by the
+ * chapter loop below and by private replay harnesses, so a replay sends what
+ * production would send.
+ */
+export async function requestBatchedWindow(input: {
+  config: IngestionConfig;
+  chapter: FrozenChapter;
+  windows: readonly string[][];
+  index: number;
+  history: ReadonlyArray<{ index: number; content: string }>;
+  accepted: ReadonlyArray<BatchedDecision>;
+  arm: RequestArm;
+}) {
+  const { chapter, windows, index, accepted, arm } = input;
+  const messages = buildWindowMessages(chapter, windows, index, input.history, arm);
+  const request = JSON.stringify(messages);
+  if (opaqueIdentifiersIn(request).length > 0) throw new Error("IDENTITY_BATCHED_REQUEST_OPAQUE_ID");
+  const invalid: Array<{ repairAttempt: number; content: string; error: string }> = [];
+  const started = Date.now();
+  const output: BatchedWindowOutput = await structuredChat(input.config, batchedWindowOutputSchema, messages, {
+    operation: "identity_batched_window",
+    think: false,
+    numPredict: batchedWindowSettings.numPredict,
+    numContext: batchedWindowSettings.numContext,
+    maxRepairs: batchedWindowSettings.maxRepairs,
+    timeoutMs: batchedWindowSettings.timeoutMs,
+    validateOutput: (candidate) => {
+      const issues = windowIssues(chapter, windows, index, accepted, candidate, arm);
+      if (issues.length > 0) throw new BatchedWindowIssues(issues);
+    },
+    repairFeedback: (error) => error instanceof BatchedWindowIssues
+      ? `The answer cannot be accepted yet:\n- ${error.issues.join("\n- ")}\nReturn the complete corrected JSON for this message, deciding only the referents in its decide list.`
+      : null,
+    onInvalidOutput: (event) => invalid.push({
+      repairAttempt: event.repairAttempt,
+      content: event.content,
+      error: event.error instanceof BatchedWindowIssues ? event.error.issues.join(" | ") : String(event.error),
+    }),
+  });
+  return { output, invalid, requestSha256: sha256(request), started };
+}
+
+/**
  * Runs every window in order and returns the comparison owner's result shape.
  * A window that cannot satisfy the mechanical checks after its repair turns
  * fails the chapter (fail-closed, like the comparison owner); the transport's
@@ -345,30 +385,8 @@ export async function reviewIdentityBatchedWindows(input: {
     },
   }];
   for (let index = 0; index < windows.length; index += 1) {
-    const messages = buildWindowMessages(chapter, windows, index, history, arm);
-    const request = JSON.stringify(messages);
-    if (opaqueIdentifiersIn(request).length > 0) throw new Error("IDENTITY_BATCHED_REQUEST_OPAQUE_ID");
-    const invalid: Array<{ repairAttempt: number; content: string; error: string }> = [];
-    const started = Date.now();
-    const output: BatchedWindowOutput = await structuredChat(config, batchedWindowOutputSchema, messages, {
-      operation: "identity_batched_window",
-      think: false,
-      numPredict: batchedWindowSettings.numPredict,
-      numContext: batchedWindowSettings.numContext,
-      maxRepairs: batchedWindowSettings.maxRepairs,
-      timeoutMs: batchedWindowSettings.timeoutMs,
-      validateOutput: (candidate) => {
-        const issues = windowIssues(chapter, windows, index, accepted, candidate, arm);
-        if (issues.length > 0) throw new BatchedWindowIssues(issues);
-      },
-      repairFeedback: (error) => error instanceof BatchedWindowIssues
-        ? `The answer cannot be accepted yet:\n- ${error.issues.join("\n- ")}\nReturn the complete corrected JSON for this message, deciding only the referents in its decide list.`
-        : null,
-      onInvalidOutput: (event) => invalid.push({
-        repairAttempt: event.repairAttempt,
-        content: event.content,
-        error: event.error instanceof BatchedWindowIssues ? event.error.issues.join(" | ") : String(event.error),
-      }),
+    const { output, invalid, requestSha256, started } = await requestBatchedWindow({
+      config, chapter, windows, index, history, accepted, arm,
     });
     accepted.push(...output.decisions);
     for (const signal of output.priorDuplicates) {
@@ -384,7 +402,7 @@ export async function reviewIdentityBatchedWindows(input: {
         arm,
         window: `${index + 1} of ${windows.length}`,
         referents: windows[index],
-        requestSha256: sha256(request),
+        requestSha256,
       },
       result: { output, invalid, wallMs: Date.now() - started },
     });
