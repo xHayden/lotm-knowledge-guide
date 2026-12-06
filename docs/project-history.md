@@ -1974,8 +1974,15 @@ dead tuples from interrupted runs; it passed again after `VACUUM FULL`.
   - No new flag. The duplicate-card lever belongs to the preregistered
     cr-shape objects stage, which runs only if strip passes.
   - `cr-shape-strip-c` moved ahead of run h in the GPU queue.
-  - Stable tool definitions, with index bounds kept out of the cached prefix,
-    are the next layout lead after cr-shape.
+  - **Stable tool definitions: closed by projection, no change.** The lead
+    was to keep index bounds out of the cached prefix.
+    - With the bounds, response schema and decision example all moved after
+      the stable head, that head is only 1,484 tokens. That is below
+      inkling's first 2,048-token cache checkpoint, so no first-turn call
+      reaches a reusable block.
+    - The best variant saves 0.2% of review minutes, and moving everything
+      costs 0.44% in run g and run f.
+    - Even token-granular caching would save only 3–5%.
 
 ## December 6: the reader's semantic lane from a certified prefix (`agent/reader-lane-prefix`)
 
