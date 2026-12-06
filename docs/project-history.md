@@ -1339,3 +1339,23 @@ other is no longer refused. `engines` now requires Node 22.15, the first release
 with zstd in `node:zlib`. Memo response blobs are trail `response.raw` blobs,
 so `readAuditBlob` must delegate to `readTrailBlob` before or with the memo
 merge.
+
+*Re-review fixes (`agent/trail-packs-2`).* The automatic seal became opt-in
+(`TRAIL_PACK=1`) first, because packing one session removes loose copies of
+blobs that loose sessions share. Two reader faults were fixed. First, one
+unreadable pack anywhere made every miss throw `TRAIL_PACK_UNREADABLE`, and
+exports look up a partial response for nearly every request, so `--list` and
+every export stopped. Session paths are now probed only in their own
+session's packs. Blob misses stay archive-wide, because a shared blob can live
+in any session's pack. `--list` and export report a session that cannot be
+read (`session_unreadable:<id>`, coverage incomplete) and keep the rest.
+Second, a catalog writer killed mid-transaction left a hot journal. A
+read-only reader cannot roll that back, so readers threw a raw SQLite error
+and `readTrailBlob` missed packed blobs. Readers now bypass a catalog that
+will not open and probe the pack files. Both regression tests fail on
+`e0fef57` and pass now, and each fails again when its fix is removed. A probe
+also showed that `--unpack` does not restore blobs a session shares with an
+earlier-sealed session's pack, so unpacking is not a complete escape hatch for
+tools that read loose files. The live archive was measured read-only for the
+default-on decision; see the
+[follow-up](./follow-ups.md#decision-trail-packs-december-6).

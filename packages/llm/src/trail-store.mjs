@@ -24,7 +24,8 @@
  * a pack only ever adds a second route to the same bytes. Packed bytes are
  * returned only after their SHA-256 matches the pack index. The catalog only
  * routes: a pack file it does not list (a lost, restored or still-building
- * catalog) is probed directly, so packed data is never silently hidden.
+ * catalog) is probed directly, so packed data is never silently hidden, and a
+ * catalog that will not open is bypassed the same way.
  *
  * Read-only: this module never writes, repairs, or deletes trail state.
  */
@@ -144,11 +145,13 @@ export function openTrailStore(directory) {
   /** @type {Map<string, Buffer>} */
   const blocks = new Map();
   let cachedBytes = 0;
+  /** A catalog that would not open, by file signature: retried only once the file changes. @type {{ signature: string, unlisted: PackRow[] } | null} */
+  let bypassed = null;
 
   /**
    * The catalog and the pack files it does not list. A catalog replaced on disk (a
    * rebuild) is reopened, because pack IDs are not comparable across catalogs. Without
-   * a catalog every pack is unlisted: reads stay correct, only slower.
+   * a usable catalog every pack is unlisted: reads stay correct, only slower.
    * @returns {{ db: import("node:sqlite").DatabaseSync | null, unlisted: PackRow[] }}
    */
   function openCatalog() {
@@ -157,14 +160,53 @@ export function openTrailStore(directory) {
     if (catalog && stat && catalog.dev === stat.dev && catalog.ino === stat.ino) return catalog;
     if (catalog) reset();
     if (!stat) return { db: null, unlisted: unlistedPacks(new Set()) };
+    if (bypassed?.signature === catalogSignature(stat)) return { db: null, unlisted: bypassed.unlisted };
     const { DatabaseSync } = trailSqlite();
-    const db = new DatabaseSync(catalogPath, { readOnly: true });
+    /** @type {import("node:sqlite").DatabaseSync | undefined} */
+    let db;
     try {
+      db = new DatabaseSync(catalogPath, { readOnly: true });
       db.exec("PRAGMA busy_timeout = 10000");
       const listed = new Set(db.prepare("SELECT file FROM packs").all().map((row) => String(row.file)));
       catalog = { db, dev: stat.dev, ino: stat.ino, unlisted: unlistedPacks(listed) };
-    } catch (error) { db.close(); throw error; }
-    return catalog;
+      bypassed = null;
+      return catalog;
+    } catch {
+      try { db?.close(); } catch { /* Already unusable. */ }
+      return bypass();
+    }
+  }
+
+  /**
+   * Probe every pack file directly while the catalog will not open or fails mid-use: a
+   * writer that died mid-transaction leaves a hot journal that a read-only reader may not
+   * roll back ("attempt to write a readonly database"), or the file is damaged. The next
+   * pack, unpack, reindex or seal repairs it; its new signature ends the bypass.
+   */
+  function bypass() {
+    reset();
+    let stat = null;
+    try { stat = statSync(catalogPath); } catch (error) { if (!missing(error)) throw error; }
+    const unlisted = unlistedPacks(new Set());
+    bypassed = stat ? { signature: catalogSignature(stat), unlisted } : null;
+    return { db: null, unlisted };
+  }
+
+  /** @param {import("node:fs").Stats} stat */
+  function catalogSignature(stat) {
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${existsSync(`${catalogPath}-journal`)}`;
+  }
+
+  /**
+   * Rows of one catalog query, and the packs the catalog does not list.
+   * @param {string} sql @param {Array<import("node:sqlite").SQLInputValue>} params
+   * @returns {{ rows: Array<Record<string, unknown>>, unlisted: PackRow[] }}
+   */
+  function catalogQuery(sql, params) {
+    const view = openCatalog();
+    if (!view.db) return { rows: [], unlisted: view.unlisted };
+    try { return { rows: statement(view.db, sql).all(...params), unlisted: view.unlisted }; }
+    catch { return { rows: [], unlisted: bypass().unlisted }; }
   }
 
   /** Pack files on disk that the catalog does not list; they are probed directly. @param {Set<string>} listed @returns {PackRow[]} */
@@ -276,18 +318,28 @@ export function openTrailStore(directory) {
     return prepared;
   }
 
-  /** Packs that may hold a path: catalog routes first, then every unlisted pack. @param {string} path @returns {PackRow[]} */
+  /**
+   * Packs that may hold a path: catalog routes first, then the packs the catalog does not
+   * list. A session's manifest, records and partial captures are sealed only into that
+   * session's own packs, so only those are candidates. A blob is content-addressed and
+   * shared: the first seal that meets it keeps it, in whichever session's pack, and later
+   * loose copies are removed against that pack, so every pack is a candidate.
+   * @param {string} path @returns {PackRow[]}
+   */
   function candidates(path) {
-    const { db, unlisted } = openCatalog();
-    const routed = db ? /** @type {PackRow[]} */ (/** @type {unknown} */ (statement(db,
+    const owner = /^sessions\/([^/]+)\//.exec(path)?.[1];
+    const { rows, unlisted } = catalogQuery(
       "SELECT p.id AS id, p.file AS file, p.session AS session, p.chapter AS chapter, p.part AS part FROM routes r JOIN packs p ON p.id = r.pack WHERE r.key = ? ORDER BY p.id",
-    ).all(trailRouteKey(path)))) : [];
-    return [...routed, ...unlisted];
+      [trailRouteKey(path)]);
+    const all = [.../** @type {PackRow[]} */ (/** @type {unknown} */ (rows)), ...unlisted];
+    return owner === undefined ? all : all.filter((row) => row.session === owner);
   }
 
   /**
-   * Exact bytes of a loose relative path from packs only, or null. Throws when the
-   * bytes cannot be ruled out: a copy that fails its digest, or a pack that cannot be read.
+   * Exact bytes of a loose relative path from packs only, or null. Throws when a candidate
+   * leaves the bytes uncertain: a copy that fails its digest, or a pack that cannot be read.
+   * The candidates are scoped (see `candidates`): an unreadable pack makes misses throw only
+   * for its own session's paths and for blobs.
    * @param {string} path
    */
   function readPacked(path) {
@@ -316,10 +368,8 @@ export function openTrailStore(directory) {
 
   /** Listed and unlisted packs of one session, by chapter then part, the session remainder last. @param {string} sessionId */
   function sessionPacks(sessionId) {
-    const { db, unlisted } = openCatalog();
-    const listed = db ? /** @type {PackRow[]} */ (/** @type {unknown} */ (statement(db,
-      "SELECT id, file, session, chapter, part FROM packs WHERE session = ?",
-    ).all(sessionId))) : [];
+    const { rows, unlisted } = catalogQuery("SELECT id, file, session, chapter, part FROM packs WHERE session = ?", [sessionId]);
+    const listed = /** @type {PackRow[]} */ (/** @type {unknown} */ (rows));
     const last = Number.MAX_SAFE_INTEGER;
     return [...listed, ...unlisted.filter((row) => row.session === sessionId)].sort((left, right) =>
       Number(left.chapter === null) - Number(right.chapter === null) || (left.chapter ?? 0) - (right.chapter ?? 0)
@@ -329,7 +379,7 @@ export function openTrailStore(directory) {
   function reset() {
     for (const pack of packs.values()) pack.db.close();
     packs.clear(); blocks.clear(); cachedBytes = 0;
-    statements.clear(); catalog?.db.close(); catalog = null;
+    statements.clear(); try { catalog?.db.close(); } catch { /* Already unusable. */ } catalog = null;
   }
 
   /** @param {string} path */
@@ -349,8 +399,8 @@ export function openTrailStore(directory) {
     readPartialResponse(sessionId, requestId) { return readFile(trailPaths.partial(sessionId, requestId)); },
     listSessions() {
       const names = new Set(looseChildren("sessions").filter((entry) => !entry.startsWith(".")));
-      const { db, unlisted } = openCatalog();
-      if (db) for (const row of statement(db, "SELECT DISTINCT session FROM packs").all()) names.add(String(row.session));
+      const { rows, unlisted } = catalogQuery("SELECT DISTINCT session FROM packs", []);
+      for (const row of rows) names.add(String(row.session));
       for (const row of unlisted) names.add(row.session);
       return [...names].sort();
     },

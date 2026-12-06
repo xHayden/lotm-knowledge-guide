@@ -157,18 +157,88 @@ blocks and a higher zstd level, through the same verify-before-replace path.
 *Done when:* a full-run projection measured on real packs is at most 5 GB and
 `--verify` output is unchanged.
 
-**Private tools still read loose files.** These tools open `blobs/` or
-`sessions/` directly, so they fail on a sealed session:
-`.data/closed-loop-runs/tools/window-repairs.mjs`, `gate.mjs` in
-`.data/replay-fixtures/batched-joint-gate/`, and `replay.mjs` in the
-`naming-continuation`, `recall-copies` and `persona-join` December 6 fixtures
-under `.data/replay-fixtures/`. Until they move, restore a sealed session with
-`--unpack` before running them. Automatic packing is opt-in (`TRAIL_PACK=1`)
-until those harnesses are retired, or until a pack keeps loose any blob that an
-unpacked session still references. An unreadable pack also stops `--list` and
-exports (reader probes of unlisted packs should be scoped to the session); fix
-that before turning packing on by default.
-*Done when:* each tool reads through `openTrailStore` or `readTrailBlob`.
+**Private tools still read loose files.** Twenty private scripts under
+`.data/` open `blobs/` or `sessions/` directly; nineteen date from December
+5–6. They are `.data/closed-loop-runs/tools/window-repairs.mjs`;
+`gate.mjs` in `.data/replay-fixtures/batched-joint-gate/`; `replay.mjs` in the
+`naming-continuation`, `naming-shape`, `recall-copies`, `persona-join` and
+`compact-extraction` December 6 fixtures; `offline-fetch.mjs`, `dry.mjs`,
+`predict.mjs`, `score.mjs` and `build-cases.py` in `cr-shape-20261206`, with
+its `luna-screen-20261206` scripts `score-strip.mjs` and
+`variant-projection.mjs`; `luna-naming.mjs`, `luna-recall.mjs`, the two
+`meaning-idcomp` replays and `candidate-dedup-20261206/scripts/load.py`; and
+the October `prompt-composition-analyze.py`. Most target the finished run
+sessions `c83f3ff1` (run f) and `97de405f`/`e9e9866d` (run e), so a CLI pack
+of those sessions breaks them. The three Python scripts cannot import the ESM
+accessor. Outside `.data/`, `v3` has no trail store at all: on that branch
+`pnpm audit:trail`, `scripts/model-spend-ledger.mjs` and
+`.replay-component-bound.mjs` read loose files, and 47 of 51 worktrees are at
+commits without `trail-store.mjs`. An old checkout does not fail on a sealed
+chapter; it lists fewer records. `--unpack` is not a complete escape hatch
+either: blobs a session shares with an earlier-sealed session stay in that
+session's pack.
+Automatic packing stays opt-in (`TRAIL_PACK=1`) until the turn-on plan below
+is done. *Done when:* each tool reads through `openTrailStore` or
+`readTrailBlob`.
+
+**Turning packing on by default (analysis, December 6; nothing built).**
+Measured read-only on the live archive, which has never been packed: 584
+sessions, 554,606 records and 488,925 blobs in 9.3 GB allocated. Records
+average 460 bytes but take 4 KiB each, 2.3 GB in all; blobs hold 5.6 GB of
+content in 7.0 GB. The three December runs (Chapters 1–8) grew 10–81 MB per
+chapter in records and payload blobs, about 45 MB on average. Run f's whole
+session, response bodies included, was 60 MB and about 6,800 files per
+chapter. September runs over Chapters 4–20 grew 20–214 MB per chapter, 70–105
+MB on average per run, with no consistent trend by chapter. At the December
+rate a full book is 64–86 GB loose and about 10 million files; packed (12.6
+times smaller on run f) it is 5–7 GB. The volume has about 220 GB free, so a
+loose run fits; the costs are the file count and backup time (`du` over
+today's archive takes two minutes).
+
+The automatic seal packs only the new run's own chapters, so it hurts other
+tools in two ways. They cannot read the new run's sealed chapters. And the seal
+removes the loose copy of every blob it shares with sessions that are still
+loose. Byte-identical requests in replays and A/B reruns, and code files, are
+the shared blobs. Today 19,806 blobs (305 MB, 4% of blob storage) are
+referenced by more than one session. Sharing concentrates in replayed
+chapters. In the December runs it is 15–68% of payload-blob storage in Chapter
+1 and 16–45% in Chapter 8, mostly with replay sessions, and 10–25% in the
+other chapters, mostly with the other December runs. In the September runs'
+later chapters it is 1–5%.
+
+- **(a) Migrate every reader.** The twenty scripts above are mechanical edits
+  (`readTrailBlob`, `readSessionRecords`), about half a day with offline
+  checks that each gives the same output on a loose and a packed copy. The
+  Python scripts would read an `audit:trail` export bundle instead. `v3` needs
+  the trail store. This route saves everything, about 58–79 GB at book
+  scale. It cannot reach frozen harnesses or the 47 worktrees at older
+  commits, and every new ad hoc script has to follow the same rule. An old
+  checkout gives no error; it just sees fewer records.
+- **(b) Seal invariant: remove a loose blob only while no loose session
+  references it.** This needs four parts. First, a reference index of loose
+  records. A cold scan read 554,606 records in 68–87 s, and response payloads
+  must also be read for raw hashes; records never change, so an index cached
+  in the catalog lets each seal read only new records. Second, a re-check
+  after removal. Writers at every current commit dedupe with `existsSync` and
+  take no lock, so a record written during the seal can reference a blob just
+  removed. The re-check restores such blobs from the pack; the remaining
+  window is between a writer's dedupe check and its record write. Third,
+  `--unpack` must restore the blobs a session shares with other packs.
+  Fourth, tests. That is about one day. Every loose session then stays
+  readable by a tool at any commit. The cost is that shared blobs stay loose:
+  about 1–2 GB at book scale at 2–3% sharing, typical of the September runs'
+  later chapters. If every chapter were shared as much as the December runs'
+  Chapters 1–8 overall (14–22%) and earlier runs stayed loose, it would be
+  9–14 GB.
+
+*Recommendation:* (b) is the condition for turning packing on by default,
+because it is the only route that protects code nobody can edit. Migrate the
+(a) scripts only when they are pointed at a sealed run. Before flipping the
+default, `v3` must carry the trail store. Do not CLI-pack runs e (`97de405f`,
+`e9e9866d`) or f (`c83f3ff1`) while fixtures read them loose. Disk space does
+not force the order. *Done when:* a seal keeps loose every blob that a loose
+session references, `--unpack` leaves a session fully readable as loose files,
+and both are tested against a lockless writer.
 
 **The model-call memo must read sealed blobs.** `agent/request-memo` reads
 response blobs through `readAuditBlob(hash, directory)` in `audit.ts`, which

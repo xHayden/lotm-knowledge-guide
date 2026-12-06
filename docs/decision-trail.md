@@ -127,12 +127,29 @@ are returned only when their SHA-256 matches the index; otherwise it throws
 authority: a pack the catalog does not list (a lost catalog, one restored from
 an older backup, or one still being rebuilt) is probed directly, so packed
 data is never silently missing, only slower to find. A catalog replaced on
-disk is reopened. A pack that cannot be read makes a miss an error,
-`TRAIL_PACK_UNREADABLE`, because the reader cannot rule out that it holds the
-object. `readTrailBlob(hash, directory)` follows the model-call memo's
+disk is reopened. A catalog that will not open or query (for example a hot
+journal left by a writer killed mid-transaction, which a read-only connection
+cannot roll back) is bypassed: the reader probes every pack file directly
+until the catalog changes on disk, and the next seal, pack, unpack or reindex
+repairs it.
+
+A pack that cannot be read makes a miss an error, `TRAIL_PACK_UNREADABLE`,
+because the reader cannot rule out that it holds the object. The scope of that
+rule follows where an object can be sealed. A session's manifest, records and
+partial captures are sealed only into that session's own packs, so a miss on
+one of those paths fails only for an unreadable pack of the same session. Blobs
+are content-addressed and shared: the first seal keeps a blob in whichever
+session's pack it reached first, and later loose copies are removed against
+that pack. Any unreadable pack might therefore hold any blob, so a blob miss
+fails while any pack is unreadable. `--list` reports a session it cannot read
+as `{ id, unreadable }`, and an export records it as the gap
+`session_unreadable:<id>` with `coverage: incomplete`; other sessions list and
+export normally. `readTrailBlob(hash, directory)` follows the model-call memo's
 `readAuditBlob` contract: verified bytes or null, never an error. A private
 tool that opens `sessions/` or `blobs/` directly must move to the accessor
-before it reads a packed session.
+before it reads a packed session, or any loose session that shares a blob with
+a packed one: sealing a session removes the loose copy of every blob it holds,
+whichever other sessions reference it.
 
 **The model-call memo seam.** The memo (`agent/request-memo`) names response
 blobs by hash and reads them with `readAuditBlob(hash, directory)` in
@@ -211,9 +228,13 @@ every pack, reports unreadable packs, leaves them in place and exits non-zero
 when there are any. Packing needs Node 22.15 or later, the first release
 with zstd in `node:zlib`.
 
-**Unpacking.** `--unpack` restores the exact loose layout: bytes, file mode and
-millisecond mtime. It verifies every restored file by SHA-256 before it retires
-the pack and its catalog rows. It refuses a session whose writer is running.
+**Unpacking.** `--unpack` restores every object of the session's own packs
+exactly: bytes, file mode and millisecond mtime. It verifies every restored
+file by SHA-256 before it retires the pack and its catalog rows. It refuses a
+session whose writer is running. A blob the session shares with a session
+sealed earlier stays in that other session's pack, so an unpacked session can
+still reference blobs that exist only in packs. The accessor reads them; a
+tool that opens `blobs/` directly does not.
 
 **Backups.** Back up all of `.data/model-audit/`, including `packs/`. Packs are
 immutable after their rename. Back up when no ingest process and no pack or

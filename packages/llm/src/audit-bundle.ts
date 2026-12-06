@@ -30,14 +30,33 @@ function references(value: unknown): Array<z.infer<typeof blobSchema>> {
   return Object.values(value).flatMap(references);
 }
 
+/**
+ * The reader's refusal to read a session's own packs: one of them cannot be opened, or
+ * holds bytes that fail their digest. That session is uncertain, not empty; other
+ * sessions are unaffected, so a listing or export reports it rather than stopping.
+ */
+function packedSessionUnreadable(error: unknown) {
+  return error instanceof Error && (error.message === "TRAIL_PACK_UNREADABLE" || error.message === "TRAIL_PACK_OBJECT_CORRUPT") ? error.message : null;
+}
+
+type ListedSession =
+  | { id: string; session: { startedAt?: string; code?: { revision?: string } } & Record<string, unknown>; records: number; unreadable?: undefined }
+  | { id: string; session: null; records: null; unreadable: string };
+
 /** Loose and packed sessions alike, read through the single trail accessor. */
-export async function listAuditSessions(directory = modelAuditRoot) {
+export async function listAuditSessions(directory = modelAuditRoot): Promise<ListedSession[]> {
   const store = openTrailStore(directory);
   try {
-    return store.listSessions().filter((id) => idSchema.safeParse(id).success).map((id) => {
-      const manifest = store.readSessionManifest(id);
-      if (!manifest) throw new Error("AUDIT_SESSION_MANIFEST_UNAVAILABLE");
-      return { id, session: JSON.parse(manifest.toString("utf8")), records: store.listRecordIds(id).length };
+    return store.listSessions().filter((id) => idSchema.safeParse(id).success).map((id): ListedSession => {
+      try {
+        const manifest = store.readSessionManifest(id);
+        if (!manifest) throw new Error("AUDIT_SESSION_MANIFEST_UNAVAILABLE");
+        return { id, session: JSON.parse(manifest.toString("utf8")), records: store.listRecordIds(id).length };
+      } catch (error) {
+        const unreadable = packedSessionUnreadable(error);
+        if (!unreadable) throw error;
+        return { id, session: null, records: null, unreadable };
+      }
     });
   } finally { store.close(); }
 }
@@ -62,8 +81,20 @@ async function writeAuditBundle(store: TrailStore, input: ExportInput) {
   const selection = { chapter: input.chapter, book: input.book, sessionId: input.sessionId };
   const entries = new Map<string, { sessionId: string; record: RecordEntry; bytes: Buffer }>();
   const sessions = await listAuditSessions(directory);
+  const gaps: string[] = [];
   for (const session of sessions) {
-    for (const { bytes } of store.readSessionRecords(session.id)) {
+    // A session whose own packs cannot be read may hold selected records, ancestors or
+    // cache origins: the bundle says so explicitly instead of treating it as empty.
+    let stored: Array<{ id: string; bytes: Buffer }>;
+    try {
+      if (session.session === null) throw new Error(session.unreadable);
+      stored = store.readSessionRecords(session.id);
+    } catch (error) {
+      if (!packedSessionUnreadable(error)) throw error;
+      gaps.push(`session_unreadable:${session.id}`);
+      continue;
+    }
+    for (const { bytes } of stored) {
       const record = recordSchema.parse(JSON.parse(bytes.toString("utf8")));
       if (entries.has(record.id)) throw new Error("AUDIT_DUPLICATE_RECORD");
       entries.set(record.id, { sessionId: session.id, record, bytes });
@@ -74,7 +105,6 @@ async function writeAuditBundle(store: TrailStore, input: ExportInput) {
     && (input.chapter === undefined || record.context.chapter === input.chapter)
     && (!input.book || record.context.book === input.book || record.context.bookId === input.book),
   ).map(({ record }) => record.id));
-  const gaps: string[] = [];
   if (store.hasCaptureIncompleteMarker()) gaps.push("archive_reported_capture_failure");
   if (!selected.size) gaps.push("no_matching_records");
   const byParent = new Map<string, string[]>();
