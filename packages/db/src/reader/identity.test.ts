@@ -94,6 +94,77 @@ describe("evidence-bounded identity designation hierarchy", () => {
   });
 });
 
+describe("persona names under a joined bearer (READER_PERSONA_HEADING)", () => {
+  const withKind = (
+    d: EligibleReaderDesignation,
+    entityKind: string,
+  ): EligibleReaderDesignation => ({ ...d, entityKind });
+  const zhouPerson = withKind(
+    designation("zhou-name", "zhou-entity", "Zhou Mingrui", 1, "name", 2),
+    "person",
+  );
+  const fool = withKind(
+    designation("fool-name", "fool-entity", "The Fool", 6, "name", 72),
+    "identity",
+  );
+  const mrFool = withKind(
+    designation("mr-fool", "fool-entity", "Mr. Fool", 7, "title", 5),
+    "identity",
+  );
+  const members = [zhouPerson.entityId, fool.entityId];
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("keeps the bearer's primary name as the heading when a later persona joins", () => {
+    const resolution = selectReaderIdentityPolicyWithinComponent(
+      "lord-of-the-mysteries",
+      8,
+      members,
+      [zhouPerson, fool, mrFool],
+    );
+    expect(resolution?.canonicalName).toEqual(zhouPerson);
+    expect(resolution?.memberDesignations.map((d) => d.displayName)).toEqual([
+      "Zhou Mingrui",
+      "The Fool",
+      "Mr. Fool",
+    ]);
+  });
+
+  it("lets the persona head when the bearer has no primary name yet", () => {
+    const unnamedBearer = withKind(
+      designation("man-desc", "zhou-entity", "the man in black", 3, "provisional", 4),
+      "person",
+    );
+    const resolution = selectReaderIdentityPolicyWithinComponent(
+      "lord-of-the-mysteries",
+      8,
+      members,
+      [unnamedBearer, fool],
+    );
+    expect(resolution?.canonicalName).toEqual(fool);
+  });
+
+  it("restores the latest-name hierarchy when the flag is 0", () => {
+    vi.stubEnv("READER_PERSONA_HEADING", "0");
+    const resolution = selectReaderIdentityPolicyWithinComponent(
+      "lord-of-the-mysteries",
+      8,
+      members,
+      [zhouPerson, fool, mrFool],
+    );
+    expect(resolution?.canonicalName).toEqual(fool);
+  });
+
+  it("ignores a bearer name the reader cannot see yet", () => {
+    const resolution = selectReaderIdentityPolicyWithinComponent(
+      "lord-of-the-mysteries",
+      8,
+      members,
+      [withKind({ ...zhouPerson, firstKnownChapter: 9 }, "person"), fool],
+    );
+    expect(resolution?.canonicalName).toEqual(fool);
+  });
+});
+
 describe("reader identity component eligibility", () => {
   it("collapses only confirmed identities", () => {
     expect(readerIdentityComponentStatusValues).toEqual(["confirmed"]);

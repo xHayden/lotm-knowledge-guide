@@ -44,7 +44,8 @@ const corpus = fc.integer({ min: 1, max: 8 }).chain((entityCount) => {
 function fakeDatabase(world: Corpus, options: { reverseDuplicates?: boolean } = {}) {
   return drizzle(async (sql, params) => {
     const chapters = params.filter((value): value is number => typeof value === "number");
-    if (chapters.length !== 1) throw new Error(`expected one chapter parameter: ${sql}`);
+    // The designation query binds the chapter more than once (its kind subquery is gated too).
+    if (chapters.length === 0 || new Set(chapters).size !== 1) throw new Error(`expected one chapter value: ${sql}`);
     const [chapter] = chapters as [number];
     if (sql.includes('from "knowledge"."reviewed_identity_duplicates"')) {
       const rows = world.duplicates
@@ -71,7 +72,7 @@ function fakeDatabase(world: Corpus, options: { reverseDuplicates?: boolean } = 
           .sort((a, b) => a.chapter - b.chapter || a.index - b.index)
           .map((row) => [
             `name-${row.index}`, entityId(row.entity), `name ${row.index}`, `Name ${row.index}`, `name-${row.index}`,
-            row.chapter, row.nameKind, false, row.index, 0,
+            row.chapter, row.nameKind, false, row.index, 0, "person",
           ]),
       };
     }

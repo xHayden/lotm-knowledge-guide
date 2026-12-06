@@ -48,6 +48,8 @@ export interface EligibleReaderDesignation {
   namingReviewed?: boolean;
   sourceOrder?: number;
   evidenceStartCodePoint?: number;
+  /** Chapter-visible kind of the entity that carries this designation. */
+  entityKind?: string;
 }
 
 export interface ResolvedReaderIdentityPolicy {
