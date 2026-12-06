@@ -502,6 +502,133 @@ async function rankFirstPriorProbe(
   );
 }
 
+export type PriorNameLaneRow = {
+  entityId: string;
+  name: string;
+  normalizedName: string;
+  slug: string;
+  firstKnownChapter: number;
+  kind: string;
+};
+
+/**
+ * The two lexical name lanes of `search_prior_entities`: published, active,
+ * chapter-visible `entity_names` rows whose normalized designation equals the
+ * mention (the exact lane, when enabled), or contains one of its useful
+ * tokens (the substring lane). Each lane keeps its first `candidateLimit`
+ * rows.
+ *
+ * Both lanes order by earliest visible chapter. That key alone is not total:
+ * a chapter publishes all of its names in one transaction, so same-chapter
+ * rows tie. Which tied rows pass the LIMIT, the order of those that do (the
+ * caller's candidate order, which its stable card sort keeps for tied cards),
+ * and an entity's first matched designation then follow the order the plan
+ * meets the rows in, which writes, VACUUM, statistics or a restore can
+ * change. Run f's own code reproduces 844 of its 850 recorded candidate lists
+ * on a file-level copy of its database; the other 6 swap two such cards,
+ * because the order moved during the run. With the names' heap reversed, 41
+ * lists change.
+ *
+ * `totalOrder` (`RETRIEVAL_LEXICAL_TOTAL_ORDER`, default on) ends both lanes
+ * in `entity_names.id`, the lanes' row identity (its primary key; an entity
+ * id is not unique per row). Earliest chapter stays the leading key: it is
+ * append-stable, because a later chapter's names sort after every name
+ * already visible, so they never displace or reorder one in the window.
+ * Within a chapter `id` is an arbitrary but fixed tiebreak; `created_at`
+ * cannot break the tie, because the chapter's names share one transaction
+ * timestamp. Ordering is mechanical retrieval, not a judgment. `false`
+ * restores the former statements for A/B.
+ */
+export async function priorNameLanes(
+  db: Database,
+  scope: ReaderScope,
+  input: {
+    normalizedMention: string;
+    usefulTokens: readonly string[];
+    exactLane: boolean;
+    candidateLimit: number;
+    totalOrder: boolean;
+  },
+): Promise<{ exactNames: PriorNameLaneRow[]; lexicalNames: PriorNameLaneRow[] }> {
+  const laneOrder = input.totalOrder
+    ? [asc(entityNames.visibleFromChapter), asc(entityNames.id)]
+    : [asc(entityNames.visibleFromChapter)];
+  // Exact-designation recall lane (flagged): stored-designation string
+  // equality, the explicitly permitted mechanical determinism. The
+  // substring window below is chapter-ordered and bounded, so junk
+  // matches ahead of an exact prior designation exclude it forever (the
+  // audited ch13 "The Hanged Man" hole); recalling exact rows directly
+  // makes that impossible, and the final exact-first sort already ranks
+  // them correctly.
+  const exactNames =
+    input.exactLane && input.normalizedMention.length > 0
+      ? await db
+          .select({
+            entityId: entityNames.entityId,
+            name: entityNames.displayName,
+            normalizedName: entityNames.normalizedName,
+            slug: entityNames.slug,
+            firstKnownChapter: entityNames.visibleFromChapter,
+            // Reviewed kind at the historian's spoiler-safe boundary:
+            // refined kinds reach future resolver candidate cards.
+            kind: visibleEntityKindSql(scope),
+          })
+          .from(entityNames)
+          .innerJoin(
+            entities,
+            eq(entities.id, entityNames.entityId),
+          )
+          .where(
+            and(
+              eq(entityNames.bookId, scope.bookId),
+              eq(entityNames.publicationState, "published"),
+              lte(
+                entityNames.visibleFromChapter,
+                scope.chapter,
+              ),
+              activeClaimSql("entity_name", entityNames.id),
+              eq(
+                entityNames.normalizedName,
+                input.normalizedMention,
+              ),
+            ),
+          )
+          .orderBy(...laneOrder)
+          .limit(input.candidateLimit)
+      : [];
+  const lexicalNames = await db
+    .select({
+      entityId: entityNames.entityId,
+      name: entityNames.displayName,
+      normalizedName: entityNames.normalizedName,
+      slug: entityNames.slug,
+      firstKnownChapter: entityNames.visibleFromChapter,
+      // Same boundary-visible kind as the exact lane above.
+      kind: visibleEntityKindSql(scope),
+    })
+    .from(entityNames)
+    .innerJoin(entities, eq(entities.id, entityNames.entityId))
+    .where(
+      and(
+        eq(entityNames.bookId, scope.bookId),
+        eq(entityNames.publicationState, "published"),
+        lte(entityNames.visibleFromChapter, scope.chapter),
+        activeClaimSql("entity_name", entityNames.id),
+        input.usefulTokens.length > 0
+          ? or(
+              ...input.usefulTokens.map(
+                (token) =>
+                  sql`${entityNames.normalizedName} like ${`%${token}%`}`,
+              ),
+            )
+          : sql`false`,
+      ),
+    )
+    .orderBy(...laneOrder)
+    .limit(input.candidateLimit);
+  return { exactNames, lexicalNames };
+}
+
 export function projectReviewedIdentityCardContext(
   entry: {
     availability: "recorded" | "legacy_unavailable";
@@ -1270,79 +1397,19 @@ export class Historian {
           this.config.HISTORIAN_EXACT_DESIGNATION_LANE !== "0";
         const { normalizedMention, usefulTokens: usefulMentionTokens } =
           lexicalRecallTokens(input.mention, exactLaneEnabled);
-        // Exact-designation recall lane (flagged): stored-designation string
-        // equality, the explicitly permitted mechanical determinism. The
-        // substring window below is chapter-ordered and bounded, so junk
-        // matches ahead of an exact prior designation exclude it forever (the
-        // audited ch13 "The Hanged Man" hole); recalling exact rows directly
-        // makes that impossible, and the final exact-first sort already ranks
-        // them correctly.
-        const exactNames =
-          exactLaneEnabled && normalizedMention.length > 0
-            ? await this.db
-                .select({
-                  entityId: entityNames.entityId,
-                  name: entityNames.displayName,
-                  normalizedName: entityNames.normalizedName,
-                  slug: entityNames.slug,
-                  firstKnownChapter: entityNames.visibleFromChapter,
-                  // Reviewed kind at the historian's spoiler-safe boundary:
-                  // refined kinds reach future resolver candidate cards.
-                  kind: visibleEntityKindSql(this.scope),
-                })
-                .from(entityNames)
-                .innerJoin(
-                  entities,
-                  eq(entities.id, entityNames.entityId),
-                )
-                .where(
-                  and(
-                    eq(entityNames.bookId, this.scope.bookId),
-                    eq(entityNames.publicationState, "published"),
-                    lte(
-                      entityNames.visibleFromChapter,
-                      this.scope.chapter,
-                    ),
-                    activeClaimSql("entity_name", entityNames.id),
-                    eq(
-                      entityNames.normalizedName,
-                      normalizedMention,
-                    ),
-                  ),
-                )
-                .orderBy(asc(entityNames.visibleFromChapter))
-                .limit(candidateLimit)
-            : [];
-        const lexicalNames = await this.db
-          .select({
-            entityId: entityNames.entityId,
-            name: entityNames.displayName,
-            normalizedName: entityNames.normalizedName,
-            slug: entityNames.slug,
-            firstKnownChapter: entityNames.visibleFromChapter,
-            // Same boundary-visible kind as the exact lane above.
-            kind: visibleEntityKindSql(this.scope),
-          })
-          .from(entityNames)
-          .innerJoin(entities, eq(entities.id, entityNames.entityId))
-          .where(
-            and(
-              eq(entityNames.bookId, this.scope.bookId),
-              eq(entityNames.publicationState, "published"),
-              lte(entityNames.visibleFromChapter, this.scope.chapter),
-              activeClaimSql("entity_name", entityNames.id),
-              usefulMentionTokens.length > 0
-                ? or(
-                    ...usefulMentionTokens.map(
-                      (token) =>
-                        sql`${entityNames.normalizedName} like ${`%${token}%`}`,
-                    ),
-                  )
-                : sql`false`,
-            ),
-          )
-          .orderBy(asc(entityNames.visibleFromChapter))
-          .limit(candidateLimit);
+        // Exact-designation and substring name lanes (see priorNameLanes).
+        const { exactNames, lexicalNames } = await priorNameLanes(
+          this.db,
+          this.scope,
+          {
+            normalizedMention,
+            usefulTokens: usefulMentionTokens,
+            exactLane: exactLaneEnabled,
+            candidateLimit,
+            totalOrder:
+              this.config.RETRIEVAL_LEXICAL_TOTAL_ORDER !== "0",
+          },
+        );
         // Exact-lane rows join the lexical name rows for candidate identity,
         // designation selection, and the lexicalMatch signal, ahead of the
         // bounded window so they can never be crowded out of it.

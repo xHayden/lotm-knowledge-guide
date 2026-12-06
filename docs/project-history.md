@@ -2752,3 +2752,127 @@ dropped after its Luna screen suppressed real recall.
   failed. **General lesson:** output-token savings are not time savings when
   the removed tokens are copies. Decode-side levers must be judged on
   measured decode seconds.
+
+    output can therefore plausibly change with timing and history. That is a
+    candidate cause of the measured temperature-0 flips on byte-identical
+    requests (1 in 8 and 1 in 3). It is a hypothesis, not yet tested.
+
+## December 6: a total order for the lexical name lanes (`agent/lexical-total-order`)
+
+The follow-up left by `agent/retrieval-order`: the exact-designation and
+substring lanes of `search_prior_entities` ordered names by first visible
+chapter only. Nothing here called a model. Recorded query embeddings were
+served back from the decision trail, as in that branch's replay.
+
+- **Where the ties come from.** Run f writes each chapter's names in one
+  transaction (one `created_at` per chapter), and never adds a name to an
+  already visible chapter. So same-chapter names tie on the lanes' only key,
+  `created_at` cannot break the tie, and the plan's row order decided three
+  things:
+  - which tied names passed each lane's `LIMIT`;
+  - the order of cards that are equal on the card sort's keys (exact,
+    lexical, semantic distance, first chapter), because that sort is stable
+    and falls back to lane order;
+  - which alias `selectMatchedPriorDesignation` shows when an entity has two
+    names in its first chapter.
+- **The six unreproduced lists were not a restore effect.** On a
+  `createdb -T` copy of run f's database, which keeps its files, run f's own
+  code (`ce3c0c5`) returns the same 844 of 850 recorded lists as on the
+  vector-lane branch's restored clone, the same 6 missing and all 850
+  replayed lists identical to that replay. A `pg_dump`/`pg_restore` of the
+  copy then changed no list in either arm. The recorded tie order moved during
+  the run itself, after the probes.
+
+*Change.* `priorNameLanes` (extracted unchanged from the historian) orders
+both lanes by earliest visible chapter, then `entity_names.id`, behind
+`RETRIEVAL_LEXICAL_TOTAL_ORDER` (default on; recorded in publication
+provenance as `retrievalLexicalTotalOrder`).
+- *Key.* `entity_names.id` is the lanes' row identity and primary key. The
+  entity id is not total: one entity can have several matching names in one
+  chapter, and their order is exactly the designation tie above.
+- *Append-stable.* Earliest chapter stays the leading key. A later chapter's
+  names sort after every name already visible, so they never displace or
+  reorder one in a window. Within a chapter the id is arbitrary but fixed,
+  and a chapter's names are complete before any probe can see them.
+- *A separate flag.* `RETRIEVAL_TOTAL_ORDER` already defaults on and is
+  recorded as `true` in runs made with the chapter-only lexical lanes.
+  Extending it would give one provenance value two meanings, and would tie
+  the lexical A/B, which changes lists, to the vector A/B, which did not.
+- *Flag off.* `0` sends the former statements. A one-time check against this
+  branch's base sent byte-identical SQL and parameters for four mentions
+  under three configurations. On the run f copy, the patched run f code with
+  the flag off returned all 850 lists byte-identical to the unpatched code.
+
+*Replay of the 850 recorded probes* (run f code `ce3c0c5` with the same
+two-line change; the branch's own code gives the same arm differences):
+
+| Database | Flag 0 equal to recording | Flag 1 equal to recording |
+|---|---|---|
+| `createdb -T` copy | 844 | 776 |
+| after `pg_dump`/`pg_restore` | 844, same bytes | 776, same bytes |
+| names' and documents' heaps reversed (`CLUSTER` on `id desc`) | 812 (41 lists changed) | 776, same bytes |
+
+The branch's own code reproduces 777 at flag 0 and 711 at flag 1
+(projection drift since run f, as before). Its two arms differ on the same 73
+probes as run f's, the restore changes none of its lists in either arm, and
+the reversed heaps change the same 41 flag-0 lists and no flag-1 list.
+
+*Every flag-1 difference is a tie broken by the new key.* All 74 lists
+that differ from the recording were classified mechanically from traced lane
+rows:
+- In all 849 probes with lane rows, the flag-1 lanes are in strict
+  (chapter, id) order and differ from flag 0 only within one chapter: the
+  same chapter sequence, and the same rows below the cut chapter. The rows
+  differ in 207 probes. The card sort's other keys and the eight-card cut
+  absorb all but 73 of them.
+- In all 74 lists, the cards' sequence of sort keys equals the recording's.
+  52 lists reorder cards with equal keys. 6 replace a card at the eight-card
+  cut with another card of the same keys from the candidate pool. 31 show a
+  different `matchedDesignation` for the same entity: in every case both
+  names belong to that entity, share its first chapter, and the new one has
+  the smaller id. A list can do more than one.
+- Of the 6 lists that flag 0 does not reproduce, flag 1 restores 1; the
+  other 5 stay different.
+
+*Model-facing.* Yes. Every one of the 74 lists appears in a recorded
+identity window request of its chapter, with its recorded card order. 53
+change what a window shows (card order or membership); the other 21 change
+only `matchedDesignation`, which window priors do not show. Naming requests
+show it, through `otherPriorObjects` for new components. In total, 116
+recorded requests render a changed list directly: 38 of the 62 window
+requests and 39 heading and 39 admission naming requests. Window prior
+handles are numbered chapter-wide by first exposure, so a reorder can also
+renumber priors in later windows of the chapter: 44 of the 53 window requests
+in Chapters 3–8 come at or after a direct change. The first change is in
+Chapter 3, and 12,325 of the run's 14,983 recorded requests come at or after
+it, so in a closed loop any of them can differ through model outputs. Before
+the flag is trusted default-on in a closed loop it needs the standing joint
+gates (`.replay-joint-gate.mjs`, and `.replay-batched-gate.mjs` with windows
+on) and a closed-loop replay, as the vector lane does. The follow-up register
+carries both orders' gate.
+
+*Tests.* `lexical-order.test.ts` pins both statements for each arm through a
+real query builder (`drizzle-orm/pg-proxy`): flag on ends both lanes in
+`visible_from_chapter asc, id asc`; flag off ends them in
+`visible_from_chapter asc`; the arms differ only by the appended key, with
+equal parameters. It also checks the flag is on by default in
+`search_prior_entities`, and that the vector and lexical flags change only
+their own statements. `lexical-order.db.test.ts` (opt-in
+`RETRIEVAL_ORDER_TEST_DATABASE`, the shared live-database guard) inserts
+generated names with forced ties (12–60 names, 4–14 entities, chapters 1–4
+around a scope of 3, two spellings of an exact designation, unpublished
+names) in random and reversed heap order. Under the planner's own plan and
+under a pinned heap-order scan, both lanes must equal an in-memory reference
+of the total order, and the whole search must return the same cards. It
+requires ties across a lane's cut and tied cards in the result; in one
+40-corpus run, 31 corpora put a tie across a cut and 39 returned cards with
+equal sort keys. Without ties, flag off returns the same lanes and cards
+as flag on. A fixed case shows the hole: with the flag off, 40 tied names
+give different lanes and cards for the two heap orders.
+All 10 mutants were killed, each by both files: the id key dropped from the
+total-order arm, from the exact lane only and from the substring lane only;
+the id descending; the entity id in place of the name id; the id alone; the
+keys swapped; the flag defaulting off; and the flag ignored in either
+direction. (The mutation runs stopped at the first counterexample instead of
+shrinking it.) On run f's 589 names one lane statement takes about 1 ms
+with or without the key; performance was not the goal.
