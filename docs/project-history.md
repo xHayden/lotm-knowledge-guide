@@ -1655,3 +1655,109 @@ loose-only reader.
     both continue earlier entities. Run f had the same defect.
   - Run g reached `reader_ready` for Ch8, then exited 1 in postgres.js
     teardown (`Cannot read properties of null (reading 'write')`).
+
+## December 6: the vector probe at full-book scale (`agent/vector-scale`)
+
+The historian's exact vector probe was timed against corpus size, projected to
+1,430 chapters, and made cheaper without changing a row. No model was called:
+the 849 probe embeddings of run f (one of its 850 embedding calls failed) were
+read from the decision trail. Corpora were run f's read-only clone, a scratch
+copy of the 290-chapter legacy database (`lotm_legacy_controller_20260925_sol1`;
+the live `postgres` database now holds 20 chapters), and a synthetic tiling of
+the legacy rows to 306,390 eligible documents, each copy's vector rotated so
+that the copies do not tie. Timings are warm wall times on a busy machine (a
+GPU run and other agents shared it), so absolute values varied by up to 1.8×
+between repeats; ratios within one run were stable.
+
+| Corpus | Chapters | Eligible documents | ms per probe (production statement) |
+|---|---|---|---|
+| run f | 1 / 3 / 5 / 6 | 134 / 653 / 1,180 / 1,316 | 1.7 / 4.2 / 7.0 / 7.7 |
+| legacy | 50 / 100 / 150 / 250 / 290 | 2,702 / 5,129 / 7,618 / 12,768 / 14,590 | 16 / 30 / 52 / 94 / 103–133 |
+| synthetic | — | 36,590 / 72,950 / 145,900 / 306,390 | 254 / 514–546 / 1,057–1,168 / 1,937–3,499 |
+
+The cost is linear, about 6.4–7 µs per eligible document. Run f made 121
+probes per chapter on average (75–178), every text distinct within its
+chapter. At run f's density (210 eligible documents per chapter, about
+300,000 at Chapter 1,430), the last chapter's probes would take about 4 min,
+5.6% of its 70 min of model time, and the whole book about 48 h, 2.9%. At the
+legacy density (50 per chapter) it is about 11 h, 0.7%.
+
+*Where the time went* (306,390 documents, one process): the distance's
+detoast about 740 ms, the adjudication subquery about 395 ms, the distance
+arithmetic about 125 ms and the filters about 57 ms. The statement also
+computed each distance twice, because its select list and ORDER BY bind the
+query vector as separate parameters; that cost about 0.6 s more. The
+correlated subquery kept the scan out of a parallel plan.
+
+*Options.*
+- *HNSW, `hnsw.iterative_scan = strict_order`* (pgvector 0.8.0), on the real
+  14,590 documents with all 849 probes: candidate lists differed from the
+  exact scan in 762 probes at `ef_search` 40, 408 at 200 and 24 at 1,000, and
+  the index gives no per-query certificate. Rejected.
+- *Sign-bit prefilter, exact re-rank* (offline, same data): to contain the
+  exact 200-document window the prefilter had to keep a median of 1,626
+  documents and up to 5,987 (41% of the corpus), with no bound. Rejected.
+- *halfvec prefilter, exact re-rank*: the worst rounding error on the same
+  data was 5.5e-5, so a certified margin of 2e-3 leaves 223–252 documents to
+  re-rank. It would be exact, but it needs a second column, a storage change
+  and bound arithmetic, and it still scans every row. Not built.
+- *Inline embedding storage* (`SET STORAGE MAIN`): on 92,005 copied rows the
+  scan took 110 ms instead of 204–217 ms in one process, with identical rows,
+  but the heap grew from 40 MB to 719 MB and existing rows need a rewrite.
+  Not adopted (follow-up).
+- *Partitioning by chapter*: no gain, because production's bound covers every
+  published document.
+- *Deduplicating probe texts*: no gain; the historian's result cache already
+  does it, and no chapter repeated a text.
+- *Rank first, then test adjudication on a certified prefix*: adopted.
+
+*Change.* `SEMANTIC_PROBE_RANK_FIRST` (default on, effective with
+`RETRIEVAL_TOTAL_ORDER`) ranks the eligible documents by the total order
+without the adjudication test, computing each distance once, keeps the
+nearest 400 and tests only those. If at least 200 of them survive, or fewer
+than 400 are eligible, they are provably the exact statement's 200 documents;
+otherwise the exact statement runs. Without the correlated subquery Postgres
+plans a parallel scan (two workers by default). `0` runs only the exact
+statement, which is unchanged. The flag changes no row, so it is not in
+publication provenance.
+
+| Corpus | Probes | Exact ms | Rank-first ms | Speedup | Different lists | Fallbacks |
+|---|---|---|---|---|---|---|
+| run f, each probe at its own chapter | 849 | 4.93 | 2.73 | 1.8× | 0 | 0 |
+| legacy, Chapter 290 | 849 | 132.8 | 42.3 | 3.1× | 0 | 0 |
+| synthetic, 72,950 documents | 20 | 546 | 117 | 4.7× | 0 | 0 |
+| synthetic, 145,900 documents | 20 | 1,168 | 214 | 5.5× | 0 | 0 |
+| synthetic, 306,390 documents | 20 | 2,460–3,499 | 435–763 | 4.6–5.7× | 0 | 0 |
+
+The two 306,390-document rows were separate runs under different load; the
+first used an equivalent scratch form of the statement. In one process the
+rewrite is 2.2× faster there (906 against 1,974 ms); the planner's two
+workers give the rest, and four workers gave 312 ms. No corpus had a
+retracted claim, so no probe fell back. Scaling the baseline projection by
+the measured ratios, a probe at Chapter 1,430 takes about 0.35–0.45 s at run
+f's density: about 1.0–1.3% of the last chapter's model time, and 8.5–10.5 h
+(0.5–0.6%) over the book.
+
+*Tests.* The live-pgvector property test now checks the rank-first and exact
+statements against the reference total order, including a new generated
+corpus of 380–470 documents with heavy ties across both cuts, documents past
+the scope chapter, and claims retracted or retracted and republished at
+rates around one half. A deterministic case retracts the nearest 200, 201
+and all 450 documents: one statement, then a fallback, then a fallback that
+returns nothing. Pure tests pin both statements, the fallback and both flags.
+All 11 mutants were killed, among them an always-true certificate, no
+over-fetch, `<=` at the prefix test, a one-short survivor count, an empty
+fallback, a missing adjudication test, missing tiebreaks at the prefix, the
+window and the dedup, and a flag that defaults off. The window-tiebreak
+mutant survived the database tests, because the sorted CTE fed Postgres's
+top-N heap in order, and is killed by the statement test.
+
+*Model-facing.* No. The probe's rows are the only input the change touches,
+and they are equal by construction and on every recorded probe above, so
+candidate lists and model requests are unchanged.
+
+*Also found.* The reader's semantic lane already tests adjudication after
+ranking, but it sorts every eligible document: about 1 s per search at
+306,390 documents (50 ms at 14,590). The existing "shows the hole" database
+test depends on heap placement and failed once on a test database full of
+dead tuples from interrupted runs; it passed again after `VACUUM FULL`.

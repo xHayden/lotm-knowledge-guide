@@ -331,24 +331,40 @@ rows still carry their own lists in `candidate_binding.judgmentContext`
 columns, the flag and the reader fallback, and the operator runs
 `VACUUM FULL knowledge.reviewed_identity_occurrences` in a quiet window.
 
-**The historian's semantic probe scans every eligible document.** It
-computes cosine distance for every eligible `search_documents` row, every
-probe: about 5.7 ms per probe across run f's 849 recorded probes, and an
-estimated 1.2–3.3 s per probe at 1,430 chapters. No exact form is faster
-than O(corpus), because an exact nearest-neighbour search must score every
-vector. Exact rewrites,
-such as an anti-join for adjudication, one scan shared per chapter, or a
-`bit(1024)` Hamming prefilter followed by an exact re-rank, only cut
-constants, or are exact only up to the prefilter's recall. December 6 removed
-two obstacles. The probe now has a total order (`RETRIEVAL_TOTAL_ORDER`:
-distance, then earliest chapter, then id), so a cheaper plan can be compared
-byte for byte. The unused HNSW index is gone
-(`20261206042142_drop_unused_embedding_hnsw`). Forced onto that index, the
-probe returned 4 of 32 rows, so `hnsw.ef_search` and `hnsw.iterative_scan`
-are not a fix.
-*Done when:* a cheaper plan returns byte-identical candidate lists on run
-f's 850 recorded probes (replay harness in the December 6 history entry), or
-an approximate one passes the joint gate.
+**The semantic lanes still score every eligible document.** An exact
+nearest-neighbour search must, so both lanes stay O(corpus). The historian
+probe's cost per document fell 3–6× with `SEMANTIC_PROBE_RANK_FIRST` (see the
+[December 6 entry](./project-history.md#december-6-the-vector-probe-at-full-book-scale-agentvector-scale)).
+At run f's density (210 eligible documents per chapter, about 300,000 by
+Chapter 1,430), the probe measured 0.4–0.8 s on a synthetic 306,000-document
+corpus, against 1.9–3.5 s before, on a busy machine. That projects to about
+0.6% of book time, against about 2.9%. Two exact levers remain, both
+untried in production:
+- *Inline embeddings.* `ALTER COLUMN embedding SET STORAGE MAIN` keeps each
+  4 KB vector in the heap instead of TOAST. On 92,000 copied rows the scan
+  took half the time, with identical rows. Existing rows move only with a
+  rewrite such as `VACUUM FULL`, and the heap grows about 18×, so every
+  other scan of the table reads more.
+- *A certified halfvec prefilter.* A stored `halfvec` copy, scanned first,
+  with the exact `<=>` re-ranking every document within twice a proven
+  rounding bound of the 200th. Offline on the legacy corpus, the worst
+  rounding error was 5.5e-5; with a 2e-3 margin the re-rank needed 223–252
+  documents. It needs a second column, the same storage change, and SQL for
+  the bound.
+
+Rejected: HNSW with `hnsw.iterative_scan = strict_order` differed from the
+exact scan on 24 of 849 recorded probes even at `ef_search = 1000` (762 at
+the default 40), and has no per-query certificate. A sign-bit prefilter must
+keep up to 41% of the corpus to contain the exact window, with no bound.
+Deduplicating probe texts saves nothing: the historian's result cache
+already does, and no chapter repeated a text.
+The reader's lane (`searchReaderSemanticLane`) already ranks before the
+adjudication test, but it sorts every eligible document instead of keeping
+a bounded prefix: about 1 s per search at 306,000 documents.
+*Done when:* the reader lane keeps a bounded, certified prefix like the
+historian's (its own flag, property test and search replay), and a long run
+measures the probe's share of book time. Adopt inline storage if that share
+exceeds 1%.
 
 **The lexical name lanes have no total order.** `search_prior_entities`
 orders the exact-designation lane and the substring lane by
@@ -370,9 +386,8 @@ adjudication sort. The following still grow:
   page's first fact, relation or Context row. At run f Chapter 8, 226 of
   418 pages have no summary. Each of the two timed queries loaded about five
   of them: 170 statements, against 20 when none is loaded.
-- *The semantic lane.* It scores every eligible document, because an exact
-  nearest-neighbour search must. Only an approximate index avoids that, and
-  the unused HNSW index was dropped (see the historian probe entry above).
+- *The semantic lane.* It scores and sorts every eligible document, about
+  1 s per search at 306,000 documents (see the semantic-lanes entry above).
 - *Article loads.* `getEntityPage` still reads every own fact, each with a
   correlated source-paragraph count.
 - *Context matches.* The trigram index finds a name's rows, but a frequent

@@ -210,6 +210,12 @@ const environmentSchema = z.object({
   // the probe LIMIT never depends on heap scan order. "0" restores the
   // distance-only ORDER BY for A/B.
   RETRIEVAL_TOTAL_ORDER: z.enum(["0", "1"]).optional(),
+  // Historian vector probe: rank by that total order first, then run the
+  // claim-adjudication test on the nearest documents only, falling back to
+  // the full statement when it cannot prove the same rows. Same rows by
+  // construction; needs RETRIEVAL_TOTAL_ORDER. "0" runs only the former
+  // statement.
+  SEMANTIC_PROBE_RANK_FIRST: z.enum(["0", "1"]).optional(),
   // Concept-continuation arm (active only within the guarded v2 arm, layered
   // exactly like RESOLVER_SAME_CHAPTER_GUARD): trusted claim-record salience
   // fields (claimCount/claimChapters, mechanical SQL counts) on prior
