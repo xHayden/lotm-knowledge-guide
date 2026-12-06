@@ -2,17 +2,18 @@
 // One-GPU job runner: a durable job directory, the shared `lockf -k` GPU lock, an
 // AC-power gate and a launchd agent for reboots. See docs/pipeline.md, "GPU job runner".
 //
-//   node scripts/gpu-jobs.mjs add <manifest.json> | list | status
-//                             bump <id> <priority> | cancel <id> | run [--drain]
+//   node scripts/gpu-jobs.mjs add [--replace] [--force] [--no-preflight] <manifest.json>
+//                             list | status | lint [<id>...] | bump <id> <priority> | cancel <id> | run [--drain]
 //
 // The runner never holds the GPU lock itself. Every wait (power, busy pids,
 // closed-loop runs, `after`, the lock) happens before a job's `lockf` child exists,
 // and that child holds the lock only while the job runs. A job must therefore not
-// wait for other GPU work: express ordering with `after`.
+// wait for other GPU work: express ordering with `after`. A job's optional preflight
+// runs outside the lock too, so it must make no model calls.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
-  closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
-  writeFileSync, writeSync,
+  accessSync, appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readdirSync,
+  readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -28,10 +29,17 @@ const LOCK = env.GPU_JOBS_LOCK ?? join(DIR, "gpu.lock");
 const POWER_CMD = env.GPU_JOBS_POWER_CMD ?? "pmset -g ps";
 const POLL_MS = Number(env.GPU_JOBS_POLL_MS) || 30_000;
 const BUSY_FILE = join(DIR, "external-busy");
+const RUNNER_PATH = join(DIR, "runner.path"); // PATH of the last runner: what job commands resolve on
 const MAX_RESTARTS = 3; // an idempotent job interrupted this often fails instead of looping
+// A queued preflight older than this (hours since it last passed, or since enqueue)
+// is re-run before launch. A manifest's preflight.staleHours overrides it.
+const STALE_HOURS = Number(env.GPU_JOBS_PREFLIGHT_STALE_HOURS || 6);
+const PREFLIGHT_TIMEOUT_MINUTES = 10;
 const STATES = ["queued", "running", "done", "failed"];
+const ARCHIVE = "failed-archive"; // add --replace moves the earlier failed record here
 const FIELDS = ["id", "priority", "cwd", "command", "env", "requiresCommit", "after", "idempotent",
-  "estimateMinutes", "nice", "note"];
+  "estimateMinutes", "nice", "note", "preflight"];
+const PREFLIGHT_FIELDS = ["command", "cwd", "env", "timeoutMinutes", "staleHours"];
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 // $1 = started marker, $2 = exit marker. The started marker appears only once lockf
 // holds the lock, which separates "lock busy" (lockf exit 75) from a job that exits
@@ -223,13 +231,139 @@ function reconcile(liveId) {
 
 function commitProblem(pin) {
   if (!pin) return null;
+  if (!existsSync(pin.repo)) return `requiresCommit repo ${pin.repo} does not exist`;
   const head = git(pin.repo, "rev-parse", "HEAD");
   if (head?.startsWith(pin.sha.toLowerCase())) return null;
   return `requiresCommit: ${pin.repo} is at ${head?.slice(0, 12) ?? "no readable HEAD"}, expected ${pin.sha}`;
 }
 
+const launchProblem = (job) => (existsSync(job.cwd) ? commitProblem(job.requiresCommit) : `cwd ${job.cwd} does not exist`);
+
+// The PATH the runner gives jobs, as recorded by `run`; before any runner has, this process's.
+function runnerPath() {
+  try {
+    return { path: readFileSync(RUNNER_PATH, "utf8").trim(), source: "the runner's PATH" };
+  } catch {
+    return { path: env.PATH ?? "", source: "this shell's PATH (no runner has recorded one)" };
+  }
+}
+
+const executable = (path) => {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
+// execvp's lookup, which `nice` performs for the job's command.
+const resolves = (name, cwd, path) => (name.includes("/") ? executable(resolve(cwd, name))
+  : path.split(":").some((dir) => executable(join(resolve(cwd, dir || "."), name))));
+
+let rootReal;
+// A worktree of this repository (the main checkout included) reads its config from .env.local.
+function worktreeWithoutEnv(cwd) {
+  const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+  if (!common) return null;
+  try {
+    rootReal ??= realpathSync(ROOT);
+    if (realpathSync(dirname(common)) !== rootReal) return null;
+  } catch {
+    return null;
+  }
+  const top = git(cwd, "rev-parse", "--show-toplevel");
+  return top && !existsSync(join(top, ".env.local")) ? `${top} is a worktree of this repository without .env.local` : null;
+}
+
+// Static launch checks for `add` and `lint`. Nothing is executed; launch() and the
+// preflight check again later.
+function lint(job) {
+  const problems = [commitProblem(job.requiresCommit)];
+  const pre = job.preflight;
+  for (const cwd of new Set([job.cwd, pre?.cwd ?? job.cwd])) {
+    problems.push(existsSync(cwd) ? worktreeWithoutEnv(cwd) : `cwd ${cwd} does not exist`);
+  }
+  const commands = [["command", job.command, job.cwd, job.env]];
+  if (pre) commands.push(["preflight", pre.command, pre.cwd ?? job.cwd, { ...job.env, ...pre.env }]);
+  for (const [label, command, cwd, jobEnv] of commands) {
+    const { path, source } = jobEnv?.PATH === undefined ? runnerPath() : { path: jobEnv.PATH, source: "the manifest's env PATH" };
+    if (existsSync(cwd) && !resolves(command[0], cwd, path)) {
+      problems.push(`${label} executable ${command[0]} is not on ${source} (${path}) or not executable`);
+    }
+  }
+  return problems.filter(Boolean);
+}
+
+const tail = (text, lines = 20) => text.trimEnd().split("\n").slice(-lines).map((line) => `  | ${line}`).join("\n");
+
+// Runs a job's preflight: no GPU lock, its own process group under nice, the
+// environment a launch gets except GPU_LOCK_HELD, killed at its timeout. Output is
+// appended to logs/<id>.preflight.log. Returns null on exit 0, else why it failed.
+async function runPreflight(job, why) {
+  const pre = job.preflight;
+  const cwd = pre.cwd ?? job.cwd;
+  const minutes = pre.timeoutMinutes ?? PREFLIGHT_TIMEOUT_MINUTES;
+  const path = marker(job.id, "preflight.log");
+  const log = openSync(path, "a", 0o600);
+  writeSync(log, `\n=== gpu-jobs ${job.id} preflight (${why}) at ${now()}; cwd ${cwd}\n`);
+  const from = fstatSync(log).size;
+  const childEnv = { ...env, PATH: runnerPath().path, ...job.env, ...pre.env, GPU_JOB_ID: job.id, GPU_JOB_PREFLIGHT: "1" };
+  delete childEnv.GPU_LOCK_HELD;
+  const child = spawn("nice", ["-n", "10", ...pre.command], { cwd, detached: true, stdio: ["ignore", log, log], env: childEnv });
+  closeSync(log);
+  const killGroup = () => {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {}
+  };
+  let timedOut = false;
+  const timer = setTimeout(() => ((timedOut = true), killGroup()), minutes * 60_000);
+  const interrupted = () => (killGroup(), process.exit(130)); // never leave a preflight behind
+  process.once("SIGINT", interrupted).once("SIGTERM", interrupted);
+  const { code, signal, error } = await new Promise((settle) => {
+    child.once("exit", (code, signal) => settle({ code, signal }));
+    child.once("error", (error) => settle({ error }));
+  });
+  clearTimeout(timer);
+  process.off("SIGINT", interrupted).off("SIGTERM", interrupted);
+  killGroup(); // a preflight leaves nothing running behind it
+  const output = readFileSync(path).subarray(from).toString("utf8");
+  if (error) return { outcome: `could not start: ${error.message}`, output, path };
+  if (timedOut) return { outcome: `timed out after ${minutes} min`, output, path };
+  if (code === 0) return null;
+  return { outcome: signal ? `killed by ${signal}` : `exit ${code}`, output, path };
+}
+
+const passed = new Map(); // id -> when this runner last passed the job's preflight
+const preflightBase = (job) => passed.get(job.id) ?? Date.parse(job.preflightAt ?? job.enqueuedAt);
+
+function preflightIsStale(job) {
+  if (!job.preflight || launchProblem(job)) return false; // launch() fails it with the static reason
+  return Date.now() - preflightBase(job) > (job.preflight.staleHours ?? STALE_HOURS) * 3_600_000;
+}
+
+// Re-runs a stale preflight just before launch. A failure moves the job to failed/
+// without claiming it, so it is not a GPU attempt. Returns whether it passed.
+async function refreshPreflight(job) {
+  const since = `${passed.has(job.id) || job.preflightAt ? "last passed" : "queued"} `
+    + `${((Date.now() - preflightBase(job)) / 3_600_000).toFixed(1)} h ago`;
+  say(`${job.id} preflight ${since}; re-running it before launch`);
+  const failure = await runPreflight(job, `before launch; ${since}`);
+  if (!failure) {
+    passed.set(job.id, Date.now());
+    say(`${job.id} preflight passed`);
+    return true;
+  }
+  const reason = `preflight: ${failure.outcome}`;
+  const note = `preflight before launch failed; see logs/${job.id}.preflight.log`;
+  if (move(job.id, "queued", "failed", (j) => ({ ...j, endedAt: now(), reason, notes: noted(j, note) }))) {
+    say(`${job.id} -> failed (${reason}; not a GPU attempt)\n${tail(failure.output, 10)}`);
+  }
+  return false;
+}
+
 async function launch(job) {
-  const problem = existsSync(job.cwd) ? commitProblem(job.requiresCommit) : `cwd ${job.cwd} does not exist`;
+  const problem = launchProblem(job);
   if (problem) {
     move(job.id, "queued", "failed", (j) => ({ ...j, endedAt: now(), reason: problem }));
     say(`${job.id} -> failed (${problem})`);
@@ -237,7 +371,8 @@ async function launch(job) {
   }
   const head = git(job.cwd, "rev-parse", "HEAD");
   const dirtyPaths = head ? (git(job.cwd, "status", "--porcelain") ?? "").split("\n").filter(Boolean).length : null;
-  const facts = { powerStart: power(), head, dirtyPaths, claimedAt: now() };
+  const facts = { powerStart: power(), head, dirtyPaths, claimedAt: now(),
+    ...(passed.has(job.id) ? { preflightAt: iso(passed.get(job.id)) } : {}) };
   const claimed = move(job.id, "queued", "running", (j) => ({ ...j, ...facts, attempt: (j.attempt ?? 0) + 1 }));
   if (!claimed) return null;
   for (const kind of ["started", "exit", "cancel"]) rmSync(marker(job.id, kind), { force: true });
@@ -286,7 +421,9 @@ function activeRunner() {
 async function run(drain) {
   const other = activeRunner();
   if (other) return say(`runner ${other} is already active; exiting`);
+  if (!(STALE_HOURS >= 0)) die(`GPU_JOBS_PREFLIGHT_STALE_HOURS must be a number of hours >= 0`);
   writeFileSync(join(DIR, "runner.pid"), `${process.pid}\n`);
+  writeFileSync(RUNNER_PATH, `${env.PATH ?? ""}\n`); // `add` lints commands against this PATH
   say(`runner ${process.pid} started (jobs ${DIR}, lock ${LOCK})`);
   let liveId = null;
   let last = "";
@@ -317,12 +454,44 @@ async function run(drain) {
       continue;
     }
     last = "";
+    if (preflightIsStale(next)) {
+      if (!(await refreshPreflight(next))) continue; // the job is in failed/; plan the next one
+      const after = gate(); // the preflight took time
+      if (after) {
+        await pause(`${next.id} waits: ${after}`);
+        continue;
+      }
+    }
     liveId = await launch(next);
   }
 }
 
-function add(path) {
-  if (!path) die("usage: add <manifest.json>");
+// add's id rule: a new id, or with --replace one whose earlier job failed or was cancelled.
+function idConflict(id, replace) {
+  const state = where(id);
+  if (!state || (replace && state === "failed")) return null;
+  if (state === "failed") return `id ${id} already exists in failed/; add --replace archives it`;
+  return `id ${id} already exists in ${state}/${replace ? "; --replace replaces only a failed or cancelled job" : ""}`;
+}
+
+// Moves a failed (or cancelled) record to failed-archive/ so its id can be queued again.
+function archive(id) {
+  const old = JSON.parse(readFileSync(fileOf("failed", id), "utf8"));
+  const name = `${id}.${now().replace(/[-:]/g, "")}.json`;
+  mkdirSync(join(DIR, ARCHIVE), { recursive: true, mode: 0o700 });
+  renameSync(fileOf("failed", id), join(DIR, ARCHIVE, name));
+  const note = `replaces failed job (${old.reason ?? "no reason"}), archived as ${ARCHIVE}/${name}`;
+  if (existsSync(marker(id, "log"))) appendFileSync(marker(id, "log"), `\n=== gpu-jobs ${id} ${note}\n`);
+  return `${now()} ${note}`;
+}
+
+async function add(...args) {
+  const flags = new Set(args.filter((arg) => arg.startsWith("--")));
+  const paths = args.filter((arg) => !arg.startsWith("--"));
+  const badFlags = [...flags].filter((flag) => !["--replace", "--force", "--no-preflight"].includes(flag));
+  if (paths.length !== 1 || badFlags.length) die("usage: add [--replace] [--force] [--no-preflight] <manifest.json>");
+  const [path] = paths;
+  const replace = flags.has("--replace");
   let m;
   try {
     m = JSON.parse(readFileSync(path, "utf8"));
@@ -336,10 +505,11 @@ function add(path) {
   const unknown = Object.keys(m).filter((key) => !FIELDS.includes(key));
   check(!unknown.length, `unknown fields: ${unknown.join(", ")}`);
   if (check(ID.test(m.id ?? ""), "id must be 1-100 characters of [A-Za-z0-9._-]")) {
-    check(!where(m.id), `id ${m.id} already exists in ${where(m.id)}/`);
+    const conflict = idConflict(m.id, replace);
+    check(!conflict, conflict);
   }
   check(optional("priority", Number.isInteger), "priority must be an integer");
-  check(typeof m.cwd === "string" && isAbsolute(m.cwd) && existsSync(m.cwd), "cwd must be an existing absolute directory");
+  check(typeof m.cwd === "string" && isAbsolute(m.cwd), "cwd must be an absolute path");
   const strings = (value) => Array.isArray(value) && value.every((part) => typeof part === "string");
   check(strings(m.command) && m.command.length > 0, "command must be a non-empty array of strings");
   const envOk = (value) => value && typeof value === "object" && !Array.isArray(value) && strings(Object.values(value));
@@ -353,11 +523,53 @@ function add(path) {
   check(optional("idempotent", (value) => typeof value === "boolean"), "idempotent must be true or false");
   check(optional("estimateMinutes", (value) => typeof value === "number" && value > 0), "estimateMinutes must be positive");
   check(optional("nice", (value) => Number.isInteger(value) && value >= 0 && value <= 20), "nice must be an integer 0-20");
+  const atLeast = (value, min) => value === undefined || (typeof value === "number" && value >= min);
+  const preflightOk = (pre) => pre && typeof pre === "object" && !Array.isArray(pre)
+    && Object.keys(pre).every((key) => PREFLIGHT_FIELDS.includes(key))
+    && strings(pre.command) && pre.command.length > 0
+    && (pre.cwd === undefined || (typeof pre.cwd === "string" && isAbsolute(pre.cwd)))
+    && (pre.env === undefined || envOk(pre.env))
+    && atLeast(pre.timeoutMinutes, Number.MIN_VALUE) && atLeast(pre.staleHours, 0);
+  check(optional("preflight", preflightOk), "preflight must be {command: [strings], cwd?: absolute path, "
+    + "env?: {name: string}, timeoutMinutes?: > 0, staleHours?: >= 0}");
   if (errors.length) die(`${path}: ${errors.join("; ")}`);
+  const notes = [];
+  const problems = lint(m);
+  if (problems.length && !flags.has("--force")) die(`${path}: ${problems.join("; ")}. Not queued (--force queues anyway)`);
+  if (problems.length) {
+    console.error(`gpu-jobs: --force: queueing ${m.id} despite: ${problems.join("; ")}`);
+    notes.push(`${now()} added with --force despite: ${problems.join("; ")}`);
+  }
+  let preflightAt;
+  if (m.preflight && flags.has("--no-preflight")) {
+    console.error(`gpu-jobs: --no-preflight: queueing ${m.id} without running its preflight`);
+    notes.push(`${now()} added with --no-preflight: preflight not run at add`);
+  } else if (m.preflight) {
+    const failure = await runPreflight(m, "add");
+    if (failure) die(`${m.id}: preflight ${failure.outcome}; not queued. Last lines of ${failure.path}:\n${tail(failure.output)}`);
+    preflightAt = now();
+  }
+  const conflict = idConflict(m.id, replace); // again: the preflight took time
+  if (conflict) die(`${path}: ${conflict}`);
+  if (where(m.id) === "failed") notes.push(archive(m.id));
   const seq = 1 + Math.max(0, ...STATES.flatMap((state) => jobs(state).map((job) => job.seq ?? 0)));
   const defaults = { priority: 0, env: {}, after: [], idempotent: false };
-  writeJson(fileOf("queued", m.id), { ...defaults, ...m, seq, enqueuedAt: now(), notes: [] });
-  console.log(`queued ${m.id} (priority ${m.priority ?? 0})`);
+  writeJson(fileOf("queued", m.id), { ...defaults, ...m, seq, enqueuedAt: now(), ...(preflightAt && { preflightAt }), notes });
+  console.log(`queued ${m.id} (priority ${m.priority ?? 0})${preflightAt ? "; preflight passed" : ""}`);
+}
+
+// Re-lints queued jobs (all, or the named ids). Read-only; exits 1 if any has a problem.
+function lintQueued(...ids) {
+  const queued = jobs("queued");
+  const missing = ids.filter((id) => !queued.some((job) => job.id === id));
+  if (missing.length) die(`not queued: ${missing.join(", ")}`);
+  let failing = 0;
+  for (const job of queued.filter((j) => !ids.length || ids.includes(j.id))) {
+    const problems = lint(job);
+    failing += problems.length ? 1 : 0;
+    console.log(`${job.id}: ${problems.length ? problems.join("; ") : "ok"}`);
+  }
+  if (failing) process.exit(1);
 }
 
 function bump(id, value) {
@@ -432,8 +644,9 @@ function status() {
 
 const [command, ...args] = process.argv.slice(2);
 for (const state of [...STATES, "logs"]) mkdirSync(join(DIR, state), { recursive: true, mode: 0o700 });
-const commands = { add, list, status, bump, cancel, run: () => run(args.includes("--drain")) };
+const commands = { add, list, status, lint: lintQueued, bump, cancel, run: () => run(args.includes("--drain")) };
 if (!Object.hasOwn(commands, command ?? "")) {
-  die("usage: gpu-jobs add <manifest.json> | list | status | bump <id> <priority> | cancel <id> | run [--drain]");
+  die("usage: gpu-jobs add [--replace] [--force] [--no-preflight] <manifest.json> | list | status | lint [<id>...]"
+    + " | bump <id> <priority> | cancel <id> | run [--drain]");
 }
 await commands[command](...args);

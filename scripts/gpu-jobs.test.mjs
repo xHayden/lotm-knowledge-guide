@@ -2,7 +2,9 @@
 // fake lock file, a fake power probe and tiny shell jobs: never the real GPU
 // lock, the real job directory or the real closed-loop runs.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync,
+} from "node:fs";
 import { getPriority, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,6 +58,9 @@ const addJob = (id, fields) => cli("add", manifest(id, fields));
 const record = (state, id) => JSON.parse(readFileSync(join(jobsDir(), state, `${id}.json`), "utf8"));
 const order = () => (existsSync(join(root, "order.txt")) ? readFileSync(join(root, "order.txt"), "utf8").trim().split("\n") : []);
 const startedMarker = (id) => join(jobsDir(), "logs", `${id}.started`);
+// Rewrites a record in place, as a hand edit (or an earlier runner) would have left it.
+const rewrite = (state, id, fields) => writeFileSync(join(jobsDir(), state, `${id}.json`), JSON.stringify({ ...record(state, id), ...fields }));
+const alive = (pid) => spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim().replace(/^Z.*/, "") !== "";
 const startedAt = (state, id) => Date.parse(record(state, id).startedAt);
 const floorMtime = (path) => Math.floor(statSync(path).mtimeMs);
 
@@ -258,17 +263,157 @@ describe.skipIf(process.platform !== "darwin")("gpu-jobs", { timeout: 20_000 }, 
   });
 
   test("add rejects malformed manifests, duplicate ids and unknown dependencies; a second runner exits", async () => {
-    addJob("one", { requiresCommit: { repo: root, sha: "abcdef0" } });
+    cli("add", "--force", manifest("one", { requiresCommit: { repo: root, sha: "abcdef0" } })); // lint would refuse it
     expect(cliError("add", manifest("one"))).toMatch(/already exists in queued/);
     expect(cliError("add", manifest("two", { priorty: 3 }))).toMatch(/unknown fields: priorty/);
     expect(cliError("add", manifest("three", { after: ["nope"] }))).toMatch(/after names unknown jobs: nope/);
-    expect(cliError("add", manifest("four", { cwd: "relative" }))).toMatch(/cwd must be an existing absolute directory/);
+    expect(cliError("add", manifest("four", { cwd: "relative" }))).toMatch(/cwd must be an absolute path/);
     expect(cliError("add", manifest("bad/id"))).toMatch(/id must be/);
+    expect(cliError("add", manifest("five", { preflight: { command: "true" } }))).toMatch(/preflight must be/);
+    expect(cliError("add", manifest("six", { preflight: { command: ["true"], timeout: 5 } }))).toMatch(/preflight must be/);
+    expect(cliError("add", "--replase", manifest("seven"))).toMatch(/usage: add \[--replace\]/);
     const first = runner();
     await waitFor(() => /runner \d+ started/.test(first.output()));
     expect((await runner("--drain").done).output).toMatch(/already active; exiting/);
     // move() claims by rename before it rewrites, so wait for the rewritten record.
     await waitFor(() => existsSync(join(jobsDir(), "failed", "one.json")) && record("failed", "one").reason);
     expect(record("failed", "one").reason).toMatch(/requiresCommit: .* is at no readable HEAD, expected abcdef0/);
+  });
+
+  test("add queues a job only after its preflight passes, in the launch environment minus GPU_LOCK_HELD", () => {
+    env.GPU_LOCK_HELD = "1"; // as if `add` were called from inside a GPU job
+    mkdirSync(join(root, "sub"));
+    const probe = 'echo "$GPU_JOB_ID ${GPU_LOCK_HELD-unset} $GPU_JOB_PREFLIGHT $FROM_JOB $FROM_PREFLIGHT $(pwd -P)" > preflight-env';
+    const jobEnv = { FROM_JOB: "job", FROM_PREFLIGHT: "job" };
+    expect(addJob("checked", { env: jobEnv, preflight: { command: ["/bin/sh", "-c", probe], cwd: join(root, "sub"), env: { FROM_PREFLIGHT: "pre" } } }))
+      .toMatch(/queued checked .*preflight passed/);
+    expect(readFileSync(join(root, "sub", "preflight-env"), "utf8").trim())
+      .toBe(`checked unset 1 job pre ${realpathSync(join(root, "sub"))}`);
+    expect(Date.parse(record("queued", "checked").preflightAt)).toBeGreaterThan(0);
+
+    const failing = ["/bin/sh", "-c", 'for i in $(seq 1 30); do echo "line $i"; done; echo "config: DATABASE_URL missing" >&2; exit 3'];
+    const stderr = cliError("add", manifest("refused", { preflight: { command: failing } }));
+    expect(stderr).toMatch(/refused: preflight exit 3; not queued\. Last lines of .*refused\.preflight\.log/);
+    expect(stderr).toMatch(/line 30\n.*config: DATABASE_URL missing/);
+    expect(stderr).not.toMatch(/line 5$/m); // only the tail
+    expect(existsSync(join(jobsDir(), "queued", "refused.json"))).toBe(false);
+    // The escape hatch queues it without running the preflight, and the record says so.
+    const hatch = spawnSync("node", [SCRIPT, "add", "--no-preflight", manifest("refused", { preflight: { command: failing } })], { env, encoding: "utf8" });
+    expect(hatch.status).toBe(0);
+    expect(hatch.stderr).toMatch(/--no-preflight/);
+    expect(record("queued", "refused").notes.join("\n")).toMatch(/added with --no-preflight/);
+    expect(record("queued", "refused").preflightAt).toBeUndefined();
+  });
+
+  test("a preflight past its timeout is killed with its whole process group", async () => {
+    const hang = `sleep 30 & echo $! > '${join(root, "bg.pid")}'; wait`;
+    expect(cliError("add", manifest("hangs", { preflight: { command: ["/bin/sh", "-c", hang], timeoutMinutes: 0.005 } })))
+      .toMatch(/hangs: preflight timed out after 0\.005 min; not queued/);
+    const background = Number(readFileSync(join(root, "bg.pid"), "utf8"));
+    await waitFor(() => !alive(background));
+  });
+
+  test("run re-runs a stale preflight before launch; its failure is not a GPU attempt, and the queue moves on", async () => {
+    const preflight = { command: ["/bin/sh", "-c", 'echo "$GPU_JOB_ID" >> preflights.txt; test -f "ok-$GPU_JOB_ID"'] };
+    for (const id of ["fresh", "stale", "broke"]) writeFileSync(join(root, `ok-${id}`), "");
+    addJob("broke", { priority: 9, idempotent: true, preflight: { ...preflight, staleHours: 0 } });
+    addJob("needs-broke", { priority: 9, after: ["broke"] });
+    addJob("fresh", { priority: 3, preflight });
+    addJob("stale", { priority: 2, preflight });
+    addJob("plain", { priority: 1 });
+    const sevenHoursAgo = new Date(Date.now() - 7 * 3_600_000).toISOString();
+    rewrite("queued", "stale", { preflightAt: sevenHoursAgo }); // past the 6 h default
+    rewrite("queued", "broke", { attempt: 1, restarts: 1 }); // requeued after an interrupted attempt
+    rmSync(join(root, "ok-broke")); // its environment changed while it waited
+    rmSync(join(root, "ok-fresh")); // not re-run: the preflight passed at add, under 6 h ago
+    const { output } = await drain();
+    expect(order()).toEqual(["fresh", "stale", "plain"]);
+    const runs = readFileSync(join(root, "preflights.txt"), "utf8").trim().split("\n");
+    expect(runs).toEqual(["broke", "fresh", "stale", "broke", "stale"]); // three at add, two before launch
+    const broke = record("failed", "broke");
+    expect(broke).toMatchObject({ reason: "preflight: exit 1", attempt: 1, restarts: 1 });
+    expect(broke.notes.join("\n")).toMatch(/preflight before launch failed/);
+    expect(existsSync(join(jobsDir(), "logs", "broke.log"))).toBe(false); // never claimed, never launched
+    expect(readFileSync(join(jobsDir(), "logs", "broke.preflight.log"), "utf8")).toMatch(/preflight \(before launch; last passed/);
+    expect(output).toMatch(/broke -> failed \(preflight: exit 1; not a GPU attempt\)/);
+    expect(record("failed", "needs-broke").reason).toBe("skipped: after-dependency broke failed");
+    expect(Date.parse(record("done", "stale").preflightAt)).toBeGreaterThan(Date.parse(sevenHoursAgo));
+    expect(record("done", "stale").attempt).toBe(1);
+  });
+
+  test("add --replace archives a failed or cancelled job, and refuses a queued, running or done one", async () => {
+    addJob("broken", { command: ["/bin/sh", "-c", "exit 3"] });
+    addJob("dropped");
+    addJob("finished");
+    cli("cancel", "dropped");
+    await drain();
+    expect(cliError("add", manifest("broken"))).toMatch(/id broken already exists in failed\/; add --replace archives it/);
+    cli("add", "--replace", manifest("broken"));
+    cli("add", "--replace", manifest("dropped"));
+    const archived = readdirSync(join(jobsDir(), "failed-archive")).sort();
+    expect(archived).toEqual([expect.stringMatching(/^broken\.\d{8}T\d{6}\.\d{3}Z\.json$/), expect.stringMatching(/^dropped\./)]);
+    expect(JSON.parse(readFileSync(join(jobsDir(), "failed-archive", archived[0]), "utf8"))).toMatchObject({ exitCode: 3, reason: "exit 3" });
+    expect(record("queued", "broken").notes.join("\n")).toMatch(/replaces failed job \(exit 3\), archived as failed-archive\/broken\./);
+    expect(record("queued", "dropped").notes.join("\n")).toMatch(/replaces failed job \(cancelled\)/);
+    expect(cliError("add", "--replace", manifest("broken"))).toMatch(/already exists in queued\/; --replace replaces only a failed/);
+    expect(cliError("add", "--replace", manifest("finished"))).toMatch(/already exists in done\//);
+    addJob("long", { priority: 10, command: ["/bin/sh", "-c", "sleep 30"] });
+    const run = runner("--drain");
+    await waitFor(() => existsSync(startedMarker("long")));
+    expect(cliError("add", "--replace", manifest("long"))).toMatch(/already exists in running\//);
+    cli("cancel", "long");
+    expect((await run.done).code).toBe(0);
+    expect(order()).toEqual(["finished", "broken", "dropped"]);
+    expect(record("done", "broken").attempt).toBe(1);
+    expect(readFileSync(join(jobsDir(), "logs", "broken.log"), "utf8"))
+      .toMatch(/broken attempt 1[\s\S]*broken replaces failed job \(exit 3\)[\s\S]*broken attempt 1/);
+  });
+
+  test("add lints statically and refuses on a problem unless --force; lint re-checks the queue", () => {
+    const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+      { encoding: "utf8" }).trim();
+    git(root, "init", "-q");
+    git(root, "commit", "-q", "--allow-empty", "-m", "base");
+    const sha = git(root, "rev-parse", "HEAD");
+    // The temporary root is now this repository's main checkout, which needs .env.local.
+    expect(cliError("add", manifest("main-no-env"))).toMatch(/is a worktree of this repository without \.env\.local/);
+    writeFileSync(join(root, ".env.local"), "");
+    // requiresCommit: the repo must exist and be at the sha.
+    expect(cliError("add", manifest("pin-gone", { requiresCommit: { repo: join(root, "gone"), sha: "abcdef0" } })))
+      .toMatch(/requiresCommit repo .*gone does not exist/);
+    expect(cliError("add", manifest("pin-wrong", { requiresCommit: { repo: root, sha: "abcdef0" } })))
+      .toMatch(/requiresCommit: .* is at [0-9a-f]{12}, expected abcdef0\. Not queued \(--force queues anyway\)/);
+    addJob("pin-right", { requiresCommit: { repo: root, sha: sha.slice(0, 7) } });
+    // cwd, and the preflight's cwd, must exist.
+    expect(cliError("add", manifest("no-cwd", { cwd: join(root, "later") }))).toMatch(/cwd .*later does not exist/);
+    expect(cliError("add", manifest("no-pre-cwd", { preflight: { command: ["true"], cwd: join(root, "gone") } })))
+      .toMatch(/cwd .*gone does not exist/);
+    // A worktree of this repository needs .env.local at its top level; another repository does not.
+    git(root, "worktree", "add", "-q", "--detach", join(root, "wt"));
+    mkdirSync(join(root, "wt", "pkg"));
+    expect(cliError("add", manifest("wt-no-env", { cwd: join(root, "wt", "pkg") }))).toMatch(/wt is a worktree of this repository without \.env\.local/);
+    writeFileSync(join(root, "wt", ".env.local"), "");
+    addJob("wt-env", { cwd: join(root, "wt", "pkg") });
+    mkdirSync(join(root, "other"));
+    git(join(root, "other"), "init", "-q");
+    addJob("other-repo", { cwd: join(root, "other") });
+    // The command's executable must resolve on the runner's PATH, or the manifest's own PATH.
+    mkdirSync(join(root, "bin"));
+    writeFileSync(join(root, "bin", "gpu-jobs-test-tool"), "#!/bin/sh\n", { mode: 0o755 });
+    expect(cliError("add", manifest("no-exe", { command: ["gpu-jobs-test-tool"] }))).toMatch(/command executable gpu-jobs-test-tool is not on this shell's PATH \(no runner has recorded one\)/);
+    writeFileSync(join(jobsDir(), "runner.path"), `${join(root, "bin")}:/usr/bin:/bin\n`); // as `run` records it
+    addJob("runner-path", { command: ["gpu-jobs-test-tool"] });
+    expect(cliError("add", manifest("own-path", { command: ["gpu-jobs-test-tool"], env: { PATH: "/usr/bin:/bin" } }))).toMatch(/not on the manifest's env PATH \(\/usr\/bin:\/bin\)/);
+    writeFileSync(join(root, "check.sh"), "#!/bin/sh\n", { mode: 0o644 });
+    expect(cliError("add", manifest("pre-exe", { preflight: { command: ["./check.sh"] } }))).toMatch(/preflight executable \.\/check\.sh is not on the runner's PATH .*not executable/);
+    // --force queues despite lint, records why, and `lint` reports it again without running anything.
+    expect(cliError("add", manifest("forced", { cwd: join(root, "later") }))).toMatch(/Not queued/);
+    cli("add", "--force", manifest("forced", { cwd: join(root, "later") }));
+    expect(record("queued", "forced").notes.join("\n")).toMatch(/added with --force despite: cwd .*later does not exist/);
+    const linted = spawnSync("node", [SCRIPT, "lint"], { env, encoding: "utf8" });
+    expect(linted.status).toBe(1);
+    expect(linted.stdout).toMatch(/^forced: cwd .*later does not exist$/m);
+    expect(linted.stdout).toMatch(/^pin-right: ok$/m);
+    expect(cli("lint", "pin-right", "wt-env")).toBe("pin-right: ok\nwt-env: ok\n");
   });
 });
