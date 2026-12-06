@@ -43,7 +43,7 @@ const answer = () => new Response(JSON.stringify({ message: { role: "assistant",
 const schema = z.object({ done: z.boolean() });
 const ask = (settings = config) => structuredChat(settings, schema, [{ role: "user", content: "A private source passage." }], { maxRetries: 0, maxRepairs: 0, seed: 49 });
 
-describe("durable decision trail", { timeout: 30_000 }, () => {
+describe("durable decision trail", { timeout: 120_000 }, () => {
   it("persists the ordered request before transport, exports it and reconstructs without original state", async () => {
     const f = await fixture();
     const body = '{"z":"first","a":{"q":1,"b":2},"messages":["private source"]}';

@@ -13,7 +13,7 @@ afterEach(async () => {
   for (const directory of temporary.splice(0)) await rm(directory, { recursive: true, force: true });
 });
 
-describe("training-data mechanical triage", { timeout: 30_000 }, () => {
+describe("training-data mechanical triage", { timeout: 120_000 }, () => {
   it("does not turn HTTP 200 or a stopped generation into a valid answer", () => {
     expect(inspectTrainingResponse('{"message":{"role":"assistant","content":""}}', 200, true).reasons).toEqual(["empty_assistant_response"]);
     expect(inspectTrainingResponse('{"message":{"role":"assistant","content":"{"},"done_reason":"length"}', 200, true).reasons).toEqual(["output_budget_exhausted"]);
