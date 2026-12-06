@@ -2388,3 +2388,38 @@ hazard; the forced test shows the hazard.
   - If the plausible levers land, about 1,950 h falls to roughly
     1,250–1,350 h (about 1.5×). Bounding the planner slate and the window's
     prior distinctions would avoid 200–500 h of growth.
+
+## December 6: component-review thinking "off" is not off on inkling (battery prepared, not run)
+
+- **What `COMPONENT_REVIEW_THINK=0` sends.** Two fields change. `think`
+  becomes false on the working turns. `num_predict` goes from 6,144 back up
+  to 12,288, because the turn budget applies only under `low`. Ollama
+  0.40.19 maps `think:false` to reasoning effort 0, not to no reasoning.
+  The server discards the reasoning, but the model still generates it and
+  is timed on it.
+- **Recorded evidence.** Run c, against the December 3 `low` replays, gives
+  22 request pairs identical apart from `think`.
+  - **More output, not less.** Output is 2.32× higher under `false`, and
+    turn-1 output is higher on 10 of 10 non-looping pairs. One turn-1
+    request looped to 12,288 tokens, none under `low`.
+  - **Different decisions.** On December 3, 25 of 121 decisions differed
+    between the two settings, 11 of them wrongful rejections under `false`.
+  - **The ledger's "up to 213 GPU-h" from turning thinking off does not
+    exist.**
+- **Battery prepared, not queued.** `exp/cr-nothink` at `15e926a` holds a
+  preregistered rule, with a probe, rep-1 and final checkpoints and a time
+  fuse. A zero-model preflight passed on all 1,157 units. The recorded
+  evidence predicts a stop at the probe after about 20–25 GPU-min, so it
+  has no queue slot.
+- **Untested middle setting.** Effort "minimal" (0.1) is not in the config
+  enum. It is the only remaining thinking lever.
+- **Hidden reasoning elsewhere: none.** Over every chat request of runs f
+  and g, `eval_count` minus the tokens returned (thinking, content and tool
+  arguments) is 0–2 per call on the tool-free, format-constrained
+  `think:false` requests: identity windows, all extraction phases, naming
+  and editorial. Their decode time is real, visible output. Discarded
+  reasoning occurs only on tool-bearing turns, which is known failure K1
+  (component review's thinking turns under `false`, and the per-referent
+  controller).
+- **Scratch databases to drop when closed.** `lotm_cr_nothink_f_20261206`
+  and `lotm_cr_nothink_g_20261206`.
