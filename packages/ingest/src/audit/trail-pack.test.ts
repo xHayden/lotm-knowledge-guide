@@ -652,6 +652,70 @@ await packTrailSession({ directory, sessionId, authority: { kind: "finished" }, 
     await expect(unpackTrailSession({ directory, sessionId })).rejects.toThrow("TRAIL_UNPACK_CORRUPT");
   });
 
+  it("S-A: an unreadable pack leaves misses uncertain only for its own session's paths and for blobs", async () => {
+    const directory = join(scratch(), "trail");
+    const writer = exitedWriter();
+    const body = `{"invented":"request"}`;
+    const healthy = writeSession(directory, [
+      { chapter: 1, type: "request", payload: Buffer.from(JSON.stringify({ method: "POST", endpoint: "https://fixture.invalid/chat", body, bodyHash: sha(body), bodyCoverage: "exact_utf8" })) },
+      { chapter: 1, type: "response", payload: new Uint8Array(), raw: Buffer.from("invented raw") },
+    ], writer);
+    const damaged = writeSession(directory, [{ chapter: 1, type: "operation_start", payload: Buffer.from(JSON.stringify({ invented: "damaged" })) }], writer);
+    const before = looseTree(directory);
+    for (const session of [healthy, damaged]) await packTrailSession({ directory, sessionId: session.sessionId, authority: finished });
+    writeFileSync(join(directory, "packs", damaged.sessionId, "chapter-0009.1.trailpack"), "not a pack", { mode: 0o600 });
+    const store = openTrailStore(directory);
+    try {
+      // e0fef57: this miss (an export looks one up per request) threw for every session.
+      expect(store.readPartialResponse(healthy.sessionId, healthy.ids[0]!)).toBeNull();
+      expect(store.readSessionRecords(healthy.sessionId).map((record) => record.id)).toEqual([...healthy.ids].sort());
+      // Fail-closed within scope: the damaged session's misses, and any blob miss, stay uncertain.
+      expect(() => store.readPartialResponse(damaged.sessionId, damaged.ids[0]!)).toThrow("TRAIL_PACK_UNREADABLE");
+      expect(() => store.readSessionRecords(damaged.sessionId)).toThrow("TRAIL_PACK_UNREADABLE");
+      expect(() => store.readBlob(sha("never written"))).toThrow("TRAIL_PACK_UNREADABLE");
+    } finally { store.close(); }
+    expectReadable(directory, before);
+    // Listing and export report the damaged session explicitly instead of stopping.
+    const listed = await listAuditSessions(directory);
+    expect(listed.find((entry) => entry.id === damaged.sessionId)).toEqual({ id: damaged.sessionId, session: null, records: null, unreadable: "TRAIL_PACK_UNREADABLE" });
+    expect(listed.find((entry) => entry.id === healthy.sessionId)?.records).toBe(2);
+    const bundle = await exportAuditBundle({ directory, out: join(scratch(), "bundle"), chapter: 1 });
+    expect(bundle).toMatchObject({ integrity: "verified", coverage: "incomplete", records: 2 });
+    expect(bundle.gaps).toContain(`session_unreadable:${damaged.sessionId}`);
+  });
+
+  it("S-B: a catalog left mid-transaction by a dead writer is bypassed until a writer repairs it", async () => {
+    const directory = join(scratch(), "trail");
+    const writer = exitedWriter();
+    const first = Buffer.from("an invented answer sealed before the crash");
+    const later = Buffer.from("an invented answer sealed after the repair");
+    const a = writeSession(directory, [{ chapter: 1, type: "request", payload: first }], writer);
+    const before = looseTree(directory);
+    await packTrailSession({ directory, sessionId: a.sessionId, authority: finished });
+    expect(readTrailBlob(sha(first), directory)).toEqual(first); // A long-lived reader (the memo seam) opens the catalog.
+    const catalog = join(directory, "packs", "catalog.sqlite");
+    // A catalog writer killed inside a transaction leaves a hot journal behind.
+    const crash = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "-e", `const { DatabaseSync } = require("node:sqlite");
+const db = new DatabaseSync(${JSON.stringify(catalog)});
+db.exec("PRAGMA cache_size = 1; BEGIN IMMEDIATE; DELETE FROM routes; DELETE FROM packs;");
+process.kill(process.pid, "SIGKILL");`]);
+    expect(crash.signal).toBe("SIGKILL");
+    expect(existsSync(`${catalog}-journal`)).toBe(true);
+    const { DatabaseSync } = trailSqlite();
+    expect(() => new DatabaseSync(catalog, { readOnly: true }).prepare("SELECT file FROM packs").all()).toThrow("attempt to write a readonly database");
+    // e0fef57: every reader threw that raw error, and readTrailBlob returned null for packed blobs.
+    expectReadable(directory, before);
+    expect((await listAuditSessions(directory)).map((entry) => entry.id)).toEqual([a.sessionId]);
+    expect(readTrailBlob(sha(first), directory)).toEqual(first);
+    // The next writer rolls the journal back; readers return to the catalog's routes.
+    const b = writeSession(directory, [{ chapter: 1, type: "request", payload: later }], writer);
+    await packTrailSession({ directory, sessionId: b.sessionId, authority: finished });
+    expect(existsSync(`${catalog}-journal`)).toBe(false);
+    expect(readTrailBlob(sha(later), directory)).toEqual(later);
+    const store = openTrailStore(directory);
+    try { expect(store.sessionPacks(a.sessionId).every((pack) => typeof pack.id === "number")).toBe(true); } finally { store.close(); }
+  });
+
   it("reindex continues past an unreadable pack, reports it and leaves it in place", async () => {
     const directory = join(scratch(), "trail");
     const { sessionId } = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("invented") }], exitedWriter());

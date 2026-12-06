@@ -52,7 +52,7 @@ async function main() {
   if (values.help) {
     console.log("Private read-only decision trail (no model calls):\n--list\n--chapter N [--book SLUG_OR_ID] [--session UUID] [--with-corpus] --out .data/audit-bundles/NAME\n--verify .data/audit-bundles/NAME\n--verify .data/audit-bundles/NAME --request UUID --out .data/replay/NAME\nRequest reconstruction writes exact body.json plus metadata.json, never sends it. Credentials are not included.\nWithout --with-corpus, export/verify/reconstruction needs no database. Bundles may explicitly report missing historical origins or unfinished work.");
     console.log("--verify BUNDLE --training-inventory --out .data/training-audits/NAME: private mechanical candidate inventory; no model calls, labels, training, or corpus writes.");
-    console.log("--pack SESSION [--chapter N] [--writer-pid-file RUN/pid] [--writer-same-host]: seal a finished session (or one chapter) into verified packs; refuses a session that may still be written. --writer-same-host asserts that a session recorded under another host hash was written on this machine (a renamed Mac); its pid is still checked.\n--unpack SESSION [--chapter N]: restore the exact loose files and retire the packs.\n--reindex: rebuild packs/catalog.sqlite from the pack files; unreadable packs are reported and left in place.\n--trail DIR: read or seal another archive copy instead of .data/model-audit.\nPack, unpack, reindex and the ingest seal share one archive lock: a held lock is TRAIL_PACK_BUSY.");
+    console.log("--pack SESSION [--chapter N] [--writer-pid-file RUN/pid] [--writer-same-host]: seal a finished session (or one chapter) into verified packs; refuses a session that may still be written. --writer-same-host asserts that a session recorded under another host hash was written on this machine (a renamed Mac); its pid is still checked.\n--unpack SESSION [--chapter N]: restore the exact loose files of the session's own packs and retire them; blobs shared with an earlier-sealed session stay in its pack.\n--reindex: rebuild packs/catalog.sqlite from the pack files; unreadable packs are reported and left in place.\n--trail DIR: read or seal another archive copy instead of .data/model-audit.\nPack, unpack, reindex and the ingest seal share one archive lock: a held lock is TRAIL_PACK_BUSY.");
     return;
   }
   const chapterOption = values.chapter === undefined ? undefined : Number(values.chapter);
@@ -75,7 +75,9 @@ async function main() {
   }
   if (values.list) {
     const sessions = await listAuditSessions(trail);
-    console.log(JSON.stringify(sessions.map(({ id, records, session }) => ({ id, records, startedAt: session.startedAt, revision: session.code?.revision })), null, 2));
+    console.log(JSON.stringify(sessions.map((entry) => entry.session === null
+      ? { id: entry.id, unreadable: entry.unreadable }
+      : { id: entry.id, records: entry.records, startedAt: entry.session.startedAt, revision: entry.session.code?.revision }), null, 2));
     return;
   }
   if (values.verify) {
