@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { selectReaderDesignation } from "../../../db/src/reader/policies";
 import type { SourceBlock } from "../epub/contracts";
 import type { Historian } from "./historian";
 import type { ResolutionReviewAssignment } from "./identity-resolution";
 import { assignmentPartitionComponents, buildChapterAssignmentReviewItems, materializeChapterAssignments, type ChapterAssignmentDecision } from "./identity-review";
-import { buildObjectNamingRequest, materializeReviewedObjectNames, namingChapterSource, type ObjectNamingDecision } from "./identity-review-naming";
+import { buildObjectNamingRequest, materializeReviewedObjectNames, namingChapterSource, reviewObjectNaming, type ObjectNamingDecision } from "./identity-review-naming";
+import { identityReviewTestConfig } from "./identity-review-test-support";
 
 function fixture(names: string[], source: string[], roots: number[]) {
   const blocks: SourceBlock[] = source.map((text, i) => ({ id: `b${i}`, order: i, kind: "paragraph", text,
@@ -28,6 +30,8 @@ async function materialize(f: ReturnType<typeof fixture>, values: ObjectNamingDe
     memberHandles: f.components[i]!.members.map(m => m.referentHandle) }));
   return { before, naming, after: materializeReviewedObjectNames({ ...f, materialized: before, naming }) };
 }
+
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("independent identity, admission and heading contracts", () => {
   it("keeps the original identity root when a later occurrence supplies the heading", async () => {
@@ -99,6 +103,47 @@ describe("independent identity, admission and heading contracts", () => {
       expect(request.chapterSource).toBe(namingChapterSource(4, f.blocks));
       expect(request.chapterSource).toContain("The captain was Nera Ives.");
     }
+  });
+
+  it("sends the default admission and heading requests byte for byte", async () => {
+    // Invented story: a keeper named on a later occurrence (new, two members,
+    // one with a prior card), a prior-corpus ferrywoman, and a new compass.
+    const f = fixture(["the keeper", "Oren Vale", "Ilsa", "brass compass"],
+      ["The keeper climbed the stair.", "The keeper was Oren Vale.", "Ilsa rowed the ferry across.", "A brass compass lay on the chart."], [0, 0, 2, 3]);
+    f.assignments[0]!.priorCandidates.push({ candidateHandle: "candidate:4", name: "Keeper Vale", nameKind: "provisional", matchedDesignation: "keeper",
+      kind: "person", firstKnownChapter: 1, exactMatch: false, lexicalMatch: true, semanticDistance: 0.3127, excerpt: "A keeper tends the north light." });
+    f.assignments[2]!.priorCandidates.push({ candidateHandle: "candidate:0", name: "the ferrywoman", nameKind: "provisional", matchedDesignation: null,
+      kind: "person", firstKnownChapter: 1, exactMatch: false, lexicalMatch: false, semanticDistance: null, excerpt: "An unnamed ferrywoman." });
+    const items = buildChapterAssignmentReviewItems(f.assignments, f.blocks);
+    const decisions: ChapterAssignmentDecision[] = f.decisions.map((d, i) => i === 2 ? { ...d, decision: "existing", targetHandle: "p0" } : d);
+    const components = assignmentPartitionComponents(items, decisions, () => "p0", undefined, true);
+    expect(components.map(c => c.root.source)).toEqual(["new", "prior_corpus", "new"]);
+    const bodies: string[] = [];
+    for (const component of components) {
+      const handles = component.members.map(m => m.referentHandle);
+      const replies = [JSON.stringify({ admissions: Object.fromEntries(handles.map(h => [h, "reusable"])) }),
+        JSON.stringify({ primary: component.root.source === "prior_corpus" ? null : { referentHandle: handles.at(-1), text: "Oren Vale", kind: "name" } })];
+      vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(String(init.body));
+        return { ok: true, json: async () => ({ message: { role: "assistant", content: replies[(bodies.length - 1) % 2] },
+          done_reason: "stop", prompt_eval_count: 1, eval_count: 1 }) };
+      }));
+      await reviewObjectNaming(identityReviewTestConfig, buildObjectNamingRequest({ chapter: 6, component, components, blocks: f.blocks, items }), { cache: false });
+    }
+    // Admission then heading per object, from the parent of the
+    // IDENTITY_NAMING_CHAPTER_PREFIX removal (d111442).
+    const packets = bodies.map(body => JSON.parse((JSON.parse(body) as { messages: { content: string }[] }).messages.at(-1)!.content) as Record<string, unknown>);
+    expect(packets[0]).toHaveProperty("otherPriorObjects");
+    expect(packets[2]).toMatchObject({ object: { existingLabel: "the ferrywoman" } });
+    expect(packets.every(packet => "sourceBlocks" in packet)).toBe(true);
+    expect(bodies.map(body => createHash("sha256").update(body).digest("hex"))).toEqual([
+      "7a84eb790f65bd82ad1184d6951720958e194fa99fcfc91b7a3130a64c5c377b",
+      "c68ec87aa158a8d34f5093d9b2ceea4072cd6f2cda3090b3158ce24083bed469",
+      "1e048c12dedebbc8c2c4409e80dcf440ba28d3d7dfc514da4d55a0392b5a0c47",
+      "3f3cc06db1c288b9334a4b0754092db20508882f76fc5da37457462bf67cd49d",
+      "a3f777b209dd91ac8b530af611f084bde692967ab2a5e5aca25833ace190d2ea",
+      "1fa3cc363ccd86dfff7b57015ff5b0443caf26f26c60c3483655b5a6656c8eb8",
+    ]);
   });
 
   it("rejects missing coverage, foreign headings, changed partitions and invalid source mechanically", async () => {
