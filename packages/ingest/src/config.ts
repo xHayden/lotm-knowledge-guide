@@ -45,6 +45,9 @@ const environmentSchema = z.object({
   AI_GATEWAY_STREAM: z.enum(["0", "1"]).optional(),
   // Private durable observation; "0" disables capture, never changes decisions.
   MODEL_AUDIT: z.enum(["0", "1"]).optional(),
+  // Request-bytes model-call memo (staged rollout): unset/"shadow" observes,
+  // "1" serves a resume's recorded answers, "0" is off. Read by @lotm/llm/memo.
+  MODEL_CALL_MEMO: z.enum(["0", "1", "shadow"]).optional(),
   // Observational pilot only. Explicit prefix bounds external data sharing;
   // absence of the opt-in, key, or boundary performs no remote work.
   JEV_CLAIM_SHADOW: z.enum(["0", "1"]).optional(),

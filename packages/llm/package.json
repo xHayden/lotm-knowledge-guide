@@ -9,7 +9,8 @@
     "./trail-store": "./src/trail-store.mjs",
     "./trail-pack": "./src/trail-pack.ts",
     "./audit": "./src/audit.ts",
-    "./audit-bundle": "./src/audit-bundle.ts"
+    "./audit-bundle": "./src/audit-bundle.ts",
+    "./memo": "./src/memo.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

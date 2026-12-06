@@ -1453,6 +1453,104 @@ response, but repeat earlier chapter objects and explicit distinction history
 across calls; total context is not linear in chapter size. A smaller maximum
 request must not be reported as lower total token cost without measurement.
 
+## Model-call memo (staged rollout)
+
+`@lotm/llm/memo` keys every model request on its exact bytes: SHA-256 over the
+endpoint, the runtime identity and the unchanged UTF-8 body. The body already
+holds every model-facing input: prompts, schema, tool definitions, the whole
+history including earlier tool results, sampling options and the seed. The
+runtime identity is:
+
+- **Ollama:** the server version (`/api/version`), the weights digest of the
+  requested tag (`/api/tags`), and the output-affecting server settings
+  `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`, `OLLAMA_KV_CACHE_TYPE`,
+  `OLLAMA_NEW_ENGINE` and `OLLAMA_NUM_PARALLEL`. Both endpoints read metadata
+  only; neither loads a model. The probe runs once per process and base URL,
+  again after 10 minutes, and again after a transport failure. The API does not
+  expose settings, so `OLLAMA_RUNTIME_SETTINGS=KEY=VALUE,...` declares them;
+  otherwise the Homebrew launch agent's environment is read. A server started
+  another way must declare them, or the identity covers only version and
+  weights.
+- **Gateway:** the provider. The model and reasoning effort are in the body.
+  Gateway cannot pin upstream weights.
+
+`MODEL_CALL_MEMO_RUNTIME_SALT` forces a new identity for a change the probe
+cannot see. When the identity cannot be read, the request goes live and
+nothing is stored.
+
+| `MODEL_CALL_MEMO` | Behavior |
+|---|---|
+| unset or `shadow` | Default during the staged rollout. Computes keys, builds the store, and records would-hit/miss and whether the live answer matched. Every request still reaches the model. |
+| `1` | Serves a hit recorded by an earlier process in the same lineage. |
+| `0` | Off. Requests, results and the trail are exactly as before. |
+
+**Staged rollout.** The project rule is default-on with `0` restoring the
+previous behavior. This memo departs from it on purpose: serving a recorded
+answer changes what a resumed controller sees, so the default stays `shadow`
+until the GPU A/A kill test below passes. Then the default becomes `1`, and `0`
+restores live calls.
+
+**Scope.** Only `ingestChapterRange` opens a memo scope, one per chapter.
+Replay batteries, the joint gate, audits, Jev and every other process never
+open one, so they always reach the model. The namespace is one run lineage,
+`lineage-<hash>` over the database host and port, database name, `pg_database`
+OID and book row ID. The OID changes on drop/recreate, template clone and
+restore; a rebuild's import re-mints the book row. Credentials are never part
+of it. Within a chapter scope, the k-th identical request a process sends maps
+to slot k. A process never receives its own answers, so an uninterrupted run
+is unchanged; only a later process in the same lineage (a resume) re-walks
+the recorded sequence. A deliberate re-run of a chapter in the same database
+also counts as a resume: set `MODEL_CALL_MEMO=0` or a new
+`MODEL_CALL_MEMO_RUNTIME_SALT` to sample the model again. Cross-lineage reuse
+is explicit and read-only:
+`MODEL_CALL_MEMO_INHERIT=ns1,ns2`. Keep it opt-in. Rebuilds re-mint row
+UUIDs that requests carry, and experiments must sample the model.
+
+**Validity.** A response is stored as an answer only when its outermost
+whole-operation attempt succeeds: a `retryTransientModelOperation` attempt or
+a whole `structuredAgentChat` conversation. Non-200 responses, incomplete
+captures, controller rejections (schema repair, length recovery, an empty
+post-tool reply, invalid tool arguments) and every response inside a failed
+attempt are failure lines, never served. A repair turn is a different request
+with its own key. A request outside any attempt is never stored. Retry policy
+is unchanged: a served response passes the same parsing and validation, and a
+deterministic failure after it is retried as the next slot (live unless the
+killed process also reached that slot). `MODEL_CALL_MEMO=0` is the escape hatch.
+
+**Storage.** The index is append-only JSON lines per namespace and chapter,
+`.data/model-call-memo/<namespace>/chapter-NNNN.jsonl` (fsynced; a torn last
+line is ignored). An accepted call costs about 320 bytes there, about 160 KB
+per chapter at about 500 calls. Response bytes live in the decision trail's
+content-addressed blob store, so they cost nothing extra when `MODEL_AUDIT` is
+on. They are written even when `MODEL_AUDIT=0`. All storage goes through the
+`ModelCallMemoStore` interface; its `readResponse`/`writeResponse` use
+`readAuditBlob`/`writeAuditBlob`, the seam a pack-aware trail accessor
+replaces. A blob that is missing or no longer hashes to its address is a miss.
+Back the index up with `.data/model-audit/`; trail packing must keep
+memo-referenced blobs.
+
+**Old caches.** The stage caches (`lib/cache.ts`) are unchanged and still
+answer first. In shadow mode, their hits are recorded as `old_cache_hit`, and
+requests made under an old-cache miss carry its `oldCacheKey`. Deleting them
+waits on adoption; see [follow-ups](./follow-ups.md#model-call-memo-adoption).
+This change edits `packages/llm/src/index.ts`. That file is covered by the
+identity-review `comparisonTransportFingerprint` and the model-configuration
+provenance, so those caches are cold once after it lands. No request changes.
+
+**GPU A/A kill test (not yet run).** Clone a checkpoint database at Chapter
+N−1 twice. Arm U runs Chapter N uninterrupted with `MODEL_CALL_MEMO=1`. Arm K
+runs Chapter N, is killed with `kill -9` during identity review, then resumed
+with `MODEL_CALL_MEMO=1`. Kill and resume it again during component review.
+Pass when every request that the killed process completed and accepted, and
+that the resume re-sends, is a `memoHit` line with no GPU call. The resume's
+live calls must equal the calls not completed before the kill. On a runtime
+shown deterministic for these requests, K and U must publish the same output
+hashes. Otherwise K's first divergence from U must follow a live post-kill
+call, never a memo hit. Check AC power first, and record the runtime identity
+records. An optional arm R clones again with `MODEL_CALL_MEMO_INHERIT` set to
+K's namespace, and should replay with zero live calls up to the first
+request that carries a re-minted row ID.
+
 ## Token accounting
 
 The model transport reports the prompt and generation counts the selected
@@ -1465,7 +1563,7 @@ failed, because its calls were already paid for.
 | Property | Value |
 |---|---|
 | Counted | Every request that returned a readable response, including responses later rejected by schema, whole-operation retries, and in-context repairs |
-| Not counted | Cache hits, because no request is made, and transport failures, which return no counts; a warm re-run therefore undercounts what the corpus cost |
+| Not counted | Cache hits, because no request is made, and transport failures, which return no counts; a warm re-run therefore undercounts what the corpus cost. A served model-call memo hit emits a `model_usage` line with zero tokens and `memoHit: true`; the run totals exclude it and `pnpm audit:usage` counts it as `memoHits`. Its `model_call_start` activity line remains |
 | Attribution | `operation` labels the stage (`extract:<phase>`, `entity_resolution`, `identity_review`, `component_review`, `editorial:<namespace>`, `*_embedding`); an unlabeled call reports `unattributed` rather than joining another stage |
 | Authority | None. Accounting observes the transport and never changes control flow, cache keys, retries, or corpus state; a failing observer cannot fail a model operation |
 
@@ -1606,7 +1704,7 @@ degrades gracefully to what its log contains.
 | Interruption | Durable reader state | Resume |
 |---|---|---|
 | Before Chapter N | `C=N-1`, `R≤C` | Start N |
-| During proposal/review | `C=N-1` | Mark stale run failed; reuse only fully validated artifacts |
+| During proposal/review | `C=N-1` | Mark stale run failed; reuse only fully validated artifacts. With `MODEL_CALL_MEMO=1`, accepted answers the killed process recorded in the same lineage are re-walked without model calls |
 | During publication | `C=N-1` or complete `C=N` | Transaction rollback or projection completion |
 | After ledger, before projections | `C=N`, `R=N-1` | Finish projections before N+1 |
 | After reader activation | `C=N`, `R=N` | Start N+1 |
@@ -1708,6 +1806,7 @@ It replaces these practices:
 | Snapshot diagnostics | A library wrapper collapses a specific publication failure into `unclassified` | Traverse the complete cause chain for the bounded run code and emit the structured private trace to the compiler log |
 | Edge projection | Separate loaders drift | Shared graph ledger; article paths use the same typed stores and canonical IDs |
 | Cache evidence | A stale semantic verdict repeats | Full assignment/source inputs and run-bound Historian candidate sets in the review key |
+| Model-call memo | A recorded answer reaches the wrong process, or a rejected one is replayed | Exact-bytes key with runtime identity; lineage namespace, chapter scope and per-process slots; only accepted responses stored; replays and audits open no scope; default `shadow`, `0` off |
 | Audit | Aggregate parity hides semantic errors | Typed audits expose decisions, traces, claims, endpoints, and reader projections |
 
 ## Audit route

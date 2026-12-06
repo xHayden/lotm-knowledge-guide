@@ -101,6 +101,22 @@ describe("model usage ledger", () => {
     });
   });
 
+  it("marks model-call memo hits without counting them as model work", () => {
+    const lines: Array<Record<string, unknown>> = [];
+    const ledger = createModelUsageLedger({
+      emit: (line) => lines.push(line),
+    });
+
+    ledger.observe({ ...usage("identity_review", 0, 0), memoHit: true });
+    ledger.observe(usage("identity_review", 10, 1));
+
+    expect(ledger.report()).toMatchObject({ calls: 1, inputTokens: 10, outputTokens: 1 });
+    expect(lines).toEqual([
+      expect.objectContaining({ stage: "model_usage", memoHit: true, inputTokens: 0, outputTokens: 0 }),
+      expect.not.objectContaining({ memoHit: true }),
+    ]);
+  });
+
   it("emits one run summary carrying its command context", () => {
     const lines: Array<Record<string, unknown>> = [];
     const ledger = createModelUsageLedger({

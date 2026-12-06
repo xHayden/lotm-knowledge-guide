@@ -1339,3 +1339,86 @@ other is no longer refused. `engines` now requires Node 22.15, the first release
 with zstd in `node:zlib`. Memo response blobs are trail `response.raw` blobs,
 so `readAuditBlob` must delegate to `readTrailBlob` before or with the memo
 merge.
+
+## December 6: a request-bytes model-call memo, in shadow (`agent/request-memo`)
+
+A killed chapter re-asks the model for work it already finished. The stage
+caches do not help reliably. They over-key: a comment edit in a fingerprinted
+module makes them cold. They also under-key: the Ollama tag instead of its
+weights digest, and no tool definitions or tool results. The identity-review
+key also includes a candidate-set ID minted per Historian call.
+
+- **Design:** `@lotm/llm/memo` keys each request on SHA-256 over the endpoint,
+  the runtime identity (Ollama version, weights digest and output-affecting
+  server settings; the Gateway provider) and the exact body. Only ingestion
+  opens a memo scope: one namespace per database incarnation and book row,
+  one file per chapter, and per-process slots for repeated identical requests.
+  A process never receives its own answers, so only a resume in the same
+  lineage re-walks them. Only responses that the controller accepted are
+  stored. Response bytes reuse the trail's blob store behind
+  `ModelCallMemoStore`. See the
+  [pipeline map](./pipeline.md#model-call-memo-staged-rollout).
+- **Staged rollout:** `MODEL_CALL_MEMO` defaults to `shadow`, which observes
+  without serving. `1` serves and `0` is off. The default flips only after the
+  GPU A/A kill test passes. That test is written down but not run, because a
+  timed GPU run was in progress.
+
+Offline evaluation used the recorded trail, with no model calls. Historical
+records lack runtime identity, so these keys reduce to endpoint and body.
+
+- **Resumes:**
+  - In run e's Chapter 8 resume (97de405f → e9e9866d), the resume re-sent 141 of
+    the killed chapter's 157 requests byte-for-byte. All were Historian
+    candidate embeddings, and all 141 answers were identical. The rest were
+    failed window attempts whose bytes 050da0e changed (0 of 9 matched).
+  - In the December Chapter 2 resume (d7ca0f24 → 7d88fb09), there were 109
+    lineage hits, all with identical answers: 103 embeddings and 6 identity
+    windows. Component review matched only 2 of 86 requests, because the old
+    cache had already served 30 component reviews and 136 naming answers from
+    the killed session.
+  - Masking UUIDs and timestamps found no further matches in any resume.
+- **Same bytes do not mean the same answer:**
+  - In two September Gateway resumes, the memo would have served 1 and 3
+    identity reviews from byte-identical requests. All 4 recorded answers
+    differed from the live ones.
+  - Across lineages, local component review gave the same answer on only 57
+    of 114 (run e) and 8 of 16 (run f) byte-identical requests.
+  - Serving a recorded answer is therefore a choice to keep the killed run's
+    decision, not a reproduction.
+- **Repeats within a session:** run e had 4,136 requests and 4,135 distinct
+  keys (1 entity-digest repeat with an identical answer). Run f had 3,916 of
+  3,916 distinct, and run g (live, read only) 3,060 of 3,060. Slots almost never
+  matter.
+- **Old caches:**
+  - They served 263, 324 and 315 hits in runs e, f and g. Of these, 253, 318
+    and 308 crossed lineages, all identity naming and editorial; the rest
+    came from the same session.
+  - The memo would serve none of those cross-lineage hits. Their bodies carry
+    row or plan IDs that the rebuild re-minted.
+  - The same-session hits are editorial requests that repeat in a later
+    chapter, which a per-chapter memo does not serve.
+  - A global memo would have matched 921 requests in run f (849 embeddings, 54
+    extraction calls with identical answers) and 712 in run g.
+- **Volatile values:**
+  - No body contains an ISO timestamp, an ingestion run ID, or a candidate-set
+    or invocation ID.
+  - UUIDs are database row IDs, about 71,000 each of `recordId` and
+    `sourceBlockDatabaseId`. They are stable within one database and re-minted
+    by rebuilds.
+  - Plan-minted IDs appear only in editorial planner and writer requests:
+    367, 460 and 330 requests in runs e, f and g. Every one came after the
+    publication commit, so they are stable on resume. September code had 238
+    before commit.
+- **Size:** request bodies have a median of about 9 KB and a maximum of 260 KB.
+  Responses have a median of 0.5–0.7 KB, a maximum of 408 KB, and total about
+  41 MB per 8 chapters, already in the trail. An index line is about 320 bytes
+  per accepted call.
+
+Tests cover key properties (fast-check), framing, runtime identity,
+namespaces, the store, resume, isolation, failure-never-stored, and shadow
+byte-identity against no memo, for Ollama, Gateway, agent and embedding paths.
+All 32 mutations of the key, runtime, namespace, scope, slot, mode, commit,
+blob and usage lines were killed. The first pass left three survivors. One
+showed a real defect: after a kill mid-append, the next process's first
+index line fused with the torn fragment and was lost. Appends now start on a
+fresh line.

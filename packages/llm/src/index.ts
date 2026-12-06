@@ -4,6 +4,7 @@ import type { Agent as UndiciAgent } from "undici";
 // @ts-expect-error The exact-pinned Undici private subpath has no declaration.
 import AgentImplementation from "undici/lib/dispatcher/agent.js";
 import { auditOperation, auditRecord, auditedFetch, finishResponseAudit } from "./audit";
+import { linkModelResponse, memoizedModelFetch, modelCallMemoFrame, modelResponseFromMemo, rejectModelResponse } from "./memo";
 export { auditScope, auditOperation, auditRecord, auditConfiguration } from "./audit";
 
 // The package root initializes a process-global dispatcher on import. Load
@@ -179,6 +180,8 @@ export interface ModelUsageEvent {
   /** Tokens the model actually generated for this single request. */
   outputTokens: number;
   durationMs: number;
+  /** Served by the model-call memo: no model work, so no tokens. */
+  memoHit?: true;
 }
 
 export type ModelUsageObserver = (event: ModelUsageEvent) => void;
@@ -459,7 +462,8 @@ export async function retryTransientModelOperation<Output>(
   const isRetryable = options.isRetryable ?? isRetryableModelFailure;
   for (let retryIndex = 0; ; retryIndex += 1) {
     try {
-      return await auditOperation(options.operation, { retryIndex }, () => operation(retryIndex));
+      return await auditOperation(options.operation, { retryIndex }, () =>
+        modelCallMemoFrame(() => operation(retryIndex)));
     } catch (error) {
       const failureCode = error instanceof Error ? error.message : "UNKNOWN";
       const failureClass = classifyModelFailure(failureCode);
@@ -509,7 +513,11 @@ async function postOllamaJson<T>(
     signal: AbortSignal.timeout(timeoutMs),
     dispatcher: ollamaDispatcher,
   };
-  const response = await auditedFetch(`${config.OLLAMA_BASE_URL}${path}`, requestInit).catch((cause) => {
+  const response = await memoizedModelFetch(`${config.OLLAMA_BASE_URL}${path}`, requestInit, {
+    provider: "ollama",
+    baseUrl: config.OLLAMA_BASE_URL,
+    model: String((body as { model?: unknown }).model),
+  }).catch((cause) => {
     throw new Error(`${errorNamespace}${ollamaAbortSuffix(cause)}`, { cause });
   });
   if (!response.ok) {
@@ -517,11 +525,14 @@ async function postOllamaJson<T>(
       cause: { status: response.status, statusText: response.statusText },
     });
   }
+  let payload: T;
   try {
-    return (await response.json()) as T;
+    payload = (await response.json()) as T;
   } catch (cause) {
     throw new Error(`${errorNamespace}_RESPONSE_INVALID`, { cause });
   }
+  if (payload && typeof payload === "object") linkModelResponse(payload, response);
+  return payload;
 }
 
 interface ChatRequestInput {
@@ -669,15 +680,19 @@ async function ollamaChatRequest(
     throw new Error(`${input.errorNamespace}_RESPONSE_INVALID`);
   }
   const record = payload as Record<string, unknown>;
+  const memoHit = modelResponseFromMemo(record);
   reportModelUsage({
     operation: input.operation ?? unattributedModelOperation,
     endpoint: "chat",
     model: input.model,
-    inputTokens: tokenCount(record.prompt_eval_count),
-    outputTokens: tokenCount(record.eval_count),
+    inputTokens: memoHit ? 0 : tokenCount(record.prompt_eval_count),
+    outputTokens: memoHit ? 0 : tokenCount(record.eval_count),
     durationMs: Date.now() - startedAt,
+    ...(memoHit ? { memoHit: true as const } : {}),
   });
-  return parseOllamaChatResponse(payload, input.errorNamespace);
+  const parsed = parseOllamaChatResponse(payload, input.errorNamespace);
+  linkModelResponse(parsed, record);
+  return parsed;
 }
 
 function gatewayErrorNamespace(errorNamespace: string) {
@@ -988,7 +1003,7 @@ async function gatewayChatRequest(
     endpoint: "chat",
     model: input.model,
   });
-  const response = await auditedFetch(
+  const response = await memoizedModelFetch(
     `${defaultAIGatewayBaseUrl}/chat/completions`,
     {
       method: "POST",
@@ -1034,6 +1049,7 @@ async function gatewayChatRequest(
         input.timeoutMs ?? 15 * 60_000,
       ),
     },
+    { provider: "vercel-ai-gateway" },
   ).catch((cause) => {
     throw new Error(`${errorNamespace}${abortSuffix(cause)}`, { cause });
   });
@@ -1097,6 +1113,8 @@ async function gatewayChatRequest(
     throw new Error(`${errorNamespace}_RESPONSE_INVALID`);
   }
   const record = payload as Record<string, unknown>;
+  linkModelResponse(record, response);
+  const memoHit = modelResponseFromMemo(record);
   const usage =
     record.usage &&
     typeof record.usage === "object" &&
@@ -1107,11 +1125,14 @@ async function gatewayChatRequest(
     operation: input.operation ?? unattributedModelOperation,
     endpoint: "chat",
     model: input.model,
-    inputTokens: tokenCount(usage?.prompt_tokens),
-    outputTokens: tokenCount(usage?.completion_tokens),
+    inputTokens: memoHit ? 0 : tokenCount(usage?.prompt_tokens),
+    outputTokens: memoHit ? 0 : tokenCount(usage?.completion_tokens),
     durationMs: Date.now() - startedAt,
+    ...(memoHit ? { memoHit: true as const } : {}),
   });
-  return parseGatewayChatResponse(payload, errorNamespace);
+  const parsed = parseGatewayChatResponse(payload, errorNamespace);
+  linkModelResponse(parsed, record);
+  return parsed;
 }
 
 async function chatRequest(
@@ -1574,6 +1595,7 @@ async function structuredChatAttempt<Output>(
       options.validateOutput?.(output);
       return output;
     } catch (error) {
+      rejectModelResponse(payload, normalizedStructuredFailureCode(error));
       const invalidOutput = {
         operation: options.operation ?? "structured_chat",
         seed: options.seed ?? 42 + retryIndex,
@@ -1630,7 +1652,14 @@ export async function structuredChat<Output>(
   );
 }
 
+/** One memo frame per conversation, so unwrapped callers commit only a finished agent. */
 export async function structuredAgentChat<Output>(
+  ...args: Parameters<typeof structuredAgentConversation<Output>>
+): Promise<Output> {
+  return modelCallMemoFrame(() => structuredAgentConversation(...args));
+}
+
+async function structuredAgentConversation<Output>(
   config: OllamaRuntimeConfig,
   schema: z.ZodType<Output>,
   messages: ChatMessage[],
@@ -1867,6 +1896,7 @@ export async function structuredAgentChat<Output>(
       toolCalls: payload.message?.tool_calls ?? [],
     });
     if (recoverLength) {
+      rejectModelResponse(payload, "length");
       lengthRecoveryUsed = true;
       options.onTrace?.({
         phase: "control",
@@ -1927,6 +1957,7 @@ export async function structuredAgentChat<Output>(
       }
       if (!payload.message.content) {
         if (toolsEnabled && usedTools) {
+          rejectModelResponse(payload, "empty");
           const feedback = reserveContentFinal
             ? contentFinalFeedback
             : forceFinalFeedback;
@@ -1953,6 +1984,7 @@ export async function structuredAgentChat<Output>(
       try {
         return parseStructuredContent(schema, payload.message.content);
       } catch (error) {
+        rejectModelResponse(payload, normalizedStructuredFailureCode(error));
         options.onTrace?.({
           phase: "final_parse_error",
           turn: turn + 1,
@@ -1999,6 +2031,7 @@ export async function structuredAgentChat<Output>(
             ? JSON.parse(call.function.arguments)
             : call.function.arguments;
       } catch {
+        rejectModelResponse(payload, "OLLAMA_TOOL_ARGUMENTS_JSON_INVALID");
         options.onTrace?.({
           phase: "tool_error",
           turn: turn + 1,
@@ -2056,6 +2089,7 @@ export async function structuredAgentChat<Output>(
           error: error instanceof Error ? error.message : "UNKNOWN",
         });
         if (error instanceof z.ZodError) {
+          rejectModelResponse(payload, "OLLAMA_TOOL_ARGUMENTS_SCHEMA_INVALID");
           // Invalid model-generated arguments are not a trusted tool failure.
           // Give the agent one in-context repair opportunity before escalating
           // to the whole-operation retry boundary. Restarting immediately
@@ -2232,13 +2266,15 @@ export async function embedTexts(
         "OLLAMA_EMBEDDING",
         5 * 60_000,
       );
+      const memoHit = modelResponseFromMemo(payload);
       reportModelUsage({
         operation: options.operation ?? unattributedModelOperation,
         endpoint: "embed",
         model: config.OLLAMA_EMBEDDING_MODEL,
-        inputTokens: tokenCount(payload?.prompt_eval_count),
+        inputTokens: memoHit ? 0 : tokenCount(payload?.prompt_eval_count),
         outputTokens: 0,
         durationMs: Date.now() - startedAt,
+        ...(memoHit ? { memoHit: true as const } : {}),
       });
       const embeddings = payload.embeddings;
       if (
