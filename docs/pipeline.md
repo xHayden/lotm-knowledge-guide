@@ -570,6 +570,20 @@ replays per-referent resolver requests, which this arm does not make, so it
 does not validate this arm. Validation is the offline battery in the design
 document plus closed-loop scratch-database runs.
 
+Window replays rebuild requests from a frozen chapter
+(`pnpm audit:identity-batched freeze`). The freezer loads each referent's
+historical distinctions through the historian's own read (its candidates in
+retrieval order, the N−1 boundary and N−1 identity components) and orders the
+chapter list with the production `chapterDistinctions`. Freezes made before
+December 6 queried entity pairs directly; their `priorDistinctions` differ in
+order, orientation and component pairs, so their later-chapter requests do not
+match production. `verify-requests --session UUID` rebuilds every recorded
+window of the frozen runs with the production builder and checks each request
+hash against the trail, with no model or database call (run f: 44 of 44
+windows; run e: 44 of 44, with `--uncapped-must-compare` because both runs
+predate the cap). `requestBatchedWindow` is the one-window production
+controller that private replays call.
+
 ##### Reviewed duplicate priors (`IDENTITY_BATCHED_PRIOR_DUPLICATES`)
 
 When the window model sees two published priors that denote one entity, its
