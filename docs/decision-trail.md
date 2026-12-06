@@ -76,7 +76,13 @@ pnpm audit:trail -- --chapter 7 --with-corpus --out .data/audit-bundles/ch7-with
 pnpm audit:trail -- --verify .data/audit-bundles/ch7
 pnpm audit:trail -- --verify .data/audit-bundles/ch7 --request REQUEST_UUID --out .data/replay/request-1
 pnpm audit:trail -- --verify .data/audit-bundles/ch7 --training-inventory --out .data/training-audits/ch7
+pnpm audit:trail -- --proposals --session UUID_OR_PREFIX --chapter 7
 ```
+
+`--proposals` prints one chapter's recorded extraction proposals from the
+archive: entity inventory/recall passes, gap dispositions and each proposed
+claim's owner binding, with evidence quotes replaced by hashes (see the
+[audit route](./pipeline.md#audit-route)).
 
 Exports never overwrite an existing destination. Optional `--session UUID`
 and `--book SLUG_OR_ID` select records. Cache-origin operations and ancestor

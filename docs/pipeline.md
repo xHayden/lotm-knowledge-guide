@@ -2179,9 +2179,11 @@ Use typed read-only commands:
 3. `pnpm audit:resolutions -- --chapter N --suspects --tools`
 4. `pnpm audit:db -- --chapter N --details`
 5. `pnpm audit:db -- --chapter N --entity <slug> --details`
-6. `pnpm audit:search -- --chapter N --query='<designation>'`
-7. `pnpm audit:boundary -- --chapter N`
-8. optional `pnpm audit:review -- --chapter N --tools`
+6. `pnpm audit:db -- --chapter N --claims [--status S1,S2] [--entity <slug>]`
+7. `pnpm audit:trail -- --proposals --session ID --chapter N`
+8. `pnpm audit:search -- --chapter N --query='<designation>'`
+9. `pnpm audit:boundary -- --chapter N`
+10. optional `pnpm audit:review -- --chapter N --tools`
 
 `audit:db` reports relationship edges, related structured-detail edges, the
 combined visible edge count, graph edges, parity, and the latest chapter
@@ -2211,6 +2213,34 @@ exact ordered requests. The one exception is a reviewed duplicate-prior pair
 (batched windows arm), listed under `duplicates` with its origin binding check. Occurrence-to-claim lineage is explicitly unrecorded:
 even clean, untruncated history is not a correction-ready impact inventory.
 This view has no model call, publication, repair or reader authority.
+On a run database created before migration 40
+(`reviewed_identity_source_sets`), history reads the per-row source lists and
+names each absent table or column as "not present in this schema"; an absent
+occurrence or distinction table reports the whole history that way.
+`audit:identity-batched freeze` instead stops before writing with
+`BATCHED_FREEZE_SCHEMA_PREDATES_SOURCE_SETS`: its frozen requests depend on the
+current context query, so use a checkout from before that migration.
+
+`--claims` lists every stored observation, relationship and structured-detail
+claim visible from Chapter N, plus each decision of the latest extraction run's
+component review (`semantic_validation` audit payload). Each row carries the
+owner's reader slug and name, predicate, status (`published`, `retracted`,
+`superseded` from the latest adjudication; `accepted`/`rejected` for review
+decisions without a joined claim), decision, rationale and source block ID. The
+database stores no candidate-to-claim lineage, so a claim joins a decision only
+when exactly one accepted candidate and one claim of that run share the block,
+evidence-quote hash and claim kind; otherwise both rows stay separate and
+list the other IDs on that evidence. `--entity` matches the page slug, or a
+review card's designation for review-only rows (a text match, not an identity
+verdict). Exact quotes and source text are omitted.
+
+`audit:trail -- --proposals` reads one chapter of one recorded session (a
+unique UUID prefix is accepted): the entity inventory and recall passes,
+referent and coverage gaps with their dispositions, and every proposed claim
+with its owner ref, resolved through the recorded component-review registry
+and, when that registry aligns with the request registry, its packet handle
+(`current:N`). Evidence quotes are replaced by SHA-256 hashes. It makes no model
+call and reads no database.
 
 `pnpm audit:jev` adds an independent, read-only TypeSafe Jev classifier through
 AI Gateway. It observes chronological ledger/source packets, selected recorded

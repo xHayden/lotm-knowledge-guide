@@ -19,6 +19,7 @@ import { auditFutureRouteNoninterference } from "./audit/boundary";
 import { auditChapterCoverage } from "./audit/coverage";
 import { auditCorpusCanaries } from "./audit/corpus-canaries";
 import { auditChapterReview } from "./audit/chapter-review";
+import { parseClaimViewStatuses } from "./audit/claims-view";
 import { inspectCorpusDatabase } from "./audit/database-inspector";
 import { auditEntityResolution } from "./audit/entity-resolution";
 import { auditSemanticRetrieval } from "./audit/search-retrieval";
@@ -276,6 +277,9 @@ async function main() {
         chapter: readIntegerOption("--chapter"),
         entitySlug: readStringOption("--entity"),
         includeDetails: process.argv.includes("--details"),
+        claims: process.argv.includes("--claims")
+          ? { statuses: parseClaimViewStatuses(readStringOption("--status")) }
+          : undefined,
       });
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return;

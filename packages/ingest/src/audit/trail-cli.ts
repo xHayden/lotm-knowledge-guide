@@ -6,6 +6,7 @@ import { exportAuditBundle, listAuditSessions, reconstructAuditRequest, verifyAu
 import { modelAuditRoot } from "@lotm/llm/audit";
 import { indexTrailReferences, packTrailSession, reindexTrailPacks, unpackTrailSession } from "@lotm/llm/trail-pack";
 import { auditTrainingData } from "./training-data";
+import { readExtractionProposals } from "./trail-proposals";
 
 const workspace = fileURLToPath(new URL("../../../../", import.meta.url));
 const privateRoot = resolve(workspace, ".data");
@@ -44,7 +45,7 @@ async function main() {
     out: { type: "string" }, verify: { type: "string" }, request: { type: "string" },
     "with-corpus": { type: "boolean" }, "training-inventory": { type: "boolean" }, help: { type: "boolean" },
     trail: { type: "string" }, pack: { type: "string" }, unpack: { type: "string" }, reindex: { type: "boolean" }, index: { type: "boolean" },
-    "writer-pid-file": { type: "string" }, "writer-same-host": { type: "boolean" },
+    "writer-pid-file": { type: "string" }, "writer-same-host": { type: "boolean" }, proposals: { type: "boolean" },
   } });
   // The archive to read (and, for --pack/--unpack/--reindex, to seal). Default: the live trail.
   const trail = values.trail ? resolve(values.trail) : modelAuditRoot;
@@ -52,11 +53,17 @@ async function main() {
   if (values.help) {
     console.log("Private read-only decision trail (no model calls):\n--list\n--chapter N [--book SLUG_OR_ID] [--session UUID] [--with-corpus] --out .data/audit-bundles/NAME\n--verify .data/audit-bundles/NAME\n--verify .data/audit-bundles/NAME --request UUID --out .data/replay/NAME\nRequest reconstruction writes exact body.json plus metadata.json, never sends it. Credentials are not included.\nWithout --with-corpus, export/verify/reconstruction needs no database. Bundles may explicitly report missing historical origins or unfinished work.");
     console.log("--verify BUNDLE --training-inventory --out .data/training-audits/NAME: private mechanical candidate inventory; no model calls, labels, training, or corpus writes.");
+    console.log("--proposals --session UUID_OR_PREFIX --chapter N [--trail DIR]: what each extraction pass of the chapter proposed (inventory entities, referent and coverage gaps with dispositions, each claim's ref binding), as JSON on stdout. Evidence quotes are withheld; no model or database calls.");
     console.log("--pack SESSION [--chapter N] [--writer-pid-file RUN/pid] [--writer-same-host]: seal a finished session (or one chapter) into verified packs; refuses a session that may still be written. A blob that any loose file still references keeps its loose copy. --writer-same-host asserts that a session recorded under another host hash was written on this machine (a renamed Mac); its pid is still checked.\n--unpack SESSION [--chapter N]: restore the exact loose files of the session's packs and retire them, then make loose every blob the session's loose files reference, so it reads completely as loose files.\n--reindex: rebuild packs/catalog.sqlite from the pack files; unreadable packs are reported and left in place.\n--index: build or refresh packs/loose-refs.sqlite, the loose-reference index every pack consults before removing a blob; run it before a run with TRAIL_PACK=1 so the first seals are not skipped.\n--trail DIR: read or seal another archive copy instead of .data/model-audit.\nPack, unpack, reindex and the ingest seal share one archive lock: a held lock is TRAIL_PACK_BUSY.");
     return;
   }
   const chapterOption = values.chapter === undefined ? undefined : Number(values.chapter);
   if (chapterOption !== undefined && (!Number.isSafeInteger(chapterOption) || chapterOption < 0)) throw new Error("AUDIT_CHAPTER_INVALID");
+  if (values.proposals) {
+    if (!values.session || chapterOption === undefined || chapterOption < 1) throw new Error("AUDIT_PROPOSALS_SESSION_AND_CHAPTER_REQUIRED");
+    console.log(JSON.stringify(readExtractionProposals({ trailDirectory: trail, session: values.session, chapter: chapterOption }), null, 2));
+    return;
+  }
   if (values.pack) {
     const report = await packTrailSession({ directory: trail, sessionId: values.pack, chapter: chapterOption,
       authority: { kind: "finished", writerPidFile: values["writer-pid-file"] && resolve(values["writer-pid-file"]), sameHost: values["writer-same-host"] } });

@@ -98,6 +98,13 @@ Selected-entity details also expose the original stored identity's occurrence
 and nonidentity history, separately from the reader's canonical page ID.
 Follow its coverage/provenance gaps and the [audit route](./docs/pipeline.md#audit-route);
 this is not a complete claim-remapping inventory or semantic certificate.
+`audit:db -- --chapter N --claims [--status S1,S2] [--entity <slug>]` lists the
+chapter's stored claims and component-review decisions with owner, predicate,
+status, decision/rationale and block IDs (no source text); it joins a claim to
+a decision only on a unique exact evidence span and kind. `audit:trail --
+--proposals --session ID --chapter N` lists recorded extraction proposals,
+recall-gap dispositions and each observation's `entityRef` binding. Sections a
+pre-migration-40 run database lacks read as "not present in this schema".
 The source-aware component review owns claim support and ownership, with its
 subject card beside the evidence. There is no later fragment-only verifier or
 lexical repair veto; follow the component decisions and complete source-tool

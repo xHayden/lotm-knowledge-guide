@@ -25,12 +25,22 @@ import {
   asc,
   desc,
   eq,
+  getTableColumns,
   inArray,
   lte,
   or,
+  type SQL,
 } from "drizzle-orm";
 import type { IngestionConfig } from "../config";
 import { sha256 } from "../lib/hash";
+import { loadChapterClaims, type ClaimViewStatus } from "./claims-view";
+import {
+  loadAuditSchema,
+  notPresentInSchema,
+  reviewedIdentitySourceStorage,
+  tableAvailability,
+  type AuditSchema,
+} from "./schema-probe";
 import {
   reviewedIdentityInspectedSourceSet,
   reviewedIdentityInspectedSourceSetJoin,
@@ -178,18 +188,56 @@ export function projectReviewedIdentityHistory(input: {
   };
 }
 
-export async function loadReviewedIdentityHistory(db: Database, scope: ReaderScope, rawEntityId: string) {
+/** Occurrence columns of a database without shared source sets: both lists are per-row copies. */
+function perRowOccurrenceColumns() {
+  const { shownSourcesHash: _shown, inspectedSourcesHash: _inspected, ...columns } =
+    getTableColumns(reviewedIdentityOccurrences);
+  return columns;
+}
+
+async function selectIdentityOccurrences(db: Database, storage: "source_sets" | "per_row_copies",
+  where: SQL | undefined, limit?: number): Promise<IdentityOccurrence[]> {
+  const order = [asc(reviewedIdentityOccurrences.visibleFromChapter),
+    asc(reviewedIdentityOccurrences.startCodePoint), asc(reviewedIdentityOccurrences.id)];
+  if (storage === "per_row_copies") {
+    const query = db.select(perRowOccurrenceColumns()).from(reviewedIdentityOccurrences)
+      .where(where).orderBy(...order);
+    // Before migration 40 both list columns were NOT NULL per-row copies.
+    return (await (limit === undefined ? query : query.limit(limit))) as IdentityOccurrence[];
+  }
+  const query = db.select(reviewedIdentityOccurrenceColumns()).from(reviewedIdentityOccurrences)
+    .leftJoin(reviewedIdentityShownSourceSet, reviewedIdentityShownSourceSetJoin)
+    .leftJoin(reviewedIdentityInspectedSourceSet, reviewedIdentityInspectedSourceSetJoin)
+    .where(where).orderBy(...order);
+  return limit === undefined ? query : query.limit(limit);
+}
+
+/**
+ * Sections whose tables a run database lacks are reported, never failed: a
+ * database created before migration 40 is read through its per-row source
+ * lists, one without reviewed duplicates shows none.
+ */
+export async function loadReviewedIdentityHistory(db: Database, scope: ReaderScope, rawEntityId: string,
+  schema?: AuditSchema) {
+  const available = schema ?? await loadAuditSchema(db);
+  const sources = reviewedIdentitySourceStorage(available);
+  const distinctionTable = tableAvailability(available, reviewedIdentityDistinctions);
+  if (sources.storage === null || !distinctionTable.available) {
+    return { rawEntityId, boundaryChapter: scope.chapter, status: notPresentInSchema,
+      missing: [...sources.missing, ...distinctionTable.missing] };
+  }
+  const duplicateTable = tableAvailability(available, reviewedIdentityDuplicates);
+  const schemaNotes = {
+    ...(sources.storage === "per_row_copies"
+      ? { "knowledge.reviewed_identity_source_sets": `${notPresentInSchema}; per-row source lists read` } : {}),
+    ...(!duplicateTable.available ? { [duplicateTable.relation]: notPresentInSchema } : {}),
+  };
   const [occurrences, distinctions, duplicates] = await Promise.all([
-    db.select(reviewedIdentityOccurrenceColumns()).from(reviewedIdentityOccurrences)
-      .leftJoin(reviewedIdentityShownSourceSet, reviewedIdentityShownSourceSetJoin)
-      .leftJoin(reviewedIdentityInspectedSourceSet, reviewedIdentityInspectedSourceSetJoin)
-      .where(and(
+    selectIdentityOccurrences(db, sources.storage, and(
       eq(reviewedIdentityOccurrences.bookId, scope.bookId),
       eq(reviewedIdentityOccurrences.entityId, rawEntityId),
       lte(reviewedIdentityOccurrences.visibleFromChapter, scope.chapter),
-    )).orderBy(asc(reviewedIdentityOccurrences.visibleFromChapter),
-      asc(reviewedIdentityOccurrences.startCodePoint), asc(reviewedIdentityOccurrences.id))
-      .limit(identityHistoryDisplayLimit + 1),
+    ), identityHistoryDisplayLimit + 1),
     db.select().from(reviewedIdentityDistinctions).where(and(
       eq(reviewedIdentityDistinctions.bookId, scope.bookId),
       lte(reviewedIdentityDistinctions.visibleFromChapter, scope.chapter),
@@ -198,22 +246,18 @@ export async function loadReviewedIdentityHistory(db: Database, scope: ReaderSco
     )).orderBy(asc(reviewedIdentityDistinctions.visibleFromChapter),
       asc(reviewedIdentityDistinctions.comparisonIndex), asc(reviewedIdentityDistinctions.id))
       .limit(identityHistoryDisplayLimit + 1),
-    db.select().from(reviewedIdentityDuplicates).where(and(
+    duplicateTable.available ? db.select().from(reviewedIdentityDuplicates).where(and(
       eq(reviewedIdentityDuplicates.bookId, scope.bookId),
       lte(reviewedIdentityDuplicates.visibleFromChapter, scope.chapter),
       or(eq(reviewedIdentityDuplicates.leftEntityId, rawEntityId),
         eq(reviewedIdentityDuplicates.rightEntityId, rawEntityId)),
     )).orderBy(asc(reviewedIdentityDuplicates.visibleFromChapter), asc(reviewedIdentityDuplicates.id))
-      .limit(identityHistoryDisplayLimit + 1),
+      .limit(identityHistoryDisplayLimit + 1) : [],
   ]);
   const originIds = [...distinctions.slice(0, identityHistoryDisplayLimit),
     ...duplicates.slice(0, identityHistoryDisplayLimit)].map((row) => row.originOccurrenceId);
   const missingOriginIds = originIds.filter((id) => !occurrences.some((row) => row.id === id));
-  const origins = missingOriginIds.length ? await db.select(reviewedIdentityOccurrenceColumns())
-    .from(reviewedIdentityOccurrences)
-    .leftJoin(reviewedIdentityShownSourceSet, reviewedIdentityShownSourceSetJoin)
-    .leftJoin(reviewedIdentityInspectedSourceSet, reviewedIdentityInspectedSourceSetJoin)
-    .where(and(
+  const origins = missingOriginIds.length ? await selectIdentityOccurrences(db, sources.storage, and(
     eq(reviewedIdentityOccurrences.bookId, scope.bookId),
     lte(reviewedIdentityOccurrences.visibleFromChapter, scope.chapter),
     inArray(reviewedIdentityOccurrences.id, missingOriginIds),
@@ -242,8 +286,9 @@ export async function loadReviewedIdentityHistory(db: Database, scope: ReaderSco
     [row.id, reviewedIdentitySourceIntegrity({ occurrence: row, boundaryChapter: scope.chapter,
       document: documentById.get(row.sourceDocumentId), block: blockById.get(row.sourceBlockId),
       run: runById.get(row.ingestionRunId) })]));
-  return projectReviewedIdentityHistory({ rawEntityId, boundaryChapter: scope.chapter,
+  const history = projectReviewedIdentityHistory({ rawEntityId, boundaryChapter: scope.chapter,
     occurrences, originOccurrences: origins, distinctions, duplicates, sourceIntegrityByOccurrenceId });
+  return Object.keys(schemaNotes).length ? { ...history, schema: schemaNotes } : history;
 }
 
 /** Project the already chapter-gated reader page; never re-judge its claims. */
@@ -282,6 +327,8 @@ export async function inspectCorpusDatabase(
     chapter?: number;
     entitySlug?: string;
     includeDetails?: boolean;
+    /** Chapter claim listing only (`--claims`), optionally filtered by status. */
+    claims?: { statuses?: readonly ClaimViewStatus[] };
   } = {},
 ) {
   const { db, connection } = createDatabase(config.DATABASE_URL);
@@ -303,6 +350,16 @@ export async function inspectCorpusDatabase(
       requestedChapter,
     );
     if (!scope) throw new Error("DATABASE_AUDIT_READER_UNAVAILABLE");
+    if (options.claims) {
+      return {
+        chapter: scope.chapter,
+        readerThroughChapter: scope.publishedThroughChapter,
+        claims: await loadChapterClaims(db, scope, {
+          statuses: options.claims.statuses,
+          entitySlug: options.entitySlug,
+        }),
+      };
+    }
 
     const [edgeLedger, graph, topics, resolution, identityReviewRows] =
       await Promise.all([
