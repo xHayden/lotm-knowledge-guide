@@ -10,7 +10,15 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { parseStructuredContent } from "./index";
 
-const runs = { numRuns: 300 };
+// fast-check draws a fresh seed on every run, so each run explores new inputs
+// and a rare counterexample can surface only occasionally. A failure message
+// prints `{ seed, path }`: FC_SEED=<seed> FC_PATH=<path> replays exactly that
+// case, and FC_NUM_RUNS searches harder (e.g. 100000) without pinning a seed.
+const runs = {
+  numRuns: process.env.FC_NUM_RUNS ? Number(process.env.FC_NUM_RUNS) : 300,
+  ...(process.env.FC_SEED ? { seed: Number(process.env.FC_SEED) } : {}),
+  ...(process.env.FC_PATH ? { path: process.env.FC_PATH } : {}),
+};
 
 const itemSchema = z.object({ id: z.string(), n: z.number().int(), tags: z.array(z.string()) });
 const schema = z.object({ items: z.array(itemSchema), note: z.string().nullable() });
@@ -99,6 +107,18 @@ describe("parseStructuredContent", () => {
   // (candidateHasUniqueId). Minimal counterexample:
   // '{"items":[x]}\n{"items":[x]}' decoded to items [x, x]. Only unconstrained
   // agent turns can emit two values; grammar-constrained calls cannot.
+  //
+  // Regression (fixed December 6): a repeated answer is not valid JSON, so it
+  // reached jsonrepair, whose string heuristics reopen a valid string that
+  // ends in an unclosed bracket right before its closer ("/[" then "]"); the
+  // "/" then read as a regex literal running into the second copy, merging
+  // both copies into ONE object with an extra, corrupted item that the
+  // repeated-fragment check never saw (2 items became 3; about 1 input in
+  // 15,000 here, so roughly 2% of 300-run passes failed). Several complete
+  // values are now each decoded with exact JSON.parse before any repair.
+  // Shrunk counterexample: items [{tags:["/"]}, {tags:["/["]}] (ids "", n 0).
+  // A decode must be exactly one copy, not just the right length: the same
+  // corruption also produced same-length wrong values.
   it("never duplicates items when an answer is repeated", () => {
     const arrayOnly = z.object({ items: z.array(itemSchema) });
     fc.assert(fc.property(fc.array(item, { minLength: 1, maxLength: 4 }), (items) => {
@@ -109,8 +129,32 @@ describe("parseStructuredContent", () => {
       } catch {
         return; // refusing the ambiguous answer is acceptable
       }
-      expect(decoded!.items).toHaveLength(items.length);
-    }), { ...runs, examples: [[[{ id: "", n: 0, tags: [] }]]] });
+      expect(decoded).toEqual({ items });
+    }), {
+      ...runs,
+      examples: [
+        [[{ id: "", n: 0, tags: [] }]],
+        [[{ id: "", n: 0, tags: ["/"] }, { id: "", n: 0, tags: ["/["] }]],
+      ],
+    });
+  });
+
+  it("refuses a repeated answer whose string ends in an unclosed bracket instead of merging its copies", () => {
+    const arrayOnly = z.object({ items: z.array(itemSchema) });
+    const once = JSON.stringify({ items: [{ id: "", n: 0, tags: ["/"] }, { id: "", n: 0, tags: ["/["] }] });
+    expect(() => parseStructuredContent(arrayOnly, `${once}\n${once}`)).toThrow(/^OLLAMA_STRUCTURED_SCHEMA_INVALID:/);
+  });
+
+  it("decodes newline- or comma-delimited fragments exactly, whatever their strings hold", () => {
+    const twoArrays = z.object({ lefts: z.array(itemSchema), rights: z.array(itemSchema) });
+    // Bias strings toward the bracket shapes jsonrepair misreads.
+    const text = fc.oneof(fc.string({ maxLength: 6 }), fc.constantFrom("/", "/[", "/{", "[", "{", "a/[", "\\"));
+    const trickyItem = fc.record({ id: text, n: fc.integer(), tags: fc.array(text, { maxLength: 3 }) });
+    const separator = fc.constantFrom("\n", "\r\n", ",", ", ", "\n\n", " \n\t", ",\n");
+    fc.assert(fc.property(fc.array(trickyItem, { maxLength: 3 }), fc.array(trickyItem, { maxLength: 3 }), separator, (lefts, rights, between) => {
+      const content = `${JSON.stringify({ lefts })}${between}${JSON.stringify({ rights })}`;
+      expect(parseStructuredContent(twoArrays, content)).toEqual({ lefts, rights });
+    }), runs);
   });
 
   it("refuses a repeated answer through the schema-invalid repair path, and =0 restores concatenation", () => {

@@ -1241,9 +1241,15 @@ export function parseStructuredContent<Output>(
   // rewrite: repairing the whole fenced/prose-wrapped text first could
   // "succeed" with a schema-valid wrong value (a trailing fence swallowed into
   // the last string) while the brace-sliced candidate parsed exactly
-  // (parse-structured.property.test.ts).
+  // (parse-structured.property.test.ts). Then a candidate holding several
+  // complete values is decoded exactly too, before jsonrepair's own
+  // newline-delimited repair can misread one of their strings.
   let decodeError = true;
-  for (const decode of [JSON.parse, (text: string) => JSON.parse(jsonrepair(text))]) {
+  for (const decode of [
+    JSON.parse,
+    parseExactJsonSequence,
+    (text: string) => JSON.parse(jsonrepair(text)),
+  ]) {
     for (const jsonCandidate of jsonCandidates) {
       try {
         decoded = decode(jsonCandidate);
@@ -1316,6 +1322,64 @@ export function parseStructuredContent<Output>(
     );
   }
   return parsed.data;
+}
+
+/**
+ * Decode two or more complete JSON objects/arrays written one after another
+ * (an answer emitted twice, or envelope fragments) as a root array, parsing
+ * each value with exact JSON.parse. jsonrepair joins the same newline- or
+ * comma-separated values, but its string heuristics misread valid strings: a
+ * string ending in an unclosed bracket just before its closer ("/[" then "]")
+ * is reopened, and a "/" in it can then swallow the boundary between values,
+ * merging both copies into one schema-valid object with corrupted strings
+ * that no repeated-fragment check can see. Separators are limited to what
+ * jsonrepair's newline-delimited repair also accepts (whitespace holding a
+ * newline, or one comma), so only its misreadings change. Throws when the text
+ * is anything else.
+ */
+function parseExactJsonSequence(text: string): unknown[] {
+  const isWhitespace = (char: string | undefined) =>
+    char === " " || char === "\t" || char === "\n" || char === "\r";
+  const values: unknown[] = [];
+  let index = 0;
+  while (index < text.length) {
+    if (values.length > 0) {
+      const separatorStart = index;
+      while (isWhitespace(text[index])) index++;
+      if (index >= text.length) break;
+      const comma = text[index] === ",";
+      if (comma) {
+        index++;
+        while (isWhitespace(text[index])) index++;
+      } else if (!text.slice(separatorStart, index).includes("\n")) {
+        throw new Error("NOT_A_JSON_SEQUENCE");
+      }
+    }
+    if (text[index] !== "{" && text[index] !== "[") {
+      throw new Error("NOT_A_JSON_SEQUENCE");
+    }
+    const start = index;
+    let depth = 0;
+    let inString = false;
+    for (; index < text.length; index++) {
+      const char = text[index];
+      if (inString) {
+        if (char === "\\") index++;
+        else if (char === '"') inString = false;
+      } else if (char === '"') {
+        inString = true;
+      } else if (char === "{" || char === "[") {
+        depth++;
+      } else if ((char === "}" || char === "]") && --depth === 0) {
+        index++;
+        break;
+      }
+    }
+    // An unbalanced or mismatched value fails here: JSON.parse is the judge.
+    values.push(JSON.parse(text.slice(start, index)));
+  }
+  if (values.length < 2) throw new Error("NOT_A_JSON_SEQUENCE");
+  return values;
 }
 
 type JsonSchemaNode = {
