@@ -331,19 +331,6 @@ identifiers (`opaqueIdentifiersIn`); naming does not. Removing them changes
 what the model sees, so it needs a naming replay (see `exp/naming-batched`'s
 harness).
 
-**The writer lock is not taken again after its session drops.** The
-compiler-writer lock is a session-level advisory lock on one connection that
-stays idle for the whole run. If that session drops, the server releases the
-lock. Run g's lock session very likely dropped when the host hibernated on
-December 5, because the database is reached through Docker's port forwarder.
-Its final unlock then crashed the finished run. Now the run logs
-`{"stage":"compiler_lock","state":"session_lost"}` and finishes normally,
-but from that moment no lock keeps a second compiler out.
-
-*Done when:* a lost session is either locked again on a new connection (and
-a refusal stops the run) or stops the run at once, with a test that drops
-the session.
-
 ## Default-off arms kept by the December 6 flag sweep
 
 The sweep (`agent/flag-sweep-2`) found one removable flag,
@@ -662,6 +649,31 @@ manifest installed beside the default model, with no weight copy. Record the
 result in the model-default decision.
 
 ## Recently closed (context for the next reader)
+
+- **The writer lock was not taken again after its session dropped (closed
+  December 6, `agent/writer-lock`).** Run g's lock session very likely dropped
+  when the host hibernated on December 5 (the database is reached through
+  Docker's port forwarder). The run then logged `session_lost` and finished,
+  with no lock keeping a second compiler out. Now the compiler takes the lock
+  again at once on a new connection, with a try-lock that never waits. If
+  another session holds it, the process exits 1 with
+  `COMPILER_WRITER_LOCK_LOST` before it sends anything more. See the
+  [pipeline map](./pipeline.md#restart-boundaries) for the retry rule and the
+  remaining window.
+  - **Why the process ends.** Throwing would leave the task's in-flight work
+    running, and a check in the chapter loop would let writes go on until it
+    is reached. Every point of a run is already a restart boundary, as for a
+    kill.
+  - **Tests.** `compiler-lock.db.test.ts` (opt-in,
+    `COMPILER_LOCK_TEST_DATABASE`) terminates the lock's session with
+    `pg_terminate_backend`. A new session takes the lock and a second writer is
+    still refused. In the second case a waiting session takes the lock first,
+    and the child exits 1 with nothing after the stop. Unit tests cover the
+    retry while only the lost session holds the lock. 10 of 10 repeated runs
+    passed, and all 7 new cases fail on the previous code. A proxy check (not
+    committed) closed only the client side, then the server side 2 seconds
+    later. The lock was taken again just after the server ended the old
+    session, and the run was not stopped.
 
 - **The opt-in identity-context SQL suite used a stale scratch database
   (closed December 6, `agent/writer-lock`).** `identity-context-data.test.ts`

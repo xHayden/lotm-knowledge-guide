@@ -2151,11 +2151,42 @@ degrades gracefully to what its log contains.
 | After reader activation | `C=N`, `R=N` | Start N+1 |
 
 The writer lock prevents overlapping compilers. It is a session-level advisory
-lock on one dedicated connection. If that session drops during a run, the
-server releases the lock. The compiler then logs
-`{"stage":"compiler_lock","state":"session_lost"}`, sends nothing more to the
-dropped connection, and exits according to the run's own outcome. From that
-moment no lock keeps a second compiler out (see the follow-ups register).
+lock on one dedicated connection (`compiler-lock.ts`). If that session drops
+during a run, the server releases the lock. The compiler then:
+
+1. Logs `{"stage":"compiler_lock","state":"session_lost"}` and sends nothing
+   more to the dropped connection.
+2. Takes the lock again at once on a new connection, with a try-lock that never
+   waits, and logs `"state":"relocked"`.
+3. If another session holds it, writes a `"state":"relock_failed"` line
+   (`"reason":"held_by_another_session"` and the holder's `pid`) and
+   `COMPILER_WRITER_LOCK_LOST` on stderr, and exits 1 at once, sending
+   nothing more to the database. Only ending the process also stops work
+   already under way, and a run may stop at any point: each is a restart
+   boundary in the table above, as for a kill.
+4. If the lock is held only by the lost session (the server has not ended it
+   yet) or the database cannot be reached, retries every half second for up
+   to 30 seconds, then stops the same way (`held_by_lost_session` or
+   `database_unreachable`).
+
+A loss after the command's work has finished is only logged. A waiting
+`pnpm ingest:images` is granted the lock as soon as the server releases it, so
+a drop while one waits stops the run and lets the images command go ahead.
+
+The remaining window is between the server ending the session and the
+compiler locking again. In it nothing keeps a second compiler out, and this
+compiler's writes go on: those already sent, and any it sends before it
+notices the loss or while it retries. (While the lost session still holds the
+lock, no one else can take it.) A closed socket is noticed at once. A silent
+drop is noticed only when TCP keep-alive probes fail, which postgres.js starts
+after 60 idle seconds. A second compiler that starts and ends inside the
+window goes unseen. One still holding the lock is found, and this compiler
+stops; statements it had already sent complete or roll back as after a kill.
+Publication still checks its cursor inside its transaction
+(`INGEST_PUBLICATION_BOUNDARY_RACE`), so two compilers cannot both publish one
+chapter. Keep-alive cannot prevent the drop itself: a hibernating host sends
+nothing.
+
 PID files are operator state;
 database cursors and run rows are durable truth. A publication transaction can
 commit and still raise on the client (for example, a dropped connection before
