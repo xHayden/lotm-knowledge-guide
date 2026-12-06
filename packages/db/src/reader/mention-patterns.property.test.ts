@@ -3,15 +3,20 @@
  * pattern per name (`readerTextMentionPattern`) matches, for any names,
  * including regular-expression punctuation, case and non-ASCII letters. The
  * pure checks run a JavaScript reading of the patterns; the database check
- * asks Postgres itself (`~* any(...)`) and skips when no database answers.
- * Invented names and text.
+ * asks Postgres itself (`~* any(...)`). Invented names and text.
+ *
+ * The database check is opt-in: RETRIEVAL_ORDER_TEST_DATABASE names a local
+ * scratch database (it reads no table, so an unmigrated one is enough). The
+ * shared guard (`../test-support/live-database`) refuses `postgres`, run
+ * databases and any database that holds knowledge or run bookkeeping; the
+ * suite never connects to whatever DATABASE_URL names.
  */
 import fc from "fast-check";
-import postgres from "postgres";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import runtimeDefaults from "../../../../config/runtime-defaults.json" with {
   type: "json",
 };
+import { localTestDatabaseUrl, openScratchDatabase } from "../test-support/live-database";
 import { readerTextMentionPattern, readerTextMentionPatterns } from "./text";
 
 const CHARACTERS = [
@@ -76,13 +81,19 @@ describe("readerTextMentionPatterns", () => {
   }, 60_000);
 });
 
-const databaseUrl = process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl;
-const client = postgres(databaseUrl, { prepare: false, max: 1, connect_timeout: 3, onnotice: () => {} });
-const reachable = await client`select 1`.then(() => true, () => false);
-afterAll(() => client.end());
+const scratch = process.env.RETRIEVAL_ORDER_TEST_DATABASE;
 
-describe.runIf(reachable)("readerTextMentionPatterns in Postgres", () => {
+describe.skipIf(!scratch)("readerTextMentionPatterns in Postgres", () => {
+  let database: Awaited<ReturnType<typeof openScratchDatabase>> | undefined;
+  beforeAll(async () => {
+    database = await openScratchDatabase(
+      localTestDatabaseUrl(scratch!, process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl),
+    );
+  });
+  afterAll(() => database?.connection.end());
+
   it("matches under ~* any(...) exactly the texts the per-name patterns match", async () => {
+    const client = database!.connection;
     await fc.assert(
       fc.asyncProperty(namesAndTexts, async ([pool, texts]) => {
         const [row] = await client`
