@@ -2195,22 +2195,54 @@ hazard; the forced test shows the hazard.
 - **What ran.** `.replay-batched-gate.mjs live --set dev --runs 3`
   (`kt-agent-batched-gate` at `9ef8cf0`) on inkling
   (`inkling-2-mini:26b-a5b-nvfp4`, digest `d183b132…`, Ollama 0.40.19)
-  under `scripts/gpu-jobs.mjs`. It replays 39 recorded window, heading-
-  collision and twin units from runs e and f through the current default
-  configuration. Each unit ran 3 times and passed only if all 3 agreed.
-  The time was 2 h 12 min.
-- **Labels first.** Before this first live run, the W6 and D2 labels were
-  corrected from the source. The old labels had copied a window's misreading.
+  under `scripts/gpu-jobs.mjs`. It replays 39 recorded window,
+  heading-collision and twin units from runs e and f through the current
+  default configuration. Each unit ran 3 times and passed only if all 3
+  agreed. The time was 2 h 12 min.
+- **Labels: one stale.** The W6 and D2 labels were corrected from the
+  source 8 minutes *after* the run started (cases.json written at 09:25:30Z,
+  run started at 09:17:33Z). The harness reads labels once, at start, so the
+  run scored D2 ("Mister", Audrey addressing Alger) as a control expecting
+  Zhou. W6 is a held-out unit, so the held-out run uses its corrected
+  label. Rescored under the corrected labels, with no model call, the
+  figures below hold.
 - **Result: PASS.**
-  - All 54 controls held unanimously. No attempt errored.
-  - 6 of 20 recorded failures now pass unanimously: heading collisions
-    e-ch3-k1, k5, k6 and e-ch6-k1, and twins e-ch3-r67 and r139.
-  - 14 failures still fail unanimously:
-    - collisions e-ch3-k3, k4, e-ch4-k1, e-ch8-k1, k2, k3;
-    - twins e-ch3-r57, e-ch8-r44, f-ch8-r44, f-ch8-r114;
-    - personas W4 (the Fool), W5, D9;
-    - heading-collision unit e-ch4-k1.
-  - 7 diagnostic targets are reported without a label.
+  - **Controls.** All 53 held unanimously, and no attempt errored.
+  - **Recorded failures that now pass: 6 of 21.** These are heading
+    collisions e-ch3-k1, k5, k6 and e-ch6-k1, and twins e-ch3-r67 and r139.
+  - **Still failing: 15.** These are 13 distinct decisions, because two
+    pairs score the same decision (k4 with r57, e-ch8-k1 with r44). The
+    stale label adds D2: the window still joins "Mister" to Zhou, and Alger
+    was never among its candidates.
+- **"3 of 3" here is one sample.** Every unit returned byte-identical
+  responses on all 3 attempts. All 12 run f window units reproduced
+  production's recorded output exactly. Inkling is deterministic on this
+  runtime, so the gate measures stability, not how often a small edit
+  flips a marginal decision. Only a placebo arm can measure that.
+- **Diagnosis of the 15** (read-only; private note `gate-failures-1206.md`):
+  - **The common cause.** In 9 of 11 window decisions the model's own
+    description names the right entity, yet it writes no `same` row.
+    - All 98 decisions with no rows had an empty `mustCompare` list.
+    - With only prior candidates offered, 39% of decisions wrote no row.
+      With earlier mentions offered, 10% did.
+  - **C1: recovered downstream.** e-ch3-k3, k4/r57, e-ch8-k1/r44 and k3.
+    Heading-collision controls on these pairs held, and naming gave them
+    the colliding heading. Only a closed loop proves the reader outcome.
+  - **C2: a form of address, persona or title made into its own entity.**
+    W5 "Sir", W4 "The Fool" and D9 "the Countess", with D2 related. The
+    bearer's own mention is never offered as a candidate. W5 is the proven
+    origin of run f's conflated "Sir" entity. W4 is marginal: it joins Zhou
+    when one Zhou prior is offered and splits when there are two
+    duplicates.
+  - **C3: label or stale-input problems.** In e-ch8-k2 "golden retriever"
+    is the breed, so its control rewards a likely false join.
+    hc:e-ch4-k1 shows run e's old window descriptions. f-ch8-r114 is a
+    nested sub-span. e-ch8-k3 also accepts the office "Prime Minister".
+- **Next.** Candidate R1 is selection only, with no prompt text change. For
+  a person referent with no earlier same-text mention, offer its nearest
+  earlier person mentions. v5 "nearby" was a broader version with mixed
+  results, which is the main risk. R1 needs new controls first: W5 must
+  not join its speaker, and "maidservants" stays apart from Annie.
 - **What it does not show.** The gate holds every control and fixes some
   failures. It does not show that the batched arm beats run g end to end;
   closed-loop run h and its paired score answer that. The held-out set
