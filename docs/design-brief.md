@@ -62,9 +62,11 @@ unrevealed material.
   Evidence-rich pages name and orient the subject in the first sentence;
   stable identity, definition, background, location, family, education, and
   affiliation precede isolated actions, injuries, suspicions, or trivia.
-- The article title and short disambiguator are chapter-stamped reader
-  presentations, distinct from the exact names recorded from the source. A
-  later common name, title, or identity cannot rename an earlier page.
+- The article title is a chapter-stamped reader presentation: a source
+  designation chosen from the names visible at that chapter. No model writes
+  titles or disambiguators (the unreachable presentation writer was removed on
+  December 6; see the follow-up register). A later common name, title, or
+  identity cannot rename an earlier page.
 - The lead is followed by subject-appropriate encyclopedia sections such as
   Background, Appearance, Procedure, Effects, Description, or Context. Sparse
   terms may receive a concise “why this matters” explanation only when the
