@@ -1424,6 +1424,18 @@ embeddings therefore never leave the 200-row cut to heap order. The
 historian's vector probe uses the same tiebreak, and there is no vector index
 (see [Stage 3](#3-per-referent-identity-proposal)).
 
+The semantic lane's exact statement sorts every eligible document. Default-on
+`READER_SEMANTIC_PREFIX` first keeps the nearest twice-the-limit documents in
+that order with a bounded top-N sort, tests claim status on those only, and
+returns them when it can prove they are the exact statement's rows: at least
+`limit` of them are active, or fewer than twice the limit are eligible.
+Otherwise the exact statement runs. The proof is the comment on
+`prefixedReaderSemanticLane`. The prefix computes the distance with
+`cosine_distance`, the function behind `<=>`, so no vector index can supply
+its order: an approximate index scan would return a short prefix that the
+certificate would accept. `0` runs only the exact statement, which is
+unchanged.
+
 The two edge stores are relationship observations and structured details with
 a related endpoint. `getVisibleReaderEdgeLedger` combines them for the full
 graph and graph audit (earliest 1,500 rows, for display).
@@ -1473,8 +1485,9 @@ December 2026; every rendered byte was unchanged on run f, Chapters 4 and 8):
   from a fact, relation or Context row, or whose two latest snapshots tie
   on their order key.
 - **Exact semantic lane.** The semantic lane still ranks by exact distance.
-  The approximate HNSW index was dropped on December 6, and the materialized
-  scan would keep any later vector index out of the plan.
+  The approximate HNSW index was dropped on December 6. The exact statement's
+  materialized scan, and the prefix's function-form distance
+  (`READER_SEMANTIC_PREFIX`), keep any later vector index out of the plan.
 - **Adjudication lookup.** The claim-status check finds the latest
   adjudication through an index that ends in its `id` tie-breaker.
 - **Duplicate facts.** The article's duplicate-fact filter compares a fact

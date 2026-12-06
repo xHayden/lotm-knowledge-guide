@@ -1594,6 +1594,11 @@ export type ReaderSemanticLaneRow = {
  * equal filtering every document first. The body is joined back by id; its
  * chapter bound holds for every ranked row and keeps the read visibly bounded
  * (chapter-bounded-reads.test.ts).
+ *
+ * That statement still sorts every eligible document (1–2 s per search at
+ * 306,000 documents). `READER_SEMANTIC_PREFIX` (default on) first tries
+ * `prefixedReaderSemanticLane`, which returns the same rows or proves that
+ * it cannot; `0` runs only the statement below.
  */
 export async function searchReaderSemanticLane(
   db: Database,
@@ -1601,6 +1606,15 @@ export async function searchReaderSemanticLane(
   embedding: readonly number[],
   limit: number,
 ): Promise<ReaderSemanticLaneRow[]> {
+  if (process.env.READER_SEMANTIC_PREFIX !== "0") {
+    const prefixed = await prefixedReaderSemanticLane(
+      db,
+      scope,
+      embedding,
+      limit,
+    );
+    if (prefixed) return prefixed;
+  }
   const rows = await db.execute<ReaderSemanticLaneRow>(sql`
     with ranked as materialized (
       select
@@ -1639,6 +1653,118 @@ export async function searchReaderSemanticLane(
     limit ${limit}
   `);
   return Array.from(rows);
+}
+
+/**
+ * The statement above, from a bounded prefix. Returns its rows, or null when
+ * it cannot prove that it has them.
+ *
+ * Let E be the eligible documents (this book, published, visible by the
+ * reader's chapter, embedded, not a name) in the total order T: distance,
+ * earliest visible chapter, id. T is total because `id` is the primary key
+ * and Postgres sorts float8 totally (NaN last, equal to NaN). Let F be the
+ * test the statement above applies after ranking: the claim is active and
+ * the join back by id finds the row within the chapter bound. F reads only
+ * the document and this statement's snapshot, never its rank. That statement
+ * returns the first `limit` documents of E ∩ F in T. It has no OFFSET and no
+ * per-entity dedup; the fused search dedups in memory, from these rows, and
+ * drops rows beyond the maximum distance only after them.
+ *
+ * Here P is the first `2 × limit` documents of E in T. Postgres keeps them
+ * with a bounded top-N sort (in parallel workers) instead of sorting all of
+ * E. The distance is `cosine_distance`, the function pgvector's `<=>`
+ * calls on two vectors, on the same stored vectors and query text, so it is
+ * the same float8. As a function call it is not an index ordering operator:
+ * no vector index can supply this order. One would return an approximate,
+ * short P that the second case below would certify (measured on a scratch
+ * HNSW index: 46 wrong rows of 60, certified). S is P ∩ F in T, and the
+ * statement keeps the first `limit` of S. S is a prefix of E ∩ F: a document
+ * of E ∩ F that orders before some member of S orders before a member of P,
+ * so it is in P, because P is a prefix of E, and it passes F, so it is in S.
+ * Hence:
+ * - when at least `limit` documents of P pass F, the first `limit` of S are
+ *   the first `limit` of E ∩ F;
+ * - when P holds fewer than `2 × limit` documents, P is all of E, so S is
+ *   E ∩ F and its first `limit` are the answer however many there are.
+ * Otherwise (more than half of the nearest `2 × limit` failed F) this returns
+ * null and the caller runs the statement above. The prefix, F, and the
+ * certificate are one statement, so they read one snapshot. The prefix size
+ * changes only how often that happens, never a row.
+ */
+async function prefixedReaderSemanticLane(
+  db: Database,
+  scope: ReaderScope,
+  embedding: readonly number[],
+  limit: number,
+): Promise<ReaderSemanticLaneRow[] | null> {
+  const prefixLimit = limit * 2;
+  const rows = await db.execute<{
+    id: string | null;
+    entityId: string | null;
+    body: string | null;
+    chapter: number | null;
+    distance: number | null;
+    complete: boolean;
+  }>(sql`
+    with scored as (
+      select
+        ${searchDocuments.id} as id,
+        ${searchDocuments.entityId} as entity_id,
+        ${searchDocuments.visibleFromChapter} as visible_from_chapter,
+        ${searchDocuments.sourceClaimKind} as source_claim_kind,
+        ${searchDocuments.sourceClaimId} as source_claim_id,
+        cosine_distance(${searchDocuments.embedding}, ${JSON.stringify(embedding)}::vector) as distance
+      from ${searchDocuments}
+      where
+        ${searchDocuments.bookId} = ${scope.bookId}
+        and ${searchDocuments.publicationState} = ${PUBLISHED}
+        and ${searchDocuments.visibleFromChapter} <= ${scope.chapter}
+        and ${searchDocuments.embedding} is not null
+        and ${searchDocuments.documentKind} <> 'entity_name'
+      order by distance asc, visible_from_chapter asc, id asc
+      limit ${prefixLimit}
+    ),
+    kept as (
+      select
+        scored.id,
+        scored.entity_id,
+        document.body,
+        scored.visible_from_chapter,
+        scored.distance
+      from scored
+      inner join ${searchDocuments} document
+        on document.id = scored.id
+        and document.visible_from_chapter <= ${scope.chapter}
+      where ${activeClaimSql(
+        sql`scored.source_claim_kind`,
+        sql`scored.source_claim_id`,
+      )}
+      order by scored.distance asc, scored.visible_from_chapter asc, scored.id asc
+      limit ${limit}
+    ),
+    certificate as (
+      select
+        (select count(*) from kept) = ${limit}
+          or (select count(*) from scored) < ${prefixLimit} as complete
+    )
+    select
+      kept.id,
+      kept.entity_id as "entityId",
+      kept.body,
+      kept.visible_from_chapter as chapter,
+      kept.distance,
+      certificate.complete
+    from certificate
+    left join kept on true
+    order by kept.distance asc, kept.visible_from_chapter asc, kept.id asc
+  `);
+  const result = Array.from(rows);
+  if (result[0]?.complete !== true) return null;
+  return result.flatMap(({ id, entityId, body, chapter, distance }) =>
+    id === null
+      ? []
+      : [{ id, entityId, body: body!, chapter: chapter!, distance: distance! }],
+  );
 }
 
 export async function searchReaderKnowledge(

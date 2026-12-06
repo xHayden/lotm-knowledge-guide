@@ -374,13 +374,26 @@ the default 40), and has no per-query certificate. A sign-bit prefilter must
 keep up to 41% of the corpus to contain the exact window, with no bound.
 Deduplicating probe texts saves nothing: the historian's result cache
 already does, and no chapter repeated a text.
-The reader's lane (`searchReaderSemanticLane`) already ranks before the
-adjudication test, but it sorts every eligible document instead of keeping
-a bounded prefix: about 1 s per search at 306,000 documents.
-*Done when:* the reader lane keeps a bounded, certified prefix like the
-historian's (its own flag, property test and search replay), and a long run
-measures the probe's share of book time. Adopt inline storage if that share
-exceeds 1%.
+The reader's lane (`searchReaderSemanticLane`) now keeps a bounded,
+certified prefix too (`READER_SEMANTIC_PREFIX`, see the
+[December 6 entry](./project-history.md#december-6-the-readers-semantic-lane-from-a-certified-prefix-agentreader-lane-prefix)).
+*Done when:* a long run measures the probe's share of book time. Adopt inline
+storage if that share exceeds 1%.
+
+**The historian's rank-first prefix could be ordered by a vector index.**
+`rankFirstPriorProbe` orders its prefix by `embedding <=> query`, which an
+HNSW index can supply. There is no vector index now, and adding one needs its
+own recall gate. But the certificate would not catch it: an approximate index
+scan returns at most `hnsw.ef_search` rows, a short prefix that the "fewer
+than 400 eligible" branch accepts. With a scratch HNSW index on the legacy
+rows, the historian's statement chose the index under default planner
+settings, ranked 44 documents and certified 14 entities where the exact probe
+returns 32. The same statement with `cosine_distance(...)`, the function
+behind `<=>` (same float8), which no index can order by, returned the exact
+32. The reader lane's prefix uses that form.
+*Done when:* the historian's prefix uses the function form, replayed on the
+recorded run f probes, or any vector-index migration proves both prefix
+statements never plan onto it.
 
 **The lexical name lanes have no total order.** `search_prior_entities`
 orders the exact-designation lane and the substring lane by

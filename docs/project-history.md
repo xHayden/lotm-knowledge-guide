@@ -1933,3 +1933,95 @@ dead tuples from interrupted runs; it passed again after `VACUUM FULL`.
   change its choice. The next lever is structural, about what the repair
   turn is asked to decide, rather than more wording in the repair
   message.
+
+## December 6: the reader's semantic lane from a certified prefix (`agent/reader-lane-prefix`)
+
+The reader's semantic lane (`searchReaderSemanticLane`, used by reader search
+and the ask agent's search tool) already tested claim status after ranking,
+but it sorted every eligible document: an external merge sort of 25 MB at
+306,390 documents, after a materialized scan that Postgres did not run in
+parallel. No model was called and no row changed.
+
+*Change.* `READER_SEMANTIC_PREFIX` (default on) first ranks the eligible
+documents by the lane's total order (distance, earliest visible chapter, id)
+with a bounded top-N sort, keeps the nearest twice the limit, and tests claim
+status and the join back by id on those only. It returns them when at least
+`limit` survive, or when fewer than twice the limit are eligible; the comment
+on `prefixedReaderSemanticLane` proves those are the full sort's rows.
+Otherwise the full sort runs. The lane has no OFFSET and no per-entity dedup
+(search fuses and dedups in memory, after the lane), so the proof needs no
+page or entity case. `0` runs only the full sort, byte for byte the former
+statement and parameters. The flag changes no row, so publication provenance
+does not record it.
+
+*An index would break the certificate.* With a scratch HNSW index on the
+legacy rows, a prefix that orders by `embedding <=> query` chose the index
+under default planner settings, held 46 documents and certified them as the
+answer (60 expected). The prefix therefore computes its distance as
+`cosine_distance(embedding, query)`, the function pgvector's `<=>` calls on two
+vectors, so the same float8, which no index can order by. A function-form
+prefix, an `OFFSET 0` fence and a materialized fence all ignored the index
+and returned the exact rows. Only the function form kept the parallel plan:
+both fences ran serially, at about 1.2 s against the full sort's 1.5 s. The
+historian's rank-first probe has the same exposure: with that index it
+certified 14 entities where the exact probe returns 32 (new follow-up). No
+vector index exists today.
+
+*Timing.* Warm wall time through the production function, both arms on the
+same recorded probe embeddings (run f's historian probes, standing in for
+reader queries), alternating arm order, on a machine running GPU jobs and
+other agents (load average 3.4–8.1 on 16 cores). The legacy rows were read
+read-only. The synthetic corpus tiles them 21 times into a scratch database,
+each copy shifted 290 chapters and its vector rotated, as for the historian;
+smaller sizes are chapter bounds within it, so they also read its whole heap.
+
+| Corpus | Eligible documents | Limit | Searches | Full sort ms | Prefix ms | Speedup | Different lists |
+|---|---|---|---|---|---|---|---|
+| legacy, Chapter 2 | 80 | 60 | 849 | 2.5 | 2.6 | 0.96× | 0 |
+| legacy, Chapter 50 | 2,702 | 60 | 849 | 8.5 | 8.3 | 1.03× | 0 |
+| legacy, Chapter 290 | 14,590 | 60 / 32 / 4 | 849 each | 32.6–36.6 | 30.1–34.0 | 1.07–1.08× | 0 |
+| synthetic | 72,950 | 60 | 24 | 340–370 | 152–236 | 1.6–2.2× | 0 |
+| synthetic | 145,900 | 60 | 24 | 601–749 | 238–355 | 2.1–2.5× | 0 |
+| synthetic | 306,390 | 60 / 32 | 72 | 1,134–2,100 | 413–1,358 | 1.2–2.9× | 0 |
+
+No search fell back: no corpus has a retracted claim. At 306,390 documents
+the gain depends on free cores, because most of it is the two parallel
+workers. Four of seven bursts gave 2.3–2.9× (0.41–0.65 s against
+1.13–1.69 s); the other three gave 1.2–1.6×, one of them the first burst at
+that size and two at load average 6.3 and 8.1. With parallel workers off, the
+bounded sort alone gave 1.26× (1.06 s against 1.33 s). Most of the remaining
+time is the embedding detoast, the inline-storage follow-up. A fallback costs
+both statements.
+
+*Tests.* A live-pgvector property test (`semantic-lane.db.test.ts`, opt-in
+`RETRIEVAL_ORDER_TEST_DATABASE`, which must be an empty scratch database)
+inserts each generated corpus in two opposite heap orders and checks both
+arms, and the number of statements, against an in-memory reference of the
+total order. Corpora tie heavily across the limit and the prefix, include
+zero vectors (NaN distance) and, all near the query, documents past the
+chapter, in another book, unpublished, unembedded and name-kind, and retract,
+supersede, or retract then republish claims at rates around one half. It
+runs 100 corpora. An instrumented 60-run sample proved 52 (35 of them with
+fewer than twice the limit eligible) and fell back on 8; 12 had a tie across
+the prefix's cut and 11 had NaN distances among the rows. Deterministic
+cases cover exactly `limit` survivors, one short, none active, an exactly
+full and a short prefix, an empty corpus, a tie straddling the prefix's cut,
+and a forced HNSW index. A pure test pins both statements,
+the certificate's bounds, the fallback, and the flag.
+Of 25 mutants, all were killed. Twenty-one were killed by the database
+tests, among them an always-true certificate, `<=` at the prefix bound, one
+survivor short, counting the prefix instead of survivors, no adjudication
+test, no over-fetch, each eligibility filter dropped from the prefix, the
+chapter bound tightened, wrong or missing prefix tiebreaks, `<=>` instead of
+the function form, another distance, a flag that defaults off, an empty
+fallback, and a certified-empty row returned as a result. The prefix's id
+tiebreak needed the straddling-tie case: the generated corpora rarely put
+the survivor cut inside a tie at the prefix's cut. Three, the survivor cut's
+tiebreak, the final order's tiebreak and the final order itself, survived
+the database tests because Postgres kept the CTE's order, and the statement
+test kills them. Removing the join's chapter bound never changes a row; the
+statement test and the chapter-bounded-reads test kill it.
+
+*Model-facing.* No. The lane's rows are unchanged by construction and on every
+search above, so reader search, the ask agent's tool results and any model
+request built from them are unchanged.
