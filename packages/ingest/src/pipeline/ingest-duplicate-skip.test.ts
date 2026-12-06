@@ -1,14 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { IngestionConfig } from "../config";
+import { describe, expect, it } from "vitest";
 import type { SourceBlock } from "../epub/contracts";
 import type { ExtractionOutput } from "./contracts";
-import {
-  publishDuplicateSkipEnabled,
-  skipByteIdenticalDuplicateClaims,
-} from "./ingest";
+import { skipByteIdenticalDuplicateClaims } from "./ingest";
 
 /**
- * Publication-boundary byte-identical duplicate skip (PUBLISH_DUPLICATE_SKIP).
+ * Publication-boundary byte-identical duplicate skip.
  * Evidence base: 6 verified identical-span duplicate pairs in the ch1-3 corpus
  * audit — obs+struct and obs+obs pairs with byte-identical reader_text on the
  * same evidence span and the same bound entity. The targeted-gleaning mandate
@@ -535,41 +531,5 @@ describe("skipByteIdenticalDuplicateClaims", () => {
     });
     expect(result.output.entities).toBe(output.entities);
     expect(result.output.aliases).toBe(output.aliases);
-  });
-});
-
-describe("publishDuplicateSkipEnabled", () => {
-  const environmentFlag = "PUBLISH_DUPLICATE_SKIP";
-  let savedEnvironmentFlag: string | undefined;
-  beforeEach(() => {
-    savedEnvironmentFlag = process.env[environmentFlag];
-    delete process.env[environmentFlag];
-  });
-  afterEach(() => {
-    if (savedEnvironmentFlag === undefined) {
-      delete process.env[environmentFlag];
-    } else {
-      process.env[environmentFlag] = savedEnvironmentFlag;
-    }
-  });
-
-  const config = (value?: string) =>
-    ({ PUBLISH_DUPLICATE_SKIP: value }) as unknown as IngestionConfig;
-
-  it("defaults ON when the flag is absent everywhere", () => {
-    expect(publishDuplicateSkipEnabled(config(undefined))).toBe(true);
-  });
-
-  it('config "0" restores the previous publish-everything behavior', () => {
-    expect(publishDuplicateSkipEnabled(config("0"))).toBe(false);
-  });
-
-  it('config "1" keeps the skip active', () => {
-    expect(publishDuplicateSkipEnabled(config("1"))).toBe(true);
-  });
-
-  it('falls back to the environment when config carries no value ("0" restores)', () => {
-    process.env[environmentFlag] = "0";
-    expect(publishDuplicateSkipEnabled(config(undefined))).toBe(false);
   });
 });

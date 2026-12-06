@@ -33,29 +33,6 @@ export function readerTextContainsName(text: string, name: string) {
   ).test(normalizeReaderText(text));
 }
 
-export function readerNameOccurrences(source: string, name: string) {
-  const normalizedSource = normalizeReaderText(source).toLocaleLowerCase();
-  const normalizedName = normalizeReaderText(name).toLocaleLowerCase();
-  if (!normalizedName) return [];
-  const found: Array<{ index: number; text: string }> = [];
-  const isWord = (value: string | undefined) =>
-    value !== undefined && /[\p{Letter}\p{Number}]/u.test(value);
-  let cursor = 0;
-  while (cursor < normalizedSource.length) {
-    const index = normalizedSource.indexOf(normalizedName, cursor);
-    if (index < 0) break;
-    const end = index + normalizedName.length;
-    if (
-      !isWord(normalizedSource[index - 1]) &&
-      !isWord(normalizedSource[end])
-    ) {
-      found.push({ index, text: source.slice(index, end) });
-    }
-    cursor = Math.max(end, index + 1);
-  }
-  return found;
-}
-
 function parsedCityName(name: string) {
   const normalized = name.replace(/\s+/g, " ").trim();
   const cityOf = normalized.match(/^City of (.+)$/iu);
@@ -69,11 +46,5 @@ export function placeLinkNameVariants(name: string) {
   if (!base) return [];
   return [base, `City of ${base}`, `${base} City`].filter(
     (variant) => normalizeReaderTopicKey(variant) !== normalizeReaderTopicKey(name),
-  );
-}
-
-export function placeIdentityNameVariants(name: string) {
-  return placeLinkNameVariants(name).filter((variant) =>
-    /^(?:City of .+|.+ City)$/iu.test(variant),
   );
 }

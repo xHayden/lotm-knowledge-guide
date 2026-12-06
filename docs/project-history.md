@@ -757,3 +757,32 @@ Klein Moretti page remains the largest single loss.
 - **The 1,500-edge ranking cap** is removed (`26c1f6b`): importance and index
   visibility count every visible edge. Run e's Chapter 4 and 8 pages render
   identically.
+
+## December 6: second dead-arm pass (`agent/cut-dead-code`)
+
+Continues the December 4 pass on the off-arms it left for later. Only
+flags with no pending A/B were cut: default on since August, never set to
+`"0"` by any launch script, run receipt or `.env.local`, absent from the
+docs, and outside the replay harnesses and in-flight branches.
+
+- **Flags retired:** `EDITORIAL_RICH_SUMMARY`, `EDITORIAL_VERIFIER_BATCH`,
+  `EDITORIAL_OWNED_ONLY`, `EDITORIAL_SAFE_INVERSE`,
+  `EDITORIAL_PRESENTATION_OWNED_ONLY`, `SNAPSHOT_ZERO_PUBLISHED_RETRY`,
+  `SNAPSHOT_PROVISIONAL_TITLE`, `PUBLISH_DUPLICATE_SKIP`.
+- **Dead code removed:** unused `@lotm/db` reader helpers and the
+  drizzle-zod contract schemas (with the dependency), and the August
+  curation SQL, whose UUIDs no longer exist after rebuilds.
+- **Evidence that requests did not change:** a mocked-transport golden of
+  `generateEditorialBatch` (5-, 40- and 150-claim subjects; every planner,
+  writer and verifier message, option, schema and cache key minus the
+  generator-source hash) is byte-identical before and after.
+- **Not behavior-neutral for caches:** editorial snapshot and article caches
+  rotate, because `snapshots.ts` changed.
+- **Left in place, and why:** off-arms in `extract.ts` (coverage designation
+  match, relationship demotions, heading context), `historian.ts` and
+  `identity-resolution.ts` (resolver card v1, historian lanes), and
+  `@lotm/llm` (tool batch repair, content-final reserve, vision helpers).
+  Each module's source feeds the extraction, resolver or identity-review
+  cache fingerprint, so editing it rotates those caches. Several are also
+  under in-flight branches or the joint gate. Batch them with the next
+  change to each file.

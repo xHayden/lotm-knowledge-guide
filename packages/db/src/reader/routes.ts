@@ -127,29 +127,6 @@ export function readerEntityPath(slug: string) {
 }
 
 /**
- * The permalink: the same `/e/` namespace, addressed by entity id.
- *
- * A name-derived slug moves as the corpus grows — `/klein` and `/klein-5`
- * swapped meaning within one ingest run — so anything held OUTSIDE the
- * database (bookmarks, notes, old stored citations) should use this. It
- * redirects to `/e/<name>` as known at the reader's chapter.
- */
-export function readerArtifactPath(entityId: string) {
-  return `/e/${entityId}`;
-}
-
-/**
- * How an artifact is named in the interface: the designation the reader knows,
- * with the chapter it became known. The slug is plumbing and is never shown.
- */
-export function readerArtifactLabel(input: {
-  name: string;
-  chapter: number;
-}) {
-  return `${input.name} · Chapter ${input.chapter}`;
-}
-
-/**
  * Recovers the pre-ladder slug from a legacy hashed one so an old link can be
  * redirected instead of dropped. Legacy preferred names carried one 8-hex
  * suffix and legacy aliases carried two; both are stripped.

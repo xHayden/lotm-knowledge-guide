@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { sql } from "drizzle-orm";
 import { entityNames, ingestionRuns, modelVersions } from "../schema";
 import {
@@ -6,36 +5,6 @@ import {
   isDescriptorDesignation,
 } from "../designations";
 import type { ResolutionDesignationKind } from "../domain";
-
-const normalizedDesignationKeySchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(160)
-  .regex(/^[\p{Letter}\p{Number}]+(?: [\p{Letter}\p{Number}]+)*$/u);
-
-const readerIdentityMemberSchema = z.object({
-  key: normalizedDesignationKeySchema,
-  notBeforeChapter: z.number().int().positive().default(1),
-});
-
-/**
- * Kept as a compatibility type while routine curated identity policies are
- * removed from callers. Production policy data is deliberately empty.
- */
-export const readerIdentityPolicySchema = z.object({
-  id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-  bookSlug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-  members: z.array(readerIdentityMemberSchema).min(2),
-  preferredDesignationKeys: z
-    .array(normalizedDesignationKeySchema)
-    .min(1),
-  canonicalizeReaderReferences: z.boolean().default(false),
-});
-
-export type ReaderIdentityPolicy = z.infer<
-  typeof readerIdentityPolicySchema
->;
 
 export interface EligibleReaderDesignation {
   id: string;
@@ -50,23 +19,6 @@ export interface EligibleReaderDesignation {
   evidenceStartCodePoint?: number;
   /** Chapter-visible kind of the entity that carries this designation. */
   entityKind?: string;
-}
-
-export interface ResolvedReaderIdentityPolicy {
-  policyId: string;
-  canonicalName: EligibleReaderDesignation;
-  memberEntityIds: string[];
-  memberDesignations: EligibleReaderDesignation[];
-  canonicalizeReaderReferences: boolean;
-}
-
-/**
- * Named-book identity policies are no longer an authority. Keep the empty read
- * API temporarily so audit and recovery callers can migrate without adding a
- * second semantic fallback.
- */
-export function getReaderIdentityPolicies(_bookSlug: string) {
-  return [] as ReaderIdentityPolicy[];
 }
 
 export function normalizeReaderDesignationKey(value: string) {
@@ -208,18 +160,4 @@ export function selectReaderPresentationDirective<
   return sourceName
     ? { policyId: "designation-hierarchy", sourceName }
     : null;
-}
-
-/**
- * Confirmed identity components are source events, not policy membership.
- * Component canonicalization is handled generically from eligible
- * designations in reader/identity.ts.
- */
-export function selectReaderIdentityPolicy(
-  _bookSlug: string,
-  _seedEntityId: string,
-  _chapter: number,
-  _suppliedNames: readonly EligibleReaderDesignation[],
-): ResolvedReaderIdentityPolicy | null {
-  return null;
 }

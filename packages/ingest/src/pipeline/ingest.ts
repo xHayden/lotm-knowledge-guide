@@ -163,23 +163,6 @@ interface PersistedSourceBlock extends SourceBlock {
   textHash: string;
 }
 
-/**
- * PUBLISH_DUPLICATE_SKIP flag read (default ON; "0" restores the previous
- * publish-everything behavior byte-identically). The flag is registered in
- * config.ts separately; the structural read plus process.env fallback keeps
- * this call site correct regardless of registration order, since the config
- * module's dotenv load populates process.env from .env.local.
- */
-export function publishDuplicateSkipEnabled(config: IngestionConfig) {
-  const flags = config as IngestionConfig & {
-    PUBLISH_DUPLICATE_SKIP?: string;
-  };
-  return (
-    (flags.PUBLISH_DUPLICATE_SKIP ??
-      process.env.PUBLISH_DUPLICATE_SKIP) !== "0"
-  );
-}
-
 type PublishedClaimKind =
   | "observation"
   | "relationship"
@@ -193,8 +176,8 @@ export interface DuplicateClaimSkip {
 }
 
 /**
- * Byte-identical duplicate suppression at the publication boundary
- * (PUBLISH_DUPLICATE_SKIP). A claim is skipped only when an already-inserted
+ * Byte-identical duplicate suppression at the publication boundary. A claim
+ * is skipped only when an already-inserted
  * claim of the same or a sibling claim table in the SAME chapter batch has a
  * byte-identical claim-shape tuple — pure string equality over values trusted
  * code already computed; no model judgment and no similarity measure. The
@@ -547,13 +530,12 @@ export async function ensureProvenanceVersions(
         new URL("./identity-review-reconsideration.ts", import.meta.url),
       ),
     } : {}),
-    // Deterministic safety-net flags: both change what a chapter
-    // adjudicates/publishes and neither is hashed by any extraction cache key,
-    // so their state is chapter provenance rather than cache identity.
+    // Deterministic safety-net flag: it changes what a chapter adjudicates
+    // and is hashed by no extraction cache key, so its state is chapter
+    // provenance rather than cache identity.
     coverageClaimDesignationMatch: coverageClaimDesignationMatchEnabled(
       config as { COVERAGE_CLAIM_DESIGNATION_MATCH?: string },
     ),
-    publishDuplicateSkip: publishDuplicateSkipEnabled(config),
   };
   const model = await ensureModelConfiguration({
     db,
@@ -1067,17 +1049,15 @@ export async function publishChapter(input: {
   const blockById = new Map(
     input.blocks.map((block) => [block.id, block]),
   );
-  // Byte-identical duplicate skip (PUBLISH_DUPLICATE_SKIP, default ON). Runs
-  // after every claim reference is resolved to a concrete entity id and
-  // before claim ids, search documents, and evidence spans are derived, so
-  // every downstream artifact sees only the claims that actually publish.
-  const duplicateSkip = publishDuplicateSkipEnabled(input.config)
-    ? skipByteIdenticalDuplicateClaims({
-        output: input.output,
-        blocks: input.blocks,
-        refToEntityId,
-      })
-    : { output: input.output, skipped: [] };
+  // Byte-identical duplicate skip. Runs after every claim reference is
+  // resolved to a concrete entity id and before claim ids, search documents,
+  // and evidence spans are derived, so every downstream artifact sees only
+  // the claims that actually publish.
+  const duplicateSkip = skipByteIdenticalDuplicateClaims({
+    output: input.output,
+    blocks: input.blocks,
+    refToEntityId,
+  });
   const publishableOutput = duplicateSkip.output;
   for (const skip of duplicateSkip.skipped) {
     process.stdout.write(
@@ -1649,9 +1629,8 @@ export async function publishChapter(input: {
       .update(ingestionRuns)
       .set({
         state: "succeeded",
-        // Hash what actually published: with PUBLISH_DUPLICATE_SKIP active the
-        // skipped duplicates are not part of the chapter's published output;
-        // with the flag at "0" this is byte-identical to hashing input.output.
+        // Hash what actually published: skipped duplicates are not part of
+        // the chapter's published output.
         outputHash: sha256(JSON.stringify(publishableOutput)),
         finishedAt: new Date(),
       })

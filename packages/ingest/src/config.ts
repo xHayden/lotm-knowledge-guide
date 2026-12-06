@@ -146,45 +146,6 @@ const environmentSchema = z.object({
   // repair/retry path instead of being concatenated with every item
   // duplicated. Only that case changes; "0" restores concatenation.
   STRUCTURED_REJECT_REPEATED_FRAGMENTS: z.enum(["0", "1"]).optional(),
-  // Editorial optimization feature flag. Default ON (undefined -> enabled) so the
-  // new implementation is exercised during testing; set to "0" to fall back to
-  // the prior per-sentence implementation for a head-to-head comparison before we
-  // delete the loser. See snapshots.ts.
-  // (Reuse-when-unchanged was investigated and NOT added: entities with no new
-  // claim are already skipped, and a changed entity needs a fresh chapterUpdate,
-  // so the writer can't be skipped without first splitting it — deferred.)
-  EDITORIAL_VERIFIER_BATCH: z.enum(["0", "1"]).optional(),
-  // Gates the ownable-claims projection population (which entities get generated
-  // overviews + retraction of stale contextual-only snapshots). "0" restores the
-  // legacy any-current-claim population for A/B. The summary-CONTENT owned-only
-  // rules are unconditional correctness, not gated.
-  EDITORIAL_OWNED_ONLY: z.enum(["0", "1"]).optional(),
-  // Safe subject-first inverse rendering of incoming relationship edges at
-  // pageClaims: a default-deny predicate template map re-voices an incoming
-  // edge ("Wendy Smyrin is the owner of Smyrin Bakery.") as a copular
-  // subject-defining statement ("Smyrin Bakery is owned or operated by Wendy
-  // Smyrin.") so entities known only through such edges can ground an
-  // overview. Templates are fixed strings gated on mechanical checks (predicate
-  // allowlist + the edge text naming the subject); the ownable-claims gate
-  // itself is unchanged. "0" restores contextual-only rendering for A/B.
-  EDITORIAL_SAFE_INVERSE: z.enum(["0", "1"]).optional(),
-  // Rich cumulative summaries: mass-scaled unit budgets (6 -> up to 14 with
-  // claim history), arc-coverage + previous-summary continuity planner
-  // guidance, multi-claim units (up to 4), and compact multi-sentence unit
-  // realizations (one to three sentences) verified per-unit against the
-  // unit's own evidence. Fixes the one-line surface-fact leads on deep
-  // entities (Klein at ch155 = three sentences of recent trivia). "0"
-  // restores the legacy one-sentence-per-unit contract byte-for-byte.
-  EDITORIAL_RICH_SUMMARY: z.enum(["0", "1"]).optional(),
-  // Presentation-writer claim slate filtered through the SAME
-  // isOwnableEditorialClaim gate its planner sibling received after the
-  // fabricated-other-topic-summary failure (snapshots.ts). Without it a
-  // foreign contextual claim — whose ownership fields the writer packet
-  // strips — can supply the "stable distinguishing attribute" a contextual
-  // title requires, qualifying a generic-named topic with another topic's
-  // fact. Selection only; the model still judges wording. "0" restores the
-  // unfiltered slate for A/B.
-  EDITORIAL_PRESENTATION_OWNED_ONLY: z.enum(["0", "1"]).optional(),
   // Heading paratext guard: source blocks with kind "heading" (chapter titles
   // and similar paratext) stay visible as extraction context but are never
   // extraction targets or gap/recall cues, so a chapter title like
@@ -333,17 +294,6 @@ const environmentSchema = z.object({
   // filters. "0" restores the prior
   // covered-by-claim adjudication byte-identically.
   COVERAGE_CLAIM_DESIGNATION_MATCH: z.enum(["0", "1"]).optional(),
-  // Byte-identical duplicate suppression at the publication boundary
-  // (ingest.ts): a claim is skipped only when an already-inserted claim in
-  // the same chapter batch has a byte-identical claim-shape tuple —
-  // normalized reader_text, evidence span, and bound entities, plus the
-  // relationship predicate/durability with ORDERED endpoints and any
-  // structured-detail content fields (detailKind/amount/unit/position), so
-  // different predicates, asymmetric-edge directions, and typed detail
-  // content are never collapsed. Pure string equality, no model judgment,
-  // nothing published is removed. "0" restores the previous
-  // publish-everything behavior byte-identically.
-  PUBLISH_DUPLICATE_SKIP: z.enum(["0", "1"]).optional(),
   // Conjunction guard (concept arm): a conjoined "X and Y" mention is a
   // designation of neither conjunct - return unresolved. Replay-validated
   // 6/6 at 3/3. "0" restores the plain concept prompt.
@@ -402,18 +352,6 @@ const environmentSchema = z.object({
   // Include the identity owner's final accepted occurrence meaning on the
   // kind-review member card when available. "0" restores the former wire.
   COMPONENT_KIND_ACCEPTED_MEANING: z.enum(["0", "1"]).optional(),
-  // Zero-published-snapshot recovery: an entity whose snapshot publication
-  // failed at an earlier boundary re-enters the projection population at every
-  // later boundary until a snapshot publishes (closes the 7/308 black hole
-  // from the 50/50 run). "0" restores the changed-entities-only population.
-  SNAPSHOT_ZERO_PUBLISHED_RETRY: z.enum(["0", "1"]).optional(),
-  // Descriptor-headed entities ("Klein's mother"): publish snapshots under
-  // the heading's own designation row when no reader-visible proper name
-  // exists yet, instead of failing SNAPSHOT_PRESENTATION_NAME_MISSING forever.
-  // Page headings self-correct at read time once a proper name is attested;
-  // the presentation row regenerates at the next ownable-claim boundary.
-  // "0" restores the name-required behavior.
-  SNAPSHOT_PROVISIONAL_TITLE: z.enum(["0", "1"]).optional(),
   OLLAMA_BASE_URL: z.string().url().default(runtimeDefaults.ollamaBaseUrl),
   OLLAMA_EXTRACTION_MODEL: z
     .string()
