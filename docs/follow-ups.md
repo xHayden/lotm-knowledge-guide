@@ -331,21 +331,34 @@ identifiers (`opaqueIdentifiersIn`); naming does not. Removing them changes
 what the model sees, so it needs a naming replay (see `exp/naming-batched`'s
 harness).
 
-**postgres.js never settles a connection to an endpoint that accepts and then
-closes cleanly.** Found December 6 while bounding the writer lock's re-lock
-attempts. Through a test proxy that accepts each connection and closes it
-after the startup message, postgres.js 3.4.9 reconnects in a loop (hundreds
-of connections a second) and `reserve()` never settles. `connect_timeout`
-never fires, because each close cancels it; `end({ timeout: 0 })` settles the
-call. Ordinary queries go through the same reconnect path in the source, so
-if Docker's port forwarder behaves this way while the database is down, the
-pipeline's queries may wait rather than fail. That was not tried against the
-pipeline. The writer lock abandons each attempt after 10 seconds (see the
-[pipeline map](./pipeline.md#restart-boundaries)).
+**A transaction whose connection is closed under it ends the process.** Found
+December 6. When the server or Docker's forwarder closes a connection during
+a transaction (a container stop, kill or restart), postgres.js 3.4.9 rejects
+the transaction with `CONNECTION_CLOSED`. It then writes the rollback to the
+closed socket and throws a `TypeError` from a timer, outside any promise, so
+the process exits 1 before the chapter records its failure. This happened in
+3 of 3 proxy runs (refused, closed unanswered, closed both sides). It did not
+happen when the pool itself ended a silent connection (4 of 4). Nothing is
+committed. The next launch marks the run `INGEST_PREVIOUS_RUN_INTERRUPTED` and
+resumes as after a kill, but the run's model-usage report is not written. It
+is the same family as run g's crash on the writer lock's closed socket.
 
-*Done when:* the forwarder's behavior with the database stopped is observed,
-and either a waiting query fails within a bound or the shape is shown not to
-occur.
+*Done when:* a transaction whose connection is closed under it rejects and
+leaves the process running (a postgres.js upgrade or patch). The proof is a
+live proxy case that closes both sides mid-transaction, added to
+`client.db.test.ts`. It cannot be added before then, because the uncaught
+error fails the whole test run.
+
+**The GPU job runner does not notice a job that stops making progress.**
+`scripts/gpu-jobs.mjs` waits for each job to exit. Only `cancel` and the
+nested-lock deadlock check end a running job, and `estimateMinutes` only
+feeds `status`. Database waits are now bounded (see the [pipeline
+map](./pipeline.md#restart-boundaries)), but a stall anywhere else holds the
+GPU lock and the queue until someone looks.
+
+*Done when:* `status` (or the runner's log) reports a running job whose log
+has not grown for a set time, or a recorded decision says why every stage's
+own bounds make that unnecessary.
 
 ## Default-off arms kept by the December 6 flag sweep
 
@@ -665,6 +678,72 @@ manifest installed beside the default model, with no weight copy. Record the
 result in the model-default decision.
 
 ## Recently closed (context for the next reader)
+
+- **A database outage could leave a run waiting forever (closed December 6,
+  `agent/db-hang`).** This replaces the pre-existing entry on postgres.js and
+  endpoints that close connections unanswered. Every pipeline pool comes from
+  `createDatabase`, and postgres.js 3.4.9 left three waits open there:
+  - **`end()` never settled once a connection had closed under a query.**
+    Every stage ends its pool in `finally`, so a database restart during any
+    query stopped the process in its own failure path. The writer lock's idle
+    session then kept it running with nothing reported. This was the most
+    likely stall: any container stop, kill or restart during a query causes
+    it.
+  - **An endpoint that closes connections unanswered made a waiting query
+    reconnect forever,** about 600 times a second.
+  - **A query whose endpoint stopped answering waited as long as the endpoint
+    did.**
+
+  The pool now bounds each one (see the [pipeline
+  map](./pipeline.md#restart-boundaries)). Nothing is retried, so a write is
+  never sent twice.
+  - **Observed forwarder.** The database is reached through OrbStack, observed
+    with a throwaway `postgres:17` container on its own port:
+    - a stopped container refuses connections;
+    - while Postgres stops or starts in a running container, the forwarder
+      accepts and closes cleanly (under 0.1 s per restart here);
+    - starting Postgres answers `57P03`;
+    - a paused container accepts and never answers. A query already in
+      flight then waits out the whole pause (90 s, then it completed), and a
+      new connection fails at `connect_timeout`.
+  - **Through a proxy, before the change.**
+    - Refused connections fail at once.
+    - Closed-unanswered connections leave a new query, a `reserve()` and a
+      query on an idle pool waiting past 45 s, after about 27,000
+      connections; they completed when the proxy served again.
+    - A black-holed query or transaction is still waiting at 60 s.
+    - A query whose connection closed under it is rejected, but `end()` then
+      never settles.
+    - A transaction whose connection was closed under it crashed the process
+      (the new entry above).
+  - **After the change.**
+    - Closed-unanswered connections fail at 30.0 s (`DATABASE_CONNECT_UNANSWERED`).
+    - A black-holed query fails at 150 s (`DATABASE_ENDPOINT_UNRESPONSIVE`),
+      and so does a query on a paused container.
+    - A black-holed transaction is rejected and commits nothing.
+    - `end()` settles in 30 s.
+    - An idle pooled connection that is cut recovers on its next query, as
+      before.
+  - **Tests.** `client.db.test.ts` (opt-in, `DATABASE_CLIENT_TEST_DATABASE`)
+    runs the four bounds and three controls through the proxy: a shorter run
+    of unanswered connections, a 4.5-second statement and an idle reserved
+    connection, all on an endpoint that still answers. Seven of seven passed
+    in 3 of 3 runs. On the previous `client.ts` the four bound cases time out
+    and the three controls pass. The compiler-lock live suite passes 7 of 7
+    on the new pool.
+  - **End to end.** `cli.ts complete` ran on a migrated scratch database
+    through the proxy, with its first query held by a table lock and the
+    fault injected while it waited. Before the change, the process never
+    exited in any of three shapes:
+    - a drop with the database back after 3 s (killed at 120 s, after
+      `relocked`);
+    - closed-unanswered connections (killed at 90 s);
+    - a black hole (killed at 200 s).
+
+    After it, the process exits 1: at 32 s for the drop, 43 s for the
+    closed-unanswered connections, and 182 s for the black hole.
+  - **Not covered.** A connection the forwarder alone has lost, while the
+    endpoint still answers, is not detected; it was not observed.
 
 - **The writer lock was not taken again after its session dropped (closed
   December 6, `agent/writer-lock`).** Run g's lock session very likely dropped

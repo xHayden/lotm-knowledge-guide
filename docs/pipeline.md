@@ -2172,9 +2172,9 @@ during a run, the compiler:
    `"state":"relock_waiting"` with the reason when the reason changes and at
    least every 5 minutes, not on every attempt. Step 3 applies to every
    attempt. An attempt still unsettled after 10 seconds is abandoned and
-   counts as unreachable: when an endpoint accepts connections and then
-   closes them cleanly (a port forwarder with nothing behind it),
-   postgres.js 3.4.9 reconnects in a loop and never settles.
+   counts as unreachable. This is shorter than the pool's own 30-second
+   bound on connections that are closed unanswered (see database outages
+   below).
 
 Trying stops when the command's work finishes, after at most the attempt
 under way; a loss after that is only logged. A waiting `pnpm ingest:images` is granted the lock as soon as the
@@ -2195,14 +2195,60 @@ compiler's writes go on: those already sent, any it sends before it notices
 the loss, and any it sends between attempts. Because waits grow to 30 seconds,
 the lock can be free for up to 30 seconds after a long-held lost session
 ends, and for as long as this compiler cannot reach the database. A closed
-socket is noticed at once. A silent drop is noticed only when TCP keep-alive
-probes fail, which postgres.js starts after 60 idle seconds. A second compiler
+socket is noticed at once. A silent drop is noticed only if the endpoint stops
+answering (the pool's check under database outages below). TCP keep-alive
+probes, which postgres.js starts after 60 idle seconds, reach only the
+forwarder, which answers them itself. A second compiler
 that starts and ends inside the window goes unseen. One still holding the lock
 is found at the next attempt, and this compiler stops; statements it had
 already sent complete or roll back as after a kill. Publication still checks
 its cursor inside its transaction (`INGEST_PUBLICATION_BOUNDARY_RACE`), so two
 compilers cannot both publish one chapter. Keep-alive cannot prevent the drop
 itself: a hibernating host sends nothing.
+
+A database outage stops the run with an error, at one of the boundaries in
+the table above, and never leaves it waiting. Every pipeline connection comes
+from `createDatabase` (`packages/db/src/client.ts`), which bounds the three
+waits that postgres.js 3.4.9 leaves open:
+
+- **Connecting.** A refused connection fails at once. One that is accepted
+  and never answered fails at `connect_timeout` (30 s). One that is accepted
+  and closed before any answer fails after 30 seconds of such closes, with
+  `DATABASE_CONNECT_UNANSWERED`. OrbStack's forwarder does this while Postgres
+  is not listening in a running container (as it starts or stops). postgres.js
+  reconnected such a query in a loop, about 600 times a second, and each close
+  cancelled its timeout. A shorter window, such as a restart, is waited
+  through as before.
+- **A query whose endpoint stops answering.** An example is a paused or wedged
+  Docker VM. TCP keep-alive cannot see it through the forwarder. When a
+  connection has received nothing for 60 seconds, its pool opens a new
+  connection to the endpoint and sends Postgres's 8-byte SSL request, which
+  the server answers before any login. If no answer comes within 30 seconds,
+  the silent connections are ended and their queries fail with
+  `DATABASE_ENDPOINT_UNRESPONSIVE`. That is 1.5 to 2.5 minutes after the last
+  byte received. A long statement or a lock wait on an endpoint that still
+  answers goes on. So does the writer lock's idle session, which costs one
+  such check a minute.
+- **`end()`.** It waits at most 30 seconds, then closes what is left. Without
+  this bound, postgres.js's `end()` never settled once a connection had
+  closed under a query. Every stage ends its pool in `finally`, so a database
+  restart during any query left the process running forever on the writer
+  lock's idle session, with the error never reported.
+
+Nothing is retried: the failing statement's error ends the operation, as a
+database invariant failure does. A transaction that fails before its `COMMIT`
+is sent commits nothing. A chapter records `INGEST_CHAPTER_FAILED:<code>` when
+that failure write reaches the database, and the command exits 1 either way.
+Relaunch when the database answers. Two shapes stop differently:
+
+- A transaction whose connection the server or forwarder closes mid-flight (a
+  container stop, kill or restart) ends the process at once with an uncaught
+  `TypeError` from postgres.js (exit 1): its rollback is written to the closed
+  socket. The chapter's failure is not recorded, so the next launch marks the
+  run `INGEST_PREVIOUS_RUN_INTERRUPTED`, as after a kill.
+- A connection the forwarder alone has lost, while the endpoint still
+  answers, is not detected. This was not observed: OrbStack closed the
+  client's side on every stop, kill and restart.
 
 PID files are operator state;
 database cursors and run rows are durable truth. A publication transaction can
@@ -2307,6 +2353,9 @@ launchd, `lockf`, `caffeinate`, `nice` and `pmset`. Usage:
   - Jobs that list it in `after` are moved to `failed/` as skipped. Independent
     jobs still run.
   - `cancel` fails a queued job, or sends SIGTERM to a running job's process group.
+  - A job that stops making progress without exiting is not noticed. It holds
+    the lock until it exits or is cancelled; `estimateMinutes` only feeds
+    `status` (see [follow-ups](./follow-ups.md)).
 - **No deadlock by construction.** The runner never holds the lock; it waits only
   before a job's `lockf` exists.
   - A harness that takes the lock itself would wait forever behind its own job.
