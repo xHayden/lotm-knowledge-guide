@@ -1569,10 +1569,10 @@ per chapter at about 500 calls. Response bytes live in the decision trail's
 content-addressed blob store, so they cost nothing extra when `MODEL_AUDIT` is
 on. They are written even when `MODEL_AUDIT=0`. All storage goes through the
 `ModelCallMemoStore` interface; its `readResponse`/`writeResponse` use
-`readAuditBlob`/`writeAuditBlob`, the seam a pack-aware trail accessor
-replaces. A blob that is missing or no longer hashes to its address is a miss.
-Back the index up with `.data/model-audit/`; trail packing must keep
-memo-referenced blobs. A response the memo served is marked `memo.served` in
+`readAuditBlob`/`writeAuditBlob`. `readAuditBlob` reads through
+`readTrailBlob`, so an answer whose blob a trail seal packed is still served.
+A blob that is missing or no longer hashes to its address is a miss. Back the
+index up with `.data/model-audit/`; pruning must keep memo-referenced blobs. A response the memo served is marked `memo.served` in
 the trail. `scripts/model-spend-ledger.mjs` counts it as
 `memoServedResponses`, never as spend or tokens, and the training inventory
 excludes it as `memoServedRequests`: it is a copy of the original sample.

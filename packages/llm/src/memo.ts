@@ -378,8 +378,8 @@ export type ModelCallMemoLine =
 /**
  * The memo's only storage seam. The index is the memo's own; response bytes
  * live in the decision trail's content-addressed store, so a recorded answer
- * normally costs one index line. Swap `readResponse`/`writeResponse` for the
- * trail's pack-aware accessor when trail packs land.
+ * normally costs one index line. `readAuditBlob` reads loose and packed trail
+ * blobs alike, so a sealed chapter's answers stay servable.
  */
 export interface ModelCallMemoStore {
   describe(namespace: string, description: Record<string, unknown>): void;

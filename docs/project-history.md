@@ -1470,3 +1470,8 @@ The tests now cover the reviewer's repros, the served flag in the trail, the
 single-flight probe, the transport classifier under a wrapped schema failure,
 and the ingest call site, which is checked structurally because it needs a
 database.
+
+After `agent/trail-packs` merged, `readAuditBlob` returns
+`readTrailBlob(hash, directory)`. A memo test now serves an answer whose
+response blob exists only inside a sealed pack, and it fails with the former
+loose-only reader.

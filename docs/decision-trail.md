@@ -153,14 +153,13 @@ object. `readTrailBlob(hash, directory)` follows the model-call memo's
 tool that opens `sessions/` or `blobs/` directly must move to the accessor
 before it reads a packed session.
 
-**The model-call memo seam.** The memo (`agent/request-memo`) names response
-blobs by hash and reads them with `readAuditBlob(hash, directory)` in
-`audit.ts`, which opens `blobs/<hash>` directly. Those blobs are the same
-content-addressed bytes as trail `response.raw` blobs, so a seal packs them
-and removes the loose copy. Before or in the same merge as that branch,
-`readAuditBlob` must return `readTrailBlob(hash, directory)`. Otherwise every
-memo entry of a sealed chapter becomes a miss, and the call is paid for again.
-Memo blobs that no trail record references are never packed and stay loose.
+**The model-call memo seam.** The memo names response blobs by hash and
+reads them with `readAuditBlob(hash, directory)` in `audit.ts`, which returns
+`readTrailBlob(hash, directory)`. Those blobs are the same content-addressed
+bytes as trail `response.raw` blobs, so a seal packs them and removes the loose
+copy, and a sealed chapter's memo answers are still served from the pack. Memo
+blobs that no trail record references (written with `MODEL_AUDIT=0`) are never
+packed and stay loose.
 
 **Write order.** The packer writes a temporary file, fsyncs it, renames it,
 fsyncs the directory and registers the pack in the catalog. A fresh reader then
@@ -281,9 +280,9 @@ model request and source-block hash verifies.
 Trail records are never cache authority. The model-call memo shares the
 content-addressed blob store: its own index in `.data/model-call-memo/` decides
 what may be served, and it names response blobs by hash. It reads and writes
-them only through `readAuditBlob`/`writeAuditBlob`, the seam a packed-trail
-accessor replaces. Packing or pruning must keep blobs the memo index
-references; a missing or corrupt blob is a memo miss, not an error. The memo
+them only through `readAuditBlob`/`writeAuditBlob`; the reader finds loose
+and packed blobs alike. Pruning must keep blobs the memo index references; a
+missing or corrupt blob is a memo miss, not an error. The memo
 writes those blobs even when `MODEL_AUDIT=0`.
 
 Old missing traces cannot be recovered. Existing caches are not invalidated

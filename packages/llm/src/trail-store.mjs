@@ -418,12 +418,10 @@ const blobStores = new Map();
  * `hash`. An invalid name, a missing object, or corruption is null (a miss),
  * never an error. One store per directory stays open for the process.
  *
- * Merge seam: the request-memo branch reads response blobs through
- * `readAuditBlob(hash, directory)` in `audit.ts`, which opens `blobs/<hash>`
- * directly. Those are the same content-addressed bytes as trail `response.raw`
- * blobs, so a sealed chapter's memo entries would become misses (paid
- * regeneration). `readAuditBlob` must return `readTrailBlob(hash, directory)`
- * before or in the same merge as that branch.
+ * The model-call memo reads response blobs through `readAuditBlob(hash,
+ * directory)` in `audit.ts`, which returns this. Those are the same
+ * content-addressed bytes as trail `response.raw` blobs, so a sealed chapter's
+ * memo entries stay servable.
  * @param {string} hash @param {string} directory @returns {Buffer | null}
  */
 export function readTrailBlob(hash, directory) {

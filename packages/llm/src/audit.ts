@@ -5,6 +5,7 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, re
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readTrailBlob } from "./trail-store.mjs";
 
 /**
  * Private observation only. Records are never publication, cache, or retry
@@ -134,13 +135,13 @@ export function writeAuditBlob(bytes: Uint8Array, directory = settings().directo
   return rawBlob(directory, bytes);
 }
 
+/**
+ * The bytes of `blobs/<hash>`, loose or sealed into a trail pack, only when
+ * their SHA-256 is `hash`; null otherwise. The model-call memo reads response
+ * bytes through this, so a packed chapter's answers stay servable.
+ */
 export function readAuditBlob(hash: string, directory = settings().directory): Uint8Array | null {
-  if (!/^[0-9a-f]{64}$/u.test(hash)) return null;
-  const path = join(directory, "blobs", hash);
-  try {
-    const bytes = readFileSync(path);
-    return auditHash(bytes) === hash ? bytes : null;
-  } catch { return null; }
+  return readTrailBlob(hash, directory);
 }
 
 /** The chapter of the current asynchronous scope, whether or not capture is enabled. */

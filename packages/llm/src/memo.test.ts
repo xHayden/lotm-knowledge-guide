@@ -6,6 +6,7 @@ import fc from "fast-check";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { auditScope, finishResponseAudit } from "./audit";
+import { packTrailSession } from "./trail-pack";
 import {
   embedTexts,
   retryTransientModelOperation,
@@ -1023,5 +1024,22 @@ describe("decision-trail records", { timeout: 60_000 }, () => {
     const response = records.find((record) => record.type === "response")?.payload;
     expect(response).toEqual(expect.objectContaining({ status: 200, complete: true }));
     expect(response.raw.hash).toBe(answers()[0]!.hash);
+  });
+
+  it("serves an answer whose bytes survive only inside a sealed trail pack", async () => {
+    const trail = { directory: join(auditDirectory, "packed"), sessionId: randomUUID() };
+    const packedStore = fileModelCallMemoStore({ root: join(directory, "memo-packed"), blobDirectory: trail.directory });
+    scriptedFetch([chatReply('{"result":"amber"}')]);
+    await inProcess(() => askOnce(), { audit: trail, store: packedStore });
+    const [answer] = packedStore.readScope(namespaceA, scope7).filter((line) => line.type === "answer");
+    const loose = join(trail.directory, "blobs", answer!.type === "answer" ? answer!.hash : "");
+    expect(existsSync(loose)).toBe(true);
+    await auditScope({ enabled: true, ...trail }, () => packTrailSession({
+      directory: trail.directory, sessionId: trail.sessionId, throughChapter: 7, authority: { kind: "writer_self" },
+    }));
+    expect(existsSync(loose)).toBe(false);
+    const resumed = scriptedFetch([]);
+    await expect(inProcess(() => askOnce(), { store: packedStore })).resolves.toEqual({ result: "amber" });
+    expect(resumed.fn).not.toHaveBeenCalled();
   });
 });

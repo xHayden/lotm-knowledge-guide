@@ -65,6 +65,6 @@ export declare function openTrailStore(directory: string): TrailStore;
  * `blobs/<hash>`, loose or packed, only when their SHA-256 is `hash`; null for an
  * invalid name, a missing object, or corruption. Never throws. Memo response
  * blobs are trail `response.raw` blobs, so sealing packs them: `readAuditBlob`
- * must delegate here before or with the request-memo merge.
+ * delegates here.
  */
 export declare function readTrailBlob(hash: string, directory: string): Buffer | null;
