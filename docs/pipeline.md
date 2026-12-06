@@ -1472,24 +1472,33 @@ runtime identity is:
   process listening on the port (`lsof`) and reads its executable and
   environment from the process table (`ps -E` on macOS, `/proc` on Linux).
   Both the Ollama app (which turns its own settings store into that
-  environment) and the Homebrew launch agent are covered this way. For a server
-  this machine cannot observe, `OLLAMA_RUNTIME_SETTINGS=KEY=VALUE,...` declares
-  them. A declaration that contradicts an observed process is recorded as
+  environment) and the Homebrew launch agent are covered this way. That
+  environment counts only when the listener's executable is named `ollama`. An
+  SSH tunnel or a socat/Docker proxy on the port is recorded as
+  `ignoredListener`, and its environment is ignored. For a server this machine
+  cannot observe, `OLLAMA_RUNTIME_SETTINGS=KEY=VALUE,...` declares them. A
+  declaration that contradicts an observed server is recorded as
   `declaredMismatch`, and the observed environment wins. Otherwise the settings
   are `unknown`: requests are keyed and recorded, but `MODEL_CALL_MEMO=1`
   never serves them.
 - **Gateway:** the provider. The model and reasoning effort are in the body.
   Gateway cannot pin upstream weights.
 
-The probe runs once per process and base URL, not per chapter. Only the
-requests that arrive while that first probe runs wait for it, for at most 3
-seconds. A failed probe is remembered, and requests go live without the memo;
-it is retried in the background after 60 seconds. A transport failure means
-the server may have restarted. It starts a background re-probe, and requests go
-live without the memo until the re-probe finishes. No later probe is ever
-awaited. A change of weights, version or settings without a server restart or
-a transport failure is not seen: restart the compiler, or set a new
-`MODEL_CALL_MEMO_RUNTIME_SALT`, which forces a new identity. When the identity
+Each chapter scope reads the runtime afresh, once per base URL (about 0.1 s).
+The chapter's first requests share that probe and wait for it, for at most 3
+seconds; later requests in the chapter never wait. A failed probe is
+remembered for the chapter, and requests go live without the memo; it is
+retried in the background after 60 seconds. A transport failure means the
+server may have restarted. It starts a background re-probe, and requests go
+live without the memo until the re-probe lands. A reading that started before
+the latest transport failure is discarded and taken again, so a probe of the
+old server cannot win, and only one probe runs at a time. A restart between
+chapters is therefore always seen. A restart in the middle of a chapter is
+seen only if a request fails across it; otherwise the chapter keeps its
+identity until it ends. A transport failure outside any chapter scope (for
+example, reader editorial) needs no re-probe, because the next chapter reads
+the runtime anyway. To change server settings during a chapter, set
+`MODEL_CALL_MEMO=0` or a new `MODEL_CALL_MEMO_RUNTIME_SALT`. When the identity
 cannot be read, the request goes live and nothing is stored.
 
 | `MODEL_CALL_MEMO` | Behavior |
@@ -1513,13 +1522,14 @@ when a dump is restored into a new database; a rebuild's import re-mints the
 book row. A restore in place (`pg_restore --clean` into the same database)
 keeps both, so the namespace and its answers carry over. A/B arms must
 therefore use separate databases, or a new `MODEL_CALL_MEMO_RUNTIME_SALT` per
-arm. Credentials are never part of the namespace. Within a chapter scope, the
-k-th identical request a process sends maps to slot k. A process never receives
-its own answers, so an uninterrupted run is unchanged; only a later process in
-the same lineage (a resume) re-walks the recorded sequence. A deliberate re-run
-of a chapter in the same database also counts as a resume: set
-`MODEL_CALL_MEMO=0` or a new `MODEL_CALL_MEMO_RUNTIME_SALT` to sample the model
-again. Cross-lineage reuse is explicit and read-only:
+arm. Credentials are never part of the namespace. Slot counters belong to one
+chapter scope: its k-th identical request maps to slot k. A scope never
+receives an answer it recorded itself, so an uninterrupted run is unchanged.
+Any later scope for the same chapter re-walks the recorded sequence: normally
+a resumed process, but also a second run of that chapter in the same process.
+A deliberate re-run of a chapter in the same database also counts as a resume:
+set `MODEL_CALL_MEMO=0` or a new `MODEL_CALL_MEMO_RUNTIME_SALT` to sample the
+model again. Cross-lineage reuse is explicit and read-only:
 `MODEL_CALL_MEMO_INHERIT=ns1,ns2`. Keep it opt-in. Rebuilds re-mint row UUIDs
 that requests carry, and experiments must sample the model.
 
@@ -1539,12 +1549,18 @@ chapter publishes. They stay usable after a kill (no code runs) and after a
 chapter failure that is a model transport failure: a timeout, a dropped
 connection, or an HTTP status that waiting can change (408, 429, 5xx). Those
 are the interruptions a resume exists for. Any other chapter failure appends
-an invalidation barrier to every chapter scope the process used: exhausted
-schema, budget or empty-reply retries, an assembly or publication invariant, or
-a database error. Every answer above the barrier is unusable, and answers that
-settle after it are not stored. A supervisor relaunch therefore samples the
-model again, as before the memo, rather than replaying into the same
-deterministic failure. `MODEL_CALL_MEMO=0` remains the escape hatch.
+an invalidation barrier to the chapter's scope and every other scope the
+process sent requests in: exhausted schema, budget or empty-reply retries, an
+assembly or publication invariant, or a database error. The barrier is written
+even when the failed chapter keyed no request, so answers an earlier process
+recorded for it are barred too. Every answer above the barrier is unusable, and
+answers that settle after it are not stored. A supervisor relaunch therefore
+samples the model again, as before the memo, rather than replaying into the
+same deterministic failure. A kill leaves no barrier, so `supervise.mjs` gives
+every relaunch after a stuck attempt (a stall, or a crash without progress) a
+new `MODEL_CALL_MEMO_RUNTIME_SALT` and keeps it for later relaunches in that
+session. The relaunch then samples the stuck chapter again instead of replaying
+into the same hang. `MODEL_CALL_MEMO=0` remains the escape hatch.
 
 **Storage.** The index is append-only JSON lines per namespace and chapter,
 `.data/model-call-memo/<namespace>/chapter-NNNN.jsonl` (fsynced; a torn last
@@ -1838,7 +1854,7 @@ It replaces these practices:
 | Snapshot diagnostics | A library wrapper collapses a specific publication failure into `unclassified` | Traverse the complete cause chain for the bounded run code and emit the structured private trace to the compiler log |
 | Edge projection | Separate loaders drift | Shared graph ledger; article paths use the same typed stores and canonical IDs |
 | Cache evidence | A stale semantic verdict repeats | Full assignment/source inputs and run-bound Historian candidate sets in the review key |
-| Model-call memo | A recorded answer reaches the wrong process, a rejected one is replayed, or a relaunch replays into the same failure | Exact-bytes key with runtime identity from the listening process; never served under unknown settings; lineage namespace, chapter scope and per-process slots; only accepted responses stored; non-transport chapter failures invalidate; replays and audits open no scope; default `shadow`, `0` off |
+| Model-call memo | A recorded answer reaches the wrong process, a rejected one is replayed, or a relaunch replays into the same failure | Exact-bytes key with a per-chapter runtime identity from the listening Ollama process; never served under unknown settings; lineage namespace, chapter scope and per-scope slots; only accepted responses stored; non-transport chapter failures invalidate; stuck relaunches get a new salt; replays and audits open no scope; default `shadow`, `0` off |
 | Audit | Aggregate parity hides semantic errors | Typed audits expose decisions, traces, claims, endpoints, and reader projections |
 
 ## Audit route

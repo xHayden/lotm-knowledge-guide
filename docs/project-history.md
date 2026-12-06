@@ -1449,3 +1449,24 @@ branch:
 A second mutation pass killed all 58 mutations. They covered the probe,
 settings, invalidation, transport classification, answer comparison,
 accounting and the ingest wiring, as well as the original lines.
+
+A second review found the memo safe to merge in shadow mode. Before the `=1`
+A/A test, it asked for these fixes:
+
+- **Runtime freshness:** the runtime identity was read once per process, so a
+  server restarted with other settings between chapters kept the old key. Each
+  chapter scope now reads it afresh. A reading taken before a later transport
+  failure is discarded and taken again, and only one probe runs at a time. A
+  restart in the middle of a chapter, with no request failing across it, is
+  still seen only at the next chapter.
+- **Listeners:** a tunnel or proxy listening on the Ollama port no longer
+  counts as a server whose settings are known.
+- **Barriers:** a failed chapter that keyed no request now still bars what an
+  earlier process recorded for it.
+- **Supervisor:** a relaunch after a stuck attempt gets a new runtime salt, so
+  it samples the stuck chapter again.
+
+The tests now cover the reviewer's repros, the served flag in the trail, the
+single-flight probe, the transport classifier under a wrapped schema failure,
+and the ingest call site, which is checked structurally because it needs a
+database.

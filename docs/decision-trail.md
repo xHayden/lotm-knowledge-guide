@@ -42,9 +42,12 @@ stored once. This is observation, not another semantic review or database.
   stage-cache key. A served hit is recorded as a request and a complete HTTP
   200 response whose raw bytes are the stored answer; spend and training
   inventories exclude it. `model_call_memo_scope` (inside the chapter context)
-  and `model_call_memo_runtime` record the namespace and the probed Ollama
-  identity: version, model digests, server executable, settings and their
-  source. `model_call_memo` records `old_cache_hit`, `would_hit_compared`
+  and `model_call_memo_runtime` record the namespace and each chapter's probed
+  Ollama identity: version, model digests, server executable, settings and
+  their source, and an `ignoredListener` that is not an Ollama server. A
+  runtime record with a `status` marks a probe that was `unavailable`, a first
+  wait that hit its `timeout`, or a reading `superseded` by a later transport
+  failure. `model_call_memo` records `old_cache_hit`, `would_hit_compared`
   (with `identicalAnswer`, comparing content, tool calls and finish reason,
   including assembled SSE streams), `failure_recorded`, `unframed_not_stored`,
   `served_then_rejected`, `served_in_failed_attempt`, `scope_invalidated` and

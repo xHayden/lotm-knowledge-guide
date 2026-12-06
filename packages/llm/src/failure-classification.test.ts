@@ -160,6 +160,12 @@ describe("isModelTransportFailure", () => {
     ["exhausted schema repairs", wrap("OLLAMA_STRUCTURED_SCHEMA_INVALID:ROOT:INVALID_TYPE"), false],
     ["an exhausted output budget", wrap("OLLAMA_STRUCTURED_OUTPUT_BUDGET_EXHAUSTED"), false],
     ["a publication invariant", new Error("INGEST_CHAPTER_FAILED:PUBLICATION_INVARIANT"), false],
+    ["a timeout wrapping a deeper schema failure", new Error("OLLAMA_STRUCTURED_TIMEOUT", {
+      cause: new Error("OLLAMA_STRUCTURED_SCHEMA_INVALID:ROOT:INVALID_TYPE"),
+    }), false],
+    ["a schema code wrapping a deeper timeout", new Error("OLLAMA_STRUCTURED_SCHEMA_INVALID:ROOT", {
+      cause: new Error("OLLAMA_STRUCTURED_TIMEOUT"),
+    }), true],
     ["a non-error", "OLLAMA_STRUCTURED_TIMEOUT", false],
   ])("%s", (_label, error, expected) => {
     expect(isModelTransportFailure(error)).toBe(expected);

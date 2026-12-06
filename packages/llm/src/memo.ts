@@ -12,12 +12,13 @@
  * Scope. Answers are stored per namespace and chapter scope. Ingestion derives
  * its namespace from the database incarnation and book row (one run lineage),
  * so a resumed run in the same database is served while a different database,
- * a rebuild or a template clone is not. Within a scope, the k-th identical
- * request a process sends maps to slot k. A process therefore never receives
- * an answer it produced itself: an uninterrupted run behaves exactly as it
- * would without the memo, and only a later process in the same lineage
- * (normally a resume) re-walks the recorded sequence. Processes that never
- * open a memo scope (replay batteries, audits, the reader) are untouched.
+ * a rebuild or a template clone is not. Slot counters belong to one memo
+ * scope: its k-th identical request maps to slot k. A scope therefore never
+ * receives an answer it recorded itself, so an uninterrupted run behaves
+ * exactly as it would without the memo. Any later scope for the same chapter
+ * re-walks the recorded sequence: normally a resumed process, but also a
+ * second run of that chapter in the same process. Processes that never open
+ * a memo scope (replay batteries, audits, the reader) are untouched.
  * Cross-lineage reuse is an explicit, read-only `inherit` list.
  *
  * Validity. Only a response that its controller accepted is stored as an
@@ -28,7 +29,8 @@
  * Failures are recorded and never served. When a memo scope itself fails for
  * any reason its owner does not retain (ingestion retains only model
  * transport failures), an invalidation barrier makes every earlier answer in
- * the scopes it used unusable, so a relaunch samples the model again.
+ * its own chapter and the scopes it used unusable, so a relaunch samples the
+ * model again.
  *
  * Modes (`MODEL_CALL_MEMO`): `shadow` (default during the staged rollout)
  * computes keys, records would-hit/miss and builds the store, but every
@@ -51,7 +53,7 @@ import {
   readSync,
   writeSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -150,6 +152,8 @@ export interface OllamaRuntimeReport {
   server: string | null;
   /** Declared settings that disagree with the observed server process. */
   declaredMismatch?: readonly string[];
+  /** A listener that is not an Ollama server (a tunnel or proxy); its environment is ignored. */
+  ignoredListener?: string;
 }
 export type OllamaRuntimeProbe = (baseUrl: string) => Promise<OllamaRuntimeReport>;
 
@@ -191,16 +195,22 @@ export interface OllamaServerProcess {
 /**
  * Settings belong to the server process that is actually listening. Its own
  * environment is authoritative (the Ollama app and the Homebrew launch agent
- * both pass settings that way). `OLLAMA_RUNTIME_SETTINGS=KEY=VALUE,...` is a
- * declaration for a server this machine cannot observe, such as a remote one.
- * Otherwise the settings are unknown, and the memo never serves under them.
+ * both pass settings that way), but only when that process is an `ollama`
+ * executable: an SSH tunnel or a socat/Docker proxy listening on the port
+ * says nothing about the server behind it. `OLLAMA_RUNTIME_SETTINGS=KEY=VALUE,...`
+ * is a declaration for a server this machine cannot observe, such as a remote
+ * one. Otherwise the settings are unknown, and the memo never serves under them.
  */
 export function ollamaServerSettings(input: {
   declared?: string;
   process?: OllamaServerProcess | null;
-}): Pick<OllamaRuntimeReport, "settings" | "settingsSource" | "server" | "declaredMismatch"> {
+}): Pick<OllamaRuntimeReport, "settings" | "settingsSource" | "server" | "declaredMismatch" | "ignoredListener"> {
   const declared = input.declared?.trim() ? parseDeclaredSettings(input.declared) : null;
-  if (input.process) {
+  const ignoredListener = input.process && basename(input.process.executable) !== "ollama"
+    ? input.process.executable
+    : null;
+  const listener = ignoredListener ? { ignoredListener } : {};
+  if (input.process && !ignoredListener) {
     const settings = pickSettings(input.process.environment);
     const mismatch = declared
       ? outputAffectingOllamaSettings.filter((name) => declared[name] !== settings[name])
@@ -212,8 +222,8 @@ export function ollamaServerSettings(input: {
       ...(mismatch.length ? { declaredMismatch: mismatch } : {}),
     };
   }
-  if (declared) return { settings: declared, settingsSource: "declared", server: null };
-  return { settings: null, settingsSource: "unknown", server: null };
+  if (declared) return { settings: declared, settingsSource: "declared", server: null, ...listener };
+  return { settings: null, settingsSource: "unknown", server: null, ...listener };
 }
 
 /**
@@ -235,13 +245,19 @@ export function parseProcessEnvironmentListing(listing: string): Record<string, 
 const run = promisify(execFile);
 const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
+/** The TCP port a base URL connects to: its own, else the scheme's default. */
+export function ollamaListenerPort(baseUrl: string) {
+  const url = new URL(baseUrl);
+  return url.port || (url.protocol === "https:" ? "443" : "80");
+}
+
 /** Read-only process lookup: `lsof` for the listener, then `ps` or `/proc` for it. */
 async function findOllamaServerProcess(baseUrl: string): Promise<OllamaServerProcess | null> {
   const url = new URL(baseUrl);
   if (!loopbackHosts.has(url.hostname)) return null;
   const options = { timeout: 2_000, encoding: "utf8" as const, maxBuffer: 1024 * 1024 };
   try {
-    const { stdout } = await run("lsof", ["-nP", `-iTCP:${url.port || "11434"}`, "-sTCP:LISTEN", "-Fp"], options);
+    const { stdout } = await run("lsof", ["-nP", `-iTCP:${ollamaListenerPort(baseUrl)}`, "-sTCP:LISTEN", "-Fp"], options);
     const pids = [...new Set([...stdout.matchAll(/^p(\d+)$/gmu)].map((match) => match[1]!))];
     if (pids.length !== 1) return null;
     const pid = pids[0]!;
@@ -301,21 +317,28 @@ export const probeOllamaRuntime: OllamaRuntimeProbe = async (baseUrl) => {
 };
 
 /**
- * One probe per process and base URL. Only the first probe is awaited (by the
- * requests that arrive while it runs, bounded by `probeTimeoutMs`); every later
- * probe runs in the background while requests go live without the memo. A
- * failed probe is retried in the background after `failedProbeRetryMs`, and a
- * transport failure starts a background re-probe because the server may have
- * restarted. Weights, version or settings changed without a restart or a
- * transport failure are not seen: restart the compiler or set a new salt.
+ * One runtime identity per memo scope (one chapter) and base URL, so each
+ * chapter keys on a fresh reading. The scope's first requests wait for that
+ * probe, at most `probeTimeoutMs`; later requests never wait. A failed probe is
+ * retried in the background after `failedProbeRetryMs`. A transport failure
+ * means the server may have restarted: it bumps `generation` and starts a
+ * background re-probe, and requests go live without the memo until it lands.
+ * A probe that started before the latest bump is discarded and run again, so
+ * a reading taken before a restart never wins. At most one probe runs per
+ * entry. A change with no transport failure in between is seen at the next
+ * chapter.
  */
 interface RuntimeEntry {
   report: OllamaRuntimeReport | null;
-  checkedAt: number;
-  inflight: Promise<void> | null;
-  settled: boolean;
+  /** Bumped by every sign that the server may have changed. */
+  generation: number;
+  /** The probe actually running (not the bounded wait for it). */
+  running: Promise<void> | null;
+  /** The bounded wait of the scope's first requests; later requests never wait. */
+  firstWait: Promise<void> | null;
+  /** When the last probe of the current generation landed; null before that. */
+  checkedAt: number | null;
 }
-const runtimeEntries = new WeakMap<OllamaRuntimeProbe, Map<string, RuntimeEntry>>();
 const defaultProbeTimeoutMs = 3_000;
 const failedProbeRetryMs = 60_000;
 
@@ -517,6 +540,8 @@ interface MemoState {
   now: () => number;
   counters: Map<string, number>;
   indexes: Map<string, ScopeIndex>;
+  /** Ollama base URL -> this scope's runtime reading. */
+  runtimes: Map<string, RuntimeEntry>;
   /** Own-namespace scopes this process sent requests in. */
   touched: Set<string>;
   /** Set once the scope failed and was invalidated; nothing more is committed. */
@@ -577,7 +602,10 @@ export function modelCallMemoScope<T>(options: ModelCallMemoScopeOptions, run: (
     now: options.now ?? Date.now,
     counters: new Map(),
     indexes: new Map(),
-    touched: new Set(),
+    runtimes: new Map(),
+    // The scope's own chapter, so a failure before any request still bars
+    // answers an earlier process recorded for it.
+    touched: new Set([scopeLabel(currentAuditChapter())]),
     closed: false,
   };
   auditRecord("model_call_memo_scope", { namespace, inherit, mode });
@@ -585,7 +613,10 @@ export function modelCallMemoScope<T>(options: ModelCallMemoScopeOptions, run: (
   if (!(result instanceof Promise)) return result;
   const retain = options.retainOnFailure ?? (() => false);
   return result.catch((error: unknown) => {
-    if (!retain(error)) invalidate(state, failureCode(error));
+    // Nothing here may replace the chapter's own error.
+    let retained = false;
+    try { retained = retain(error) === true; } catch { retained = false; }
+    if (!retained) failSoft(() => invalidate(state, failureCode(error)));
     throw error;
   }) as T;
 }
@@ -674,39 +705,53 @@ interface Plan {
   oldCacheKey: string | null;
 }
 
-function probeEntry(state: MemoState, baseUrl: string) {
-  let entries = runtimeEntries.get(state.probe);
-  if (!entries) runtimeEntries.set(state.probe, (entries = new Map()));
-  let entry = entries.get(baseUrl);
+function runtimeEntry(state: MemoState, baseUrl: string) {
+  let entry = state.runtimes.get(baseUrl);
   if (!entry) {
-    entry = { report: null, checkedAt: 0, inflight: null, settled: false };
-    entries.set(baseUrl, entry);
+    entry = { report: null, generation: 0, running: null, firstWait: null, checkedAt: null };
+    state.runtimes.set(baseUrl, entry);
   }
   return entry;
 }
 
-function refreshRuntime(state: MemoState, baseUrl: string, entry: RuntimeEntry) {
-  if (entry.inflight) return;
+/**
+ * Start a probe unless one is already running. A reading that started before
+ * the latest change signal is discarded and taken again.
+ */
+function startProbe(state: MemoState, baseUrl: string, entry: RuntimeEntry): Promise<void> {
+  if (entry.running) return entry.running;
+  const generation = entry.generation;
   const origin = new URL(baseUrl).origin;
+  const running = Promise.resolve()
+    .then(() => state.probe(baseUrl))
+    .then((report) => report, () => null)
+    .then((report): Promise<void> | void => {
+      entry.running = null;
+      if (generation !== entry.generation) {
+        auditRecord("model_call_memo_runtime", { origin, status: "superseded" });
+        return startProbe(state, baseUrl, entry);
+      }
+      entry.report = report;
+      entry.checkedAt = state.now();
+      auditRecord("model_call_memo_runtime", report ? { origin, ...report } : { origin, status: "unavailable" });
+    })
+    .catch(() => undefined);
+  entry.running = running;
+  return running;
+}
+
+/** Wait for `probe` at most `probeTimeoutMs`; the probe itself keeps running. */
+function boundedWait(state: MemoState, baseUrl: string, probe: Promise<void>): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("MODEL_CALL_MEMO_RUNTIME_TIMEOUT")), state.probeTimeoutMs);
+  const timeout = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), state.probeTimeoutMs);
     timer.unref?.();
   });
-  entry.inflight = Promise.race([state.probe(baseUrl), timeout]).then(
-    (report) => {
-      entry.report = report;
-      auditRecord("model_call_memo_runtime", { origin, ...report });
-    },
-    () => {
-      entry.report = null;
-      auditRecord("model_call_memo_runtime", { origin, status: "unavailable" });
-    },
-  ).finally(() => {
+  return Promise.race([probe.then(() => "landed" as const), timeout]).then((outcome) => {
     clearTimeout(timer);
-    entry.checkedAt = state.now();
-    entry.inflight = null;
-    entry.settled = true;
+    if (outcome === "timeout") {
+      auditRecord("model_call_memo_runtime", { origin: new URL(baseUrl).origin, status: "timeout" });
+    }
   });
 }
 
@@ -714,12 +759,16 @@ async function ollamaRuntime(
   state: MemoState,
   request: Extract<ModelCallMemoRequest, { provider: "ollama" }>,
 ): Promise<ModelCallRuntime | null> {
-  const entry = probeEntry(state, request.baseUrl);
-  if (!entry.settled) {
-    refreshRuntime(state, request.baseUrl, entry);
-    await entry.inflight;
-  } else if (!entry.report && state.now() - entry.checkedAt >= failedProbeRetryMs) {
-    refreshRuntime(state, request.baseUrl, entry);
+  const entry = runtimeEntry(state, request.baseUrl);
+  // Single flight: the scope's first wave shares one probe and one bounded wait.
+  entry.firstWait ??= boundedWait(state, request.baseUrl, startProbe(state, request.baseUrl, entry));
+  await entry.firstWait;
+  if (
+    !entry.report &&
+    entry.checkedAt !== null &&
+    state.now() - entry.checkedAt >= failedProbeRetryMs
+  ) {
+    void startProbe(state, request.baseUrl, entry);
   }
   const report = entry.report;
   if (!report) return null;
@@ -739,10 +788,12 @@ async function ollamaRuntime(
 
 /** The server may have restarted: forget its identity and re-read it in the background. */
 function runtimeMayHaveChanged(state: MemoState, baseUrl: string) {
-  const entry = probeEntry(state, baseUrl);
-  if (!entry.settled) return;
+  const entry = state.runtimes.get(baseUrl);
+  if (!entry) return;
+  entry.generation += 1;
   entry.report = null;
-  refreshRuntime(state, baseUrl, entry);
+  entry.checkedAt = null;
+  void startProbe(state, baseUrl, entry);
 }
 
 async function plan(
@@ -751,6 +802,8 @@ async function plan(
   body: string,
   request: ModelCallMemoRequest,
 ): Promise<Plan | null> {
+  const scope = scopeLabel(currentAuditChapter());
+  state.touched.add(scope);
   const runtime = request.provider === "ollama"
     ? await ollamaRuntime(state, request)
     : { provider: "vercel-ai-gateway" as const, salt: state.salt };
@@ -761,8 +814,6 @@ async function plan(
     runtime: canonicalModelCallRuntime(runtime),
     body,
   });
-  const scope = scopeLabel(currentAuditChapter());
-  state.touched.add(scope);
   // Everything below is synchronous: concurrent identical requests take
   // distinct slots in the order they reach this point.
   const counter = `${scope}\u0000${key}`;
@@ -923,6 +974,20 @@ function observe(candidate: Candidate, outcome: string, extra: Record<string, un
   });
 }
 
+/** A failed transport means the Ollama server may have restarted. */
+async function watchRuntime(
+  state: MemoState,
+  request: ModelCallMemoRequest,
+  send: () => Promise<Response>,
+): Promise<Response> {
+  try {
+    return await send();
+  } catch (error) {
+    if (request.provider === "ollama") runtimeMayHaveChanged(state, request.baseUrl);
+    throw error;
+  }
+}
+
 /**
  * The memo-aware transport boundary. Without an active memo scope, or for a
  * body this module cannot key, it is exactly `auditedFetch`.
@@ -933,8 +998,9 @@ export async function memoizedModelFetch(
   request: ModelCallMemoRequest,
 ): Promise<Response> {
   const state = memoScopes.getStore();
+  if (!state) return auditedFetch(url, init);
   const body = typeof init.body === "string" ? init.body : undefined;
-  if (!state || body === undefined) return auditedFetch(url, init);
+  if (body === undefined) return watchRuntime(state, request, () => auditedFetch(url, init));
   let planned: Plan | null = null;
   let unavailable: string | null = null;
   try {
@@ -960,21 +1026,15 @@ export async function memoizedModelFetch(
         }
       : { mode: state.mode, namespace: state.namespace, lookup: unavailable, served: false },
   };
-  let response: Response;
-  try {
-    response = await auditedFetch(url, init, metadata, served
-      ? {
-          dispatch: async () => new Response(served.bytes as Uint8Array<ArrayBuffer>, {
-            status: 200,
-            statusText: "OK",
-            headers: { "content-type": served.line.contentType ?? "application/json" },
-          }),
-        }
-      : undefined);
-  } catch (error) {
-    if (request.provider === "ollama") runtimeMayHaveChanged(state, request.baseUrl);
-    throw error;
-  }
+  const response = await watchRuntime(state, request, () => auditedFetch(url, init, metadata, served
+    ? {
+        dispatch: async () => new Response(served.bytes as Uint8Array<ArrayBuffer>, {
+          status: 200,
+          statusText: "OK",
+          headers: { "content-type": served.line.contentType ?? "application/json" },
+        }),
+      }
+    : undefined));
   if (!planned) return response;
   const candidate: Candidate = {
     state,
@@ -1067,8 +1127,12 @@ async function settle(candidate: Candidate) {
 }
 
 function failureCode(error: unknown) {
-  const message = error instanceof Error ? error.message : "";
-  return message.match(/^[A-Z][A-Z0-9_:]*/u)?.[0] ?? "UNKNOWN";
+  try {
+    const message: unknown = error instanceof Error ? error.message : "";
+    return typeof message === "string" ? message.match(/^[A-Z][A-Z0-9_:]*/u)?.[0] ?? "UNKNOWN" : "UNKNOWN";
+  } catch {
+    return "UNKNOWN";
+  }
 }
 
 /**

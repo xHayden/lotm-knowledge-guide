@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -100,5 +100,23 @@ describe("per-chapter memo scope", () => {
 
   it("is a plain call without a lineage", async () => {
     await expect(runChapterWithModelCallMemo(null, async () => "ran")).resolves.toBe("ran");
+  });
+});
+
+/**
+ * Structural: `ingestChapterRange` needs a database, and under Vitest the memo
+ * stays off without an explicit store, so no behavioral test reaches this
+ * call site. Pin it: every chapter runs inside its audit context under the
+ * lineage memo derived once for the range.
+ */
+describe("ingestChapterRange wiring", () => {
+  it("runs each chapter under the lineage memo, inside the chapter's audit context", () => {
+    const source = readFileSync(new URL("./ingest.ts", import.meta.url), "utf8");
+    const body = source.slice(source.indexOf("export async function ingestChapterRange("));
+    const lineage = /const (\w+) = await modelCallMemoLineage\(db, config\.DATABASE_URL, book\.id\);/u.exec(body);
+    expect(lineage).not.toBeNull();
+    const chapterScope = /await auditScope\(\{ context: \{[^}]*\bchapter,[^}]*\} \}, \(\) => runChapterWithModelCallMemo\((\w+), /u
+      .exec(body.replace(/\s+/gu, " "));
+    expect(chapterScope?.[1]).toBe(lineage?.[1]);
   });
 });

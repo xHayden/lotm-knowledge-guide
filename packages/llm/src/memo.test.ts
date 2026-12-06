@@ -26,6 +26,7 @@ import {
   modelCallMemoRoot,
   modelAnswerFingerprint,
   modelCallMemoScope,
+  ollamaListenerPort,
   ollamaServerSettings,
   parseModelCallMemoInherit,
   parseProcessEnvironmentListing,
@@ -278,6 +279,24 @@ describe("memo key", () => {
       .toEqual({ settings: null, settingsSource: "unknown", server: null });
   });
 
+  it("ignores the environment of a listener that is not an Ollama server", () => {
+    const tunnel = { executable: "/usr/bin/ssh", environment: { PATH: "/bin", HOME: "/h" } };
+    expect(ollamaServerSettings({ process: tunnel, declared: "OLLAMA_CONTEXT_LENGTH=8192" })).toEqual({
+      settings: { OLLAMA_CONTEXT_LENGTH: "8192" }, settingsSource: "declared", server: null, ignoredListener: "/usr/bin/ssh",
+    });
+    expect(ollamaServerSettings({ process: { ...tunnel, executable: "/usr/local/bin/socat" } })).toEqual({
+      settings: null, settingsSource: "unknown", server: null, ignoredListener: "/usr/local/bin/socat",
+    });
+    expect(ollamaServerSettings({ process: { ...tunnel, executable: "/opt/ollama/bin/ollama" } }))
+      .toMatchObject({ settings: {}, settingsSource: "process_environment", server: "/opt/ollama/bin/ollama" });
+  });
+
+  it("looks for the listener on the base URL's port, else the scheme's default", () => {
+    expect(ollamaListenerPort("http://127.0.0.1:11434")).toBe("11434");
+    expect(ollamaListenerPort("http://localhost")).toBe("80");
+    expect(ollamaListenerPort("https://localhost/")).toBe("443");
+  });
+
   it("reads a process environment listing only when the environment is visible", () => {
     expect(parseProcessEnvironmentListing("/test/bin/ollama serve OLLAMA_MODELS=/m OLLAMA_KV_CACHE_TYPE=q8_0 HOME=/h\n"))
       .toEqual({ OLLAMA_MODELS: "/m", OLLAMA_KV_CACHE_TYPE: "q8_0", HOME: "/h" });
@@ -528,37 +547,68 @@ describe("key coverage at the transport", () => {
 });
 
 describe("runtime probe", () => {
-  it("probes once per process across chapter scopes", async () => {
+  const question = (content: string) => structuredChat(ollama, answerSchema, [{ role: "user", content }],
+    { maxRetries: 0, maxRepairs: 0, think: false });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("reads the runtime once per chapter scope, so a restart between chapters is seen", async () => {
     const probe = vi.fn(probeOf());
-    scriptedFetch([chatReply('{"result":"amber"}'), chatReply('{"result":"amber"}')]);
-    await inProcess(() => askOnce(), { probe, chapter: 7 });
-    await inProcess(() => askOnce(), { probe, chapter: 8 });
+    scriptedFetch([chatReply('{"result":"amber"}'), chatReply('{"result":"plum"}')]);
+    await inProcess(async () => {
+      await askOnce();
+      await question("A second invented question.");
+    }, { probe });
     expect(probe).toHaveBeenCalledOnce();
+    // The server restarted with another setting while no chapter was open.
+    probe.mockImplementation(probeOf({ settings: { OLLAMA_NUM_PARALLEL: "4" } }));
+    const live = scriptedFetch([chatReply('{"result":"teal"}')]);
+    await expect(inProcess(() => askOnce(), { probe })).resolves.toEqual({ result: "teal" });
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(live.fn).toHaveBeenCalledOnce();
   });
 
-  it("bounds the first probe and never waits on a later one", async () => {
-    const probe = vi.fn<OllamaRuntimeProbe>(() => new Promise(() => undefined));
-    scriptedFetch([chatReply('{"result":"amber"}'), chatReply('{"result":"amber"}')]);
-    const started = Date.now();
-    await inProcess(() => askOnce(), { probe, probeTimeoutMs: 50 });
-    await inProcess(() => askOnce(), { probe, probeTimeoutMs: 50 });
-    expect(Date.now() - started).toBeLessThan(1_000);
+  it("shares one probe among a chapter's concurrent first requests", async () => {
+    let finish!: (value: OllamaRuntimeReport) => void;
+    const probe = vi.fn<OllamaRuntimeProbe>(() => new Promise((resolve) => { finish = resolve; }));
+    scriptedFetch(Array.from({ length: 3 }, () => chatReply('{"result":"amber"}')));
+    await inProcess(async () => {
+      const wave = Promise.all(["One", "Two", "Three"].map((word) => question(`${word} invented question.`)));
+      await settle();
+      finish(report());
+      await wave;
+    }, { probe });
     expect(probe).toHaveBeenCalledOnce();
-    expect(store.readScope(namespaceA, scope7)).toEqual([]);
+    expect(answers()).toHaveLength(3);
+  });
+
+  it("bounds the first wait and never waits again in the same chapter", async () => {
+    const probe = vi.fn<OllamaRuntimeProbe>(() => new Promise(() => undefined));
+    scriptedFetch(Array.from({ length: 4 }, () => chatReply('{"result":"amber"}')));
+    const started = Date.now();
+    await inProcess(async () => {
+      for (const word of ["One", "Two", "Three", "Four"]) await question(`${word} invented question.`);
+    }, { probe, probeTimeoutMs: 400 });
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeGreaterThanOrEqual(350);
+    expect(elapsed).toBeLessThan(1_200);
+    expect(probe).toHaveBeenCalledOnce();
+    expect(answers()).toEqual([]);
   });
 
   it("caches a failed probe and retries it later only in the background", async () => {
     let clock = 0;
     const probe = vi.fn<OllamaRuntimeProbe>(async () => { throw new Error("offline"); });
     scriptedFetch(Array.from({ length: 3 }, () => chatReply('{"result":"amber"}')));
-    await inProcess(() => askOnce(), { probe, now: () => clock });
-    await inProcess(() => askOnce(), { probe, now: () => clock });
-    expect(probe).toHaveBeenCalledOnce();
-    clock = 61_000;
-    probe.mockImplementation(() => new Promise(() => undefined));
-    const started = Date.now();
-    await inProcess(() => askOnce(), { probe, now: () => clock });
-    expect(Date.now() - started).toBeLessThan(1_000);
+    await inProcess(async () => {
+      await question("One invented question.");
+      await question("Two invented question.");
+      expect(probe).toHaveBeenCalledOnce();
+      clock = 61_000;
+      probe.mockImplementation(() => new Promise(() => undefined));
+      const started = Date.now();
+      await question("Three invented question.");
+      expect(Date.now() - started).toBeLessThan(1_000);
+    }, { probe, now: () => clock });
     expect(probe).toHaveBeenCalledTimes(2);
     expect(store.readScope(namespaceA, scope7)).toEqual([]);
   });
@@ -568,8 +618,6 @@ describe("runtime probe", () => {
     const probe = vi.fn<OllamaRuntimeProbe>(async () => report())
       .mockImplementationOnce(async () => report())
       .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    const other = (content: string) => structuredChat(ollama, answerSchema, [{ role: "user", content }],
-      { maxRetries: 0, maxRepairs: 0, think: false });
     scriptedFetch([
       chatReply('{"result":"amber"}'),
       new TypeError("fetch failed"),
@@ -578,16 +626,76 @@ describe("runtime probe", () => {
     ]);
     await inProcess(async () => {
       await askOnce();
-      await expect(other("A second invented question.")).rejects.toThrow(/NETWORK_FAILURE/u);
+      await expect(question("A second invented question.")).rejects.toThrow(/NETWORK_FAILURE/u);
       expect(probe).toHaveBeenCalledTimes(2);
       // While the server's identity is being re-read, requests go live unkeyed.
-      await other("A third invented question.");
+      await question("A third invented question.");
       expect(answers()).toHaveLength(1);
       finish(report());
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await other("A fourth invented question.");
+      await settle();
+      await question("A fourth invented question.");
     }, { probe });
     expect(answers()).toHaveLength(2);
+  });
+
+  it("discards a reading that started before a later transport failure", async () => {
+    scriptedFetch([chatReply('{"result":"amber"}')]);
+    await inProcess(() => askOnce());
+    let stale!: (value: OllamaRuntimeReport) => void;
+    const restarted = report({ settings: { OLLAMA_NUM_PARALLEL: "4" } });
+    const probe = vi.fn<OllamaRuntimeProbe>()
+      .mockImplementationOnce(async () => report())
+      .mockImplementationOnce(() => new Promise((resolve) => { stale = resolve; }))
+      .mockImplementation(async () => restarted);
+    const live = scriptedFetch([
+      chatReply('{"result":"x"}'),
+      new TypeError("fetch failed"),
+      new TypeError("fetch failed"),
+      chatReply('{"result":"teal"}'),
+    ]);
+    const answer = await inProcess(async () => {
+      await question("Question B, invented.");
+      await expect(question("Question C, invented.")).rejects.toThrow(/NETWORK_FAILURE/u);
+      // The server restarts with another setting; the next failure follows it.
+      await expect(question("Question D, invented.")).rejects.toThrow(/NETWORK_FAILURE/u);
+      stale(report()); // the reading taken before the restart lands late
+      await settle();
+      return askOnce();
+    }, { probe });
+    expect(probe).toHaveBeenCalledTimes(3);
+    expect(live.fn).toHaveBeenCalledTimes(4);
+    expect(answer).toEqual({ result: "teal" });
+  });
+
+  it("never runs two probes at once, even after the bounded wait gave up", async () => {
+    let running = 0;
+    let peak = 0;
+    const probe = vi.fn<OllamaRuntimeProbe>(() => {
+      running += 1;
+      peak = Math.max(peak, running);
+      return new Promise((resolve) => setTimeout(() => { running -= 1; resolve(report()); }, 150));
+    });
+    scriptedFetch([new TypeError("fetch failed"), chatReply('{"result":"amber"}')]);
+    await inProcess(async () => {
+      await expect(question("Question B, invented.")).rejects.toThrow(/NETWORK_FAILURE/u);
+      await question("Question C, invented.");
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }, { probe, probeTimeoutMs: 20 });
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(peak).toBe(1);
+  });
+
+  it("re-reads the runtime after a transport failure of a request it cannot key", async () => {
+    const probe = vi.fn(probeOf());
+    const request = { provider: "ollama" as const, baseUrl: "http://ollama.invalid", model: "test-model" };
+    scriptedFetch([chatReply('{"result":"amber"}'), new TypeError("fetch failed")]);
+    await inProcess(async () => {
+      await askOnce();
+      await expect(memoizedModelFetch("http://ollama.invalid/api/chat", { method: "POST" }, request))
+        .rejects.toThrow();
+      await settle();
+    }, { probe });
+    expect(probe).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -606,6 +714,44 @@ describe("chapter failure", () => {
     const resumed = scriptedFetch([]);
     await expect(inProcess(() => askOnce())).resolves.toEqual({ result: "teal" });
     expect(resumed.fn).not.toHaveBeenCalled();
+  });
+
+  it("bars a failed chapter's earlier answers even when it keyed no request", async () => {
+    const offline: OllamaRuntimeProbe = async () => { throw new Error("offline"); };
+    const barred = () => store.readScope(namespaceA, scope7).at(-1)?.type === "invalidate";
+    const record = async () => {
+      scriptedFetch([chatReply('{"result":"amber"}')]);
+      await inProcess(() => askOnce());
+      expect(barred()).toBe(false);
+    };
+    // Opened inside the chapter, as ingestion does, and failing before any request.
+    await record();
+    await expect(auditScope({ context: { chapter: 7 } }, () =>
+      modelCallMemoScope({ namespace: namespaceA, mode: "serve", store, probe: offline }, async () => {
+        throw new Error("TEST_PUBLICATION_INVARIANT");
+      }))).rejects.toThrow("TEST_PUBLICATION_INVARIANT");
+    expect(barred()).toBe(true);
+    // A request that went live unkeyed because the runtime was unreadable.
+    await record();
+    scriptedFetch([chatReply('{"result":"teal"}')]);
+    await expect(inProcess(async () => {
+      await askOnce();
+      throw new Error("TEST_PUBLICATION_INVARIANT");
+    }, { probe: offline })).rejects.toThrow("TEST_PUBLICATION_INVARIANT");
+    expect(barred()).toBe(true);
+    const live = scriptedFetch([chatReply('{"result":"plum"}')]);
+    await expect(inProcess(() => askOnce())).resolves.toEqual({ result: "plum" });
+    expect(live.fn).toHaveBeenCalledOnce();
+  });
+
+  it("rethrows the chapter's own error when the retention check fails", async () => {
+    scriptedFetch([chatReply('{"result":"amber"}')]);
+    await expect(inProcess(async () => {
+      await askOnce();
+      throw new Error("TEST_PUBLICATION_INVARIANT");
+    }, { retainOnFailure: () => { throw new Error("TEST_CHECK_BROKEN"); } }))
+      .rejects.toThrow("TEST_PUBLICATION_INVARIANT");
+    expect(store.readScope(namespaceA, scope7).at(-1)).toMatchObject({ type: "invalidate" });
   });
 
   it("keeps answers after a failure its owner retains", async () => {
@@ -855,8 +1001,8 @@ describe("decision-trail records", { timeout: 60_000 }, () => {
     const records = trailRecords(trail);
     const requests = records.filter((record) => record.type === "request").map((record) => record.payload.memo);
     expect(requests).toEqual([
-      expect.objectContaining({ mode: "shadow", lookup: "miss", slot: 0, oldCacheKey: "old-key-1" }),
-      expect.objectContaining({ mode: "shadow", lookup: "hit", source: namespaceA, oldCacheKey: "old-key-1" }),
+      expect.objectContaining({ mode: "shadow", lookup: "miss", served: false, slot: 0, oldCacheKey: "old-key-1" }),
+      expect.objectContaining({ mode: "shadow", lookup: "hit", served: false, source: namespaceA, oldCacheKey: "old-key-1" }),
     ]);
     const memo = records.filter((record) => record.type === "model_call_memo").map((record) => record.payload);
     expect(memo).toEqual(expect.arrayContaining([
@@ -873,7 +1019,7 @@ describe("decision-trail records", { timeout: 60_000 }, () => {
     await inProcess(() => askOnce(), { audit: trail });
     const records = trailRecords(trail);
     expect(records.find((record) => record.type === "request")?.payload.memo)
-      .toEqual(expect.objectContaining({ mode: "serve", lookup: "hit" }));
+      .toEqual(expect.objectContaining({ mode: "serve", lookup: "hit", served: true }));
     const response = records.find((record) => record.type === "response")?.payload;
     expect(response).toEqual(expect.objectContaining({ status: 200, complete: true }));
     expect(response.raw.hash).toBe(answers()[0]!.hash);
