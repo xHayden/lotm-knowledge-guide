@@ -627,10 +627,11 @@ trace records:
   the accepted output and every invalid attempt.
 
 The prompt version, model, settings and module fingerprints are part of the
-cache key and the publication provenance. Known gap: the standing joint gate
-replays per-referent resolver requests, which this arm does not make, so it
-does not validate this arm. Validation is the offline battery in the design
-document plus closed-loop scratch-database runs.
+cache key and the publication provenance. `.replay-joint-gate.mjs` replays
+per-referent resolver requests, which this arm does not make, so it does not
+validate this arm. The arm's standing gate is `.replay-batched-gate.mjs` (see
+"Batched joint gate" below); closed-loop scratch-database runs cover what it
+does not.
 
 Window replays rebuild requests from a frozen chapter
 (`pnpm audit:identity-batched freeze`). The freezer loads each referent's
@@ -769,6 +770,157 @@ was off. The verdicts are cached under
 `.data/identity-meaning-reference-cache/`. With the flag off, the
 heading-collision request and `identity-review.ts` are byte-identical to
 `12b7091`, so neither cache key changes.
+
+##### Batched joint gate (`.replay-batched-gate.mjs`)
+
+The standing gate for `IDENTITY_BATCHED_WINDOWS=1`. Run it before any run or
+default change that depends on this arm's layered flags, and converge it
+first. Its fixture holds frozen chapters, recorded outputs and labels from
+closed-loop runs e, f and g (Chapters 1–8, inkling). That is copyrighted text
+and private traces, so it lives in the ignored
+`.data/replay-fixtures/batched-joint-gate/`, with its own README, provenance
+and backups.
+
+A unit is one production request, rebuilt by the checkout under test from
+frozen inputs, with production's prompts, key order, schema, options and seed:
+
+- **Window unit:** one identity window through `requestBatchedWindow`, with the
+  frozen chapter input and production's recorded accepted answers of the
+  earlier windows as history.
+- **Collision unit:** one heading-collision request over the chapter's recorded
+  window decisions and named components. There are three kinds:
+  - production's own selection and verdict application (`routeIdentityPairs`,
+    run g);
+  - the pairs the selection set aside as `distinguished`, asked as a synthetic
+    control request that production never sends;
+  - frozen pair lists from the v2 replay of run e (e1efc74).
+
+`live` sends each request to local Ollama and scores the model's decision. The
+gate never passes by comparing against recorded requests.
+
+The configuration is `IDENTITY_BATCHED_WINDOWS=1`, `COMPONENT_KIND_REVIEW=0`
+and `OLLAMA_EXTRACTION_MODEL` = `--model` (default
+`inkling-2-mini:26b-a5b-nvfp4`), plus `--env`. Every other flag stays at its
+code default. Shell `IDENTITY_*` and `COMPONENT_KIND_*` variables are
+dropped. A Gateway transport, or the meaning-reference review switched on, is
+refused.
+
+Commands, from `packages/ingest` (`G=../../.replay-batched-gate.mjs`):
+
+- `node --import tsx $G prepare` rebuilds the fixture's recorded state from
+  the private trail.
+- `node --import tsx $G dry [--env K=V,...] [--model M]` checks, per unit:
+  - fidelity;
+  - whether the configuration changes the bytes against the default;
+  - label leaks;
+  - the recorded outcomes;
+  - the measured cost.
+
+  A fidelity `NO` or a label leak exits non-zero.
+- `live --set dev --runs 3 --out NAME` sends the requests. It runs only under
+  the GPU job runner (`GPU_LOCK_HELD=1`) and resumes the same `--out`. A
+  `--env` run also runs the default on the same units unless `--no-baseline`
+  is given.
+
+`prepare` and `dry` make no model or database call.
+
+**Fidelity.** For each unit, the run's own recorded configuration
+(`runs.json`) must rebuild the bytes production recorded:
+
+- `ok`: the wire bytes are equal.
+- `known`: the request hash is equal, and the wire differs only by a declared
+  code constant (run e Chapters 1–7: `num_predict` 8192 to 16384).
+- `synthetic`: a control request production never sent.
+- `NO`: drift. Do not trust the unit until it is explained.
+
+At `371de54`:
+
+- run e windows: 7 `ok`, 37 `known`;
+- run f windows: 44 of 44 `ok`;
+- run g windows: 44 of 44 `ok`;
+- run g's heading-collision selection: equal in 8 of 8 chapters, with
+  byte-equal wire in all 6 chapters that sent a request.
+
+**Recorded requests are labels, not answers.** The current default sends
+bytes no production run sent in 30 of 49 window units (27 run e, 3 run f).
+Each difference is a named code change: the `decided` request shape
+(59c25b3), the `mustCompare` cap (9d7a0f6) and the output ceiling (050da0e).
+A private proof rewrites each recorded wire body with those three changes,
+written independently of the builder. The result is byte-equal to the current
+default in 30 of 30 units. For these units, production's recorded output
+answered a different request. It remains the label source, and the verdict is
+the live answer.
+
+**Scoring.**
+
+- A unit runs at least 3 times; fewer is refused. A target passes only when
+  every run passes.
+- Scoring is at entity level:
+  - **Window target:** the union-find of production's accepted earlier
+    decisions and the answer's `same` rows. The target passes through any
+    handle of its entity (`expectAny`, `mustNot`, `dk`).
+  - **Collision target:** the partition after production's verdict
+    application. `apart` also requires the model's own verdict on the pair not
+    to be `same`.
+- Roles:
+  - **Control:** a recorded correct outcome that must hold.
+  - **Failure:** a recorded wrong outcome that should flip. It is reported,
+    not required.
+  - **Diagnostic:** recorded only.
+- The gate passes when no control breaks (apart from those marked
+  `knownFailing`) and no attempt errors.
+- The first request of every attempt must equal the `dry`-built bytes. Repair
+  turns and transport retries follow as production sends them.
+- Every call records the model name, the Ollama version and the exact weights
+  digest from `/api/tags`. A changed digest refuses the rest of the run.
+- Case IDs, notes and roles never enter a request, and `dry` checks every
+  built body for them.
+- Repeats are consecutive, so repeats 2 and 3 reuse the warm prefix.
+
+**Sets.** Dev chapters are 3, 4, 6, 8, 10, 12, 14, 16, 17, 19 and 20. Tune
+on dev only. Held-out chapters are 1, 2, 5, 7, 9, 11, 13, 15 and 18. They run
+only with `--set heldout --confirm-heldout`, for a configuration frozen on
+dev, and are reported separately.
+
+| Set | Units (window + collision) | Failure | Control | Diagnostic |
+| --- | --- | ---: | ---: | ---: |
+| dev | 39 (27 + 12) | 20 | 54 | 7 |
+| held-out | 33 (22 + 11) | 5 | 45 (1 knownFailing) | 19 |
+
+**Cost.** For the default configuration at 3 runs, on AC power:
+
+| Set | Fitted from recorded calls | Upper bound (3 × recorded wall time) |
+| --- | --- | --- |
+| dev | 140–165 GPU-minutes | 239 |
+| held-out | 110–125 GPU-minutes | 133 |
+
+A `--env` arm with a baseline doubles this. The fit uses about 970 prompt and
+65 output tokens per second. It scales run e's full-arm windows by their
+smaller current request.
+
+**Not covered.** Each of these needs its own gate or a closed-loop run:
+
+- Item continuity and the item resolver's five-field contract. The private
+  item-continuity cases belong to `.replay-joint-gate.mjs`, which does not
+  replay this arm, and the batched fixture holds no item-continuity case.
+- Potion/formula/Sequence conflation, and the component-kind potion scope.
+  This arm runs with `COMPONENT_KIND_REVIEW=0`.
+- Chapter 21 rank scope, and every chapter past 8. No batched run is frozen
+  there, although the set lists name them.
+- The per-referent resolver cases of `.replay-joint-gate.mjs` and the
+  Chapter 7 v14 controls. The batched design's Phase 2 asks for them to be
+  re-expressed as windows; that is not done.
+- Naming and heading choice, and the naming controls. Collision units take
+  the recorded naming headings as given.
+- The meaning-reference review.
+- Window card fields (B8). No target fixture exists.
+- Cascades. A unit replays one request on production's recorded earlier
+  answers, so a configuration that changes an earlier window (and so the
+  later history, `mustCompare` or collision selection) is not modelled.
+- The `priorDuplicates` output, kind review, materialization, claims,
+  publication and the reader projection.
+- Models other than inkling. `--model` runs, but the labels and the v8 prompt
+  are validated only on inkling.
 
 #### Component-kind review (`COMPONENT_KIND_REVIEW`, default on)
 

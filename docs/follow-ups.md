@@ -171,10 +171,11 @@ blocks and a higher zstd level, through the same verify-before-replace path.
 *Done when:* a full-run projection measured on real packs is at most 5 GB and
 `--verify` output is unchanged.
 
-**Private tools still read loose files.** Twenty private scripts under
-`.data/` open `blobs/` or `sessions/` directly; nineteen date from December
-5–6. They are `.data/closed-loop-runs/tools/window-repairs.mjs`;
-`gate.mjs` in `.data/replay-fixtures/batched-joint-gate/`; `replay.mjs` in the
+**Private tools still read loose files.** Nineteen private scripts under
+`.data/` open `blobs/` or `sessions/` directly; eighteen date from December
+5–6. (The batched joint gate's former `gate.mjs` is replaced by
+`.replay-batched-gate.mjs`, which reads through `openTrailStore`.) They are
+`.data/closed-loop-runs/tools/window-repairs.mjs`; `replay.mjs` in the
 `naming-continuation`, `naming-shape`, `recall-copies`, `persona-join` and
 `compact-extraction` December 6 fixtures; `offline-fetch.mjs`, `dry.mjs`,
 `predict.mjs`, `score.mjs` and `build-cases.py` in `cr-shape-20261206`, with
@@ -560,7 +561,8 @@ Remaining, smaller targets:
   most of them. It is model-facing and untested.
 - **Identity review with batched windows off, about 830 GPU-hours (proxy).**
   This is another reason to make `IDENTITY_BATCHED_WINDOWS` the default once
-  the joint gate passes.
+  the batched joint gate (`.replay-batched-gate.mjs`) passes and its coverage
+  gaps are closed.
 - **Replay controls.** Different objects share an opaque value in 316 of 459
   naming requests. Any strip must use them as controls, because removing a
   value can also remove a false equality cue.
