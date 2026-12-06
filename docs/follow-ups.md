@@ -315,6 +315,37 @@ synthetic copies, and the largest term is fixed with the same byte proof.
   affected chapter onward when a retraction, reviewed duplicate or digest
   changes. This removes read-time scaling and the snapshot rebuild of
   never-snapshotted pages.
-- **launchd job runner.** One job directory, the existing `lockf` GPU lock,
-  and a `pmset -g ps` mains-power check, replacing the pid-chained queue
-  scripts.
+- **launchd job runner.** Built as `scripts/gpu-jobs.mjs` (see the pipeline
+  map). The plist is an example only; it is not installed.
+- **Message-boundary restore points, rechecked.** An audit of run f's
+  requests (December 6) found prompts under 2,048 tokens never reuse a cached
+  prefix. Re-prefilled system prompts cost about 173 GPU-hours per book;
+  naming and editorial calls had 0 cached tokens. A private build of the PR
+  is being prepared for the 40-request check above.
+
+## Opaque values in model requests (audited December 6)
+
+An audit of every chat request in run f, Chapters 1–8, found opaque IDs and
+hashes are 22% of uncached prompt tokens, about 245 GPU-hours per book. No
+output in that sample reproduced an opaque value. Naming (142 GPU-hours) and
+component review (89) are covered by the naming-shape and cr-shape branches.
+All of their fields come from one card projection in `identity-context.ts`.
+
+Remaining, smaller targets:
+- **Editorial planner and writer, about 14.5 GPU-hours.** `claims[].id` and
+  `entityId` can go, because both stages answer by index.
+  - `currentClaimIds[]` carries a current-chapter signal. It needs a
+    per-claim flag or an index list, and a replay.
+- **`gapId`, about 9.5 GPU-hours, mostly decode.** A composite
+  `referent-gap:bN:start:end` value the model echoes as an enum. Code could map
+  a short `gN` handle back to it. This changes the output enum and the
+  demonstrations, so it needs a replay.
+- **Plain JSON key names, about 232 GPU-hours.** Repeated keys on every card
+  (naming 90, component review 74). A header-once table layout would remove
+  most of them. It is model-facing and untested.
+- **Identity review with batched windows off, about 830 GPU-hours (proxy).**
+  This is another reason to make `IDENTITY_BATCHED_WINDOWS` the default once
+  the joint gate passes.
+- **Replay controls.** Different objects share an opaque value in 316 of 459
+  naming requests. Any strip must use them as controls, because removing a
+  value can also remove a false equality cue.
