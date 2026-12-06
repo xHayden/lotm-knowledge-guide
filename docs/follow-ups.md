@@ -637,7 +637,18 @@ cover all three shapes.
   grammar.
 - **Measured.** Luna left 110 of 2,922 recall gaps unresolved, in 14 of 72
   calls. Two of those calls returned an entirely empty answer for 48 gaps.
-  Inkling production left 0 of 2,931 unresolved, in runs e, f and g.
+  Inkling production left 0 of 977 unresolved. That is the distinct count:
+  runs e, f and g share byte-identical recall requests and answers, served
+  from one cache. The c107ff2 commit message's "0 of 2,931" counts the same
+  answers three times.
+- **Why inkling cannot fall short.** Ollama enforces the response format,
+  which requires exactly one resolution per gap and an ID from the supplied
+  list, as a decoding grammar. Over 3,771 formatted inkling responses in runs
+  e and f, none was invalid JSON, had a wrong count or used an out-of-list
+  value. Gap IDs are not required to be unique, so a repeated ID remains the
+  one possible silent shortfall. It never occurred. gemma4 MLX models do not
+  enforce the format: 31B returned non-JSON in 2 of 14 recall calls, and
+  September 26B answers left gaps unresolved.
 - **Effect.** Luna screens can fail for a reason production never has. The
   tolerant parse accepts the shortfall without a repair, and the recall
   checkpoint now records it (`gapResolutionAccounting`).
@@ -647,5 +658,12 @@ cover all three shapes.
     completeness check.
 - **Until then.** Read unresolved counts in a Luna screen as screen noise,
   not as evidence about the arm.
+- **If a format-unenforcing model becomes the extraction path** (a Gateway
+  model or a gemma4 MLX model), add a repair, not a retry. Resending an
+  identical recall request returned identical content every time. Wire
+  `gapResolutionIdsAreComplete` into `structuredChat`'s `validateOutput`,
+  with repair feedback naming the missing or repeated IDs. Put it behind a
+  default-on flag, and replay the recorded Luna empty answers and the gemma
+  bad-ID answers, with complete answers as controls.
 - **Done when.** Gateway structured requests either send `strict` or route
   a shortfall to the repair turn, and a test pins that.
