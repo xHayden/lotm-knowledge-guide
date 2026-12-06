@@ -90,8 +90,14 @@ export async function auditTrainingData(directory: string) {
     if (record.parentId && ["operation_succeeded", "operation_failed"].includes(record.type)) outcomes.set(record.parentId, record.type);
   }
   const candidates: TrainingCandidate[] = [];
+  let memoServedRequests = 0;
   for (const verified of verification.requests) {
     const record = records.get(verified.id)!;
+    // A memo-served response copies an earlier session's sample; it is not a new one.
+    if (object.safeParse(record.value.memo).data?.served === true) {
+      memoServedRequests += 1;
+      continue;
+    }
     const body = record.value.body;
     if (!verified.exactBody || typeof body !== "string") continue;
     let request: z.infer<typeof requestSchema>;
@@ -124,7 +130,7 @@ export async function auditTrainingData(directory: string) {
   const counts = (key: "operation" | "representation" | "operationOutcome") => Object.fromEntries(
     [...new Set(candidates.map(c => c[key]))].sort().map(value => [value, candidates.filter(c => c[key] === value).length]));
   return { format: "lotm-training-inventory-v1", verification: { ...verification, requests: undefined },
-    summary: { transportRequests: verification.requests.length, chatCandidates: candidates.length,
+    summary: { transportRequests: verification.requests.length, memoServedRequests, chatCandidates: candidates.length,
       uniqueStates: new Set(candidates.map(c => c.stateHash)).size,
       uniqueAssistantMessages: new Set(candidates.flatMap(c => c.assistantHash ? [c.assistantHash] : [])).size,
       mechanicallyFlagged: candidates.filter(c => c.reasons.length).length,
@@ -135,5 +141,6 @@ export async function auditTrainingData(directory: string) {
       "State hashes group exact repeated inputs, not paraphrases, shared entities, or all leakage risks.",
       "Payload grouping does not establish equal effective inputs across runtime templates or context limits; original wire hashes remain separate.",
       "No train/test split is assigned. Keep related trajectories, repairs, and counterfactuals together.",
-      "Non-chat requests are excluded; unsupported chat response representations remain flagged, and bundle coverage gaps stay explicit."], candidates };
+      "Non-chat requests are excluded; unsupported chat response representations remain flagged, and bundle coverage gaps stay explicit.",
+      "Responses the model-call memo served are excluded; the original sample is in the session that generated it."], candidates };
 }

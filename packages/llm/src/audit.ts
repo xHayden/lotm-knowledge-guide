@@ -5,8 +5,13 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, re
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readTrailBlob } from "./trail-store.mjs";
 
-/** Private observation only. Never used as publication, cache, or retry authority. */
+/**
+ * Private observation only. Records are never publication, cache, or retry
+ * authority. The content-addressed blob store is shared with the model-call
+ * memo (`memo.ts`), whose own index is the only authority for serving bytes.
+ */
 export const modelAuditRoot = fileURLToPath(new URL("../../../.data/model-audit/", import.meta.url));
 export const auditFormat = "lotm-decision-trail-v1";
 export type AuditContext = {
@@ -120,6 +125,34 @@ function rawBlob(directory: string, bytes: string | Uint8Array) {
   return { hash, bytes: Buffer.byteLength(bytes) };
 }
 
+/**
+ * The one reader and writer of content-addressed bytes outside the trail's own
+ * records. Trail packing replaces these two functions with its pack-aware
+ * accessor; callers never open blob files themselves.
+ */
+export function writeAuditBlob(bytes: Uint8Array, directory = settings().directory) {
+  mkdirSync(join(directory, "blobs"), { recursive: true, mode: 0o700 });
+  return rawBlob(directory, bytes);
+}
+
+/**
+ * The bytes of `blobs/<hash>`, loose or sealed into a trail pack, only when
+ * their SHA-256 is `hash`; null otherwise. The model-call memo reads response
+ * bytes through this, so a packed chapter's answers stay servable.
+ */
+export function readAuditBlob(hash: string, directory = settings().directory): Uint8Array | null {
+  return readTrailBlob(hash, directory);
+}
+
+/** The chapter of the current asynchronous scope, whether or not capture is enabled. */
+export function currentAuditChapter() {
+  return scopes.getStore()?.context?.chapter;
+}
+
+export function currentAuditSessionId() {
+  return settings().sessionId;
+}
+
 function initialize(scope: ReturnType<typeof settings>) {
   const session = join(scope.directory, "sessions", scope.sessionId);
   if (!initialized.has(session)) {
@@ -206,10 +239,16 @@ export function auditConfiguration(config: Record<string, unknown>) {
   ));
 }
 
-/** Capture the actual ordered wire body; headers and URL credentials are deliberately excluded. */
-export async function auditedFetch(url: string | URL | Request, init?: RequestInit, metadata: Record<string, unknown> = {}): Promise<Response> {
+/**
+ * Capture the actual ordered wire body; headers and URL credentials are deliberately excluded.
+ * `transport.dispatch` lets the model-call memo answer from stored bytes; the
+ * request and the served response are recorded exactly like a network call.
+ */
+export async function auditedFetch(url: string | URL | Request, init?: RequestInit, metadata: Record<string, unknown> = {},
+  transport: { dispatch?: (url: string | URL | Request, init?: RequestInit) => Promise<Response> } = {}): Promise<Response> {
+  const dispatch = transport.dispatch ?? ((target: string | URL | Request, request?: RequestInit) => fetch(target, request));
   const scope = settings();
-  if (!scope.enabled) return fetch(url, init);
+  if (!scope.enabled) return dispatch(url, init);
   // Current transports pass serialized JSON bodies. Do not consume/rewrite an unfamiliar body.
   const body = typeof init?.body === "string" ? init.body : undefined;
   const target = new URL(url instanceof Request ? url.url : url);
@@ -217,7 +256,7 @@ export async function auditedFetch(url: string | URL | Request, init?: RequestIn
     endpoint: `${target.origin}${target.pathname}`, body: body ?? null,
     bodyCoverage: body === undefined ? "unavailable" : "exact_utf8", bodyHash: body === undefined ? null : auditHash(body) });
   let response: Response;
-  try { response = await fetch(url, init); } catch (error) {
+  try { response = await dispatch(url, init); } catch (error) {
     auditRecord("request_failed", { requestId, error: privateAuditError(error) });
     throw error;
   }
@@ -278,8 +317,20 @@ export async function auditedFetch(url: string | URL | Request, init?: RequestIn
 }
 
 const responseCaptures = new WeakMap<Response, { pending: Promise<void>; cancel: () => Promise<void> }>();
+const interruptHandlers = new WeakMap<Response, Array<() => Promise<void>>>();
+
+/** Other readers of `response` (the model-call memo) stop when its caller abandons it. */
+export function onResponseInterrupted(response: Response, cancel: () => Promise<void>) {
+  const handlers = interruptHandlers.get(response);
+  if (handlers) handlers.push(cancel);
+  else interruptHandlers.set(response, [cancel]);
+}
+
 export async function finishResponseAudit(response: Response, interrupted = false) {
   const capture = responseCaptures.get(response);
-  if (interrupted) await capture?.cancel();
+  if (interrupted) {
+    await capture?.cancel();
+    for (const cancel of interruptHandlers.get(response) ?? []) await cancel().catch(() => undefined);
+  }
   await capture?.pending;
 }

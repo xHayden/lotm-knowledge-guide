@@ -33,6 +33,25 @@ stored once. This is observation, not another semantic review or database.
   structural cleanup snapshots and diagnostics, and the
   publication plan's candidate → claim/entity/evidence mappings. A separate
   event follows transaction commit; a plan alone is not proof of publication.
+- Model-call memo observations (see the
+  [pipeline map](./pipeline.md#model-call-memo-staged-rollout)). A request
+  record made inside a memo scope carries `memo` metadata: mode, namespace,
+  chapter scope, slot, key, `hit`/`miss` (or `runtime_unavailable`), whether
+  it was `served`, `refused: "settings_unknown"` for a hit that could not be
+  served, the source namespace and session of a hit, and the enclosing old
+  stage-cache key. A served hit is recorded as a request and a complete HTTP
+  200 response whose raw bytes are the stored answer; spend and training
+  inventories exclude it. `model_call_memo_scope` (inside the chapter context)
+  and `model_call_memo_runtime` record the namespace and each chapter's probed
+  Ollama identity: version, model digests, server executable, settings and
+  their source, and an `ignoredListener` that is not an Ollama server. A
+  runtime record with a `status` marks a probe that was `unavailable`, a first
+  wait that hit its `timeout`, or a reading `superseded` by a later transport
+  failure. `model_call_memo` records `old_cache_hit`, `would_hit_compared`
+  (with `identicalAnswer`, comparing content, tool calls and finish reason,
+  including assembled SSE streams), `failure_recorded`, `unframed_not_stored`,
+  `served_then_rejected`, `served_in_failed_attempt`, `scope_invalidated` and
+  `not_stored_after_invalidation`.
 - Chapter source blocks, the site-chrome blocks import dropped
   (`source_site_chrome`; see [Source import](./pipeline.md#1-source-import)),
   stored provenance version IDs, safe configuration
@@ -134,14 +153,13 @@ object. `readTrailBlob(hash, directory)` follows the model-call memo's
 tool that opens `sessions/` or `blobs/` directly must move to the accessor
 before it reads a packed session.
 
-**The model-call memo seam.** The memo (`agent/request-memo`) names response
-blobs by hash and reads them with `readAuditBlob(hash, directory)` in
-`audit.ts`, which opens `blobs/<hash>` directly. Those blobs are the same
-content-addressed bytes as trail `response.raw` blobs, so a seal packs them
-and removes the loose copy. Before or in the same merge as that branch,
-`readAuditBlob` must return `readTrailBlob(hash, directory)`. Otherwise every
-memo entry of a sealed chapter becomes a miss, and the call is paid for again.
-Memo blobs that no trail record references are never packed and stay loose.
+**The model-call memo seam.** The memo names response blobs by hash and
+reads them with `readAuditBlob(hash, directory)` in `audit.ts`, which returns
+`readTrailBlob(hash, directory)`. Those blobs are the same content-addressed
+bytes as trail `response.raw` blobs, so a seal packs them and removes the loose
+copy, and a sealed chapter's memo answers are still served from the pack. Memo
+blobs that no trail record references (written with `MODEL_AUDIT=0`) are never
+packed and stay loose.
 
 **Write order.** The packer writes a temporary file, fsyncs it, renames it,
 fsyncs the directory and registers the pack in the catalog. A fresh reader then
@@ -259,6 +277,14 @@ alongside its recorded source hash when backing up; the captured text alone
 cannot reconstruct that link. This is an input-coverage gap even when every
 model request and source-block hash verifies.
 
+Trail records are never cache authority. The model-call memo shares the
+content-addressed blob store: its own index in `.data/model-call-memo/` decides
+what may be served, and it names response blobs by hash. It reads and writes
+them only through `readAuditBlob`/`writeAuditBlob`; the reader finds loose
+and packed blobs alike. Pruning must keep blobs the memo index references; a
+missing or corrupt blob is a memo miss, not an error. The memo
+writes those blobs even when `MODEL_AUDIT=0`.
+
 Old missing traces cannot be recovered. Existing caches are not invalidated
 merely to fabricate provenance, and a legacy warm hit remains explicitly
 incomplete. Instrumented source files can change existing source-fingerprint
@@ -281,8 +307,8 @@ and complete tool payloads remain sensitive: do not expose these through
 reader routes or upload a full bundle just because a smaller Jev packet was
 approved.
 
-Back up `.data/model-audit/`, relevant private Jev artifacts, and rotated logs
-alongside the database. A database-only backup is not a decision-trail backup.
+Back up `.data/model-audit/`, `.data/model-call-memo/`, relevant private Jev
+artifacts, and rotated logs alongside the database. A database-only backup is not a decision-trail backup.
 There is no automatic pruning or remote backup. This adds disk writes/storage,
 not production model calls or token multipliers. Measure full-run disk growth
 before choosing retention; do not silently truncate evidence to save space.

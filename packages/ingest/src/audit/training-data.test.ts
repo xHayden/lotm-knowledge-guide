@@ -70,4 +70,18 @@ describe("training-data mechanical triage", { timeout: 30_000 }, () => {
     await writeFile(join(out, "blobs", manifest.records[0].content.hash), "tampered");
     await expect(auditTrainingData(out)).rejects.toThrow("CORRUPT");
   });
+  it("does not count a model-call memo's served copy as a new sample", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lotm-training-audit-")); temporary.push(root);
+    const directory = join(root, "archive"), out = join(root, "bundle");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: { role: "assistant", content: '{"choice":"same"}' } }))));
+    const body = JSON.stringify({ model: "fixture", messages: [{ role: "user", content: "invented source" }] });
+    await auditScope({ directory, enabled: true, sessionId: randomUUID(), context: { chapter: 3, book: "fixture" } },
+      () => auditOperation("identity_review", {}, async () => {
+        await (await auditedFetch("http://fixture.invalid/api/chat", { method: "POST", body }, { memo: { served: false } })).text();
+        await (await auditedFetch("http://fixture.invalid/api/chat", { method: "POST", body }, { memo: { served: true } })).text();
+      }));
+    await exportAuditBundle({ directory, out });
+    const report = await auditTrainingData(out);
+    expect(report.summary).toMatchObject({ transportRequests: 2, memoServedRequests: 1, chatCandidates: 1 });
+  });
 });

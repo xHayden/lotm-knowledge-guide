@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { auditScope, auditOperation, auditRecord, auditConfiguration } from "@lotm/llm/audit";
+import { isModelTransportFailure } from "@lotm/llm";
+import {
+  databaseServerLabel,
+  modelCallLineageNamespace,
+  modelCallMemoScope,
+  parseModelCallMemoInherit,
+  parseModelCallMemoMode,
+  type ModelCallMemoScopeOptions,
+} from "@lotm/llm/memo";
 import {
   activeClaimSql,
   artifactDependencies,
@@ -1668,6 +1677,54 @@ export async function publishChapter(input: {
   }
 }
 
+/**
+ * The model-call memo namespace of one run lineage: this database incarnation
+ * (its OID changes on drop/recreate, clone and restore) and book row. A resume
+ * in the same database re-walks recorded answers; a clone, rebuild, another
+ * database or a replay battery never sees them unless
+ * `MODEL_CALL_MEMO_INHERIT` names them. Read-only.
+ */
+export async function modelCallMemoLineage(
+  db: Pick<ReturnType<typeof createDatabase>["db"], "execute">,
+  databaseUrl: string,
+  bookId: string,
+): Promise<ModelCallMemoScopeOptions | null> {
+  if (parseModelCallMemoMode(process.env.MODEL_CALL_MEMO) === "off") return null;
+  const [identity] = Array.from(await db.execute<{ database: string; oid: string }>(sql`
+    select current_database() as database, oid::text as oid
+    from pg_database
+    where datname = current_database()
+  `));
+  if (!identity) throw new Error("INGEST_DATABASE_IDENTITY_UNAVAILABLE");
+  const lineage = {
+    server: databaseServerLabel(databaseUrl),
+    database: identity.database,
+    databaseOid: identity.oid,
+    bookId,
+  };
+  return {
+    namespace: modelCallLineageNamespace(lineage),
+    inherit: parseModelCallMemoInherit(process.env.MODEL_CALL_MEMO_INHERIT),
+    describe: { lineage },
+  };
+}
+
+/**
+ * One chapter's model calls under the lineage memo, inside the chapter's audit
+ * context. Its answers stay usable after a kill or a model transport failure,
+ * the interruptions a resume exists for. Any other chapter failure (exhausted
+ * schema/budget retries, a database or publication invariant, assembly) makes
+ * them unusable, so the relaunch samples the model again, as before the memo.
+ */
+export function runChapterWithModelCallMemo<T>(
+  memo: ModelCallMemoScopeOptions | null,
+  run: () => Promise<T>,
+): Promise<T> {
+  return memo
+    ? modelCallMemoScope({ ...memo, retainOnFailure: isModelTransportFailure }, run)
+    : run();
+}
+
 export async function ingestChapterRange(
   config: IngestionConfig,
   options: RangeOptions,
@@ -1698,6 +1755,7 @@ export async function ingestChapterRange(
     }
 
     const versions = await ensureProvenanceVersions(db, config);
+    const memo = await modelCallMemoLineage(db, config.DATABASE_URL, book.id);
     let chaptersPublished = 0;
     let candidatesAccepted = 0;
 
@@ -1770,7 +1828,7 @@ export async function ingestChapterRange(
       if (!run) throw new Error("INGEST_RUN_CREATE_FAILED");
 
       await auditScope({ context: { book: config.BOOK_SLUG, bookId: book.id, documentId: document.id,
-        chapter, ingestionRunId: run.id } }, () => auditOperation("ingest_chapter", {
+        chapter, ingestionRunId: run.id } }, () => runChapterWithModelCallMemo(memo, () => auditOperation("ingest_chapter", {
           configuration: auditConfiguration(config), source: persistedBlocks, document, versions,
         }, async () => {
       try {
@@ -1842,7 +1900,7 @@ export async function ingestChapterRange(
           .where(stillRunningRun(run.id));
         throw new Error(diagnosticCode, { cause: error });
       }
-      }));
+      })));
     }
 
     return {

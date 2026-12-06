@@ -170,14 +170,6 @@ exports (reader probes of unlisted packs should be scoped to the session); fix
 that before turning packing on by default.
 *Done when:* each tool reads through `openTrailStore` or `readTrailBlob`.
 
-**The model-call memo must read sealed blobs.** `agent/request-memo` reads
-response blobs through `readAuditBlob(hash, directory)` in `audit.ts`, which
-opens `blobs/<hash>` directly. Memo response blobs are trail `response.raw`
-blobs, so a seal packs them, and the memo would miss every sealed chapter and
-pay for those calls again. Merge the two branches together, or make
-`readAuditBlob` delegate first. *Done when:* `readAuditBlob` returns
-`readTrailBlob(hash, directory)` and the memo's tests pass on a sealed archive.
-
 ## Pre-existing, not introduced here
 
 **Migration `20260726035210_backfill_claim_publications` has no snapshot.** A
@@ -300,7 +292,68 @@ serve only that arm and can be dropped.
 *Done when:* growth here is measured at a real later chapter, not the
 synthetic copies, and the largest term is fixed with the same byte proof.
 
+## Model-call memo adoption
+
+**Two caching layers answer model work until the memo is adopted.** The
+request-bytes memo (`@lotm/llm/memo`, December 6) runs in `shadow` by default.
+The older stage caches still answer first. They over-key: a comment edit in a
+fingerprinted module, including `packages/llm/src/index.ts`, makes them cold.
+They also under-key: the Ollama tag, not its weights digest, and no tool
+definitions or tool results. Identity review keys on a candidate-set ID minted
+per Historian call. Do not delete anything below until the memo serves by
+default.
+
+What can then be deleted (line numbers at `agent/request-memo`; verify first):
+
+- `packages/ingest/src/lib/cache.ts` (whole file, 45 lines, including the
+  memo's own shadow hooks) and the stage-cache key blocks at its 7 call sites:
+  `extract.ts:213`, `identity-resolution.ts:922`, `identity-review.ts:1180`,
+  `component-review.ts:1008`, `component-kind-review.ts:384`,
+  `identity-review-naming.ts:143` and `snapshots.ts:1315`. Keep the Jev shadow
+  pilot's cache (`jev-claim-shadow.ts:175`): Jev is outside the memo.
+- The cache-only fingerprints feeding those keys:
+  `extract.ts:153-165`, `identity-resolution.ts:43-44`,
+  `identity-review.ts:1125-1156`, `component-review.ts:1028`,
+  `component-kind-review.ts:507` and `snapshots.ts:77, 2459`. Then
+  `moduleSourceFingerprint`/`compositeModuleSourceFingerprint` in
+  `lib/hash.ts:14-65`, if nothing else uses them. The 9 fingerprints in
+  `ingest.ts` (`ensureModelConfiguration`, about lines 508-540) are model
+  provenance, not cache keys: keep them unless provenance is redesigned.
+- `chatModelIdentity(...).cacheTag` (`packages/llm/src/index.ts:56, 80`) and its
+  8 uses in those key blocks.
+- The caveat comments that exist only because of over-keying:
+  `component-review.ts:356-364` and its siblings in the other review modules.
+- Tests of the old keys: `component-review-cache.test.ts` (228 lines),
+  `component-kind-review-fingerprint.test.ts` (20), and
+  `identity-review-cache-mock.ts` (15) with its 3 imports. Cache-hit
+  assertions inside other stage tests need review, not deletion.
+- The 7 directories `.data/ingest-cache`, `.data/identity-resolution-cache`,
+  `.data/identity-review-cache`, `.data/identity-naming-cache`,
+  `.data/component-review-cache`, `.data/component-kind-review-cache` and
+  `.data/snapshot-cache`. They are orphaned leftovers that no code reads:
+  `identity-heading-collision-cache` and `uv-benchmark-cache`. Archive before
+  deleting: trail cache-origin records point into them.
+
+Two losses to accept or replace first. The memo is per chapter, so an
+editorial request that repeats byte-for-byte in a later chapter goes live again
+(6–10 such old-cache hits in each of runs e, f and g over Chapters 1–8). Old
+caches also served 253–318 cross-lineage hits per run, all identity naming
+(admission and heading) and editorial. Those requests carry row or plan IDs
+that a rebuild re-mints, so a byte-keyed memo with `MODEL_CALL_MEMO_INHERIT`
+would still miss them. It would hit embeddings and some extraction instead.
+Recovering those hits needs stable IDs in requests, not a looser key.
+
+*Done when:* the GPU A/A kill test in the
+[pipeline map](./pipeline.md#model-call-memo-staged-rollout) passes. A shadow
+range of at least 8 chapters must also show that every same-lineage old-cache
+hit is a memo would-hit. Then the default flips to `1` and the list above is
+deleted in one change.
+
 ## Recently closed (context for the next reader)
+
+- The model-call memo reads sealed blobs: `readAuditBlob` returns
+  `readTrailBlob(hash, directory)`, and a memo test serves an answer whose
+  response blob exists only inside a pack.
 
 - Ranking and index visibility no longer read the earliest 1,500 ledger rows:
   `getVisibleReaderEdgeEndpointCounts` counts every visible edge per endpoint

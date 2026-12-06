@@ -38,6 +38,7 @@
  * SUPERVISE_READER_CURSOR_CMD) and SUPERVISE_POLL_MS exist for tests.
  */
 import { spawn, execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
   mkdirSync,
@@ -189,6 +190,12 @@ mkdirSync(dirname(logPath), { recursive: true });
 appendFileSync(logPath, "");
 const logFd = openSync(logPath, "a");
 
+// Model-call memo: a relaunch after a stuck attempt must sample the model
+// again, not replay the stuck chapter's recorded answers into the same hang
+// or failure. A new runtime salt changes every memo key. Later relaunches in
+// this session keep it, so they still resume what the salted process recorded.
+let memoSalt = process.env.MODEL_CALL_MEMO_RUNTIME_SALT;
+
 function launchChild() {
   const command =
     process.env.SUPERVISE_CMD ??
@@ -196,6 +203,9 @@ function launchChild() {
   const child = spawn("bash", ["-c", command], {
     detached: true,
     stdio: ["ignore", logFd, logFd],
+    env: memoSalt === undefined
+      ? process.env
+      : { ...process.env, MODEL_CALL_MEMO_RUNTIME_SALT: memoSalt },
   });
   writeFileSync(pidPath, `${child.pid}\n`);
   // Custom test/supervisor PID files must not replace the default run binding.
@@ -516,7 +526,13 @@ async function main() {
       backoffSeconds[
         Math.min(stuckAttempts - 1, backoffSeconds.length - 1)
       ];
-    log("relaunch_after_stuck", { stuckAttempts, backoffSeconds: backoff });
+    const base = process.env.MODEL_CALL_MEMO_RUNTIME_SALT;
+    memoSalt = `${base ? `${base}/` : ""}supervise-stuck-${randomUUID()}`;
+    log("relaunch_after_stuck", {
+      stuckAttempts,
+      backoffSeconds: backoff,
+      modelCallMemoSalt: memoSalt,
+    });
     await sleep(backoff * 1_000);
   }
 }

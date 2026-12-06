@@ -84,6 +84,7 @@ const byChapter = new Map();
 const byModel = new Map();
 let unattributedCalls = 0;
 let chapterlessCalls = 0;
+let memoHits = 0;
 let lines = 0;
 
 const reader = createInterface({
@@ -99,6 +100,11 @@ for await (const line of reader) {
     continue;
   }
   if (event?.stage !== "model_usage") continue;
+  // Model-call memo hits made no model call; they are timing markers only.
+  if (event.memoHit === true) {
+    memoHits += 1;
+    continue;
+  }
   lines += 1;
   add(run, event);
   upsert(byOperation, event.operation ?? "unattributed", event);
@@ -172,6 +178,7 @@ const report = {
     ...run,
     unattributedCalls,
     chapterlessCalls,
+    memoHits,
   },
   perChapter,
   operations: [...byOperation.entries()]

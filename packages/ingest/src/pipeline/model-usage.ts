@@ -75,6 +75,24 @@ export function createModelUsageLedger(
 
   const observe = (event: ModelUsageEvent) => {
     const chapter = chapterScope.getStore() ?? null;
+    if (event.memoHit) {
+      // A memo hit made no model call: mark it for timing, count no work.
+      if (trace) {
+        emit({
+          stage: "model_usage",
+          chapter,
+          operation: event.operation,
+          endpoint: event.endpoint,
+          model: event.model,
+          inputTokens: 0,
+          outputTokens: 0,
+          durationMs: event.durationMs,
+          memoHit: true,
+          at: new Date().toISOString(),
+        });
+      }
+      return;
+    }
     addUsage(runTotals, event);
     let operationTotals = byOperation.get(event.operation);
     if (!operationTotals) {
