@@ -632,9 +632,9 @@ before it becomes the default.
 
 ## gemma4 temperature-0 flips may come from adaptive speculative depth (hypothesis, December 6)
 
-The measured 1-in-8 and 1-in-3 flips on byte-identical gemma4 requests,
-which set the three-repeat rule, may come from Ollama's speculative-depth
-controller. Its draft depth follows measured wall-clock cost and acceptance
+Byte flips on byte-identical gemma4 requests may come from Ollama's
+speculative-depth controller. These are the 26B joint-gate flips behind the
+three-repeat rule and the recorded 31B flips of September 21. Its draft depth follows measured wall-clock cost and acceptance
 carried across requests. gemma4:31b-mlx verifies up to 22 rows without the
 row-stable kernel inkling uses for 8 or fewer. See the project history,
 December 6, "speculative decoding is already on".
@@ -642,9 +642,13 @@ December 6, "speculative decoding is already on".
 *Done when:* a small GPU check settles it. Send the same marginal gemma4
 requests repeatedly to the default model and to a variant created without its
 drafter (same weights), in mixed order, and compare flip rates. If the
-no-draft variant never flips, the three-repeat rule stays a property of the
-runtime configuration, not of temperature-0 decoding. Record this in the
-model-default decision.
+no-draft variant never flips, drafting is the cause on that model. Inkling
+is not a clean contrast: its answers also differ across server cache states
+(57 of 114 identical-byte component reviews matched across run-e lineages).
+So the three-repeat rule stays either way. The prepared check is
+`gemma4-flip-cause-20261206` (about 65 GPU-minutes); it needs a no-draft
+manifest installed beside the default model, with no weight copy. Record the
+result in the model-default decision.
 
 ## Recently closed (context for the next reader)
 

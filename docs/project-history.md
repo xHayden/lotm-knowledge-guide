@@ -2672,8 +2672,20 @@ decode acceleration could cut the book's roughly 940 decode GPU-hours.
   on earlier traffic.
   - Inkling verifies at most 8 rows on a row-stable kernel
     (`shortTargetRows = 8`), so its greedy output does not depend on the
-    depth. This matches its byte-identical repeats.
+    depth. That does not make it deterministic across server states: across
+    run lineages, local component review gave the same answer to only 57 of
+    114 (run e) and 8 of 16 (run f) byte-identical requests (memo study,
+    above). Prefix-cache state changes prefill chunking, and inkling's results
+    depend on batch width. Its repeats are identical only from the same cache
+    state.
   - gemma4:31b-mlx verifies up to 22 rows with no row-stable path. Its greedy
-    output can therefore plausibly change with timing and history. That is a
-    candidate cause of the measured temperature-0 flips on byte-identical
-    requests (1 in 8 and 1 in 3). It is a hypothesis, not yet tested.
+    output can therefore plausibly change with timing and history. This is a
+    hypothesis, not yet tested.
+  - **Correction (same day).** AGENTS.md's 1-in-8 and 1-in-3 flips come from
+    one gemma4:**26b**-mlx joint-gate case (`klein-ch26`, August 5), not from
+    31B. Recorded 31B byte flips do exist: the September 21 batteries on
+    Ollama 0.32.13, with drafting on. Kind flipped on 7 of 21 requests,
+    writers on 3 of 6 (think off) and 6 of 7 (think low), and the resolver on
+    3 of 18. Their scored decisions held. A check with a no-draft variant
+    (same weights, drafter layers left out of a hand-built manifest; private
+    fixture `gemma4-flip-cause-20261206`) is prepared.
