@@ -6,6 +6,7 @@ import runtimeDefaults from "../../../../config/runtime-defaults.json" with {
 import {
   assertScratchDatabase,
   checkedLocalTestDatabaseUrl,
+  liveDatabaseNameRefusal,
   localTestDatabaseUrl,
   openScratchDatabase,
   testDatabaseNameRefusal,
@@ -57,6 +58,23 @@ describe("opt-in test database name policy", () => {
   ])("allows the scratch name %s", (name) => {
     expect(testDatabaseNameRefusal(name)).toBeNull();
   });
+});
+
+describe("live database name rule (shared with the spoiler audit's template)", () => {
+  it.each(["postgres", "template0", "template1", "_supabase", "Postgres", base])(
+    "refuses %j",
+    (name) => {
+      expect(liveDatabaseNameRefusal(name)).not.toBeNull();
+    },
+  );
+
+  // A read-only tool may clone a run database; only opt-in suites refuse it.
+  it.each(["lotm_batched_closed_loop_20261205g", "lotm_restore_1790040765674", "lotm_agent_f_20261206"])(
+    "allows the run database %s",
+    (name) => {
+      expect(liveDatabaseNameRefusal(name)).toBeNull();
+    },
+  );
 });
 
 describe("opt-in test database URLs", () => {

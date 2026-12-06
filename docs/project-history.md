@@ -2689,3 +2689,32 @@ decode acceleration could cut the book's roughly 940 decode GPU-hours.
     3 of 18. Their scored decisions held. A check with a no-draft variant
     (same weights, drafter layers left out of a hand-built manifest; private
     fixture `gemma4-flip-cause-20261206`) is prepared.
+
+## December 6: the spoiler differential becomes `pnpm audit:spoilers`
+
+The private differential script (`oracle2.mts`, previous section) is now a
+committed, read-only command:
+`pnpm audit:spoilers -- --template <run database> --chapters 1:8`. It clones
+the template, compares the reader surfaces on the full and truncated corpus
+in rolled-back transactions, drops the clone, and writes a hash-only report
+under `.data/spoiler-audits/`. See "Spoiler differential" in the pipeline map.
+
+- **Changes from the script.**
+  - Pages are loaded for every known slug, not only the index topics. That
+    also covers URL resolution, so the separate slug-resolution and
+    `read_article` hash surfaces were dropped.
+  - The index uses the reader's own `readerTopicSignals`, which now takes an
+    optional database. It includes the empty-page check the script left out.
+  - Name probes add up to five designations per chapter; the five fixed
+    common-word queries were dropped. Probe keys are row IDs, never query text.
+  - Each chapter reports the chapter columns that still hold later values
+    after truncation (`residue`).
+- **Tests.** An invented corpus with the M1 mutant (a page join applied
+  without its chapter gate) gives differences at Chapters 1–3 and none at 4–5.
+  The test fails if the truncated arm is run on the full corpus.
+- **Run g, Chapters 1–8.** 0 differences in 458 s (the script took 6–7
+  minutes). The residue is presentation-build boundary rows and the book's
+  parse boundary; no covered surface reads either.
+- **End-to-end mutant.** With `getEntityPage`'s observation gate removed,
+  Chapter 4 reported 78 differences (76 pages, 2 searches) and a non-zero
+  exit.

@@ -2262,6 +2262,8 @@ Use typed read-only commands:
 8. `pnpm audit:search -- --chapter N --query='<designation>'`
 9. `pnpm audit:boundary -- --chapter N`
 10. optional `pnpm audit:review -- --chapter N --tools`
+11. `pnpm audit:spoilers -- --template <run database> --chapters 1:N`
+    (see [Spoiler differential](#spoiler-differential))
 
 `audit:db` reports relationship edges, related structured-detail edges, the
 combined visible edge count, graph edges, parity, and the latest chapter
@@ -2333,3 +2335,95 @@ coverage, private artifacts, retries, and interpretation limits.
 After a meaningful run, Hayden's visual reader pass is the semantic quality
 gate. Trace symptom clusters to their earliest shared state before adding
 another rule.
+
+### Spoiler differential
+
+`pnpm audit:spoilers -- --template <run database> --chapters 1:8 [--out DIR]`
+checks that what a reader at Chapter N sees does not depend on later
+chapters. For each N it computes every covered surface twice: on the full
+corpus, and on the corpus truncated to chapters ≤ N. It reports each probe key
+whose content differs. Run it with the `READER_*` flags of the configuration
+under test; the report records them. It makes no model call and has no
+ingestion, publication, repair or reader authority.
+
+- **Database.** The command clones the template with `CREATE DATABASE ...
+  TEMPLATE` and works only on the clone. It drops the clone in a finally
+  block, and on SIGINT or SIGTERM.
+  - The template must have no open sessions.
+  - It refuses the live `postgres` and template databases by the shared
+    guard's name rule (`liveDatabaseNameRefusal`), and a non-local endpoint.
+  - The endpoint comes from `DATABASE_URL`, then `.env.local`, as for the
+    other commands. It is never printed.
+  - Each arm is one transaction that is always rolled back.
+  - A process killed outright can leave a `lotm_audit_spoilers_<time>_<pid>`
+    clone; drop it by hand.
+- **Truncation.** The truncated arm deletes these rows:
+  - every `knowledge`/`reader` row whose `visible_from_chapter` exceeds N
+    (tables found by catalog query);
+  - later ingestion runs, with their evidence spans and adjudications;
+  - entities by origin chapter;
+  - presentation builds of later presentations;
+  - digests and recaps above N, and later chapter documents.
+
+  It also lowers the book's published and reader boundaries to N, with user
+  triggers disabled inside the arm. Both arms then re-run the slug projection.
+  The report lists, per chapter, each integer chapter column that still holds
+  values above N (`residue`). On run g that is presentation-build bookkeeping
+  and the book's parse boundary, which no covered surface reads.
+- **Surfaces.** The reader's own functions, called with the arm's
+  transaction:
+  - `index`: topics with `readerTopicSignals` importance and visibility;
+  - `pages`: `getEntityPage` for every slug the full corpus knows (designation
+    and projected public slugs), which also covers each `/e/<slug>` URL;
+  - `connections` and `digests`: per page, the article's Connections list and
+    the stored digest with its freshness check;
+  - `permalinks`: `/e/<entity id>` for every entity;
+  - `graph`: the full graph;
+  - `suggest`: letters and name prefixes, limit 8;
+  - `search`: keyword search for the first 25 index topics and every name
+    probe (limit 15). Semantic search uses one stored embedding per chapter as
+    the query vector, in the search-page shape and in the ask agent's
+    `search_guide` shape (limit 8);
+  - `mentions`: prose linking over text naming every probe;
+  - `images`;
+  - `recaps`: stored recaps through the reader-gen gate, with no writer.
+
+  Name probes are the designations of identity and page-join edge endpoints,
+  plus up to five per chapter, so later names are queried at earlier
+  chapters. The ask agent's `read_article` result is a function of
+  `getEntityPage`, so `pages` covers it.
+- **Output.** Standard output carries per-chapter counts only. The JSON report
+  holds surface names, chapters, probe keys (entity IDs, slugs, name-row IDs,
+  fixed labels) and content hashes: no corpus text.
+  - Slugs come from names, so the report defaults to the ignored
+    `.data/spoiler-audits/<template>-<time>/`.
+  - The script exits 1 on any difference and 2 on a refusal or failure.
+    Through `pnpm`, any failure shows as 1.
+- **Reading a difference.** Claim adjudications are not chapter-gated. A later
+  run's retraction of an earlier claim therefore applies at every chapter, and
+  truncation removes it, so it reports as a difference. Check such keys
+  against the adjudication ledger before calling them leaks.
+- **Not covered.**
+  - The live ask agent loop, and chat history gating (`reader.chats` and its
+    messages).
+  - Rendered HTML and route handling: redirects, headers, `?chapter=` version
+    views. `pnpm audit:boundary` compares a few rendered routes on a running
+    server.
+  - Ingestion-side writers (snapshots, digests, historian cards,
+    presentations). The audit compares what they stored, not what they would
+    write at an earlier boundary.
+  - Search and suggest beyond the probe set: other query strings, and the
+    embedder's own vectors.
+  - A reader-read table whose rows are chapter-bound by anything other than
+    the truncated columns. Both arms would keep its later rows, masking a leak
+    there; the `residue` list is the check.
+- **Validation.**
+  - The unit tests plant the December 6 mutant M1, a page join applied
+    without its chapter gate, in an invented corpus. The differential reports
+    differences before the join's chapter and none from it on.
+  - Run g, Chapters 1–8: 0 differences in 458 s.
+  - With `getEntityPage`'s observation gate removed, run g's Chapter 4
+    reported 78 differences (76 pages, 2 searches).
+- **Cost.** Each chapter loads a page for every known slug, so time grows with
+  slugs × chapters: 21–97 s per chapter on run g (1,077 slugs). On a longer
+  run, pass a chapter list (`--chapters 5,20,40`) rather than a full range.
