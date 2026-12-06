@@ -2296,3 +2296,38 @@ hazard; the forced test shows the hazard.
   Re-measure on run h's database once the batched identity arm has reduced
   twins. The rerun is the same read-only boundary scan plus the v2 replay
   wrapper. The branch stays as a record.
+
+## December 6: inkling on 31B's own September checks (same inputs)
+
+- **Question.** Can inkling (`inkling-2-mini:26b-a5b-nvfp4`) replace
+  `gemma4:31b-mlx` as the default text model? This compares them on the
+  checks 31B passed on September 21. Every first request was checked equal
+  to 31B's recorded request except for `model`, and preflights replayed
+  31B's own archived answers through the same harness. The rule was
+  preregistered in the private `replay-fixtures/inkling-vs-31b-20261206/`.
+  All four jobs took about 40 GPU-min in total.
+
+| check | 31B (Sept 21) | inkling (today) | notes |
+|---|---|---|---|
+| Standing resolver gate (per-referent) | 16/17 | 14/17 | Regressions, each 3/3: `leonard-b80` binds the current "Klee and Leonard Mitchell" conjunction, and `item-3` answers unresolved. `b84` fails for both, as expected. |
+| Kind controller, 21 cases ×3 | 63/63 | 60/63 | `established-potion-seer-formula-recipe` keeps the kind potion instead of recipe, 3/3: the formula/potion conflation category. The known exact-quote capitalisation stop (K3) did not occur, and every evaluation was one call. |
+| Chapter 7 per-referent controller | 9/9 ×3 | stopped in repeat 1 | Known failure K1, hidden reasoning under `think:false` on tool-bearing turns. Four calls of 12,288 output tokens with nothing returned, then `OLLAMA_AGENT_OUTPUT_BUDGET_EXHAUSTED`. |
+| Writer arms, 4 digests + 2 recaps ×3 | all 18 completed in both arms; one-call 14/18 (`low`), 15/18 (`off`) | all 18 completed in both arms; one-call 18/18 in both | Every inkling repeat was identical. |
+
+- **Writer quality is not decided automatically.** The outputs were put
+  side by side privately for Hayden to read. On a first read, inkling's
+  digests are as faithful as 31B's but wordier, with filler about what is
+  "not recorded". Its recaps retell the scene in order and in detail, where
+  31B summarises.
+- **Reading.** Inkling cannot replace 31B on the per-referent path. It
+  regresses on 3 recorded cases and cannot run the per-referent tool loop
+  at all, because of K1. That path's validation belongs to 31B. Inkling's
+  validated path is batched windows, where no window turn sends tools. So
+  the choice is still between configurations: "31B plus per-referent" (about
+  5 h a chapter in September) and "inkling plus batched windows" (about
+  100 model-min a chapter, and the batched gate passes). It is not a choice
+  between models on one pipeline.
+- **Kind review on inkling.** Production inkling runs set
+  `COMPONENT_KIND_REVIEW=0` because of the K3 stop. Here kind review ran
+  cleanly on all 21 cases, with one stable semantic failure. Re-enabling it
+  for inkling would need its own replay on run-recorded partitions.
