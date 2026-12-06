@@ -238,7 +238,7 @@ export function auditConfiguration(config: Record<string, unknown>) {
   return Object.fromEntries(Object.entries(config).filter(([key, value]) =>
     (typeof value === "string" && (["0", "1"].includes(value) || /^[a-z][a-z0-9_-]{0,23}$/.test(value))
       && /^[A-Z][A-Z_0-9]+$/.test(key) && !/KEY|SECRET|PASSWORD|TOKEN|URL|DSN/.test(key))
-    || ["LLM_CHAT_PROVIDER", "OLLAMA_EXTRACTION_MODEL", "OLLAMA_VISION_MODEL", "OLLAMA_EMBEDDING_MODEL",
+    || ["LLM_CHAT_PROVIDER", "OLLAMA_EXTRACTION_MODEL", "IDENTITY_BATCHED_WINDOWS_MODEL", "OLLAMA_VISION_MODEL", "OLLAMA_EMBEDDING_MODEL",
       "OLLAMA_EMBEDDING_DIMENSIONS", "AI_GATEWAY_MODEL", "AI_GATEWAY_REASONING_EFFORT",
       "BOOK_SLUG", "INGEST_TARGET_CHAPTER", "JEV_SHADOW_THROUGH_CHAPTER", "JEV_SHADOW_CHAPTER_REQUEST_BYTES"].includes(key),
   ));
