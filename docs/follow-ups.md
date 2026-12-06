@@ -331,6 +331,22 @@ identifiers (`opaqueIdentifiersIn`); naming does not. Removing them changes
 what the model sees, so it needs a naming replay (see `exp/naming-batched`'s
 harness).
 
+**postgres.js never settles a connection to an endpoint that accepts and then
+closes cleanly.** Found December 6 while bounding the writer lock's re-lock
+attempts. Through a test proxy that accepts each connection and closes it
+after the startup message, postgres.js 3.4.9 reconnects in a loop (hundreds
+of connections a second) and `reserve()` never settles. `connect_timeout`
+never fires, because each close cancels it; `end({ timeout: 0 })` settles the
+call. Ordinary queries go through the same reconnect path in the source, so
+if Docker's port forwarder behaves this way while the database is down, the
+pipeline's queries may wait rather than fail. That was not tried against the
+pipeline. The writer lock abandons each attempt after 10 seconds (see the
+[pipeline map](./pipeline.md#restart-boundaries)).
+
+*Done when:* the forwarder's behavior with the database stopped is observed,
+and either a waiting query fails within a bound or the shape is shown not to
+occur.
+
 ## Default-off arms kept by the December 6 flag sweep
 
 The sweep (`agent/flag-sweep-2`) found one removable flag,
@@ -654,26 +670,49 @@ result in the model-default decision.
   December 6, `agent/writer-lock`).** Run g's lock session very likely dropped
   when the host hibernated on December 5 (the database is reached through
   Docker's port forwarder). The run then logged `session_lost` and finished,
-  with no lock keeping a second compiler out. Now the compiler takes the lock
+  with no lock keeping a second compiler out. Now the compiler tries the lock
   again at once on a new connection, with a try-lock that never waits. If
   another session holds it, the process exits 1 with
-  `COMPILER_WRITER_LOCK_LOST` before it sends anything more. See the
-  [pipeline map](./pipeline.md#restart-boundaries) for the retry rule and the
+  `COMPILER_WRITER_LOCK_LOST` before it sends anything more. While only the
+  lost session holds it, or the database cannot be reached, it keeps trying
+  with no deadline. See the [pipeline map](./pipeline.md#restart-boundaries)
+  for the backoff, the log lines, the server's keep-alive settings and the
   remaining window.
   - **Why the process ends.** Throwing would leave the task's in-flight work
     running, and a check in the chapter loop would let writes go on until it
     is reached. Every point of a run is already a restart boundary, as for a
     kill.
+  - **Why only another holder stops it.** A first version gave up after 30
+    seconds. A lost session the server still holds keeps everyone else out,
+    and it can last over 2 hours; an unreachable database fails the rest of
+    the run anyway. Stopping in either case protected nothing and could end a
+    long run after a hibernation wake.
   - **Tests.** `compiler-lock.db.test.ts` (opt-in,
-    `COMPILER_LOCK_TEST_DATABASE`) terminates the lock's session with
-    `pg_terminate_backend`. A new session takes the lock and a second writer is
-    still refused. In the second case a waiting session takes the lock first,
-    and the child exits 1 with nothing after the stop. Unit tests cover the
-    retry while only the lost session holds the lock. 10 of 10 repeated runs
-    passed, and all 7 new cases fail on the previous code. A proxy check (not
-    committed) closed only the client side, then the server side 2 seconds
-    later. The lock was taken again just after the server ended the old
-    session, and the run was not stopped.
+    `COMPILER_LOCK_TEST_DATABASE`) has six live cases:
+    - `pg_terminate_backend` ends the lock's session: a new session takes the
+      lock and a second writer is still refused;
+    - a waiting session takes the lock first: the child exits 1 with nothing
+      after the stop;
+    - a proxy closes only the client's side for 31 seconds: the lost session
+      still holds the lock and refuses a second writer, one waiting line is
+      logged, and the lock is taken again once that session ends;
+    - the proxy refuses new connections for 3 seconds: no exit, then
+      re-locked;
+    - the proxy accepts new connections and closes them cleanly for 11
+      seconds: the first attempt is abandoned at its 10-second limit, then
+      re-locked;
+    - the session survives (control).
+
+    Unit tests with fake timers cover 10 minutes of waiting in each reason, a
+    change of reason, another session taking the lock during the wait, an
+    attempt that never settles, and a task that finishes during a wait or an
+    attempt.
+  - **Results.** 6 of 6 runs of both files passed (19 tests). On the first
+    version's code (`ccb65f0`) 11 cases fail. Seven fail on behavior: the
+    31-second hold exits 1 with `COMPILER_WRITER_LOCK_LOST`, and the six
+    fake-timer cases see an exit, a hang or a late finish. The live
+    unreachable and silent-close cases and the two unit re-lock cases fail
+    only on log lines or fields it did not write.
 
 - **The opt-in identity-context SQL suite used a stale scratch database
   (closed December 6, `agent/writer-lock`).** `identity-context-data.test.ts`

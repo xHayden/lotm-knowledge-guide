@@ -6,9 +6,13 @@ export function compilerWriteLockKey(bookSlug: string) {
   return `lotm:compiler-writer:${bookSlug}`;
 }
 
-/** How long a lost lock is retried while no other session holds it. */
-const RELOCK_WINDOW_MS = 30_000;
-const RELOCK_RETRY_MS = 500;
+/** Waits between attempts to take a lost lock again: doubling, then capped. */
+const RELOCK_FIRST_DELAY_MS = 500;
+const RELOCK_MAX_DELAY_MS = 30_000;
+/** While waiting, one line per change of reason and one at least this often. */
+const RELOCK_HEARTBEAT_MS = 5 * 60_000;
+/** An attempt not finished by then is abandoned and counts as unreachable. */
+const RELOCK_ATTEMPT_LIMIT_MS = 10_000;
 
 type Pool = ReturnType<typeof createDatabase>["connection"];
 type LockSession = {
@@ -18,6 +22,7 @@ type LockSession = {
   pid?: number;
   closed: boolean;
 };
+type WaitReason = "held_by_lost_session" | "database_unreachable";
 
 function log(state: string, detail: Record<string, unknown> = {}) {
   process.stdout.write(
@@ -31,21 +36,21 @@ function log(state: string, detail: Record<string, unknown> = {}) {
  * The lock is a session-level advisory lock, so it lasts exactly as long as
  * one dedicated connection. A run can keep that connection idle for many
  * hours, and the session can drop while it is idle. Run g's lock session was
- * lost this way. When the session closes, the server has already released the
- * lock, so nothing is left to unlock. The closed connection must also not be
- * used: postgres.js 3.4.9 sends a reserved handle's query to the closed
- * socket and throws from a timer, outside any promise. In run g that killed
- * the process with exit 1 after the corpus was complete.
+ * lost this way. The closed connection must not be used again: postgres.js
+ * 3.4.9 sends a reserved handle's query to the closed socket and throws from a
+ * timer, outside any promise. In run g that killed the process with exit 1
+ * after the corpus was complete.
  *
- * A loss while the task runs is logged, and the lock is taken again at once
- * on a new connection, without waiting for it. If another session holds it, a
- * second compiler may be writing, so this process ends at once with
+ * A loss while the task runs is logged, and the lock is taken again on a new
+ * connection, never waiting for it. If another session holds it, a second
+ * compiler may be writing, so this process ends at once with
  * `COMPILER_WRITER_LOCK_LOST` and sends nothing more. Only ending the process
  * also stops the task's own work, and a run can stop anywhere: every point is
  * a restart boundary, as for a kill. While the lock is held only by the lost
- * session (the server has not ended it yet), or the database cannot be
- * reached, the attempt is repeated for up to RELOCK_WINDOW_MS before the same
- * stop.
+ * session (the server has not ended it yet), no one else can take it; while
+ * the database cannot be reached, the rest of the run fails on its own if that
+ * lasts. Neither is a reason to stop, so both are retried with no deadline
+ * until the lock is taken, another session holds it, or the task finishes.
  */
 export async function withCompilerWriteLock<T>(
   config: IngestionConfig,
@@ -56,6 +61,7 @@ export async function withCompilerWriteLock<T>(
   const sessions: LockSession[] = [];
   let held: LockSession | undefined;
   let relocking: Promise<void> | undefined;
+  let wakeRelock: (() => void) | undefined;
   let finished = false;
 
   function open() {
@@ -98,11 +104,33 @@ export async function withCompilerWriteLock<T>(
     process.exit(1);
   }
 
+  // Resolves after `ms`, or as soon as the task finishes.
+  function pause(ms: number) {
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      wakeRelock = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+  }
+
   async function relock(lostPid: number | undefined) {
-    const deadline = Date.now() + RELOCK_WINDOW_MS;
-    let reason = "held_by_lost_session";
+    const started = Date.now();
+    let attempts = 0;
+    let delay = RELOCK_FIRST_DELAY_MS;
+    let logged: { reason: WaitReason; at: number } | undefined;
     while (!finished) {
+      attempts += 1;
+      let waiting: WaitReason | undefined;
       const session = open();
+      // postgres.js 3.4.9 never settles a connection whose endpoint accepts
+      // and then closes cleanly (a port forwarder with nothing behind it): it
+      // reconnects in a loop. Ending the pool settles it.
+      const limit = setTimeout(() => {
+        session.closed = true;
+        void session.connection.end({ timeout: 0 });
+      }, RELOCK_ATTEMPT_LIMIT_MS);
       try {
         session.reserved = await session.connection.reserve();
         const [row] = await session.reserved<{ acquired: boolean; pid: number }[]>`
@@ -113,7 +141,7 @@ export async function withCompilerWriteLock<T>(
         session.pid = row?.pid;
         if (row?.acquired && !session.closed) {
           held = session;
-          log("relocked");
+          log("relocked", { attempts, waitedMs: Date.now() - started });
           return;
         }
         if (!row?.acquired) {
@@ -132,14 +160,29 @@ export async function withCompilerWriteLock<T>(
             await close(session);
             return;
           }
-          reason = "held_by_lost_session";
+          // No holder at all: released between the two statements, so try again soon.
+          if (holders.length > 0) waiting = "held_by_lost_session";
         }
       } catch {
-        reason = "database_unreachable";
+        waiting = "database_unreachable";
+      } finally {
+        clearTimeout(limit);
       }
       await close(session);
-      if (Date.now() >= deadline) return stopRun({ reason, windowMs: RELOCK_WINDOW_MS });
-      await new Promise((resolve) => setTimeout(resolve, RELOCK_RETRY_MS));
+      // Waiting can last hours: keep no ended attempt.
+      sessions.splice(sessions.indexOf(session), 1);
+      if (finished) return;
+      if (!waiting) {
+        await pause(RELOCK_FIRST_DELAY_MS);
+        continue;
+      }
+      const now = Date.now();
+      if (logged?.reason !== waiting || now - logged.at >= RELOCK_HEARTBEAT_MS) {
+        log("relock_waiting", { reason: waiting, attempts, waitedMs: now - started });
+        logged = { reason: waiting, at: now };
+      }
+      await pause(delay);
+      delay = Math.min(delay * 2, RELOCK_MAX_DELAY_MS);
     }
   }
 
@@ -168,6 +211,8 @@ export async function withCompilerWriteLock<T>(
     return await task();
   } finally {
     finished = true;
+    // A pause ends now; an attempt under way ends within its limit.
+    wakeRelock?.();
     await relocking;
     const session = held;
     held = undefined;
