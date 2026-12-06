@@ -2331,3 +2331,60 @@ hazard; the forced test shows the hazard.
   `COMPONENT_KIND_REVIEW=0` because of the K3 stop. Here kind review ran
   cleanly on all 21 cases, with one stable semantic failure. Re-enabling it
   for inkling would need its own replay on run-recorded partitions.
+
+## December 6: a whole-pipeline GPU-time ledger (measurement, no change)
+
+- **Method.** Every chat request in runs f and g, Chapters 1–8, was
+  re-tokenised with the inkling port. The counts match `prompt_eval_count`
+  on all 2,921 requests in g and all 2,991 in f. Run g ran slow for reasons
+  outside its workload: battery for Chapter 3, and an unexplained slowdown
+  on AC power for Chapters 6–8. Its token counts are therefore priced at run
+  f's per-operation rates. Work served from earlier runs' caches is added
+  back. Private note `throughput-ledger-1206.md`.
+- **Full book with today's code: about 2,070 GPU-h.** That is about 1,950
+  for ingestion plus about 120 for digests and recaps. It rises to roughly
+  2,100–2,500 as the registry grows. The earlier 1,870 figure left out the
+  work served from cache.
+  - **Component review: 672 h.** 213 h of it is thinking.
+  - **Extraction: 493 h.** About 75% is decode.
+  - **Naming: 420 h.** About 94% is prefill.
+  - **Identity windows: 212 h.**
+  - **Editorial: 121 h.**
+  - **Embeddings: 29 h.**
+  - Non-model wall time is 2.4%, so overlapping CPU with GPU saves no
+    GPU-h.
+- **Cost tracks a chapter's referent count, not its index** (R² 0.71–0.82).
+  Chapter 4, with 178 referents, cost 4.6× Chapter 1. Review, naming,
+  extraction and embeddings stay flat per referent because their inputs are
+  capped.
+- **Growth terms.**
+  - **Window `priorDistinctions`: the only uncapped superlinear term.**
+    They grew from 4 to 41 per window over Chapters 2–8 and are quadratic in
+    the priors shown. Prior-card tokens grew from 3.7k to 8.3k per window.
+  - **Capped ramps.** The editorial planner re-sends up to 120 claims per
+    entity each chapter. Digests, if on, add about 50–120 GPU-h.
+- **Structural waste.**
+  - 90% of uncached prompt tokens repeat content already sent in the same
+    or previous chapter. That is about half of all model time, and it is
+    the ceiling for any send-once design.
+  - The 2,048-token prefix cache already gets nearly all the reuse its
+    alignment allows.
+  - 30.5% of window output is `different` rows that `mustCompare` does not
+    require.
+  - Component-review rationale is 58% of its answer JSON.
+  - Repairs and retries take 4–5% of model time.
+  - A straight-through run repeats no byte-identical request, so
+    `MODEL_CALL_MEMO` saves 0 GPU-h outside resumes.
+- **Levers, by projected book GPU-h saved.** The savings overlap, and
+  everything except the runtime lever is model-facing.
+  - **Component-review prefix agent: about 235 h.** One chapter measured, and
+    that GPU job is running.
+  - **Naming strip-prior-IDs plus continuation: about 215 h.** Queued.
+  - **Component-review thinking off: at most 213 h.** Being prepared; high
+    risk.
+  - **Ollama message-boundary restore points: about 105–210 h.** Runtime
+    only; queued.
+  - **cr-shape strip: about 80–93 h.** Queued.
+  - If the plausible levers land, about 1,950 h falls to roughly
+    1,250–1,350 h (about 1.5×). Bounding the planner slate and the window's
+    prior distinctions would avoid 200–500 h of growth.
