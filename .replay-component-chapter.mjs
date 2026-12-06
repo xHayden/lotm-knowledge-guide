@@ -57,7 +57,7 @@ try {
   }).from(sourceBlocks).where(eq(sourceBlocks.documentId, document.id)).orderBy(asc(sourceBlocks.order));
   const historian = await Historian.createReadOnly(db, config, chapter - 1, book.id);
   if (process.env.DRY === "1") {
-    console.log(JSON.stringify({ stage: "cr_replay_dry", blocks: blocks.length, baseline: baseline.size, observations: recorded.output.observations.length, relationships: recorded.output.relationships.length, details: recorded.output.details.length, registry: recorded.registry.length, singleCall: config.COMPONENT_REVIEW_SINGLE_CALL ?? null }));
+    console.log(JSON.stringify({ stage: "cr_replay_dry", blocks: blocks.length, baseline: baseline.size, observations: recorded.output.observations.length, relationships: recorded.output.relationships.length, details: recorded.output.details.length, registry: recorded.registry.length }));
     process.exit(0);
   }
   const started = Date.now();

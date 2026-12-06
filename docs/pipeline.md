@@ -1199,27 +1199,15 @@ review:
 The thinking text is kept in the raw response of the private model audit;
 it is not added to later turns.
 
-`COMPONENT_REVIEW_SINGLE_CALL` (experimental, default off; `1` enables)
-reviews a component in one schema-constrained `think:false` call. The request
-carries, under `source`, exactly what `get_component_source` returns for
-every candidate index; no tools are offered and the prompt's two tool clauses
-are replaced. Components holding a `same_identity_as` edge keep the agent path,
-because its endpoint contract requires prior facts for both endpoints. The
-trace records the supplied source as a `get_component_source` entry with
-`suppliedInRequest: true`, so coverage and shadow consumers read it unchanged.
-Motivation (run e, Ch 7): review was 45.6 of 97 model-minutes; 83% of its
-output was reasoning (~56k tokens), each review cost about 2.3 calls, and 56%
-of reviews hold one candidate (every relationship is its own component).
-`chapter` is the same single call with the whole chapter source appended to
-the system prompt (the keyed decision contract for every component, so the
-prompt is constant) and only `{candidateIndex, targetBlockId, evidenceQuote}`
-pointers in the request: every review of a chapter then shares one prefix
-that the runtime can reuse, and only the per-request response schema and
-manifest follow it.
-Measured on run e Ch 6 (339 candidates, inkling): `1` took 24 minutes and
-`chapter` 16, against 50 recorded. Agreement with the recorded decisions was
-80% and 78%. Both arms accept claims filed under the wrong owner (no
-reasoning turn checks ownership), so neither is a replacement.
+Reviewing a component in one schema-constrained `think:false` call with its
+source supplied in the request (`COMPONENT_REVIEW_SINGLE_CALL`, `1` and the
+shared-prefix `chapter` layout) was not adopted and removed. On run e Ch 6 it
+took 24 and 16 minutes against 50 recorded, but both layouts accepted claims
+filed under the wrong owner: no reasoning turn checks ownership. The
+component-review prefix agent that reused the `chapter` layout was not adopted
+either (project history, December 6). The last `phase3-scale-fixes` commit
+with the code is `d583ef9`; config refuses the flag set to anything but unset
+or `0` (`REMOVED_FLAGS`).
 
 Reviewing all relationships of one ordered endpoint pair as one edge component
 (`COMPONENT_REVIEW_EDGE_GROUPS`) was rejected on the December 5 inkling replay

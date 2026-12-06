@@ -72,15 +72,6 @@ const environmentSchema = z.object({
   // for that model (see docs/pipeline.md, component review).
   COMPONENT_REVIEW_THINK: z.enum(["0", "low", "medium", "high"]).optional(),
   COMPONENT_REVIEW_TURN_BUDGET: z.enum(["0", "1"]).optional(),
-  // Experimental, default off. "1" reviews each component in one
-  // schema-constrained call (think:false) with every candidate's source
-  // supplied in the request instead of a get_component_source tool turn and
-  // no prior-state tools. same_identity_as edges and revision reviews keep
-  // the agent path, whose contract needs prior facts for both endpoints.
-  // "chapter" sends the whole chapter source once as a shared message before
-  // each request (identical prefix for every review of the chapter) and only
-  // the evidence pointers in the request.
-  COMPONENT_REVIEW_SINGLE_CALL: z.enum(["0", "1", "chapter"]).optional(),
   // Accepted identity mentions have one owner. "0" restores the downstream
   // entity/designation review and legacy mention/orphan cleanup for A/B.
   IDENTITY_OWNS_MENTIONS: z.enum(["0", "1"]).optional(),
@@ -444,6 +435,8 @@ export const REMOVED_FLAGS: Readonly<Record<string, string>> = {
     'docs/project-history.md, "December 6: meaning-reference review and combined identity-component review fail on inkling"; last code at 55e28f0',
   COMPONENT_REVIEW_EDGE_GROUPS:
     'docs/project-history.md, "December 5, afternoon: queue 7 replays of the refactor branches"; last code at 55e28f0',
+  COMPONENT_REVIEW_SINGLE_CALL:
+    'docs/project-history.md, "December 4, evening: what a chapter costs, and the first levers" (not adopted) and "December 6: component-review prefix agent on a second chapter" (the arm that reused it, not adopted); last code at d583ef9',
 };
 
 export function parseIngestionConfig(

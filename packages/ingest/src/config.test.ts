@@ -47,8 +47,9 @@ describe("ingestion chat provider configuration", () => {
           .toThrow(`REMOVED_FLAG: ${name} was removed and has no effect; unset it or set it to "0". Record: ${record}.`);
       }
     }
-    expect(Object.keys(REMOVED_FLAGS).sort()).toEqual(["COMPONENT_REVIEW_EDGE_GROUPS", "IDENTITY_MEANING_REFERENCE_REVIEW"]);
+    expect(Object.keys(REMOVED_FLAGS).sort()).toEqual(["COMPONENT_REVIEW_EDGE_GROUPS", "COMPONENT_REVIEW_SINGLE_CALL", "IDENTITY_MEANING_REFERENCE_REVIEW"]);
     expect(REMOVED_FLAGS.COMPONENT_REVIEW_EDGE_GROUPS).toMatch(/project-history\.md.*queue 7/);
+    expect(REMOVED_FLAGS.COMPONENT_REVIEW_SINGLE_CALL).toMatch(/project-history\.md.*prefix agent/);
     expect(REMOVED_FLAGS.IDENTITY_MEANING_REFERENCE_REVIEW).toMatch(/project-history\.md.*meaning-reference review/);
   });
 
