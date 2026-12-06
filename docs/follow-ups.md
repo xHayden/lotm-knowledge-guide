@@ -658,7 +658,8 @@ model-default decision.
   after repair with a different, exact answer. No guard was added for a shape
   never seen.
   - **Re-check after a meaningful run:** the read-only scan (about 2.5
-    minutes) is kept privately in the session scratchpad as `seqjoin/scan.mts`.
+    minutes) is kept privately as
+    `.data/analysis-tools-20261206/seqjoin/scan.mts`.
     Reopen if it finds a distinct-value sequence.
   - **Rule if reopened:** default-on `STRUCTURED_REJECT_CONFLICTING_SEQUENCE`.
     Refuse as `JSON_INVALID` when the root came from the sequence decoder and
