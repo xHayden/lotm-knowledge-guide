@@ -492,6 +492,24 @@ range of at least 8 chapters must also show that every same-lineage old-cache
 hit is a memo would-hit. Then the default flips to `1` and the list above is
 deleted in one change.
 
+## Same-name pages borrow each other's facts (found December 6)
+
+A page's writer and its Context section draw on lexical same-name rows. A
+page split from its twin therefore borrows the twin's facts. Where the two
+are one referent, the borrowed text is right and hides the split. Where they
+are homonyms, the text is wrong: run f Chapter 8's institution page "The
+Cabinet" carried a furniture summary through zero-snapshot recovery. The
+bound-only arm (`fix/bound-context`, see project history, December 6) removes
+the borrowing. It fixed the one observed wrong-referent case but thinned or
+emptied about ten twin pages, Klein Moretti Chapter 1 and the Fool among
+them, and cut Context rows from 1,049 to 424.
+
+*Done when:* twin splits are rare enough that the bound-only arm's v2 replay
+loses no reader-visible summary content on a same-referent page, measured on
+the latest closed-loop run. Alternatively, a model-owned ownership judgment
+replaces the same-name borrowing. In either case, the arm needs a reader pass
+before it becomes the default.
+
 ## Recently closed (context for the next reader)
 
 - The model-call memo reads sealed blobs: `readAuditBlob` returns

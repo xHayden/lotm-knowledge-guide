@@ -2216,3 +2216,51 @@ hazard; the forced test shows the hazard.
   closed-loop run h and its paired score answer that. The held-out set
   (33 units, 45 controls) is queued as an evaluation of the same frozen
   configuration and is not used for tuning.
+
+## December 6: bound Context for snapshot writers (fix/bound-context, not adopted now)
+
+- **The change.** With `READER_BOUND_CONTEXT_ONLY` (`fix/bound-context`,
+  `266dd3e`), a page's Context rows come only from occurrences that identity
+  review bound to the page. The lexical same-name match is no longer used. The
+  snapshot writer sees only "ownable" claims, so the flag reaches it through
+  rows that one same-name page borrows from another.
+- **First replay invalid.** It covered only one failure, and its controls
+  could not flip by construction (see the private score note).
+- **Second replay (v2).** Before replaying, it restored each page's state from
+  before the boundary. It replayed 18 boundaries on run f clones with inkling,
+  one sample per arm:
+  - the 3 targets;
+  - every boundary where a read-only scan of all 258 found the flag changes
+    the writer's slate: 11 same-name twin boundaries and 1 homonym;
+  - 4 invariance controls.
+- **Arm 0 is faithful.** All 18 reproduce run f's served summary byte for
+  byte from cache, including the furniture summary on the institution page
+  "The Cabinet".
+- **Controls.** All 4 invariance controls are byte-identical in arm 1.
+- **Fixed by the arm (1).** The Cabinet (Ch8) no longer carries the
+  furniture summary. This is the one homonym, and the only wrong-referent
+  case.
+- **The other target.** benson-2 (Ch3) loses Benson's overview. benson-2 is
+  the same man, minted from "elder brother", so this is a twin page losing
+  content, not a wrong referent removed.
+- **Worse on the twin pages (≈9).** These are pages split from their twin
+  by the same name, so the borrowed rows described the same referent.
+  - Klein Moretti (Ch1) goes from a full background paragraph to one sentence
+    of appearance.
+  - The Fool (Ch7, Ch8) and the navy admiral page lose their overview.
+  - Copper penny, Roselle Gustav (second page), Zhou Mingrui (second page),
+    Annie and Susie (second pages) get thinner.
+  - One regenerated summary misgenders Roselle Gustav, and one repeats a
+    sentence. That is single-sample writer noise, not attributable to the
+    flag.
+- **Context rows.** Reader Context rows fall from 1,049 to 424 at run f
+  Chapter 8, and many of the lost rows are real mentions. Reviewed
+  occurrences are sparse, and containment needs the name inside the evidence
+  span.
+- **Decision.** Not adopted. Lexical borrowing between same-name pages is a
+  name-equality shortcut standing in for an identity judgment. Removing it is
+  the boundary-correct direction, but its cost falls wherever identity left a
+  twin split. Today that is about 10 twin pages lost or thinned, counting benson-2, against 1 homonym fixed.
+  Re-measure on run h's database once the batched identity arm has reduced
+  twins. The rerun is the same read-only boundary scan plus the v2 replay
+  wrapper. The branch stays as a record.
