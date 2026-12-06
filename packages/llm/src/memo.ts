@@ -2,11 +2,12 @@
  * Model-call memo keyed on exact request bytes (staged rollout, December 6).
  *
  * A key is sha256 over the endpoint, the runtime identity (Ollama version,
- * weights digest and output-affecting server settings; the Gateway provider)
- * and the exact UTF-8 request body. Every model-facing input is in that body:
- * prompts, schema, tool definitions, the whole history including earlier tool
- * results, and sampling options with the seed. Responses are parsed again on
- * every use, so controller code never reads a stale normalized value.
+ * server executable, weights digest and output-affecting server settings; the
+ * Gateway provider) and the exact UTF-8 request body. Every model-facing input
+ * is in that body: prompts, schema, tool definitions, the whole history
+ * including earlier tool results, and sampling options with the seed.
+ * Responses are parsed again on every use, so controller code never reads a
+ * stale normalized value.
  *
  * Scope. Answers are stored per namespace and chapter scope. Ingestion derives
  * its namespace from the database incarnation and book row (one run lineage),
@@ -24,7 +25,10 @@
  * length stop, empty reply, invalid tool arguments). A response is committed
  * when its outermost enclosing whole-operation attempt succeeds; a failed
  * attempt turns every pending response it contains into a failure record.
- * Failures are recorded and never served.
+ * Failures are recorded and never served. When a memo scope itself fails for
+ * any reason its owner does not retain (ingestion retains only model
+ * transport failures), an invalidation barrier makes every earlier answer in
+ * the scopes it used unusable, so a relaunch samples the model again.
  *
  * Modes (`MODEL_CALL_MEMO`): `shadow` (default during the staged rollout)
  * computes keys, records would-hit/miss and builds the store, but every
@@ -34,7 +38,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -43,18 +47,20 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readlinkSync,
   readSync,
   writeSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   auditRecord,
   auditedFetch,
   currentAuditChapter,
   currentAuditSessionId,
   modelAuditRoot,
+  onResponseInterrupted,
   readAuditBlob,
   writeAuditBlob,
 } from "./audit";
@@ -81,9 +87,12 @@ export type ModelCallRuntime =
   | {
       provider: "ollama";
       version: string;
+      /** The listening server's executable, when it could be observed. */
+      server: string | null;
       model: string;
       digest: string;
-      settings: Readonly<Record<string, string>>;
+      /** Null when the server's settings could not be established. */
+      settings: Readonly<Record<string, string>> | null;
       salt: string;
     }
   | { provider: "vercel-ai-gateway"; salt: string };
@@ -93,12 +102,15 @@ export function canonicalModelCallRuntime(runtime: ModelCallRuntime): string {
   if (runtime.provider === "vercel-ai-gateway") {
     return JSON.stringify(["vercel-ai-gateway", runtime.salt]);
   }
-  const settings = Object.entries(runtime.settings).sort(([left], [right]) =>
-    left < right ? -1 : left > right ? 1 : 0,
-  );
+  const settings = runtime.settings === null
+    ? null
+    : Object.entries(runtime.settings).sort(([left], [right]) =>
+        left < right ? -1 : left > right ? 1 : 0,
+      );
   return JSON.stringify([
     "ollama",
     runtime.version,
+    runtime.server,
     runtime.model,
     runtime.digest,
     settings,
@@ -128,11 +140,16 @@ export function modelCallMemoKey(input: {
 // ---------------------------------------------------------------------------
 // Runtime identity
 
+export type OllamaSettingsSource = "process_environment" | "declared" | "unknown";
+
 export interface OllamaRuntimeReport {
   version: string;
   models: ReadonlyArray<{ name: string; digest: string }>;
-  settings: Readonly<Record<string, string>>;
-  settingsSource: string;
+  settings: Readonly<Record<string, string>> | null;
+  settingsSource: OllamaSettingsSource;
+  server: string | null;
+  /** Declared settings that disagree with the observed server process. */
+  declaredMismatch?: readonly string[];
 }
 export type OllamaRuntimeProbe = (baseUrl: string) => Promise<OllamaRuntimeReport>;
 
@@ -145,57 +162,105 @@ export const outputAffectingOllamaSettings = [
   "OLLAMA_NUM_PARALLEL",
 ] as const;
 
-function pickSettings(environment: Record<string, unknown>) {
+function pickSettings(environment: Readonly<Record<string, unknown>>) {
   return Object.fromEntries(
     outputAffectingOllamaSettings.flatMap((name) =>
       typeof environment[name] === "string" ? [[name, environment[name] as string]] : [],
     ),
-  );
+  ) as Record<string, string>;
+}
+
+function parseDeclaredSettings(declared: string) {
+  return pickSettings(Object.fromEntries(
+    declared.split(",").map((pair) => {
+      const index = pair.indexOf("=");
+      return index < 0
+        ? [pair.trim(), ""]
+        : [pair.slice(0, index).trim(), pair.slice(index + 1).trim()];
+    }),
+  ));
+}
+
+/** The process listening on the Ollama port, as far as this machine shows it. */
+export interface OllamaServerProcess {
+  executable: string;
+  /** Its complete environment; `ollama serve` reads its settings only from here. */
+  environment: Readonly<Record<string, string>>;
 }
 
 /**
- * The server's settings are not visible through its API. A declared
- * `OLLAMA_RUNTIME_SETTINGS=KEY=VALUE,...` wins; otherwise the Homebrew launch
- * agent's environment is read. A server started another way must declare
- * them, or the identity covers only version and weights.
+ * Settings belong to the server process that is actually listening. Its own
+ * environment is authoritative (the Ollama app and the Homebrew launch agent
+ * both pass settings that way). `OLLAMA_RUNTIME_SETTINGS=KEY=VALUE,...` is a
+ * declaration for a server this machine cannot observe, such as a remote one.
+ * Otherwise the settings are unknown, and the memo never serves under them.
  */
-export function ollamaServerSettings(
-  input: {
-    declared?: string;
-    launchAgent?: () => Record<string, unknown> | null;
-  } = {},
-): { settings: Record<string, string>; settingsSource: string } {
-  const declared = input.declared ?? process.env.OLLAMA_RUNTIME_SETTINGS;
-  if (declared !== undefined && declared.trim() !== "") {
-    const pairs = Object.fromEntries(
-      declared.split(",").map((pair) => {
-        const index = pair.indexOf("=");
-        return index < 0
-          ? [pair.trim(), ""]
-          : [pair.slice(0, index).trim(), pair.slice(index + 1).trim()];
-      }),
-    );
-    return { settings: pickSettings(pairs), settingsSource: "declared" };
+export function ollamaServerSettings(input: {
+  declared?: string;
+  process?: OllamaServerProcess | null;
+}): Pick<OllamaRuntimeReport, "settings" | "settingsSource" | "server" | "declaredMismatch"> {
+  const declared = input.declared?.trim() ? parseDeclaredSettings(input.declared) : null;
+  if (input.process) {
+    const settings = pickSettings(input.process.environment);
+    const mismatch = declared
+      ? outputAffectingOllamaSettings.filter((name) => declared[name] !== settings[name])
+      : [];
+    return {
+      settings,
+      settingsSource: "process_environment",
+      server: input.process.executable,
+      ...(mismatch.length ? { declaredMismatch: mismatch } : {}),
+    };
   }
-  const environment = (input.launchAgent ?? readHomebrewOllamaLaunchAgent)();
-  return environment
-    ? { settings: pickSettings(environment), settingsSource: "launch_agent" }
-    : { settings: {}, settingsSource: "unavailable" };
+  if (declared) return { settings: declared, settingsSource: "declared", server: null };
+  return { settings: null, settingsSource: "unknown", server: null };
 }
 
-function readHomebrewOllamaLaunchAgent(): Record<string, unknown> | null {
-  if (process.platform !== "darwin") return null;
-  const path = join(homedir(), "Library", "LaunchAgents", "homebrew.mxcl.ollama.plist");
-  if (!existsSync(path)) return null;
+/**
+ * `ps -E` prints the command followed by its environment. Returns null when
+ * the environment is not visible (no `NAME=value` word at all).
+ */
+export function parseProcessEnvironmentListing(listing: string): Record<string, string> | null {
+  const environment: Record<string, string> = {};
+  let visible = false;
+  for (const word of listing.trim().split(/\s+/u)) {
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/u.exec(word);
+    if (!match) continue;
+    visible = true;
+    environment[match[1]!] = match[2]!;
+  }
+  return visible ? environment : null;
+}
+
+const run = promisify(execFile);
+const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+/** Read-only process lookup: `lsof` for the listener, then `ps` or `/proc` for it. */
+async function findOllamaServerProcess(baseUrl: string): Promise<OllamaServerProcess | null> {
+  const url = new URL(baseUrl);
+  if (!loopbackHosts.has(url.hostname)) return null;
+  const options = { timeout: 2_000, encoding: "utf8" as const, maxBuffer: 1024 * 1024 };
   try {
-    const plist = JSON.parse(
-      execFileSync("plutil", ["-convert", "json", "-o", "-", path], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 5_000,
-      }),
-    ) as { EnvironmentVariables?: Record<string, unknown> };
-    return plist.EnvironmentVariables ?? {};
+    const { stdout } = await run("lsof", ["-nP", `-iTCP:${url.port || "11434"}`, "-sTCP:LISTEN", "-Fp"], options);
+    const pids = [...new Set([...stdout.matchAll(/^p(\d+)$/gmu)].map((match) => match[1]!))];
+    if (pids.length !== 1) return null;
+    const pid = pids[0]!;
+    if (process.platform === "darwin") {
+      const executable = (await run("ps", ["-o", "comm=", "-p", pid], options)).stdout.trim();
+      const environment = parseProcessEnvironmentListing(
+        (await run("ps", ["-E", "-ww", "-o", "command=", "-p", pid], options)).stdout,
+      );
+      return executable && environment ? { executable, environment } : null;
+    }
+    if (process.platform === "linux") {
+      const environment = Object.fromEntries(readFileSync(`/proc/${pid}/environ`, "utf8")
+        .split("\0").flatMap((entry) => {
+          const index = entry.indexOf("=");
+          return index > 0 ? [[entry.slice(0, index), entry.slice(index + 1)]] : [];
+        }));
+      return { executable: readlinkSync(`/proc/${pid}/exe`), environment };
+    }
+    return null;
   } catch {
     return null;
   }
@@ -203,17 +268,22 @@ function readHomebrewOllamaLaunchAgent(): Record<string, unknown> | null {
 
 /**
  * Metadata only: `/api/version` and `/api/tags` read the server version and
- * the local manifests. Neither loads a model or generates.
+ * the local manifests, and the listener's executable and environment are read
+ * from the process table. None of it loads a model or generates.
  */
 export const probeOllamaRuntime: OllamaRuntimeProbe = async (baseUrl) => {
   const read = async (path: string) => {
     const response = await fetch(`${baseUrl}${path}`, {
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(2_000),
     });
     if (!response.ok) throw new Error("MODEL_CALL_MEMO_RUNTIME_UNAVAILABLE");
     return (await response.json()) as Record<string, unknown>;
   };
-  const [version, tags] = await Promise.all([read("/api/version"), read("/api/tags")]);
+  const [version, tags, server] = await Promise.all([
+    read("/api/version"),
+    read("/api/tags"),
+    findOllamaServerProcess(baseUrl),
+  ]);
   const models = Array.isArray(tags.models)
     ? tags.models.flatMap((model: unknown) => {
         const record = model as Record<string, unknown> | null;
@@ -226,11 +296,28 @@ export const probeOllamaRuntime: OllamaRuntimeProbe = async (baseUrl) => {
   return {
     version: typeof version.version === "string" ? version.version : "",
     models,
-    ...ollamaServerSettings(),
+    ...ollamaServerSettings({ declared: process.env.OLLAMA_RUNTIME_SETTINGS, process: server }),
   };
 };
 
-const runtimeTtlMs = 10 * 60_000;
+/**
+ * One probe per process and base URL. Only the first probe is awaited (by the
+ * requests that arrive while it runs, bounded by `probeTimeoutMs`); every later
+ * probe runs in the background while requests go live without the memo. A
+ * failed probe is retried in the background after `failedProbeRetryMs`, and a
+ * transport failure starts a background re-probe because the server may have
+ * restarted. Weights, version or settings changed without a restart or a
+ * transport failure are not seen: restart the compiler or set a new salt.
+ */
+interface RuntimeEntry {
+  report: OllamaRuntimeReport | null;
+  checkedAt: number;
+  inflight: Promise<void> | null;
+  settled: boolean;
+}
+const runtimeEntries = new WeakMap<OllamaRuntimeProbe, Map<string, RuntimeEntry>>();
+const defaultProbeTimeoutMs = 3_000;
+const failedProbeRetryMs = 60_000;
 
 // ---------------------------------------------------------------------------
 // Store
@@ -255,6 +342,14 @@ export type ModelCallMemoLine =
       reason: string;
       session: string | null;
       at: string;
+    }
+  | {
+      /** Every answer above this line in the scope is unusable. */
+      v: 1;
+      type: "invalidate";
+      reason: string;
+      session: string | null;
+      at: string;
     };
 
 /**
@@ -265,7 +360,7 @@ export type ModelCallMemoLine =
  */
 export interface ModelCallMemoStore {
   describe(namespace: string, description: Record<string, unknown>): void;
-  /** Valid lines only; a torn line from a killed process is ignored. */
+  /** Valid lines in file order; a torn line from a killed process is ignored. */
   readScope(namespace: string, scope: string): ModelCallMemoLine[];
   append(namespace: string, scope: string, line: ModelCallMemoLine): void;
   /** Exact bytes whose sha256 is `hash`; null when unavailable or corrupt. */
@@ -286,7 +381,11 @@ function validNamespace(namespace: string) {
 function parseLine(text: string): ModelCallMemoLine | null {
   try {
     const value = JSON.parse(text) as Record<string, unknown>;
-    if (value.v !== 1 || typeof value.key !== "string" || !hexKey.test(value.key)) return null;
+    if (value.v !== 1) return null;
+    if (value.type === "invalidate") {
+      return typeof value.reason === "string" ? value as ModelCallMemoLine : null;
+    }
+    if (typeof value.key !== "string" || !hexKey.test(value.key)) return null;
     if (typeof value.slot !== "number" || !Number.isInteger(value.slot) || value.slot < 0) return null;
     if (value.type === "answer" && typeof value.hash === "string" && hexKey.test(value.hash)) {
       return value as ModelCallMemoLine;
@@ -365,8 +464,10 @@ export function fileModelCallMemoStore(
 
 /**
  * One ingestion lineage: the database server, the database incarnation (its
- * OID changes on drop/recreate, template clone and restore) and the book row
- * (re-minted by a rebuild's import). Credentials are never part of it.
+ * OID changes on drop/recreate and when a dump is restored into a new
+ * database) and the book row (re-minted by a rebuild's import). A restore in
+ * place (`pg_restore --clean` into the same database) keeps both, and so keeps
+ * the namespace. Credentials are never part of it.
  */
 export function modelCallLineageNamespace(input: {
   server: string;
@@ -411,11 +512,15 @@ interface MemoState {
   mode: "shadow" | "serve";
   store: ModelCallMemoStore;
   probe: OllamaRuntimeProbe;
+  probeTimeoutMs: number;
   salt: string;
   now: () => number;
   counters: Map<string, number>;
   indexes: Map<string, ScopeIndex>;
-  runtimes: Map<string, { at: number; report: Promise<OllamaRuntimeReport | null> }>;
+  /** Own-namespace scopes this process sent requests in. */
+  touched: Set<string>;
+  /** Set once the scope failed and was invalidated; nothing more is committed. */
+  closed: boolean;
 }
 
 const memoScopes = new AsyncLocalStorage<MemoState | null>();
@@ -440,9 +545,15 @@ export interface ModelCallMemoScopeOptions {
   /** Explicit store. Tests must supply one; without it the memo stays off under Vitest. */
   store?: ModelCallMemoStore;
   probe?: OllamaRuntimeProbe;
+  probeTimeoutMs?: number;
   /** Non-secret derivation inputs written once to the namespace description. */
   describe?: Record<string, unknown>;
   now?: () => number;
+  /**
+   * Whether answers stay usable after `run` fails with `error`. By default no
+   * failure is retained: a relaunch samples the model again.
+   */
+  retainOnFailure?: (error: unknown) => boolean;
 }
 
 /** Run `run` with model calls memoized in `namespace`. `off` leaves the process untouched. */
@@ -461,14 +572,43 @@ export function modelCallMemoScope<T>(options: ModelCallMemoScopeOptions, run: (
     mode,
     store,
     probe: options.probe ?? probeOllamaRuntime,
+    probeTimeoutMs: options.probeTimeoutMs ?? defaultProbeTimeoutMs,
     salt: process.env.MODEL_CALL_MEMO_RUNTIME_SALT ?? "",
     now: options.now ?? Date.now,
     counters: new Map(),
     indexes: new Map(),
-    runtimes: new Map(),
+    touched: new Set(),
+    closed: false,
   };
   auditRecord("model_call_memo_scope", { namespace, inherit, mode });
-  return memoScopes.run(state, run);
+  const result = memoScopes.run(state, run);
+  if (!(result instanceof Promise)) return result;
+  const retain = options.retainOnFailure ?? (() => false);
+  return result.catch((error: unknown) => {
+    if (!retain(error)) invalidate(state, failureCode(error));
+    throw error;
+  }) as T;
+}
+
+function invalidate(state: MemoState, reason: string) {
+  state.closed = true;
+  for (const scope of state.touched) {
+    failSoft(() => state.store.append(state.namespace, scope, {
+      v: 1,
+      type: "invalidate",
+      reason,
+      session: currentAuditSessionId(),
+      at: new Date().toISOString(),
+    }));
+    state.indexes.delete(`${state.namespace}\u0000${scope}`);
+    auditRecord("model_call_memo", {
+      mode: state.mode,
+      namespace: state.namespace,
+      scope,
+      outcome: "scope_invalidated",
+      reason,
+    });
+  }
 }
 
 /** Old stage-cache misses run inside this, so shadow records name the cache key. */
@@ -501,8 +641,8 @@ function scopeIndex(state: MemoState, namespace: string, scope: string): ScopeIn
   if (!index) {
     index = new Map();
     for (const line of failSoft(() => state.store.readScope(namespace, scope)) ?? []) {
-      if (line.type !== "answer") continue;
-      indexAnswer(index, line);
+      if (line.type === "invalidate") index.clear();
+      else if (line.type === "answer") indexAnswer(index, line);
     }
     state.indexes.set(cacheKey, index);
   }
@@ -529,44 +669,80 @@ interface Plan {
   scope: string;
   slot: number;
   hit: { namespace: string; line: AnswerLine; bytes: Uint8Array } | null;
+  /** False when the runtime's settings are unknown: such a hit is never served. */
+  servable: boolean;
   oldCacheKey: string | null;
+}
+
+function probeEntry(state: MemoState, baseUrl: string) {
+  let entries = runtimeEntries.get(state.probe);
+  if (!entries) runtimeEntries.set(state.probe, (entries = new Map()));
+  let entry = entries.get(baseUrl);
+  if (!entry) {
+    entry = { report: null, checkedAt: 0, inflight: null, settled: false };
+    entries.set(baseUrl, entry);
+  }
+  return entry;
+}
+
+function refreshRuntime(state: MemoState, baseUrl: string, entry: RuntimeEntry) {
+  if (entry.inflight) return;
+  const origin = new URL(baseUrl).origin;
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("MODEL_CALL_MEMO_RUNTIME_TIMEOUT")), state.probeTimeoutMs);
+    timer.unref?.();
+  });
+  entry.inflight = Promise.race([state.probe(baseUrl), timeout]).then(
+    (report) => {
+      entry.report = report;
+      auditRecord("model_call_memo_runtime", { origin, ...report });
+    },
+    () => {
+      entry.report = null;
+      auditRecord("model_call_memo_runtime", { origin, status: "unavailable" });
+    },
+  ).finally(() => {
+    clearTimeout(timer);
+    entry.checkedAt = state.now();
+    entry.inflight = null;
+    entry.settled = true;
+  });
 }
 
 async function ollamaRuntime(
   state: MemoState,
   request: Extract<ModelCallMemoRequest, { provider: "ollama" }>,
 ): Promise<ModelCallRuntime | null> {
-  let cached = state.runtimes.get(request.baseUrl);
-  if (!cached || state.now() - cached.at > runtimeTtlMs) {
-    const origin = new URL(request.baseUrl).origin;
-    cached = {
-      at: state.now(),
-      report: state.probe(request.baseUrl).then(
-        (report) => {
-          auditRecord("model_call_memo_runtime", { origin, ...report });
-          return report;
-        },
-        () => null,
-      ),
-    };
-    state.runtimes.set(request.baseUrl, cached);
+  const entry = probeEntry(state, request.baseUrl);
+  if (!entry.settled) {
+    refreshRuntime(state, request.baseUrl, entry);
+    await entry.inflight;
+  } else if (!entry.report && state.now() - entry.checkedAt >= failedProbeRetryMs) {
+    refreshRuntime(state, request.baseUrl, entry);
   }
-  const report = await cached.report;
-  if (!report) {
-    state.runtimes.delete(request.baseUrl);
-    return null;
-  }
-  const model = report.models.find((entry) =>
-    entry.name === request.model || entry.name === `${request.model}:latest`);
+  const report = entry.report;
+  if (!report) return null;
+  const model = report.models.find((candidate) =>
+    candidate.name === request.model || candidate.name === `${request.model}:latest`);
   if (!model || !report.version) return null;
   return {
     provider: "ollama",
     version: report.version,
+    server: report.server,
     model: request.model,
     digest: model.digest,
     settings: report.settings,
     salt: state.salt,
   };
+}
+
+/** The server may have restarted: forget its identity and re-read it in the background. */
+function runtimeMayHaveChanged(state: MemoState, baseUrl: string) {
+  const entry = probeEntry(state, baseUrl);
+  if (!entry.settled) return;
+  entry.report = null;
+  refreshRuntime(state, baseUrl, entry);
 }
 
 async function plan(
@@ -586,6 +762,7 @@ async function plan(
     body,
   });
   const scope = scopeLabel(currentAuditChapter());
+  state.touched.add(scope);
   // Everything below is synchronous: concurrent identical requests take
   // distinct slots in the order they reach this point.
   const counter = `${scope}\u0000${key}`;
@@ -602,7 +779,14 @@ async function plan(
       break search;
     }
   }
-  return { key, scope, slot, hit, oldCacheKey: oldCacheScopes.getStore() ?? null };
+  return {
+    key,
+    scope,
+    slot,
+    hit,
+    servable: runtime.provider !== "ollama" || runtime.settings !== null,
+    oldCacheKey: oldCacheScopes.getStore() ?? null,
+  };
 }
 
 interface Candidate {
@@ -620,36 +804,108 @@ interface Frame {
 const frames = new AsyncLocalStorage<Frame>();
 const candidates = new WeakMap<object, Candidate>();
 
+/** Read a clone alongside the caller; stop when the caller abandons the response. */
 function capture(response: Response): Candidate["capture"] {
-  let clone: Response;
-  try { clone = response.clone(); } catch { return Promise.resolve(null); }
-  return clone.arrayBuffer().then(
-    (buffer) => ({
-      bytes: new Uint8Array(buffer),
-      contentType: response.headers.get("content-type"),
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    reader = response.clone().body?.getReader();
+  } catch {
+    return Promise.resolve(null);
+  }
+  const contentType = response.headers.get("content-type");
+  if (!reader) return Promise.resolve({ bytes: new Uint8Array(), contentType });
+  let cancelled = false;
+  const active = reader;
+  onResponseInterrupted(response, async () => {
+    cancelled = true;
+    await active.cancel().catch(() => undefined);
+  });
+  return (async () => {
+    const chunks: Uint8Array[] = [];
+    for (;;) {
+      const chunk = await active.read();
+      if (chunk.done) break;
+      chunks.push(chunk.value);
+    }
+    return cancelled ? null : { bytes: new Uint8Array(Buffer.concat(chunks)), contentType };
+  })().catch(() => null);
+}
+
+/** Gateway SSE: the assembled content, tool calls and finish reason per choice. */
+function assembleEventStream(text: string) {
+  const choices = new Map<number, { content: string; tools: Map<number, [string, string]>; finish: unknown }>();
+  let events = 0;
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("data:")) continue;
+    const data = line.slice(5).trim();
+    if (!data || data === "[DONE]") continue;
+    let chunk: Record<string, unknown>;
+    try { chunk = JSON.parse(data) as Record<string, unknown>; } catch { return null; }
+    events += 1;
+    for (const choice of Array.isArray(chunk.choices) ? chunk.choices as Array<Record<string, unknown>> : []) {
+      const index = typeof choice.index === "number" ? choice.index : 0;
+      let entry = choices.get(index);
+      if (!entry) choices.set(index, (entry = { content: "", tools: new Map(), finish: null }));
+      const delta = (choice.delta ?? {}) as Record<string, unknown>;
+      if (typeof delta.content === "string") entry.content += delta.content;
+      for (const call of Array.isArray(delta.tool_calls) ? delta.tool_calls as Array<Record<string, unknown>> : []) {
+        const position = typeof call.index === "number" ? call.index : 0;
+        const fn = (call.function ?? {}) as Record<string, unknown>;
+        const [name, args] = entry.tools.get(position) ?? ["", ""];
+        entry.tools.set(position, [
+          name + (typeof fn.name === "string" ? fn.name : ""),
+          args + (typeof fn.arguments === "string" ? fn.arguments : ""),
+        ]);
+      }
+      if (choice.finish_reason != null) entry.finish = choice.finish_reason;
+    }
+  }
+  if (events === 0) return null;
+  return [...choices.entries()].sort(([left], [right]) => left - right).map(([, entry]) => [
+    entry.content === "" ? null : entry.content,
+    [...entry.tools.entries()].sort(([left], [right]) => left - right).map(([, call]) => call),
+    entry.finish,
+  ]);
+}
+
+function messageAnswer(message: unknown, finish: unknown) {
+  const record = (message ?? {}) as Record<string, unknown>;
+  const calls = Array.isArray(record.tool_calls) ? record.tool_calls as Array<Record<string, unknown>> : [];
+  return [
+    typeof record.content === "string" && record.content !== "" ? record.content : null,
+    calls.map((call) => {
+      const fn = (call.function ?? {}) as Record<string, unknown>;
+      return [
+        typeof fn.name === "string" ? fn.name : "",
+        typeof fn.arguments === "string" ? fn.arguments : JSON.stringify(fn.arguments ?? null),
+      ];
     }),
-    () => null,
-  );
+    finish ?? null,
+  ];
 }
 
 /**
- * Hash of the model-facing answer, without per-call metadata (Ollama
- * `created_at` and durations, Gateway ids and usage), which differ on every
- * call. Used only to measure whether a would-hit live answer matched.
+ * Hash of the model-facing answer: content, tool calls (name and arguments)
+ * and finish reason, or the embedding vectors. Per-call metadata (Ollama
+ * `created_at` and durations, Gateway and tool-call IDs, usage, SSE chunking)
+ * is excluded, so a streamed and a whole answer with the same content compare
+ * equal. Used only to measure whether a would-hit live answer matched.
  */
 export function modelAnswerFingerprint(bytes: Uint8Array | string): string {
   const text = typeof bytes === "string" ? bytes : Buffer.from(bytes).toString("utf8");
-  let answer: unknown = text;
+  let answer: unknown = ["bytes", text];
   try {
     const value = JSON.parse(text) as Record<string, unknown>;
     if (Array.isArray(value.embeddings)) answer = ["embeddings", value.embeddings];
-    else if ("message" in value || "done_reason" in value) answer = ["chat", value.message ?? null, value.done_reason ?? null];
-    else if (Array.isArray(value.choices)) {
-      answer = ["choices", value.choices.map((choice: Record<string, unknown>) =>
-        [choice?.message ?? null, choice?.finish_reason ?? null])];
+    else if ("message" in value || "done_reason" in value) {
+      answer = ["chat", [messageAnswer(value.message, value.done_reason)]];
+    } else if (Array.isArray(value.choices)) {
+      answer = ["chat", value.choices.map((choice: Record<string, unknown>) =>
+        messageAnswer(choice?.message, choice?.finish_reason))];
     }
   } catch {
-    // Streams and non-JSON bodies compare as exact bytes.
+    const assembled = assembleEventStream(text);
+    if (assembled) answer = ["chat", assembled];
   }
   return createHash("sha256").update(JSON.stringify(answer)).digest("hex");
 }
@@ -687,7 +943,7 @@ export async function memoizedModelFetch(
   } catch {
     unavailable = "memo_error";
   }
-  const served = state.mode === "serve" && planned?.hit ? planned.hit : null;
+  const served = state.mode === "serve" && planned?.hit && planned.servable ? planned.hit : null;
   const metadata = {
     memo: planned
       ? {
@@ -697,10 +953,12 @@ export async function memoizedModelFetch(
           slot: planned.slot,
           key: planned.key,
           lookup: planned.hit ? "hit" : "miss",
+          served: served !== null,
           ...(planned.hit ? { source: planned.hit.namespace, sourceSession: planned.hit.line.session } : {}),
+          ...(planned.hit && !planned.servable ? { refused: "settings_unknown" } : {}),
           oldCacheKey: planned.oldCacheKey,
         }
-      : { mode: state.mode, namespace: state.namespace, lookup: unavailable },
+      : { mode: state.mode, namespace: state.namespace, lookup: unavailable, served: false },
   };
   let response: Response;
   try {
@@ -714,8 +972,7 @@ export async function memoizedModelFetch(
         }
       : undefined);
   } catch (error) {
-    // A transport failure may be a restarting server; re-read its identity.
-    if (request.provider === "ollama") state.runtimes.delete(request.baseUrl);
+    if (request.provider === "ollama") runtimeMayHaveChanged(state, request.baseUrl);
     throw error;
   }
   if (!planned) return response;
@@ -782,13 +1039,14 @@ async function settle(candidate: Candidate) {
   const captured = await candidate.capture;
   if (!captured) return recordFailure(candidate, "response_incomplete");
   if (plan.hit) {
-    // Shadow mode: the slot already holds an answer from another process.
-    // Record whether serving it would have changed what the controller saw.
+    // Shadow mode (or settings unknown): the slot already holds an answer from
+    // another process. Record whether serving it would have changed the answer.
     return observe(candidate, "would_hit_compared", {
       source: plan.hit.namespace,
       identicalAnswer: modelAnswerFingerprint(captured.bytes) === modelAnswerFingerprint(plan.hit.bytes),
     });
   }
+  if (state.closed) return observe(candidate, "not_stored_after_invalidation");
   const blob = failSoft(() => state.store.writeResponse(captured.bytes));
   if (!blob) return;
   const line: AnswerLine = {
@@ -810,7 +1068,7 @@ async function settle(candidate: Candidate) {
 
 function failureCode(error: unknown) {
   const message = error instanceof Error ? error.message : "";
-  return message.match(/^[A-Z][A-Z0-9_]*/u)?.[0] ?? "UNKNOWN";
+  return message.match(/^[A-Z][A-Z0-9_:]*/u)?.[0] ?? "UNKNOWN";
 }
 
 /**

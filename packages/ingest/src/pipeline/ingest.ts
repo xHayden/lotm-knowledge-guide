@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { auditScope, auditOperation, auditRecord, auditConfiguration } from "@lotm/llm/audit";
+import { isModelTransportFailure } from "@lotm/llm";
 import {
   databaseServerLabel,
   modelCallLineageNamespace,
@@ -1683,8 +1684,8 @@ export async function publishChapter(input: {
  * database or a replay battery never sees them unless
  * `MODEL_CALL_MEMO_INHERIT` names them. Read-only.
  */
-async function modelCallMemoLineage(
-  db: ReturnType<typeof createDatabase>["db"],
+export async function modelCallMemoLineage(
+  db: Pick<ReturnType<typeof createDatabase>["db"], "execute">,
   databaseUrl: string,
   bookId: string,
 ): Promise<ModelCallMemoScopeOptions | null> {
@@ -1706,6 +1707,22 @@ async function modelCallMemoLineage(
     inherit: parseModelCallMemoInherit(process.env.MODEL_CALL_MEMO_INHERIT),
     describe: { lineage },
   };
+}
+
+/**
+ * One chapter's model calls under the lineage memo, inside the chapter's audit
+ * context. Its answers stay usable after a kill or a model transport failure,
+ * the interruptions a resume exists for. Any other chapter failure (exhausted
+ * schema/budget retries, a database or publication invariant, assembly) makes
+ * them unusable, so the relaunch samples the model again, as before the memo.
+ */
+export function runChapterWithModelCallMemo<T>(
+  memo: ModelCallMemoScopeOptions | null,
+  run: () => Promise<T>,
+): Promise<T> {
+  return memo
+    ? modelCallMemoScope({ ...memo, retainOnFailure: isModelTransportFailure }, run)
+    : run();
 }
 
 export async function ingestChapterRange(
@@ -1810,8 +1827,8 @@ export async function ingestChapterRange(
         .returning({ id: ingestionRuns.id });
       if (!run) throw new Error("INGEST_RUN_CREATE_FAILED");
 
-      const chapterScope = () => auditScope({ context: { book: config.BOOK_SLUG, bookId: book.id, documentId: document.id,
-        chapter, ingestionRunId: run.id } }, () => auditOperation("ingest_chapter", {
+      await auditScope({ context: { book: config.BOOK_SLUG, bookId: book.id, documentId: document.id,
+        chapter, ingestionRunId: run.id } }, () => runChapterWithModelCallMemo(memo, () => auditOperation("ingest_chapter", {
           configuration: auditConfiguration(config), source: persistedBlocks, document, versions,
         }, async () => {
       try {
@@ -1883,8 +1900,7 @@ export async function ingestChapterRange(
           .where(stillRunningRun(run.id));
         throw new Error(diagnosticCode, { cause: error });
       }
-      }));
-      await (memo ? modelCallMemoScope(memo, chapterScope) : chapterScope());
+      })));
     }
 
     return {

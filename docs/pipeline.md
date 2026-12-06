@@ -1462,21 +1462,35 @@ history including earlier tool results, sampling options and the seed. The
 runtime identity is:
 
 - **Ollama:** the server version (`/api/version`), the weights digest of the
-  requested tag (`/api/tags`), and the output-affecting server settings
-  `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`, `OLLAMA_KV_CACHE_TYPE`,
-  `OLLAMA_NEW_ENGINE` and `OLLAMA_NUM_PARALLEL`. Both endpoints read metadata
-  only; neither loads a model. The probe runs once per process and base URL,
-  again after 10 minutes, and again after a transport failure. The API does not
-  expose settings, so `OLLAMA_RUNTIME_SETTINGS=KEY=VALUE,...` declares them;
-  otherwise the Homebrew launch agent's environment is read. A server started
-  another way must declare them, or the identity covers only version and
-  weights.
+  requested tag (`/api/tags`), the listening server's executable, and the
+  output-affecting server settings `OLLAMA_CONTEXT_LENGTH`,
+  `OLLAMA_FLASH_ATTENTION`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_NEW_ENGINE` and
+  `OLLAMA_NUM_PARALLEL`. Both endpoints read metadata only; neither loads a
+  model.
+- **Settings:** `ollama serve` reads its settings only from its environment,
+  and the API does not expose them. For a local base URL, the probe finds the
+  process listening on the port (`lsof`) and reads its executable and
+  environment from the process table (`ps -E` on macOS, `/proc` on Linux).
+  Both the Ollama app (which turns its own settings store into that
+  environment) and the Homebrew launch agent are covered this way. For a server
+  this machine cannot observe, `OLLAMA_RUNTIME_SETTINGS=KEY=VALUE,...` declares
+  them. A declaration that contradicts an observed process is recorded as
+  `declaredMismatch`, and the observed environment wins. Otherwise the settings
+  are `unknown`: requests are keyed and recorded, but `MODEL_CALL_MEMO=1`
+  never serves them.
 - **Gateway:** the provider. The model and reasoning effort are in the body.
   Gateway cannot pin upstream weights.
 
-`MODEL_CALL_MEMO_RUNTIME_SALT` forces a new identity for a change the probe
-cannot see. When the identity cannot be read, the request goes live and
-nothing is stored.
+The probe runs once per process and base URL, not per chapter. Only the
+requests that arrive while that first probe runs wait for it, for at most 3
+seconds. A failed probe is remembered, and requests go live without the memo;
+it is retried in the background after 60 seconds. A transport failure means
+the server may have restarted. It starts a background re-probe, and requests go
+live without the memo until the re-probe finishes. No later probe is ever
+awaited. A change of weights, version or settings without a server restart or
+a transport failure is not seen: restart the compiler, or set a new
+`MODEL_CALL_MEMO_RUNTIME_SALT`, which forces a new identity. When the identity
+cannot be read, the request goes live and nothing is stored.
 
 | `MODEL_CALL_MEMO` | Behavior |
 |---|---|
@@ -1494,17 +1508,20 @@ restores live calls.
 Replay batteries, the joint gate, audits, Jev and every other process never
 open one, so they always reach the model. The namespace is one run lineage,
 `lineage-<hash>` over the database host and port, database name, `pg_database`
-OID and book row ID. The OID changes on drop/recreate, template clone and
-restore; a rebuild's import re-mints the book row. Credentials are never part
-of it. Within a chapter scope, the k-th identical request a process sends maps
-to slot k. A process never receives its own answers, so an uninterrupted run
-is unchanged; only a later process in the same lineage (a resume) re-walks
-the recorded sequence. A deliberate re-run of a chapter in the same database
-also counts as a resume: set `MODEL_CALL_MEMO=0` or a new
-`MODEL_CALL_MEMO_RUNTIME_SALT` to sample the model again. Cross-lineage reuse
-is explicit and read-only:
-`MODEL_CALL_MEMO_INHERIT=ns1,ns2`. Keep it opt-in. Rebuilds re-mint row
-UUIDs that requests carry, and experiments must sample the model.
+OID and book row ID. The OID changes on drop/recreate, on a template clone, and
+when a dump is restored into a new database; a rebuild's import re-mints the
+book row. A restore in place (`pg_restore --clean` into the same database)
+keeps both, so the namespace and its answers carry over. A/B arms must
+therefore use separate databases, or a new `MODEL_CALL_MEMO_RUNTIME_SALT` per
+arm. Credentials are never part of the namespace. Within a chapter scope, the
+k-th identical request a process sends maps to slot k. A process never receives
+its own answers, so an uninterrupted run is unchanged; only a later process in
+the same lineage (a resume) re-walks the recorded sequence. A deliberate re-run
+of a chapter in the same database also counts as a resume: set
+`MODEL_CALL_MEMO=0` or a new `MODEL_CALL_MEMO_RUNTIME_SALT` to sample the model
+again. Cross-lineage reuse is explicit and read-only:
+`MODEL_CALL_MEMO_INHERIT=ns1,ns2`. Keep it opt-in. Rebuilds re-mint row UUIDs
+that requests carry, and experiments must sample the model.
 
 **Validity.** A response is stored as an answer only when its outermost
 whole-operation attempt succeeds: a `retryTransientModelOperation` attempt or
@@ -1514,8 +1531,20 @@ post-tool reply, invalid tool arguments) and every response inside a failed
 attempt are failure lines, never served. A repair turn is a different request
 with its own key. A request outside any attempt is never stored. Retry policy
 is unchanged: a served response passes the same parsing and validation, and a
-deterministic failure after it is retried as the next slot (live unless the
-killed process also reached that slot). `MODEL_CALL_MEMO=0` is the escape hatch.
+whole-operation retry after it is the next slot (live unless the killed
+process also reached that slot).
+
+**Chapter failure.** Answers commit at the end of each attempt, before the
+chapter publishes. They stay usable after a kill (no code runs) and after a
+chapter failure that is a model transport failure: a timeout, a dropped
+connection, or an HTTP status that waiting can change (408, 429, 5xx). Those
+are the interruptions a resume exists for. Any other chapter failure appends
+an invalidation barrier to every chapter scope the process used: exhausted
+schema, budget or empty-reply retries, an assembly or publication invariant, or
+a database error. Every answer above the barrier is unusable, and answers that
+settle after it are not stored. A supervisor relaunch therefore samples the
+model again, as before the memo, rather than replaying into the same
+deterministic failure. `MODEL_CALL_MEMO=0` remains the escape hatch.
 
 **Storage.** The index is append-only JSON lines per namespace and chapter,
 `.data/model-call-memo/<namespace>/chapter-NNNN.jsonl` (fsynced; a torn last
@@ -1527,7 +1556,10 @@ on. They are written even when `MODEL_AUDIT=0`. All storage goes through the
 `readAuditBlob`/`writeAuditBlob`, the seam a pack-aware trail accessor
 replaces. A blob that is missing or no longer hashes to its address is a miss.
 Back the index up with `.data/model-audit/`; trail packing must keep
-memo-referenced blobs.
+memo-referenced blobs. A response the memo served is marked `memo.served` in
+the trail. `scripts/model-spend-ledger.mjs` counts it as
+`memoServedResponses`, never as spend or tokens, and the training inventory
+excludes it as `memoServedRequests`: it is a copy of the original sample.
 
 **Old caches.** The stage caches (`lib/cache.ts`) are unchanged and still
 answer first. In shadow mode, their hits are recorded as `old_cache_hit`, and
@@ -1704,7 +1736,7 @@ degrades gracefully to what its log contains.
 | Interruption | Durable reader state | Resume |
 |---|---|---|
 | Before Chapter N | `C=N-1`, `R≤C` | Start N |
-| During proposal/review | `C=N-1` | Mark stale run failed; reuse only fully validated artifacts. With `MODEL_CALL_MEMO=1`, accepted answers the killed process recorded in the same lineage are re-walked without model calls |
+| During proposal/review | `C=N-1` | Mark stale run failed; reuse only fully validated artifacts. With `MODEL_CALL_MEMO=1`, accepted answers recorded in the same lineage are re-walked without model calls after a kill or a model transport failure; any other chapter failure invalidates them, so the relaunch samples again |
 | During publication | `C=N-1` or complete `C=N` | Transaction rollback or projection completion |
 | After ledger, before projections | `C=N`, `R=N-1` | Finish projections before N+1 |
 | After reader activation | `C=N`, `R=N` | Start N+1 |
@@ -1806,7 +1838,7 @@ It replaces these practices:
 | Snapshot diagnostics | A library wrapper collapses a specific publication failure into `unclassified` | Traverse the complete cause chain for the bounded run code and emit the structured private trace to the compiler log |
 | Edge projection | Separate loaders drift | Shared graph ledger; article paths use the same typed stores and canonical IDs |
 | Cache evidence | A stale semantic verdict repeats | Full assignment/source inputs and run-bound Historian candidate sets in the review key |
-| Model-call memo | A recorded answer reaches the wrong process, or a rejected one is replayed | Exact-bytes key with runtime identity; lineage namespace, chapter scope and per-process slots; only accepted responses stored; replays and audits open no scope; default `shadow`, `0` off |
+| Model-call memo | A recorded answer reaches the wrong process, a rejected one is replayed, or a relaunch replays into the same failure | Exact-bytes key with runtime identity from the listening process; never served under unknown settings; lineage namespace, chapter scope and per-process slots; only accepted responses stored; non-transport chapter failures invalidate; replays and audits open no scope; default `shadow`, `0` off |
 | Audit | Aggregate parity hides semantic errors | Typed audits expose decisions, traces, claims, endpoints, and reader projections |
 
 ## Audit route

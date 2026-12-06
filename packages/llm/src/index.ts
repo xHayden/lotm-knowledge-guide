@@ -416,6 +416,22 @@ function mayRecoverByWaiting(error: unknown) {
   return status === null || status === 408 || status === 429 || status >= 500;
 }
 
+/**
+ * A model transport failure (timeout, dropped connection, or a status that
+ * waiting can change) anywhere in the cause chain. The deepest classified
+ * model error decides, so a wrapper code cannot hide an HTTP 4xx answer.
+ */
+export function isModelTransportFailure(error: unknown) {
+  let transport = false;
+  for (let current = error, depth = 0; current instanceof Error && depth < 8; current = current.cause, depth += 1) {
+    const failureClass = classifyModelFailure(current.message);
+    if (failureClass === "timeout") transport = true;
+    else if (failureClass === "network") transport = mayRecoverByWaiting(current);
+    else if (failureClass !== "other") transport = false;
+  }
+  return transport;
+}
+
 export function isRetryableModelFailure(error: unknown) {
   if (!(error instanceof Error)) return false;
   if (/_REQUEST_FAILED$/u.test(error.message)) {

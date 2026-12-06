@@ -11,6 +11,9 @@
 //   node scripts/model-spend-ledger.mjs [--audit-root .data/model-audit]
 //        [--out DIR]   # writes ledger.json, ledger.csv, ledger.md
 //
+// A response the model-call memo served from an earlier session made no model
+// call: it is counted as `memoServedResponses`, never as spend or tokens.
+//
 // Limits: sessions recorded before the decision trail existed (before
 // September 2026) and Jev audit batteries under .data/jev-audit are not in this
 // trail; their spend is documented in docs/jev-audit-findings-2026-09-19.md.
@@ -45,6 +48,8 @@ for (const id of store.listSessions()) {
   const commands = new Set();
   const chapters = new Set();
   const endpoints = new Map(); // request id -> endpoint host
+  const memoServed = new Set(); // request ids answered by the model-call memo
+  let memoServedResponses = 0;
   const models = {};
   let first = null;
   let last = null;
@@ -70,6 +75,7 @@ for (const id of store.listSessions()) {
     if (record.type === "request") {
       try {
         const request = JSON.parse(blob(record.payload.hash));
+        if (request.memo?.served === true) memoServed.add(record.id);
         endpoints.set(record.id, new URL(request.endpoint).host);
       } catch {
         // Unknown endpoint stays unattributed.
@@ -85,6 +91,10 @@ for (const id of store.listSessions()) {
       continue;
     }
     if (!response.raw?.hash) continue;
+    if (memoServed.has(response.requestId)) {
+      memoServedResponses += 1;
+      continue;
+    }
     const text = blob(response.raw.hash).toString("utf8");
     let body = null;
     try {
@@ -160,6 +170,7 @@ for (const id of store.listSessions()) {
     records: records.length,
     requestFailures,
     operationFailures,
+    memoServedResponses,
     paid: Object.values(models).some((row) => row.host !== "127.0.0.1:11434" && row.host !== "localhost:11434" && row.responses > 0),
     reportedCostUsd: Number(costUsd.toFixed(6)),
     marketCostUsd: Number(marketUsd.toFixed(6)),
@@ -168,9 +179,10 @@ for (const id of store.listSessions()) {
 }
 sessions.sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)));
 
-const totals = { sessions: sessions.length, paidSessions: 0, reportedCostUsd: 0, marketCostUsd: 0, byModel: {} };
+const totals = { sessions: sessions.length, paidSessions: 0, reportedCostUsd: 0, marketCostUsd: 0, memoServedResponses: 0, byModel: {} };
 for (const session of sessions) {
   if (session.paid) totals.paidSessions += 1;
+  totals.memoServedResponses += session.memoServedResponses;
   totals.reportedCostUsd += session.reportedCostUsd;
   totals.marketCostUsd += session.marketCostUsd;
   for (const row of session.models) {
@@ -212,7 +224,7 @@ const md = [
   "Charged = what the provider billed (`usage.cost` or Gateway `cost`). Market = the list price the Gateway",
   "reported for the same call; it is what the work costs once promotions end. Local Ollama calls report none.",
   "",
-  `Sessions: ${totals.sessions} (paid: ${totals.paidSessions}). Charged: $${totals.reportedCostUsd}. Market: $${totals.marketCostUsd}.`,
+  `Sessions: ${totals.sessions} (paid: ${totals.paidSessions}). Charged: $${totals.reportedCostUsd}. Market: $${totals.marketCostUsd}. Memo-served responses (no model call, excluded): ${totals.memoServedResponses}.`,
   "",
   "| Model @ host | Responses | HTTP errors | Prompt tokens | Cached | Completion | Charged | Market |",
   "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",

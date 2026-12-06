@@ -36,15 +36,19 @@ stored once. This is observation, not another semantic review or database.
 - Model-call memo observations (see the
   [pipeline map](./pipeline.md#model-call-memo-staged-rollout)). A request
   record made inside a memo scope carries `memo` metadata: mode, namespace,
-  chapter scope, slot, key, `hit`/`miss` (or `runtime_unavailable`), the source
-  namespace and session of a hit, and the enclosing old stage-cache key. A
-  served hit is recorded as a request and a complete HTTP 200 response whose
-  raw bytes are the stored answer. `model_call_memo_scope` and
-  `model_call_memo_runtime` record the namespace and the probed Ollama
-  identity. `model_call_memo` records `old_cache_hit`, `would_hit_compared`
-  (with `identicalAnswer`, ignoring timestamps, durations and IDs),
-  `failure_recorded`, `unframed_not_stored`, `served_then_rejected` and
-  `served_in_failed_attempt`.
+  chapter scope, slot, key, `hit`/`miss` (or `runtime_unavailable`), whether
+  it was `served`, `refused: "settings_unknown"` for a hit that could not be
+  served, the source namespace and session of a hit, and the enclosing old
+  stage-cache key. A served hit is recorded as a request and a complete HTTP
+  200 response whose raw bytes are the stored answer; spend and training
+  inventories exclude it. `model_call_memo_scope` (inside the chapter context)
+  and `model_call_memo_runtime` record the namespace and the probed Ollama
+  identity: version, model digests, server executable, settings and their
+  source. `model_call_memo` records `old_cache_hit`, `would_hit_compared`
+  (with `identicalAnswer`, comparing content, tool calls and finish reason,
+  including assembled SSE streams), `failure_recorded`, `unframed_not_stored`,
+  `served_then_rejected`, `served_in_failed_attempt`, `scope_invalidated` and
+  `not_stored_after_invalidation`.
 - Chapter source blocks, the site-chrome blocks import dropped
   (`source_site_chrome`; see [Source import](./pipeline.md#1-source-import)),
   stored provenance version IDs, safe configuration

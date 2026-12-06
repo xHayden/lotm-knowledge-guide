@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyModelFailure,
+  isModelTransportFailure,
   retryTransientModelOperation,
   transportRetryBackoffMs,
 } from "./index";
@@ -146,5 +147,21 @@ describe("retryTransientModelOperation failover", () => {
       ),
     ).rejects.toThrow("OLLAMA_AGENT_REQUIRED_WORK_STALLED");
     expect(attempts).toBe(1);
+  });
+});
+
+describe("isModelTransportFailure", () => {
+  const wrap = (code: string, cause?: unknown) => new Error(`INGEST_CHAPTER_FAILED:${code}`, { cause: new Error(code, { cause }) });
+  it.each([
+    ["a timeout", wrap("OLLAMA_STRUCTURED_TIMEOUT"), true],
+    ["a dropped connection", wrap("OLLAMA_NETWORK_FAILURE"), true],
+    ["a server error", wrap("OLLAMA_STRUCTURED_REQUEST_FAILED", { status: 503 }), true],
+    ["a rejected request", wrap("OLLAMA_STRUCTURED_REQUEST_FAILED", { status: 400 }), false],
+    ["exhausted schema repairs", wrap("OLLAMA_STRUCTURED_SCHEMA_INVALID:ROOT:INVALID_TYPE"), false],
+    ["an exhausted output budget", wrap("OLLAMA_STRUCTURED_OUTPUT_BUDGET_EXHAUSTED"), false],
+    ["a publication invariant", new Error("INGEST_CHAPTER_FAILED:PUBLICATION_INVARIANT"), false],
+    ["a non-error", "OLLAMA_STRUCTURED_TIMEOUT", false],
+  ])("%s", (_label, error, expected) => {
+    expect(isModelTransportFailure(error)).toBe(expected);
   });
 });

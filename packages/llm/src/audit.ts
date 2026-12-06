@@ -316,8 +316,20 @@ export async function auditedFetch(url: string | URL | Request, init?: RequestIn
 }
 
 const responseCaptures = new WeakMap<Response, { pending: Promise<void>; cancel: () => Promise<void> }>();
+const interruptHandlers = new WeakMap<Response, Array<() => Promise<void>>>();
+
+/** Other readers of `response` (the model-call memo) stop when its caller abandons it. */
+export function onResponseInterrupted(response: Response, cancel: () => Promise<void>) {
+  const handlers = interruptHandlers.get(response);
+  if (handlers) handlers.push(cancel);
+  else interruptHandlers.set(response, [cancel]);
+}
+
 export async function finishResponseAudit(response: Response, interrupted = false) {
   const capture = responseCaptures.get(response);
-  if (interrupted) await capture?.cancel();
+  if (interrupted) {
+    await capture?.cancel();
+    for (const cancel of interruptHandlers.get(response) ?? []) await cancel().catch(() => undefined);
+  }
   await capture?.pending;
 }

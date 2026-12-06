@@ -1422,3 +1422,30 @@ blob and usage lines were killed. The first pass left three survivors. One
 showed a real defect: after a kill mid-append, the next process's first
 index line fused with the torn fragment and was lost. Appends now start on a
 fresh line.
+
+An independent review found no blocker for shadow mode. Its fixes, on the same
+branch:
+
+- **Probe cost:** the runtime probe runs once per process and Ollama base URL.
+  Only requests that arrive during the first probe wait, for at most 3 s. A
+  failed probe is cached and retried in the background after 60 s. A model
+  transport failure starts a background re-probe, and requests bypass the
+  memo until it finishes.
+- **Settings:** output-affecting settings are read from the environment of
+  the process that is listening on the Ollama port. `OLLAMA_RUNTIME_SETTINGS`
+  is used only for servers this machine cannot observe. When the settings are
+  unknown, the key records that, and `MODEL_CALL_MEMO=1` never serves those
+  hits.
+- **Chapter failure:** a chapter that fails for a reason other than a model
+  transport failure appends an invalidation line to its memo scopes, so a
+  relaunch samples the model again. After a timeout, dropped connection or
+  kill, the accepted answers stay servable.
+- **Accounting:** served responses are marked in the trail. The spend ledger
+  and the training inventory exclude them.
+- **Restore in place:** `pg_restore --clean` keeps the database OID and book
+  ID, so it keeps the namespace. A/B arms need separate databases or a new
+  `MODEL_CALL_MEMO_RUNTIME_SALT`.
+
+A second mutation pass killed all 58 mutations. They covered the probe,
+settings, invalidation, transport classification, answer comparison,
+accounting and the ingest wiring, as well as the original lines.

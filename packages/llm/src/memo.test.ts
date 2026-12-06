@@ -5,7 +5,7 @@ import { join } from "node:path";
 import fc from "fast-check";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { auditScope } from "./audit";
+import { auditScope, finishResponseAudit } from "./audit";
 import {
   embedTexts,
   retryTransientModelOperation,
@@ -24,11 +24,14 @@ import {
   modelCallMemoKey,
   modelCallMemoOldCacheMiss,
   modelCallMemoRoot,
+  modelAnswerFingerprint,
   modelCallMemoScope,
   ollamaServerSettings,
   parseModelCallMemoInherit,
+  parseProcessEnvironmentListing,
   parseModelCallMemoMode,
   recordModelCallMemoOldCacheHit,
+  type ModelCallMemoLine,
   type ModelCallMemoMode,
   type ModelCallMemoStore,
   type ModelCallRuntime,
@@ -66,7 +69,8 @@ function report(over: Partial<OllamaRuntimeReport> = {}): OllamaRuntimeReport {
       { name: "test-embedding:latest", digest: "b".repeat(64) },
     ],
     settings: { OLLAMA_FLASH_ATTENTION: "1", OLLAMA_KV_CACHE_TYPE: "q8_0" },
-    settingsSource: "declared",
+    settingsSource: "process_environment",
+    server: "/test/bin/ollama",
     ...over,
   };
 }
@@ -108,6 +112,7 @@ function scriptedFetch(replies: unknown[]) {
     calls.push({ url: String(url), body: String(init?.body) });
     if (queue.length === 0) throw new Error("TEST_UNSCRIPTED_REQUEST");
     const next = queue.shift();
+    if (next instanceof Error) throw next;
     return next instanceof Response || (next && typeof next === "object" && "ok" in next)
       ? next as Response
       : json(next);
@@ -143,6 +148,9 @@ function inProcess<T>(
     probe?: OllamaRuntimeProbe;
     store?: ModelCallMemoStore | null;
     audit?: { directory: string; sessionId: string };
+    now?: () => number;
+    probeTimeoutMs?: number;
+    retainOnFailure?: (error: unknown) => boolean;
   } = {},
 ): Promise<T> {
   return modelCallMemoScope({
@@ -151,12 +159,16 @@ function inProcess<T>(
     inherit: options.inherit,
     store: options.store === null ? undefined : options.store ?? store,
     probe: options.probe ?? probeOf(),
+    now: options.now,
+    probeTimeoutMs: options.probeTimeoutMs,
+    retainOnFailure: options.retainOnFailure,
   }, () => auditScope({
     ...(options.audit ? { enabled: true, ...options.audit } : {}),
     context: { chapter: options.chapter ?? 7 },
   }, run));
 }
 
+const slots = (lines: ModelCallMemoLine[]) => lines.flatMap((line) => line.type === "invalidate" ? [] : [line.slot]);
 const answers = (namespace = namespaceA, scope = scope7) =>
   store.readScope(namespace, scope).filter((line) => line.type === "answer");
 const failures = (namespace = namespaceA, scope = scope7) =>
@@ -221,9 +233,9 @@ describe("memo key", () => {
     }
   });
 
-  it("canonical runtime covers version, weights, model, settings values and salt, not settings order", () => {
-    const base: ModelCallRuntime = {
-      provider: "ollama", version: "1", model: "m", digest: "d1",
+  it("canonical runtime covers version, server, weights, model, settings values and salt, not settings order", () => {
+    const base: Extract<ModelCallRuntime, { provider: "ollama" }> = {
+      provider: "ollama", version: "1", server: "/test/bin/ollama", model: "m", digest: "d1",
       settings: { OLLAMA_FLASH_ATTENTION: "1", OLLAMA_KV_CACHE_TYPE: "q8_0" }, salt: "",
     };
     const canonical = canonicalModelCallRuntime(base);
@@ -237,22 +249,39 @@ describe("memo key", () => {
       { ...base, salt: "after-restart" },
       { ...base, settings: { ...base.settings, OLLAMA_KV_CACHE_TYPE: "f16" } },
       { ...base, settings: { OLLAMA_FLASH_ATTENTION: "1" } },
+      { ...base, settings: {} },
+      { ...base, settings: null },
+      { ...base, server: "/other/bin/ollama" },
+      { ...base, server: null },
     ] satisfies ModelCallRuntime[]) {
       expect(canonicalModelCallRuntime(changed)).not.toBe(canonical);
     }
+    // Unknown settings never share a key with a server observed to set none.
+    expect(canonicalModelCallRuntime({ ...base, settings: null }))
+      .not.toBe(canonicalModelCallRuntime({ ...base, settings: {} }));
     expect(canonicalModelCallRuntime({ provider: "vercel-ai-gateway", salt: "" }))
       .not.toBe(canonicalModelCallRuntime({ provider: "vercel-ai-gateway", salt: "x" }));
   });
 
-  it("reads only output-affecting server settings, preferring a declaration", () => {
-    expect(ollamaServerSettings({
-      declared: "OLLAMA_FLASH_ATTENTION=1, OLLAMA_KV_CACHE_TYPE=q8_0,OLLAMA_HOST=0.0.0.0",
-      launchAgent: () => ({ OLLAMA_FLASH_ATTENTION: "0" }),
-    })).toEqual({ settings: { OLLAMA_FLASH_ATTENTION: "1", OLLAMA_KV_CACHE_TYPE: "q8_0" }, settingsSource: "declared" });
-    expect(ollamaServerSettings({ declared: "", launchAgent: () => ({ OLLAMA_NUM_PARALLEL: "1", PATH: "/bin" }) }))
-      .toEqual({ settings: { OLLAMA_NUM_PARALLEL: "1" }, settingsSource: "launch_agent" });
-    expect(ollamaServerSettings({ declared: "", launchAgent: () => null }))
-      .toEqual({ settings: {}, settingsSource: "unavailable" });
+  it("takes settings from the listening server's own environment, then a declaration, else unknown", () => {
+    const server = { executable: "/test/bin/ollama", environment: { OLLAMA_NUM_PARALLEL: "1", OLLAMA_MODELS: "/m", PATH: "/bin" } };
+    expect(ollamaServerSettings({ process: server })).toEqual({
+      settings: { OLLAMA_NUM_PARALLEL: "1" }, settingsSource: "process_environment", server: "/test/bin/ollama",
+    });
+    expect(ollamaServerSettings({ process: server, declared: "OLLAMA_NUM_PARALLEL=1" }))
+      .not.toHaveProperty("declaredMismatch");
+    expect(ollamaServerSettings({ process: server, declared: "OLLAMA_NUM_PARALLEL=4,OLLAMA_FLASH_ATTENTION=1" }))
+      .toMatchObject({ settings: { OLLAMA_NUM_PARALLEL: "1" }, declaredMismatch: ["OLLAMA_FLASH_ATTENTION", "OLLAMA_NUM_PARALLEL"] });
+    expect(ollamaServerSettings({ declared: "OLLAMA_FLASH_ATTENTION=1, OLLAMA_KV_CACHE_TYPE=q8_0,OLLAMA_HOST=0.0.0.0" }))
+      .toEqual({ settings: { OLLAMA_FLASH_ATTENTION: "1", OLLAMA_KV_CACHE_TYPE: "q8_0" }, settingsSource: "declared", server: null });
+    expect(ollamaServerSettings({ declared: " ", process: null }))
+      .toEqual({ settings: null, settingsSource: "unknown", server: null });
+  });
+
+  it("reads a process environment listing only when the environment is visible", () => {
+    expect(parseProcessEnvironmentListing("/test/bin/ollama serve OLLAMA_MODELS=/m OLLAMA_KV_CACHE_TYPE=q8_0 HOME=/h\n"))
+      .toEqual({ OLLAMA_MODELS: "/m", OLLAMA_KV_CACHE_TYPE: "q8_0", HOME: "/h" });
+    expect(parseProcessEnvironmentListing("/test/bin/ollama serve\n")).toBeNull();
   });
 });
 
@@ -306,10 +335,10 @@ describe("memo store", () => {
     appendFileSync(path, "not json\n");
     store.append(namespaceA, scope7, line(1));
     appendFileSync(path, JSON.stringify(line(2)).slice(0, 40));
-    expect(store.readScope(namespaceA, scope7).map((entry) => entry.slot)).toEqual([0, 1]);
+    expect(slots(store.readScope(namespaceA, scope7))).toEqual([0, 1]);
     // A resumed writer's first line is not fused to the torn one.
     store.append(namespaceA, scope7, line(3));
-    expect(store.readScope(namespaceA, scope7).map((entry) => entry.slot)).toEqual([0, 1, 3]);
+    expect(slots(store.readScope(namespaceA, scope7))).toEqual([0, 1, 3]);
     expect(store.readScope(namespaceA, "chapter-0008")).toEqual([]);
   });
 
@@ -346,7 +375,7 @@ describe("resume within one lineage", () => {
     const usage: ModelUsageEvent[] = [];
     setModelUsageObserver((event) => usage.push(event));
     await expect(inProcess(async () => [await askOnce(), await askOnce()], {
-      probe: probeOf({ settingsSource: "launch_agent" }),
+      probe: probeOf({ settingsSource: "declared" }),
     })).resolves.toEqual([{ result: "amber" }, { result: "teal" }]);
     expect(resumed.fn).not.toHaveBeenCalled();
     expect(usage).toHaveLength(2);
@@ -441,6 +470,217 @@ describe("isolation", () => {
     expect(served.fn).toHaveBeenCalledOnce();
     expect(readFileSync(parentFile)).toEqual(before);
     expect(answers(child)).toHaveLength(1);
+  });
+});
+
+describe("key coverage at the transport", () => {
+  const base = "http://ollama.invalid";
+  const request = { provider: "ollama" as const, baseUrl: base, model: "test-model" };
+  const send = (path: string, body: string) => modelCallMemoFrame(async () =>
+    (await memoizedModelFetch(`${base}${path}`, { method: "POST", body }, request)).json());
+
+  it("keys the endpoint path", async () => {
+    const body = "{\"model\":\"test-model\",\"input\":\"same invented bytes\"}";
+    scriptedFetch([json({ answer: 1 })]);
+    await inProcess(() => send("/api/chat", body));
+    expect(answers()).toHaveLength(1);
+    const live = scriptedFetch([json({ answer: 2 })]);
+    await expect(inProcess(() => send("/api/embed", body))).resolves.toEqual({ answer: 2 });
+    expect(live.fn).toHaveBeenCalledOnce();
+  });
+
+  it("keys each request on its own model's weights digest", async () => {
+    const embed = () => embedTexts(ollama, ["a lantern", "a harbor"]);
+    const models = (chat: string, embedding: string) => probeOf({ models: [
+      { name: "test-model", digest: chat.repeat(64) },
+      { name: "test-embedding:latest", digest: embedding.repeat(64) },
+    ] });
+    scriptedFetch([embedReply]);
+    await inProcess(embed);
+    const otherChanged = scriptedFetch([]);
+    await inProcess(embed, { probe: models("c", "b") });
+    expect(otherChanged.fn).not.toHaveBeenCalled();
+    const ownChanged = scriptedFetch([embedReply]);
+    await inProcess(embed, { probe: models("a", "d") });
+    expect(ownChanged.fn).toHaveBeenCalledOnce();
+  });
+
+  it("counts slots per chapter scope", async () => {
+    scriptedFetch([chatReply('{"result":"amber"}'), chatReply('{"result":"teal"}')]);
+    await inProcess(async () => {
+      await askOnce();
+      await auditScope({ context: { chapter: 8 } }, () => askOnce());
+    });
+    const resumed = scriptedFetch([]);
+    await expect(inProcess(() => askOnce(), { chapter: 8 })).resolves.toEqual({ result: "teal" });
+    expect(resumed.fn).not.toHaveBeenCalled();
+  });
+
+  it("never serves when the server's settings are unknown", async () => {
+    const unknown = { settings: null, settingsSource: "unknown" as const, server: null };
+    scriptedFetch([chatReply('{"result":"amber"}')]);
+    await inProcess(() => askOnce(), { probe: probeOf(unknown) });
+    expect(answers()).toHaveLength(1);
+    const live = scriptedFetch([chatReply('{"result":"teal"}')]);
+    await expect(inProcess(() => askOnce(), { probe: probeOf(unknown) })).resolves.toEqual({ result: "teal" });
+    expect(live.fn).toHaveBeenCalledOnce();
+  });
+});
+
+describe("runtime probe", () => {
+  it("probes once per process across chapter scopes", async () => {
+    const probe = vi.fn(probeOf());
+    scriptedFetch([chatReply('{"result":"amber"}'), chatReply('{"result":"amber"}')]);
+    await inProcess(() => askOnce(), { probe, chapter: 7 });
+    await inProcess(() => askOnce(), { probe, chapter: 8 });
+    expect(probe).toHaveBeenCalledOnce();
+  });
+
+  it("bounds the first probe and never waits on a later one", async () => {
+    const probe = vi.fn<OllamaRuntimeProbe>(() => new Promise(() => undefined));
+    scriptedFetch([chatReply('{"result":"amber"}'), chatReply('{"result":"amber"}')]);
+    const started = Date.now();
+    await inProcess(() => askOnce(), { probe, probeTimeoutMs: 50 });
+    await inProcess(() => askOnce(), { probe, probeTimeoutMs: 50 });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(probe).toHaveBeenCalledOnce();
+    expect(store.readScope(namespaceA, scope7)).toEqual([]);
+  });
+
+  it("caches a failed probe and retries it later only in the background", async () => {
+    let clock = 0;
+    const probe = vi.fn<OllamaRuntimeProbe>(async () => { throw new Error("offline"); });
+    scriptedFetch(Array.from({ length: 3 }, () => chatReply('{"result":"amber"}')));
+    await inProcess(() => askOnce(), { probe, now: () => clock });
+    await inProcess(() => askOnce(), { probe, now: () => clock });
+    expect(probe).toHaveBeenCalledOnce();
+    clock = 61_000;
+    probe.mockImplementation(() => new Promise(() => undefined));
+    const started = Date.now();
+    await inProcess(() => askOnce(), { probe, now: () => clock });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(store.readScope(namespaceA, scope7)).toEqual([]);
+  });
+
+  it("re-reads the runtime in the background after a transport failure", async () => {
+    let finish!: (report: OllamaRuntimeReport) => void;
+    const probe = vi.fn<OllamaRuntimeProbe>(async () => report())
+      .mockImplementationOnce(async () => report())
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const other = (content: string) => structuredChat(ollama, answerSchema, [{ role: "user", content }],
+      { maxRetries: 0, maxRepairs: 0, think: false });
+    scriptedFetch([
+      chatReply('{"result":"amber"}'),
+      new TypeError("fetch failed"),
+      chatReply('{"result":"teal"}'),
+      chatReply('{"result":"plum"}'),
+    ]);
+    await inProcess(async () => {
+      await askOnce();
+      await expect(other("A second invented question.")).rejects.toThrow(/NETWORK_FAILURE/u);
+      expect(probe).toHaveBeenCalledTimes(2);
+      // While the server's identity is being re-read, requests go live unkeyed.
+      await other("A third invented question.");
+      expect(answers()).toHaveLength(1);
+      finish(report());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await other("A fourth invented question.");
+    }, { probe });
+    expect(answers()).toHaveLength(2);
+  });
+});
+
+describe("chapter failure", () => {
+  it("makes a failed scope's answers unusable, so a relaunch samples again", async () => {
+    scriptedFetch([chatReply('{"result":"amber"}')]);
+    await expect(inProcess(async () => {
+      await askOnce();
+      throw new Error("TEST_PUBLICATION_INVARIANT");
+    })).rejects.toThrow("TEST_PUBLICATION_INVARIANT");
+    expect(store.readScope(namespaceA, scope7).at(-1))
+      .toMatchObject({ type: "invalidate", reason: "TEST_PUBLICATION_INVARIANT" });
+    const live = scriptedFetch([chatReply('{"result":"teal"}')]);
+    await expect(inProcess(() => askOnce())).resolves.toEqual({ result: "teal" });
+    expect(live.fn).toHaveBeenCalledOnce();
+    const resumed = scriptedFetch([]);
+    await expect(inProcess(() => askOnce())).resolves.toEqual({ result: "teal" });
+    expect(resumed.fn).not.toHaveBeenCalled();
+  });
+
+  it("keeps answers after a failure its owner retains", async () => {
+    scriptedFetch([chatReply('{"result":"amber"}')]);
+    await expect(inProcess(async () => {
+      await askOnce();
+      throw new Error("TEST_TRANSPORT_TIMEOUT");
+    }, { retainOnFailure: () => true })).rejects.toThrow();
+    const resumed = scriptedFetch([]);
+    await expect(inProcess(() => askOnce())).resolves.toEqual({ result: "amber" });
+    expect(resumed.fn).not.toHaveBeenCalled();
+  });
+
+  it("commits nothing that settles after the scope failed", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    scriptedFetch([chatReply('{"result":"amber"}')]);
+    let sibling!: Promise<unknown>;
+    await expect(inProcess(async () => {
+      sibling = retryTransientModelOperation(async () => {
+        const output = await askOnce();
+        await gate;
+        return output;
+      }, { operation: "test", maxRetries: 0 });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      throw new Error("TEST_SIBLING_FAILED");
+    })).rejects.toThrow();
+    release();
+    await sibling;
+    expect(answers()).toEqual([]);
+  });
+});
+
+describe("answer comparison and stream capture", () => {
+  const fingerprint = modelAnswerFingerprint;
+  const sse = (id: string, parts: string[]) => [
+    ...parts.map((part) => `data: ${JSON.stringify({ id, choices: [{ index: 0, delta: { content: part }, finish_reason: null }] })}\n\n`),
+    `data: ${JSON.stringify({ id, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 3 } })}\n\n`,
+    "data: [DONE]\n\n",
+  ].join("");
+
+  it("ignores per-call metadata, stream chunking and tool-call IDs", () => {
+    expect(fingerprint(sse("gen-1", ['{"result":', '"amber"}']))).toBe(fingerprint(sse("gen-2", ['{"res', 'ult":"amber"}'])));
+    expect(fingerprint(sse("gen-1", ['{"result":"amber"}']))).not.toBe(fingerprint(sse("gen-1", ['{"result":"teal"}'])));
+    expect(fingerprint(sse("gen-1", ['{"result":"amber"}']))).toBe(fingerprint(JSON.stringify(gatewayReply('{"result":"amber"}'))));
+    const withCall = (id: string) => JSON.stringify({ id, choices: [{ message: { role: "assistant", content: null,
+      tool_calls: [{ id, type: "function", function: { name: "lookup", arguments: '{"query":"lantern"}' } }] }, finish_reason: "tool_calls" }] });
+    expect(fingerprint(withCall("call-1"))).toBe(fingerprint(withCall("call-2")));
+    expect(fingerprint(JSON.stringify(chatReply("same", { created_at: "2026-02-02T00:00:00Z", total_duration: 9 }))))
+      .toBe(fingerprint(JSON.stringify(chatReply("same"))));
+    expect(fingerprint(JSON.stringify(chatReply("same")))).not.toBe(fingerprint(JSON.stringify(chatReply("other"))));
+  });
+
+  it("stops reading its copy when the caller abandons a stream", async () => {
+    let sent = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) return;
+        sent = true;
+        controller.enqueue(new TextEncoder().encode("data: {}\n\n"));
+      },
+    });
+    scriptedFetch([new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } })]);
+    const request = { provider: "ollama" as const, baseUrl: "http://ollama.invalid", model: "test-model" };
+    await inProcess(() => modelCallMemoFrame(async () => {
+      const response = await memoizedModelFetch("http://ollama.invalid/api/chat", { method: "POST", body: "{}" }, request);
+      const reader = response.body!.getReader();
+      await reader.read();
+      // As the Gateway stream reader does: a tee branch's cancel settles only
+      // once every branch is cancelled, which is what the hook provides.
+      const cancelled = reader.cancel();
+      await finishResponseAudit(response, true);
+      await cancelled;
+    }));
+    expect(failures()).toEqual([expect.objectContaining({ reason: "response_incomplete" })]);
   });
 });
 
