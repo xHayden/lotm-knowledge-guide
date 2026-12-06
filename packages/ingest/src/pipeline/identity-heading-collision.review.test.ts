@@ -5,6 +5,7 @@ import { sha256 } from "../lib/hash";
 import type { Historian, ResolutionCandidateCard } from "./historian";
 import { buildReviewedIdentityContext } from "./identity-context";
 import { headingCollisionPrompt, headingCollisionRowRationale } from "./identity-heading-collision";
+import { meaningReferenceRowRationale, meaningReferenceView } from "./identity-meaning-reference";
 import type { ResolutionReviewAssignment } from "./identity-resolution";
 import { reviewChapterAssignments } from "./identity-review";
 import { objectNamingAdmissionPrompt, objectNamingHeadingPrompt } from "./identity-review-naming";
@@ -56,11 +57,11 @@ const windowOutput = {
 
 type Request = { model: string; messages: Array<{ role: string; content: string }> };
 
-async function review(collisionVerdict: "same" | "uncertain", flag: "0" | "1" = "1") {
+async function review(collisionVerdict: "same" | "uncertain", flag: "0" | "1" = "1", meaningFlag?: "0" | "1") {
   const requests: Request[] = [];
   const answer = (request: Request) => {
     const system = request.messages[0]!.content;
-    if (system.startsWith(headingCollisionPrompt)) {
+    if (system.startsWith(headingCollisionPrompt) || system.startsWith(meaningReferenceView.prompt)) {
       const pairs = JSON.parse(request.messages[1]!.content).pairs as Array<{ pair: string }>;
       return Object.fromEntries(pairs.map((p) => [p.pair, { a: "a person: Klein's elder brother", b: "a person: Benson", rel: collisionVerdict }]));
     }
@@ -91,6 +92,7 @@ async function review(collisionVerdict: "same" | "uncertain", flag: "0" | "1" = 
   const config = {
     ...identityReviewTestConfig, IDENTITY_BATCHED_WINDOWS: "1" as const, IDENTITY_BATCHED_WINDOWS_MODEL: "batched-test",
     COMPONENT_KIND_REVIEW: "0" as const, IDENTITY_HEADING_COLLISION_REVIEW: flag,
+    ...(meaningFlag ? { IDENTITY_MEANING_REFERENCE_REVIEW: meaningFlag } : {}),
   };
   const reviewed = await reviewChapterAssignments({ config, historian, chapter: 3, blocks, assignments, priorReferenceOffset: 0 });
   return { reviewed, requests };
@@ -152,5 +154,52 @@ describe("heading-collision review in the chapter identity review", () => {
     expect(reviewed.review.decisions.map((d) => [d.referentHandle, d.decision])).toEqual([["r0", "existing"], ["r1", "new"], ["r2", "existing"]]);
     expect(reviewed.toolTrace.at(-1)!.toolName).toBe("identity_heading_collision");
     expect(reviewed.acceptedComparisons.some((c) => c.comparisons.some((row) => row.rationale === headingCollisionRowRationale))).toBe(false);
+  });
+});
+
+describe("meaning-reference review in the chapter identity review", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const isMeaningReference = (r: Request) => r.messages[0]!.content.startsWith(meaningReferenceView.prompt);
+
+  it("sends byte-identical requests with the flag off or unset", async () => {
+    const unset = await review("same", "1");
+    const off = await review("same", "1", "0");
+    expect(JSON.stringify(off.requests)).toBe(JSON.stringify(unset.requests));
+    expect(off.reviewed.review.decisions).toEqual(unset.reviewed.review.decisions);
+    expect(off.reviewed.toolTrace.map((t) => t.toolName)).toEqual(unset.reviewed.toolTrace.map((t) => t.toolName));
+  });
+
+  it("leaves the heading-collision pair to that router and changes none of its requests", async () => {
+    // The elder brother's meaning names Benson, which naming also made its
+    // heading: the pair is the heading-collision router's, so nothing else is asked.
+    const off = await review("same", "1", "0");
+    const on = await review("same", "1", "1");
+    expect(on.requests.some(isMeaningReference)).toBe(false);
+    expect(JSON.stringify(on.requests)).toBe(JSON.stringify(off.requests));
+  });
+
+  it("asks without the selecting meaning and joins on a same verdict", async () => {
+    const { reviewed, requests } = await review("same", "0", "1");
+    expect(requests.some((r) => r.messages[0]!.content.startsWith(headingCollisionPrompt))).toBe(false);
+    const asked = requests.filter(isMeaningReference);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.model).toBe("batched-test");
+    expect(asked[0]!.messages[1]!.content).not.toContain(windowOutput.decisions[1]!.m);
+    expect(asked[0]!.messages[1]!.content).not.toContain("\"m\"");
+    expect(reviewed.review.decisions.map((d) => [d.referentHandle, d.decision])).toEqual([["r0", "existing"], ["r1", "existing"], ["r2", "existing"]]);
+    expect(reviewed.toolTrace.map((t) => t.toolName)).toEqual(["identity_batched_handles", "identity_batched_window", "identity_meaning_reference"]);
+    const added = reviewed.acceptedComparisons.flatMap((c) => c.comparisons.filter((row) => row.rationale === meaningReferenceRowRationale)
+      .map((row) => [c.referentHandle, row.relationship]));
+    // The row sits on the later first occurrence (Benson) toward the earlier one.
+    expect(added).toEqual([["r2", "same_object"]]);
+    expect(persist(reviewed).occurrences.map((o) => [o.referentHandle, o.entityId])).toEqual([
+      ["r0", kleinEntity], ["r1", bensonEntity], ["r2", bensonEntity],
+    ]);
+  });
+
+  it("keeps the windows' partition when the verdict is not same", async () => {
+    const { reviewed } = await review("uncertain", "0", "1");
+    expect(reviewed.review.decisions.map((d) => [d.referentHandle, d.decision])).toEqual([["r0", "existing"], ["r1", "new"], ["r2", "existing"]]);
+    expect(reviewed.toolTrace.at(-1)!.toolName).toBe("identity_meaning_reference");
   });
 });
