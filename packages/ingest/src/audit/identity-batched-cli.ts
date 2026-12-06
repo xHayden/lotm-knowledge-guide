@@ -65,6 +65,7 @@ import {
 import { modelAuditRoot } from "@lotm/llm/audit";
 import { readRecordedBatchedReviews, rebuildRecordedWindows } from "./identity-batched-replay";
 import { scoreChapter, type ChapterLabels } from "./identity-batched-score";
+import { loadAuditSchema, reviewedIdentitySourceStorage } from "./schema-probe";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const evalRoot = resolve(root, ".data/identity-batched-eval");
@@ -105,15 +106,22 @@ function readOnlySessionUrl(databaseUrl: string) {
 async function freeze(chapters: number[], name: string) {
   const config = getConfig();
   const out = privateDir(name);
-  await mkdir(evalRoot, { recursive: true, mode: 0o700 });
-  await mkdir(out, { mode: 0o700 });
-  await mkdir(join(out, "inputs"), { mode: 0o700 });
-  await mkdir(join(out, "labels"), { mode: 0o700 });
   // Every session is read only at the server; the historian reads below run
   // outside the raw-SQL transaction, so the pool needs a second connection.
   const { connection, db } = createDatabase(readOnlySessionUrl(config.DATABASE_URL), { maxConnections: 2 });
   const provenance: unknown[] = [];
   try {
+    // Distinctions come from production's reviewed-identity loader, which reads
+    // migration 40's shared source sets. That loader's source hash keys the
+    // extraction cache, so it has no legacy-schema arm: freeze an older run
+    // database from a checkout that predates the migration.
+    if (chapters.some((chapter) => chapter > 1) && config.IDENTITY_REVIEW_PERSISTENT_CONTEXT !== "0" &&
+      reviewedIdentitySourceStorage(await loadAuditSchema(db)).storage !== "source_sets")
+      throw new Error("BATCHED_FREEZE_SCHEMA_PREDATES_SOURCE_SETS: use a checkout before migration 20261206052302");
+    await mkdir(evalRoot, { recursive: true, mode: 0o700 });
+    await mkdir(out, { mode: 0o700 });
+    await mkdir(join(out, "inputs"), { mode: 0o700 });
+    await mkdir(join(out, "labels"), { mode: 0o700 });
     for (const chapter of chapters) {
       await connection.begin("read only", async (sql) => {
         const [latest] = await sql<{ ingestion_run_id: string }[]>`
