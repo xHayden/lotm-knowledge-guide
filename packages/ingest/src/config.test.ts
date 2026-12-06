@@ -38,17 +38,9 @@ describe("ingestion chat provider configuration", () => {
       .toThrow(/IDENTITY_HEADING_COLLISION_REQUIRES_KIND_REVIEW_OFF/);
   });
 
-  it("accepts the meaning-reference review only on top of the heading-collision review", () => {
-    const kindOff = { ...requiredEnvironment, COMPONENT_KIND_REVIEW: "0" };
-    expect(parseIngestionConfig(requiredEnvironment).IDENTITY_MEANING_REFERENCE_REVIEW).toBeUndefined();
-    expect(parseIngestionConfig({ ...requiredEnvironment, IDENTITY_MEANING_REFERENCE_REVIEW: "0" }).IDENTITY_MEANING_REFERENCE_REVIEW).toBe("0");
-    expect(parseIngestionConfig({ ...kindOff, IDENTITY_MEANING_REFERENCE_REVIEW: "1" }).IDENTITY_MEANING_REFERENCE_REVIEW).toBe("1");
-    expect(parseIngestionConfig({ ...kindOff, IDENTITY_HEADING_COLLISION_REVIEW: "1", IDENTITY_MEANING_REFERENCE_REVIEW: "1" })
-      .IDENTITY_MEANING_REFERENCE_REVIEW).toBe("1");
-    expect(() => parseIngestionConfig({ ...requiredEnvironment, IDENTITY_MEANING_REFERENCE_REVIEW: "1" }))
-      .toThrow(/IDENTITY_MEANING_REFERENCE_REQUIRES_HEADING_COLLISION/);
-    expect(() => parseIngestionConfig({ ...kindOff, IDENTITY_HEADING_COLLISION_REVIEW: "0", IDENTITY_MEANING_REFERENCE_REVIEW: "1" }))
-      .toThrow(/IDENTITY_MEANING_REFERENCE_REQUIRES_HEADING_COLLISION/);
+  it("drops a removed experiment's flag instead of carrying it into the configuration", () => {
+    const parsed = parseIngestionConfig({ ...requiredEnvironment, COMPONENT_KIND_REVIEW: "0", IDENTITY_MEANING_REFERENCE_REVIEW: "1" });
+    expect("IDENTITY_MEANING_REFERENCE_REVIEW" in parsed).toBe(false);
   });
 
   it("retains explicit rollback for self-relationship observation routing", () => {
