@@ -2567,3 +2567,40 @@ hazard; the forced test shows the hazard.
   - A placebo arm is queued after run h as a calibration. It changes one
     token per entry on the same 21 units, so it measures how many flips any
     window arm gets for free.
+
+## December 6: smaller local models for identity naming (screen, all four rejected)
+
+Identity naming is about 420 of the book's ~2,070 GPU-hours, 94% of it
+prefill. The screen asked whether a much smaller local model could make the
+same naming decisions (reusable-name admission and heading) at no more than
+40% of inkling's time. Its rule was written before any model call (private
+fixture `naming-model-screen-20261206`, branch `exp/naming-model`, knob
+`IDENTITY_NAMING_MODEL`, default unset and byte-identical on 1,840 recorded
+units).
+
+- **Units.** 140 dev naming units from runs f and g (66 admissions, 74
+  headings), stratified as in the naming-table battery. The reference is
+  inkling's recorded decision: deterministic, but not a correctness label.
+- **Calibration valid.** Inkling reproduced all 16 calibration decisions
+  live; time factor k = 1.013.
+
+| model | speed vs inkling | parse | agreement | verdict |
+|---|---|---|---|---|
+| gemma4:e4b-mlx | 0.34 | 0 failures | 0.47 overall; controls `head_keep` 0/12, `adm_all_contextual` 11/15, `adm_all_reusable` 11/15; pooled risk 31/69 | REJECT (R3) |
+| lfm2.5:8b-a1b (GGUF) | 0.22 | 0 failures | 0.26 overall; `head_keep` 1/12, pooled risk 16/69 | REJECT (R3) |
+| nemotron-3-nano:4b (GGUF) | 1.02, stopped at 30 units | 0 failures | 0.40 on the units run | REJECT (R2) |
+| granite4.2:3b (GGUF) | 0.83, stopped at 30 units | 0 failures | 0.27 on the units run | REJECT (R2) |
+
+- **Reading.**
+  - The two fast models are fast because they are small, and they disagree
+    with inkling even on the control strata, where packaging and model
+    changes did not move Luna (0.89–1.00). gemma4:e4b rewrote every heading
+    inkling kept. This is a capability gap, not marginal decisions.
+  - The small GGUF dense models were not faster than inkling's MLX nvfp4
+    MoE at all on this Mac. Small active parameters alone do not buy prefill
+    speed across runtimes.
+  - gemma4:e2b was preregistered to run only if e4b passed capability and
+    failed speed, so it was not run.
+- **Decision.** No naming model swap. `exp/naming-model` stays unmerged. The
+  remaining naming levers are request shape (`naming-shape`,
+  `naming-table`), queued as GPU batteries.
