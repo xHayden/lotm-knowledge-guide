@@ -3161,3 +3161,47 @@ more cheaply.
   changed decisions go to a blinded judgement under its own preregistered
   rule, like the prefix-agent study. That asks a different question (is the
   arm worse, not is it identical), and it cannot reverse this parity result.
+
+## December 6: search's semantic lane shows no detected future-alias bias at Chapter 8 (low power)
+
+- **Question.** The query embedding (`qwen3-embedding:8b`) may have learned
+  the book, so typing a later alias could rank its bearer's visible page
+  first, making search a spoiler oracle.
+- **Method.** A clone of run g at Chapter 8 was queried through the reader's
+  own search path. There were 163 queries and 12 byte-identical repeats, one
+  GPU job of 20 s wall time. The rule was preregistered, the validity gate
+  passed 8 of 8, and the clone was dropped afterwards.
+- **Result: `NO_DETECTED_BIAS`.**
+  - Future names of the protagonist scored p = 0.12 against shape-matched
+    invented names.
+  - Future epithets scored p = 0.37 against one-word synonym swaps.
+  - None of the 3 future names showed the protagonist among the 15 search
+    results.
+  - Epithets rank their referent, but their full paraphrases do too. That is
+    meaning, not memory.
+- **Limits.** Only 3 future personal names exist for pages visible at
+  Chapter 8, so a small bias cannot be ruled out. The follow-up stays open
+  for a re-run at a later boundary.
+
+## December 6: blinded judgement of the strip arm's changed decisions (unreliable judges; owner/subject direction against the arm)
+
+- **Rule.** The protocol, preregistration and judges were the same as the
+  prefix-agent study: DeepSeek v4.1 flash and gpt-6-luna, 3 repeats each,
+  with 40 calibration controls. The rule could only support a new
+  confirmation, never reverse the parity failure. Cost: $0.17.
+- **Calibration failed for both judges.** DeepSeek scored 70% and Luna 77.5%,
+  against a threshold of 85%. Their misses were claims both sides had rejected
+  for epistemic-label, form or duplicate reasons, which the judge rubric does
+  not encode. By rule, the result is "unreliable" and supports no
+  confirmation.
+- **Descriptively, the owner/subject cut runs against the arm.** Production
+  was favoured 20 to 3 (p = 0.0005; about 17 independent claims). 19 of the
+  20 are the arm accepting a person's action or speech filed under a topic,
+  object or creature card. The judges' measured lenience would push the
+  other way. This agrees with the parity failure. The arm's rejects of
+  production's accepts of another card's participant were favoured 6 to 0.
+- **Decision.** The strip arm and the compact-card line stay closed.
+- **Lesson.** A judge rubric that checks only support and ownership can pass
+  calibration on one chapter set and fail on another. Future judge studies
+  need the reviewer's form and epistemic rules in the rubric, or controls that
+  exclude them.

@@ -33,9 +33,25 @@ future alias could rank its bearer's visible pages first. The former defence
 returned an empty list for future-only names; that empty list was itself an
 oracle for which names exist later (removed December 5).
 
-*Done when:* a measurement of future-designation queries against matched
-controls shows no ranking bias toward the future referent, or the lane is
-replaced by one that cannot carry it.
+**Measured December 6 at Chapter 8 (run g clone): no bias detected, low
+power.** A preregistered test embedded 163 queries with the production
+embedder and ran them through the reader's search path. The verdict was
+`NO_DETECTED_BIAS`:
+- Future personal names of the protagonist against 24 shape-matched invented
+  names: p = 0.12, with only 3 such names visible at Chapter 8.
+- Future epithets against one-word synonym swaps, which isolates exact-phrase
+  memory: p = 0.37.
+- On the search page, none of the 3 future names showed the protagonist among
+  the 15 results, the same as for the invented names. Epithets do rank their
+  referent, but no better than paraphrases with the same meaning. That is
+  ordinary semantics, not memory.
+
+With 3 names, only near-complete separation was detectable.
+
+*Done when:* the same preregistered test, re-run at a later boundary where
+many more future aliases exist (the private fixture
+`semantic-lane-bias-20261206` is reusable), still shows no bias. Otherwise,
+the lane is replaced by one that cannot carry it.
 
 ## Reader ranking and index visibility
 
