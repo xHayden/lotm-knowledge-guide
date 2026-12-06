@@ -68,41 +68,32 @@ function truncateSlugCorpus(world: SlugCorpus, through: number): SlugCorpus {
 }
 
 /**
- * Reads the weight statement: its two correlated counts and the chapter gate
- * each states. Throws on anything else, so a changed statement fails loudly
- * rather than being answered by a guess.
+ * Reads the attestation count statement: one grouped count per counted table,
+ * each correlated to the book's entities. It must state NO chapter gate — the
+ * gate is chapterAttestationWeights', which runs for real here — so any
+ * condition beyond the entity correlation, or any other shape, throws rather
+ * than being answered by a guess.
  */
-function weightCounts(statement: string) {
-  const counts: Array<{ table: "observations" | "entity_names"; gate: Gate }> = [];
+function attestationCountTables(statement: string) {
+  const tables: Array<"observations" | "entity_names"> = [];
+  let parameter = 0;
   const skeleton = statement.replace(/\s+/g, " ").trim().replace(
-    /\(select count\(\*\) from knowledge\.(observations|entity_names) (\w+) where ([^()]*)\)/g,
-    (_, table: "observations" | "entity_names", alias: string, where: string) => {
-      const gates: Gate[] = [];
-      let correlated = false;
-      for (const term of where.split(" and ")) {
-        if (term === `${alias}.entity_id = d.entity_id`) {
-          correlated = true;
-          continue;
-        }
-        const bound = term.match(new RegExp(`^${alias}\\.visible_from_chapter ${COMPARATOR} d\\.chapter${OFFSET}$`));
-        if (!bound) throw new Error(`unreadable weight condition: ${term}`);
-        gates.push(statedGate(bound[1]!, bound[2], bound[3]));
-      }
-      if (!correlated) throw new Error(`weight count not correlated to its entity: ${where}`);
-      counts.push({ table, gate: (rowChapter, at) => gates.every((gate) => gate(rowChapter, at)) });
+    /select (\w+)\.entity_id, \1\.visible_from_chapter as chapter, count\(\*\) as count from knowledge\.(observations|entity_names) \1 where ([^()]*\([^()]*\)) group by \1\.entity_id, \1\.visible_from_chapter/g,
+    (_, alias: string, table: "observations" | "entity_names", where: string) => {
+      parameter += 1;
+      const correlation = `${alias}.entity_id in (select entity_id from knowledge.entity_names where book_id = $${parameter})`;
+      if (where !== correlation) throw new Error(`unreadable attestation count condition: ${where}`);
+      tables.push(table);
       return "{count}";
     },
   );
-  const expected =
-    "select d.entity_id, d.chapter, {count} + {count} as weight from (select distinct entity_id, " +
-    "visible_from_chapter as chapter from knowledge.entity_names where book_id = $1) d";
-  if (skeleton !== expected || counts.map(({ table }) => table).join() !== "observations,entity_names") {
-    throw new Error(`unreadable weight statement: ${skeleton}`);
+  if (skeleton !== "{count} union all {count}" || tables.join() !== "observations,entity_names") {
+    throw new Error(`unreadable attestation count statement: ${skeleton}`);
   }
-  return counts;
+  return tables;
 }
 
-/** Fake answering projectArtifactSlugs' three statements; returns the projected slug per designation id. */
+/** Fake answering projectArtifactSlugs' statements; returns the projected slug per designation id. */
 async function projectSlugs(world: SlugCorpus) {
   const projected = new Map<string, string>();
   const db = drizzle(async (sql, params, method) => {
@@ -114,23 +105,31 @@ async function projectSlugs(world: SlugCorpus) {
       };
     }
     if (sql.includes("knowledge.observations o")) {
-      // The weight of (entity, designation chapter): the sum of the two
-      // correlated counts, each under the gate its own SQL states.
-      const counts = weightCounts(sql);
-      const keys = new Map<string, { entity: number; chapter: number }>();
-      for (const row of world.designations) keys.set(`${row.entity}@${row.chapter}`, row);
+      // Per-(entity, chapter) counts of each counted table over the whole
+      // generated corpus, ungated because the statement states no gate.
+      const tables = attestationCountTables(sql);
+      const bookEntities = new Set(world.designations.map((row) => row.entity));
       return {
-        rows: [...keys.values()].map(({ entity, chapter: at }) => ({
-          entity_id: `entity-${entity}`,
-          chapter: at,
-          weight: counts.reduce((sum, { table, gate }) => {
-            const rows = table === "observations" ? world.observations : world.designations;
-            return sum + rows.filter((row) => row.entity === entity && gate(row.chapter, at)).length;
-          }, 0),
-        })),
+        rows: tables.flatMap((table) => {
+          const counts = new Map<string, { entity: number; chapter: number; count: number }>();
+          for (const row of table === "observations" ? world.observations : world.designations) {
+            if (!bookEntities.has(row.entity)) continue;
+            const key = `${row.entity}@${row.chapter}`;
+            const group = counts.get(key) ?? { entity: row.entity, chapter: row.chapter, count: 0 };
+            group.count += 1;
+            counts.set(key, group);
+          }
+          return [...counts.values()].map((group) => ({
+            entity_id: `entity-${group.entity}`,
+            chapter: group.chapter,
+            count: group.count,
+          }));
+        }),
       };
     }
-    if (sql.startsWith('delete from "reader"."artifact_slugs"')) return { rows: [] };
+    // The projection starts from an empty table here; the write path's
+    // equivalence to a wholesale rebuild is project-slugs.property.test.ts'.
+    if (sql.startsWith('select "id", "entity_name_id", "slug" from "reader"."artifact_slugs"')) return { rows: [] };
     if (sql.startsWith('insert into "reader"."artifact_slugs"')) {
       // values (default, $book, $slug, $entityNameId, default, default), ...
       for (let index = 0; index < params.length; index += 3) {

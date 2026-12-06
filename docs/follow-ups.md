@@ -169,6 +169,77 @@ identifiers (`opaqueIdentifiersIn`); naming does not. Removing them changes
 what the model sees, so it needs a naming replay (see `exp/naming-batched`'s
 harness).
 
+## Per-chapter work that grows with the corpus (assessed December 6)
+
+`agent/pipeline-perf` fixed the slug projection and the snapshot mention
+schedule without changing outputs. These items were assessed but not changed,
+because no exactly equivalent form exists or the change needs a schema
+migration or a replay gate.
+
+**Snapshots rebuild every never-snapshotted page at every chapter.** The
+zero-snapshot recovery set (`backfillPublishedSnapshots`, snapshots.ts) adds
+every entity with no published snapshot to each boundary's candidates. About
+half of all entities never get one (runs e and f: 230 and 228 of about 430 by
+Chapter 8, growing by about 28 per chapter). At run f's Chapter 8, 177 of 292
+candidates were there only for this reason. 176 of them had no ownable claim,
+so their full `getEntityPage` build (12–16 s of the chapter's 20–26 s of page
+builds) ended in a no-op. Per-page cost also grows, because the
+contextual-mention query scans the corpus: about 31 ms per page at Chapter 4
+and 70–90 ms at Chapter 8. The pass is therefore at least quadratic per
+chapter and cubic over a run, which makes it the largest remaining
+superlinear term. A snapshot-side skip cannot be proven equivalent: whether a
+page has an ownable claim depends on corpus-wide contextual-mention regexes,
+identity membership and adjudication state, none of which has a
+chapter-local change key. The previous-chapter page build (about 5% of the
+time at Chapter 8) is a full `getEntityPage` whose only use is
+`summary`/`keyPoints`.
+*Done when:* either a reader-side entry point answers "summary and key points
+at this scope" and "has ownable material" by sharing `getEntityPage`'s own
+gating (exact by construction; coordinate with the reader-perf memoisation),
+or Hayden approves a flagged behaviour change that re-tries a never-snapshotted
+entity only when something touching it changed, validated by a run comparison.
+
+**`reviewed_identity_occurrences` copies the chapter's source list onto every
+row.** `shown_complete_current_sources` holds one distinct value per chapter,
+8–14 KB per row and about 95% of the row. Run f: 912 rows, 11 MB, about
+1.9 GB projected at 1,430 chapters. `inspected_complete_current_sources` is
+`[]` on every run f row. The schema change: a content-addressed
+`knowledge.reviewed_identity_source_sets (id, book_id, sources_hash unique per
+book, sources jsonb)` table. The two jsonb columns become foreign keys, and
+the source lists stay jsonb so reads return the same key and element order.
+Readers: `identity-context-data.ts` (`loadReviewedIdentityContextForCandidates`
+via `getTableColumns`, and `loadLatestDistinctions`), the
+`inspect_prior_target` tool result in `identity-review-comparisons.ts`, which
+is model-facing and must stay byte-identical, `audit/database-inspector.ts`
+(`select *`), `audit/identity-batched-cli.ts` (raw SQL), and the writer in
+`ingest.ts`. Migration risks:
+- The backfill rewrites the whole table.
+- Dropped columns keep their space until the table is rewritten.
+- `identity-context-data.ts` is part of the identity-review context
+  fingerprint, so its caches rotate.
+- Revised distinction rows carry their own copy in
+  `candidate_binding.judgmentContext`.
+*Done when:* the migration ships with a test that shows the tool result and
+audit output byte-identical before and after on a run's rows.
+
+**The historian's semantic probe scans every eligible document.** It
+computes cosine distance for every eligible `search_documents` row, every
+probe, then sorts with `order by embedding <=> q limit N`. HNSW, with or
+without `hnsw.iterative_scan = strict_order`, is approximate, so it can
+change which candidates the model sees. No exact form is faster than
+O(corpus): an exact nearest-neighbour search must score every vector. Exact
+rewrites, such as an anti-join for adjudication or sharing one scan per
+chapter, only cut constants. Even those can change which documents the model
+sees. The query has no total order: 296 of run f's 1,678 embedded non-name
+documents (18%; legacy 1,577 of 14,590) repeat another document's embedding
+exactly, so the top-N cutoff and
+the `distinct on (entity_id)` body choice among tied rows depend on the scan
+order. Any plan change can move them.
+*Done when:* a total tiebreak (for example `id`) is added as its own
+replay-gated change, after which an exact cheaper plan can be checked for
+byte-identical candidates; or an approximate index is validated through the
+joint gate.
+
 ## Recently closed (context for the next reader)
 
 - Ranking and index visibility no longer read the earliest 1,500 ledger rows:

@@ -823,3 +823,58 @@ these menu items.
   the rows they imported. Recorded replay fixtures (joint gate, persona-join,
   recall-copies, naming-continuation) still contain the menu blocks and
   referents, so they no longer match a fresh run's source.
+
+## December 6: per-chapter whole-corpus scans (`agent/pipeline-perf`)
+
+Non-model work is 1–1.4% of wall time today. Work that rescans the whole
+corpus at every chapter, however, projects to 150–250 extra hours over 1,430
+chapters. This pass removed two such scans mechanically and assessed three
+more. No model request, candidate list or published row changed.
+
+- **Slug projection** (`projectArtifactSlugs`). The homonym weight was a
+  correlated count per (entity, chapter). The observations index covers only
+  published rows, so that count scanned every observation once per entity.
+  It is now one grouped count per (entity, chapter). The chapter gate moved
+  into `chapterAttestationWeights`, and the spoiler property now runs that
+  code instead of reading a SQL gate. Every chapter also rewrote every slug
+  row. Now only rows whose slug differs are deleted or inserted.
+  - *Speed:* on the 290-chapter legacy database the weight query went from
+    1.0–1.2 s to 11 ms, and the whole function from about 1.1 s to 40–50 ms.
+    The write went from all 3,812 rows to the changed rows only: in run f,
+    42–122 rows per chapter, its new designations.
+  - *Equivalence:* chapter-prefix replays of run f, Chapters 1–8, on a
+    scratch copy, the former and new code each carrying its own table. Their
+    (book, designation, slug) hashes were identical at every chapter. From
+    run f's production table, the new code converged to the replayed
+    former result in 6 deletes and 6 inserts. A property test against the
+    former implementation, verbatim, starts from random prior tables. A
+    mutation check killed 8 of 9 mutants. The survivor was an equivalent
+    merge step, since deleted.
+- **Snapshot mention schedule.** The candidate loop compiled a regex for
+  every name × chapter-claim pair. It now compiles one per distinct name
+  (`readerTextsMentionName`). Run f Chapter 8: 120 ms → 12 ms. Legacy
+  Chapters 50–290: 165–490 ms → 4–51 ms.
+  - *Equivalence:* the ordered candidate lists are hash-identical for run f
+    Chapters 1–8 and legacy Chapters 50–290. A 2,000-run property test
+    against the former per-pair test covers case-folding edge cases (Kelvin
+    sign, long s, final sigma, dotted İ, U+0345), regex metacharacters and
+    NUL. All 6 mutants were killed.
+  - *Caches:* model requests and the editorial model-call cache keys are
+    unchanged, because the generator closures were untouched. The snapshot
+    and presentation compiler fingerprints hash `snapshots.ts`, though, so
+    re-running an already-built boundary republishes from the cache instead
+    of skipping.
+- **Assessed, not changed** (see follow-ups, "Per-chapter work that grows
+  with the corpus"):
+  - *Never-snapshotted pages:* the zero-snapshot recovery set rebuilds about
+    half of all pages at every chapter, almost all as no-ops: 176 of 292
+    candidates at run f Chapter 8, about 60% of that chapter's page time.
+    That makes it the largest remaining superlinear term. No
+    snapshot-side skip can be proven equivalent.
+  - *Occurrence source lists:* `reviewed_identity_occurrences` repeats the
+    chapter's source list on every row (about 1.9 GB projected). The fix is
+    a content-addressed source-set table, with one model-facing reader that
+    must stay byte-identical.
+  - *Historian probe:* it has no exact sublinear form. Its result also
+    depends on scan order wherever embeddings tie (18% of run f's
+    documents).

@@ -1389,7 +1389,12 @@ Public artifact URLs are a projection, not claim data: after each chapter's
 reader boundary activates, `projectReaderSlugBoundary` (pipeline/repair.ts)
 rebuilds `reader.artifact_slugs` through `projectArtifactSlugs` in `@lotm/db` —
 one clean slug per (entity, normalized name), attestation-weighted homonym
-ladder, wholesale delete+reinsert in one transaction. The same implementation
+ladder. The whole projection is recomputed every time (the homonym weights
+from one grouped count per entity and chapter, gated to each designation's
+chapter in code), but only rows whose slug differs are written: stale rows
+are deleted and missing rows inserted in one transaction, so the table ends
+as a wholesale delete+reinsert would leave it. The stage log reports
+`rowsDeleted` and `rowsInserted`. The same implementation
 backs the manual `pnpm project:slugs -- --apply` escape hatch. The stage is
 idempotent, outside every pipeline fingerprint, and fail-soft: a projection
 failure logs `reader_slug_projection: failed` and never fails the chapter,

@@ -276,12 +276,37 @@ export function isPresentationNameMissingFailure(
     .includes("SNAPSHOT_PRESENTATION_NAME_MISSING");
 }
 
-export function readerTextMentionsName(text: string, name: string) {
+function readerNameMentionPattern(name: string) {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(
     `(^|[^\\p{Letter}\\p{Number}])${escaped}([^\\p{Letter}\\p{Number}]|$)`,
     "iu",
-  ).test(text);
+  );
+}
+
+export function readerTextMentionsName(text: string, name: string) {
+  return readerNameMentionPattern(name).test(text);
+}
+
+/**
+ * `name => texts.some((text) => readerTextMentionsName(text, name))` for one
+ * fixed list of texts and many names: each distinct name's pattern is
+ * compiled once and its answer remembered. The pattern has neither the `g`
+ * nor the `y` flag, so `test` keeps no state between texts. The per-pair
+ * form compiled a fresh pattern for every name x claim pair at every
+ * chapter boundary.
+ */
+export function readerTextsMentionName(texts: readonly string[]) {
+  const answers = new Map<string, boolean>();
+  return (name: string) => {
+    let answer = answers.get(name);
+    if (answer === undefined) {
+      const pattern = readerNameMentionPattern(name);
+      answer = texts.some((text) => pattern.test(text));
+      answers.set(name, answer);
+    }
+    return answer;
+  };
 }
 
 export const editorialRealizationBatchSchema = z.object({
@@ -3388,16 +3413,12 @@ export async function backfillPublishedSnapshots(
             ),
           ),
       ]);
-      const contextClaims = [
+      const contextClaimsMention = readerTextsMentionName([
         ...structuredContextClaims,
         ...observationContextClaims,
-      ];
+      ].map((claim) => claim.text));
       for (const name of contextNames) {
-        if (
-          contextClaims.some((claim) =>
-            readerTextMentionsName(claim.text, name.name),
-          )
-        ) {
+        if (contextClaimsMention(name.name)) {
           entityIdSet.add(name.entityId);
         }
       }
