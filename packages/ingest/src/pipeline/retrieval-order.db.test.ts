@@ -221,17 +221,22 @@ interface Observed {
   reader: Array<{ id: string; entityId: string | null; body: string; chapter: number; distance: number }>;
 }
 
-/** Inserts the corpus in `order`, runs every query, then rolls back. */
+/**
+ * Runs `before`, inserts the corpus in `order`, runs every query, then rolls
+ * everything back.
+ */
 async function observe(
   db: Database,
   corpus: Corpus,
   entityIds: string[],
   order: number[],
+  before?: (database: Database) => Promise<void>,
 ): Promise<Observed> {
   const ids = { book: randomUUID(), document: randomUUID() };
   let observed: Observed | undefined;
   await db.transaction(async (tx) => {
     const database = tx as unknown as Database;
+    await before?.(database);
     await tx.insert(books).values({ id: ids.book, slug: `retrieval-order-${ids.book}`, title: "Retrieval order fixture" });
     await tx.insert(documents).values({ id: ids.document, bookId: ids.book, spineIndex: 1,
       sourcePath: "fixture-chapter-1", kind: "chapter", canonicalChapter: 1, contentHash: ids.document });
@@ -446,4 +451,39 @@ describe.skipIf(!scratch)("vector retrieval total order (live pgvector)", () => 
       await connection.end();
     }
   }, 300_000);
+
+  it("keeps the rank-first rows when a vector index could order the scan", async () => {
+    const { db, connection } = scratchDatabase(scratch!);
+    try {
+      // There is no vector index. An approximate one returns at most
+      // `ef_search` rows: a short prefix the "every eligible document"
+      // certificate would accept. The prefix orders by a function call,
+      // which no index can supply. (The exact statements are not checked
+      // here: forced onto such an index, the former probe returned 4 of 32.)
+      // Forty entities, so a short prefix cannot still hold the nearest 32.
+      const docs: Doc[] = Array.from({ length: 450 }, (_, index) => ({
+        id: randomUUID(), entity: index % 40, rank: index / 2, chapter: 1 + (index % SCOPE_CHAPTER),
+        body: `fixture body ${index}`,
+      }));
+      const corpus: Corpus = { docs, candidateLimit: 32, readerLimit: 60, order: docs.map((_, index) => index) };
+      const entityIds = Array.from({ length: 40 }, () => randomUUID());
+      const observed = await observe(db, corpus, entityIds, corpus.order, async (database) => {
+        // Before any insert: deferred triggers block DDL on a written table.
+        await database.execute(sql`create index retrieval_order_fixture_hnsw
+          on ${searchDocuments} using hnsw (embedding vector_cosine_ops)`);
+        await database.execute(sql`set local enable_seqscan = off`);
+        await database.execute(sql`set local enable_bitmapscan = off`);
+        await database.execute(sql`set local enable_sort = off`);
+        await database.execute(sql`set local hnsw.ef_search = 10`);
+      });
+      const expected = reference(corpus, entityIds, observed.distances);
+      expect(expected.historian).toHaveLength(32);
+      expect(expected.historianStatements).toBe(1);
+      expect(observed.historianStatements).toBe(1);
+      expect(observed.historian).toEqual(expected.historian);
+      expect(observed.reader).toEqual(expected.reader);
+    } finally {
+      await connection.end();
+    }
+  }, 120_000);
 });

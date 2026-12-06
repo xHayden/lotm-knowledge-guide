@@ -1963,9 +1963,10 @@ vectors, so the same float8, which no index can order by. A function-form
 prefix, an `OFFSET 0` fence and a materialized fence all ignored the index
 and returned the exact rows. Only the function form kept the parallel plan:
 both fences ran serially, at about 1.2 s against the full sort's 1.5 s. The
-historian's rank-first probe has the same exposure: with that index it
-certified 14 entities where the exact probe returns 32 (new follow-up). No
-vector index exists today.
+historian's rank-first probe had the same exposure: with that index it
+certified 14 entities where the exact probe returns 32. It now uses the
+function form too (below). Run h's database has no vector index; run g's
+still has one.
 
 *Timing.* Warm wall time through the production function, both arms on the
 same recorded probe embeddings (run f's historian probes, standing in for
@@ -2025,3 +2026,15 @@ statement test and the chapter-bounded-reads test kill it.
 *Model-facing.* No. The lane's rows are unchanged by construction and on every
 search above, so reader search, the ask agent's tool results and any model
 request built from them are unchanged.
+
+*The historian's prefix (follow-up).* `rankFirstPriorProbe` now computes its
+distance as `cosine_distance(...)`. The statement is otherwise byte-identical,
+with the same parameters. A new live-database test builds an HNSW index before
+the fixture rows and forces index plans (`ef_search = 10`). Under it the
+function form returns the exact 32 entities, and the `<=>` form certifies 7.
+On run f's database (its clone, `lotm_agent_f_20261206`, which has an HNSW
+index), all 849 recorded probes, read-only, at each probe's N−1 boundary
+returned the same entities from the function form, the former `<=>` prefix and
+the exact statement: zero differences, zero fallbacks. The planner did not
+choose the index at 1,678 documents, so this replay shows equivalence, not the
+hazard; the forced test shows the hazard.

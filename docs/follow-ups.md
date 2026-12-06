@@ -377,23 +377,21 @@ already does, and no chapter repeated a text.
 The reader's lane (`searchReaderSemanticLane`) now keeps a bounded,
 certified prefix too (`READER_SEMANTIC_PREFIX`, see the
 [December 6 entry](./project-history.md#december-6-the-readers-semantic-lane-from-a-certified-prefix-agentreader-lane-prefix)).
+Both prefixes compute distance as `cosine_distance(...)`, which no vector
+index can order by, so an index cannot shorten a prefix the certificate
+accepts.
 *Done when:* a long run measures the probe's share of book time. Adopt inline
 storage if that share exceeds 1%.
 
-**The historian's rank-first prefix could be ordered by a vector index.**
-`rankFirstPriorProbe` orders its prefix by `embedding <=> query`, which an
-HNSW index can supply. There is no vector index now, and adding one needs its
-own recall gate. But the certificate would not catch it: an approximate index
-scan returns at most `hnsw.ef_search` rows, a short prefix that the "fewer
-than 400 eligible" branch accepts. With a scratch HNSW index on the legacy
-rows, the historian's statement chose the index under default planner
-settings, ranked 44 documents and certified 14 entities where the exact probe
-returns 32. The same statement with `cosine_distance(...)`, the function
-behind `<=>` (same float8), which no index can order by, returned the exact
-32. The reader lane's prefix uses that form.
-*Done when:* the historian's prefix uses the function form, replayed on the
-recorded run f probes, or any vector-index migration proves both prefix
-statements never plan onto it.
+**The opt-in database test guards disagree.** Each live-database suite
+refuses unsafe targets with its own rule. `retrieval-order.db.test.ts` refuses
+any `lotm_agent_*` name, so it cannot run on an agent scratch database without
+a local edit. `compiler-lock.db.test.ts` refuses only `postgres` and run
+names. `semantic-lane.db.test.ts` refuses run, legacy and `postgres` names and
+any database that holds a search document. Left alone because each guard is
+safe for its own suite.
+*Done when:* one shared guard, refusing by content rather than name prefix,
+serves every opt-in suite.
 
 **The lexical name lanes have no total order.** `search_prior_entities`
 orders the exact-designation lane and the substring lane by

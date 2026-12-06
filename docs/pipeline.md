@@ -200,9 +200,12 @@ at least 200 of the 400 survive, or fewer than 400 are eligible, those are
 provably the exact statement's 200 documents. Otherwise it runs the exact
 statement. Without the correlated adjudication subquery Postgres can scan in
 parallel, and each distance is computed once instead of twice. The scan
-still reads every eligible document. `0` runs only the exact statement. The
-flag changes no row, so publication provenance does not record it; the
-trail's configuration does when it is set.
+still reads every eligible document. The prefix computes distance as
+`cosine_distance(...)`, the function behind `<=>`, because a vector index
+can order `<=>` and return a short prefix that the certificate would accept.
+`0` runs only the exact statement. The flag changes no row, so publication
+provenance does not record it; the trail's configuration does when it is
+set.
 
 `IDENTITY_REVIEW_PERSISTENT_CONTEXT` defaults on. For each exposed prior
 candidate, the historian chapter-gates operational review history to the

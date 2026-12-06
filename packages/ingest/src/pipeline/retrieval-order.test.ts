@@ -69,8 +69,11 @@ describe("historian vector probe order", () => {
   it("ranks by the same total order before the adjudication test by default", async () => {
     const statement = await probeStatement({});
     const [scored, rest] = statement.split(" ann as (");
-    // One distance per document, ranked by the total order, no adjudication.
-    expect(scored!.match(/<=>/gu)).toHaveLength(1);
+    // One distance per document, as a function call no vector index can
+    // order by, ranked by the total order, no adjudication.
+    expect(scored!.match(/cosine_distance\(/gu)).toHaveLength(1);
+    expect(scored).toContain('cosine_distance("knowledge"."search_documents"."embedding", $');
+    expect(scored).not.toContain("<=>");
     expect(scored).toMatch(/order by distance asc, visible_from_chapter asc, id asc limit \$\d+ \),$/u);
     expect(scored).not.toContain("claim_adjudications");
     // The adjudication test runs on the ranked prefix only.
