@@ -947,3 +947,84 @@ private reports are in the session scratchpad. What they concluded:
     for the trail.
   - FileVault means that, after a power loss, nothing resumes until someone
     logs in.
+
+## December 6: reader reads that grew with the corpus (`agent/reader-perf`)
+
+Three reader paths grew faster than the corpus. This pass changed only how
+they are evaluated. Every rendered byte stayed the same on run f's scratch
+clone: all 418 Chapter 8 and 239 Chapter 4 pages, the index, the suggestions,
+31 searches (30 with a stored query embedding) and the full and focused
+graphs. That held with `READER_CONNECTION_RECORD` unset and with `=0`, against
+`phase3-scale-fixes` at a726b28 and at e3597d8.
+
+- **Context regexes.** The lexical Context match ran one `~*` pattern per
+  name. Postgres caches 32 compiled patterns per connection, so a page with
+  more names recompiled every pattern on every row. On the 290-chapter legacy
+  database, the protagonist's 35 names took 7.8 s, against 0.14 s as one
+  alternation with the same rows. `readerTextMentionPatterns` now joins up
+  to 32 escaped names per pattern. A new trigram GIN index on published
+  `reader_text` lets the Context and nothing-to-show checks probe candidate
+  claims instead of testing every claim.
+- **Search.** Search loaded the full `getEntityPage` for each of up to 60
+  candidates: 368 statements per query at run f Chapter 8.
+  `loadReaderSearchPages` reads the heading, names and summary for all of
+  them in a fixed set of statements. It still loads the whole article for a
+  page with no summary (226 of 418 pages) or with tied latest snapshots
+  (none here). A batched path for a page's first own fact was dropped: no
+  run f page has an own fact and no summary, so neither the data nor the byte
+  proof exercised it, and two of its mutants survived. The semantic lane
+  still scans exactly, but it now reads the adjudication only in distance
+  order until the limit is met, and fetches only the returned bodies.
+- **Adjudication sort.** `claim_adjudications_claim_idx` now ends with `id`.
+  The latest-adjudication probe is a backward index scan with no sort.
+- **Duplicate facts.** The article compared every fact pair and re-tokenized
+  both sides each time. `FactDuplicateIndex` caches token sets and compares
+  a fact only with kept facts that share one of the tokens any duplicate
+  must share. That is exact prefix filtering for the 0.72 overlap
+  threshold.
+
+*Speed* (warm, median of 5; ms, then statements):
+
+| Read | Base | New |
+| --- | --- | --- |
+| Run f Ch8 home | 167 / 18 | 136 / 18 |
+| Run f Ch8 protagonist page | 211 / 31 | 44 / 31 |
+| Run f Ch8 name search | 231 / 368 | 95 / 170 |
+| Legacy Ch290 home | 2,798 / 16 | 1,928 / 16 |
+| Legacy Ch290 protagonist page | 8,233 / 27 | 260 / 27 |
+| Legacy Ch290 name search | 7,201 / 319 | 86 / 17 |
+
+Both databases are read-only, so these rows have no new indexes.
+
+On a scratch copy with claims copied ×1, ×10, ×50 and ×100 (×100 median of
+3), with the indexes:
+
+| Read | Base (×1 / ×10 / ×50 / ×100) | New |
+| --- | --- | --- |
+| Protagonist page | 210 / 1,446 / 7,973 / 15,356 | 60 / 124 / 472 / 839 |
+| Home | 253 / 821 / 4,336 / 7,119 | 105 / 344 / 300 / 520 |
+| Name search | 234 / 438 / 1,386 / 3,270 | 155 / 72 / 402 / 701 |
+| Full graph | 107 / 207 / 865 / 2,170 | 147 / 132 / 297 / 680 |
+
+The graph gained from the adjudication index alone. Timings are noisy,
+because another GPU run was going, so read them as orders of magnitude.
+Statement counts were unchanged except search's. That count depends on how
+many results lack a summary: 170 at run f Chapter 8, and 20 on the copies,
+whose top results all had one.
+
+*Tests.* Property tests check four paths against their references on random
+inputs, all with invented names and wording:
+- the duplicate-fact index against the pairwise test;
+- `buildReaderArticle`'s kept facts against the pairwise loop, in both
+  `connectionRecord` arms;
+- the combined patterns against the per-name patterns, in JavaScript and in
+  Postgres;
+- the batched search lines against `getEntityPage`, when a database is
+  reachable.
+
+The chapter-bound guard (`chapter-bounded-reads.test.ts`) now also runs the
+batched search reads. It flagged the semantic lane's join back to the body,
+which was bounded only through the ranked ids, so the join now states the
+chapter bound itself. All 16 mutants were killed, including three that drop a
+chapter bound. The migration was applied to a fresh restore of the clone. What still grows is listed in follow-ups ("Reader reads that
+still grow with the corpus").

@@ -23,6 +23,7 @@ import {
   searchReaderKnowledge,
 } from "./repository";
 import { createReaderScope } from "./scope";
+import { loadReaderSearchPages } from "./search-pages";
 import { loadEntityDesignationNames, loadVisibleReaderTopics } from "./topics";
 
 const chapter = 7;
@@ -92,6 +93,22 @@ describe("reader reads are bounded by the reader's chapter", () => {
     expect(statements.length).toBeGreaterThanOrEqual(3);
     for (const statement of statements) {
       expect(unboundedReads(statement.sql, statement.params)).toEqual([]);
+    }
+  });
+
+  it("search result pages consult only rows visible at the reader's chapter", async () => {
+    // One slug that resolves to a name heading a page, so every batched read runs.
+    const { db, statements } = recordingDatabase((sql) =>
+      sql.includes('"normalized_name"')
+        ? [["name-1", "entity-1", "zzlater alias", "Zzlater Alias", "zzlater-alias", 3, "name", false, 1, 0, "person"]]
+        : sql.includes('"reader"."artifact_slugs"."slug" in')
+          ? [["entity-1", "zzlater-alias", "Zzlater Alias", 3, "person", "name-1", null]]
+          : [],
+    );
+    await loadReaderSearchPages(db, scope, ["zzlater-alias"], async () => null);
+    expect(statements.some((statement) => statement.sql.includes('"knowledge"."entity_snapshots"'))).toBe(true);
+    for (const statement of statements) {
+      expect(unboundedReads(statement.sql, statement.params), statement.sql).toEqual([]);
     }
   });
 

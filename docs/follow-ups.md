@@ -240,6 +240,30 @@ replay-gated change, after which an exact cheaper plan can be checked for
 byte-identical candidates; or an approximate index is validated through the
 joint gate.
 
+**Reader reads that still grow with the corpus (after `agent/reader-perf`).**
+That branch kept every rendered byte the same and removed the worst growth:
+the per-name Context regexes, the per-result article loads in search, and the
+adjudication sort. The following still grow:
+- *Search pages without a summary.* Search loads such a page through the
+  whole `getEntityPage` (about 30 statements), because its result line is the
+  page's first fact, relation or Context row. At run f Chapter 8, 226 of
+  418 pages have no summary. Each of the two timed queries loaded about five
+  of them: 170 statements, against 20 when none is loaded.
+- *The semantic lane.* It scores every eligible document, because an exact
+  nearest-neighbour search must. Only HNSW, which is approximate, avoids that.
+- *Article loads.* `getEntityPage` still reads every own fact, each with a
+  correlated source-paragraph count.
+- *Context matches.* The trigram index finds a name's rows, but a frequent
+  name, such as the protagonist's, still matches a share of the corpus.
+- *Duplicate facts.* The filter compares only facts that share a required
+  token, but facts that all share rare tokens still compare pairwise.
+
+The lexical Context channel may become the fallback arm
+(`READER_BOUND_CONTEXT_ONLY`, `fix/bound-context`). Its trigram indexes then
+serve only that arm and can be dropped.
+*Done when:* growth here is measured at a real later chapter, not the
+synthetic copies, and the largest term is fixed with the same byte proof.
+
 ## Recently closed (context for the next reader)
 
 - Ranking and index visibility no longer read the earliest 1,500 ledger rows:
