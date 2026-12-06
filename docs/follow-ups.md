@@ -49,14 +49,19 @@ evidence. It was not added with the D7 capitalization fix.
 *Done when:* the hide rule takes own facts into account through a measured
 rule and the change is checked by a reader render diff.
 
-**The latest designation names a merged page.** `selectReaderDesignation`
-sorts by latest source, so a persona adopted later ("The Fool") becomes the
-protagonist's heading, and later personas will keep replacing it. Window
-prior cards reuse that heading as the card name.
+**The latest designation names a merged page between two people.**
+`selectReaderDesignation` sorts by latest source. Personas no longer take a
+joined page's heading (`READER_PERSONA_HEADING`, December 6), but between two
+person-kind members the newest primary name still wins. If the protagonist's
+Zhou Mingrui and Klein Moretti entities are joined, the heading follows
+whichever name row is newest, not the name readers know him by. The window
+prior cards do not use this heading: Chapters 6–8 of run f freeze to
+byte-identical window inputs with the persona flag on and off. The snapshot
+writer does see it as the page name.
 
-*Done when:* the heading is chosen by a counted rule (for example, occurrence
-count up to the reader's chapter) that a render diff shows to be stable
-across persona adoptions.
+*Done when:* the heading between person-kind members is chosen by a counted
+rule (for example, occurrence count up to the reader's chapter) that a render
+diff shows to be stable once the protagonist's entities are joined.
 
 ## Ask agent and stored chats
 
