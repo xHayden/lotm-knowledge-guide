@@ -4,6 +4,9 @@ import { books, documents, entities, ingestionRuns, modelVersions,
 import { localTestDatabaseUrl, openScratchDatabase } from "@lotm/db/test-support/live-database";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
+import runtimeDefaults from "../../../../config/runtime-defaults.json" with {
+  type: "json",
+};
 import { getConfig } from "../config";
 import { sha256 } from "../lib/hash";
 import { loadReviewedIdentityContextForCandidates, preferredDistinctionJudgmentContext } from "./identity-context-data";
@@ -15,7 +18,8 @@ vi.mock("./ollama", async original => ({ ...await original<typeof import("./olla
   embedTexts: vi.fn(async (_config, texts: string[]) => texts.map(() => [1, ...Array(1023).fill(0)])),
 }));
 
-const scratch = "lotm_identity_context_scratch_20260925_sol1";
+const scratch = process.env.IDENTITY_CONTEXT_TEST_DATABASE;
+const scratchUrl = () => localTestDatabaseUrl(scratch!, process.env.DATABASE_URL ?? runtimeDefaults.databaseUrl);
 
 describe("stored distinction judgment context", () => {
   const occurrence = {
@@ -47,11 +51,12 @@ describe("stored distinction judgment context", () => {
   });
 });
 
-// Opt-in only. Every fixture row rolls back in the unique, explicitly named
-// scratch database, which the shared guard checks before any write.
-describe.skipIf(process.env.IDENTITY_CONTEXT_DB_TEST !== "1")("reviewed identity context SQL", () => {
+// Opt-in: set IDENTITY_CONTEXT_TEST_DATABASE to a migrated local scratch
+// database, which the shared guard checks before any write. Every fixture row
+// rolls back.
+describe.skipIf(!scratch)("reviewed identity context SQL", () => {
   it("publishes final and contextual bindings with audit off, then rolls back a post-insert failure", async () => {
-    const config = { ...getConfig(), DATABASE_URL: localTestDatabaseUrl(scratch, getConfig().DATABASE_URL),
+    const config = { ...getConfig(), DATABASE_URL: scratchUrl(),
       MODEL_AUDIT: "0" as const, IDENTITY_REVIEW_PERSISTENT_CONTEXT: "1" as const };
     const { db, connection } = await openScratchDatabase(config.DATABASE_URL);
     const ids = { book: randomUUID(), document: randomUUID(), block0: randomUUID(), block1: randomUUID(),
@@ -152,7 +157,7 @@ describe.skipIf(process.env.IDENTITY_CONTEXT_DB_TEST !== "1")("reviewed identity
   });
 
   it("uses final component history with chapter/book gates and atomic rollback", async () => {
-    const { db, connection } = await openScratchDatabase(localTestDatabaseUrl(scratch, getConfig().DATABASE_URL));
+    const { db, connection } = await openScratchDatabase(scratchUrl());
     const ids = { book: randomUUID(), doc1: randomUUID(), doc2: randomUUID(),
       blockA: randomUUID(), blockB: randomUUID(), blockLater: randomUUID(),
       run1: randomUUID(), run2: randomUUID(), model: randomUUID(),

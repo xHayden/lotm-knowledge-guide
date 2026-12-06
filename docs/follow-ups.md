@@ -331,28 +331,21 @@ identifiers (`opaqueIdentifiersIn`); naming does not. Removing them changes
 what the model sees, so it needs a naming replay (see `exp/naming-batched`'s
 harness).
 
-**The writer lock is not taken again after its session drops.** The
-compiler-writer lock is a session-level advisory lock on one connection that
-stays idle for the whole run. If that session drops, the server releases the
-lock. Run g's lock session very likely dropped when the host hibernated on
-December 5, because the database is reached through Docker's port forwarder.
-Its final unlock then crashed the finished run. Now the run logs
-`{"stage":"compiler_lock","state":"session_lost"}` and finishes normally,
-but from that moment no lock keeps a second compiler out.
+**postgres.js never settles a connection to an endpoint that accepts and then
+closes cleanly.** Found December 6 while bounding the writer lock's re-lock
+attempts. Through a test proxy that accepts each connection and closes it
+after the startup message, postgres.js 3.4.9 reconnects in a loop (hundreds
+of connections a second) and `reserve()` never settles. `connect_timeout`
+never fires, because each close cancels it; `end({ timeout: 0 })` settles the
+call. Ordinary queries go through the same reconnect path in the source, so
+if Docker's port forwarder behaves this way while the database is down, the
+pipeline's queries may wait rather than fail. That was not tried against the
+pipeline. The writer lock abandons each attempt after 10 seconds (see the
+[pipeline map](./pipeline.md#restart-boundaries)).
 
-*Done when:* a lost session is either locked again on a new connection (and
-a refusal stops the run) or stops the run at once, with a test that drops
-the session.
-
-**The opt-in identity-context SQL suite uses a stale scratch database.**
-`identity-context-data.test.ts` (`IDENTITY_CONTEXT_DB_TEST=1`) hard-codes
-`lotm_identity_context_scratch_20260925_sol1`, which predates the December 6
-source-sets migration, so 2 of its 3 tests fail on `shown_sources_hash` (at
-`d111442` and after). Every other opt-in suite takes its database from an
-environment variable and passes on a freshly migrated scratch database.
-
-*Done when:* the suite takes its scratch database from an environment variable
-like the others (or that database is migrated) and passes.
+*Done when:* the forwarder's behavior with the database stopped is observed,
+and either a waiting query fails within a bound or the shape is shown not to
+occur.
 
 ## Default-off arms kept by the December 6 flag sweep
 
@@ -672,6 +665,64 @@ manifest installed beside the default model, with no weight copy. Record the
 result in the model-default decision.
 
 ## Recently closed (context for the next reader)
+
+- **The writer lock was not taken again after its session dropped (closed
+  December 6, `agent/writer-lock`).** Run g's lock session very likely dropped
+  when the host hibernated on December 5 (the database is reached through
+  Docker's port forwarder). The run then logged `session_lost` and finished,
+  with no lock keeping a second compiler out. Now the compiler tries the lock
+  again at once on a new connection, with a try-lock that never waits. If
+  another session holds it, the process exits 1 with
+  `COMPILER_WRITER_LOCK_LOST` before it sends anything more. While only the
+  lost session holds it, or the database cannot be reached, it keeps trying
+  with no deadline. See the [pipeline map](./pipeline.md#restart-boundaries)
+  for the backoff, the log lines, the server's keep-alive settings and the
+  remaining window.
+  - **Why the process ends.** Throwing would leave the task's in-flight work
+    running, and a check in the chapter loop would let writes go on until it
+    is reached. Every point of a run is already a restart boundary, as for a
+    kill.
+  - **Why only another holder stops it.** A first version gave up after 30
+    seconds. A lost session the server still holds keeps everyone else out,
+    and it can last over 2 hours; an unreachable database fails the rest of
+    the run anyway. Stopping in either case protected nothing and could end a
+    long run after a hibernation wake.
+  - **Tests.** `compiler-lock.db.test.ts` (opt-in,
+    `COMPILER_LOCK_TEST_DATABASE`) has six live cases:
+    - `pg_terminate_backend` ends the lock's session: a new session takes the
+      lock and a second writer is still refused;
+    - a waiting session takes the lock first: the child exits 1 with nothing
+      after the stop;
+    - a proxy closes only the client's side for 31 seconds: the lost session
+      still holds the lock and refuses a second writer, one waiting line is
+      logged, and the lock is taken again once that session ends;
+    - the proxy refuses new connections for 3 seconds: no exit, then
+      re-locked;
+    - the proxy accepts new connections and closes them cleanly for 11
+      seconds: the first attempt is abandoned at its 10-second limit, then
+      re-locked;
+    - the session survives (control).
+
+    Unit tests with fake timers cover 10 minutes of waiting in each reason, a
+    change of reason, another session taking the lock during the wait, an
+    attempt that never settles, and a task that finishes during a wait or an
+    attempt.
+  - **Results.** 6 of 6 runs of both files passed (19 tests). On the first
+    version's code (`ccb65f0`) 11 cases fail. Seven fail on behavior: the
+    31-second hold exits 1 with `COMPILER_WRITER_LOCK_LOST`, and the six
+    fake-timer cases see an exit, a hang or a late finish. The live
+    unreachable and silent-close cases and the two unit re-lock cases fail
+    only on log lines or fields it did not write.
+
+- **The opt-in identity-context SQL suite used a stale scratch database
+  (closed December 6, `agent/writer-lock`).** `identity-context-data.test.ts`
+  hard-coded `lotm_identity_context_scratch_20260925_sol1`, which predates the
+  December 6 source-sets migration, so 2 of its 3 tests failed on
+  `shown_sources_hash`. Like the other opt-in suites, it now takes the scratch
+  database's name from an environment variable,
+  `IDENTITY_CONTEXT_TEST_DATABASE` (this replaces `IDENTITY_CONTEXT_DB_TEST=1`).
+  All 3 tests pass on a freshly migrated scratch database. The suite builds
+  its configuration with `getConfig()`, so run it with `.env.local` loaded.
 
 - **Never-snapshotted pages were built at every chapter (closed December 6,
   `agent/snapshot-recovery-gate`).** The zero-snapshot recovery set put every

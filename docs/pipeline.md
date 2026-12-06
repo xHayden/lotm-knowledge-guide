@@ -2151,11 +2151,59 @@ degrades gracefully to what its log contains.
 | After reader activation | `C=N`, `R=N` | Start N+1 |
 
 The writer lock prevents overlapping compilers. It is a session-level advisory
-lock on one dedicated connection. If that session drops during a run, the
-server releases the lock. The compiler then logs
-`{"stage":"compiler_lock","state":"session_lost"}`, sends nothing more to the
-dropped connection, and exits according to the run's own outcome. From that
-moment no lock keeps a second compiler out (see the follow-ups register).
+lock on one dedicated connection (`compiler-lock.ts`). If that session drops
+during a run, the compiler:
+
+1. Logs `{"stage":"compiler_lock","state":"session_lost"}` and sends nothing
+   more to the dropped connection.
+2. Tries the lock again at once on a new connection, with a try-lock that
+   never waits. If it gets it, it logs `"state":"relocked"` and goes on.
+3. If another session holds it, writes a `"state":"relock_failed"` line
+   (`"reason":"held_by_another_session"` and the holder's `pid`) and
+   `COMPILER_WRITER_LOCK_LOST` on stderr, and exits 1 at once, sending
+   nothing more to the database. Only ending the process also stops work
+   already under way, and a run may stop at any point: each is a restart
+   boundary in the table above, as for a kill.
+4. Otherwise it keeps trying, with no deadline, while the lock is held only
+   by the lost session (`held_by_lost_session`: the server has not ended it
+   yet, and no one else can take it) or the database cannot be reached
+   (`database_unreachable`: the rest of the run fails on its own if that
+   lasts). Waits double from half a second to 30 seconds. It logs
+   `"state":"relock_waiting"` with the reason when the reason changes and at
+   least every 5 minutes, not on every attempt. Step 3 applies to every
+   attempt. An attempt still unsettled after 10 seconds is abandoned and
+   counts as unreachable: when an endpoint accepts connections and then
+   closes them cleanly (a port forwarder with nothing behind it),
+   postgres.js 3.4.9 reconnects in a loop and never settles.
+
+Trying stops when the command's work finishes, after at most the attempt
+under way; a loss after that is only logged. A waiting `pnpm ingest:images` is granted the lock as soon as the
+server releases it, so a drop while one waits stops the run and lets the
+images command go ahead.
+
+The lost session can outlive its client by hours. The local Supabase Postgres
+(17.6) runs with `tcp_keepalives_idle` 7200, `tcp_keepalives_interval` 75 and
+`tcp_keepalives_count` 9 (all defaults; `SHOW`, December 6). So it first
+probes a silent connection after 2 hours and gives it up about 11 minutes
+later. Its peer is Docker's port forwarder, not the host, so the forwarder may
+answer the probes for as long as it keeps its own side open. Until then the
+run keeps going, and the lost session keeps other compilers out.
+
+The remaining window is from the server ending the lost session until the
+compiler locks again. In it nothing keeps a second compiler out, and this
+compiler's writes go on: those already sent, any it sends before it notices
+the loss, and any it sends between attempts. Because waits grow to 30 seconds,
+the lock can be free for up to 30 seconds after a long-held lost session
+ends, and for as long as this compiler cannot reach the database. A closed
+socket is noticed at once. A silent drop is noticed only when TCP keep-alive
+probes fail, which postgres.js starts after 60 idle seconds. A second compiler
+that starts and ends inside the window goes unseen. One still holding the lock
+is found at the next attempt, and this compiler stops; statements it had
+already sent complete or roll back as after a kill. Publication still checks
+its cursor inside its transaction (`INGEST_PUBLICATION_BOUNDARY_RACE`), so two
+compilers cannot both publish one chapter. Keep-alive cannot prevent the drop
+itself: a hibernating host sends nothing.
+
 PID files are operator state;
 database cursors and run rows are durable truth. A publication transaction can
 commit and still raise on the client (for example, a dropped connection before
