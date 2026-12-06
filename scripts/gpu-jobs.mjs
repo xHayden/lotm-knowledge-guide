@@ -18,14 +18,13 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-// The lock the existing harnesses hard-code (`lockf -k`). It lives in a session
-// scratchpad, so the runner recreates its directory after a reboot.
-const SHARED_LOCK = "/private/tmp/claude-501/-Users-haydencarpenter-Books-LOTM-knowledge-tracker/"
-  + "1f62af56-d42f-4a48-af47-ccc6d305069e/scratchpad/gpu.lock";
 const env = process.env;
 const ROOT = env.GPU_JOBS_ROOT ?? mainCheckout(); // tests point this at a temporary directory
 const DIR = join(ROOT, ".data/gpu-jobs");
-const LOCK = env.GPU_JOBS_LOCK ?? SHARED_LOCK;
+// The GPU lock (`lockf -k`). Harnesses that take a lock themselves must use the
+// same file: set GPU_JOBS_LOCK to the path they hard-code while they are in use.
+// The runner recreates the lock's directory if it is missing (e.g. after a reboot).
+const LOCK = env.GPU_JOBS_LOCK ?? join(DIR, "gpu.lock");
 const POWER_CMD = env.GPU_JOBS_POWER_CMD ?? "pmset -g ps";
 const POLL_MS = Number(env.GPU_JOBS_POLL_MS) || 30_000;
 const BUSY_FILE = join(DIR, "external-busy");

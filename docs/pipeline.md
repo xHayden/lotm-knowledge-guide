@@ -1588,7 +1588,9 @@ launchd, `lockf`, `caffeinate`, `nice` and `pmset`. Usage:
      path per line).
   3. No `.data/ingest.pid` or `.data/closed-loop-runs/*/pid` names a live ingest.
      This is the replay harnesses' own test.
-  4. The shared GPU lock is free.
+  4. The shared GPU lock is free. It is `.data/gpu-jobs/gpu.lock` unless
+     `GPU_JOBS_LOCK` names another file; harnesses that take their own lock must
+     use the same file.
 
   Pid files written before the last boot are ignored.
 - **Run.** The runner starts
