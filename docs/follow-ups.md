@@ -596,6 +596,30 @@ before it becomes the default.
 
 ## Recently closed (context for the next reader)
 
+- **Multi-value answers that are not a clean sequence** (found December 6)
+  no longer reach jsonrepair. These are copies separated only by spaces,
+  copies in separate fences, or prose between copies. With default-on
+  `STRUCTURED_REJECT_MULTIPLE_VALUES`, an answer holding two or more complete
+  top-level JSON values outside a newline- or comma-separated sequence is
+  refused as `OLLAMA_STRUCTURED_JSON_INVALID`. `0` restores jsonrepair.
+  - **Why refuse rather than decode.** Deciding which value a fenced or
+    prose-separated answer meant, or whether two values are fragments,
+    repeats or a correction, is a language judgment.
+  - **Callers.** Every caller already handles that code like a schema
+    failure: the same repair turn and the same three retries. Only a
+    content-final agent's repair text differs: it names the code instead of
+    listing schema issues. See the
+    [pipeline map](./pipeline.md#structured-model-contract).
+  - **Tests.** A property in `parse-structured.property.test.ts` covers all
+    three shapes. With the flag off, about 1,150 of 33,300 generated inputs
+    per shape (bracket-biased strings) merged into one wrong object. With it
+    on, none did. Removing the guard fails the property and its regression.
+  - **Recorded trail to December 6.** It held 48,894 text answers. The
+    pre-change decoder and flag `0` agree on all of them. Flag `1` changes 2:
+    both are among the 18 multi-value answers and were refused either way.
+    Their code changes from `SCHEMA_INVALID` to `JSON_INVALID`. None held the
+    trigger.
+
 - The model-call memo reads sealed blobs: `readAuditBlob` returns
   `readTrailBlob(hash, directory)`, and a memo test serves an answer whose
   response blob exists only inside a pack.
@@ -694,32 +718,6 @@ Remaining, smaller targets:
 - **Replay controls.** Different objects share an opaque value in 316 of 459
   naming requests. Any strip must use them as controls, because removing a
   value can also remove a false equality cue.
-
-## Multi-value answers that are not a clean sequence (found December 6)
-
-**jsonrepair can still merge two answers into one corrupted object.** The
-structured decoder parses a newline- or comma-separated run of complete JSON
-values exactly. Other multi-value shapes still go to jsonrepair whole:
-- copies separated only by a space;
-- each copy in its own fence;
-- prose between copies.
-
-jsonrepair reopens a valid string that ends in an unclosed bracket just before
-its closer (`"/["` then `]`). A `/` in that string can then swallow the
-boundary, so two copies decode to one schema-valid object with an extra,
-corrupted item. With plain strings these shapes are refused.
-
-In unit tests, about 1 input in 15,000 per shape decodes wrongly; the
-generated inputs had arbitrary ASCII strings. Recorded traffic, about 48,000
-text answers to December 6, had 18 such shapes. Every one was refused, and
-none held the trigger string. A refusal rule was left out because it changes
-the failure code on these paths, and agent-final and caller repair feedback
-were not checked.
-
-*Done when:* a text holding two or more complete top-level JSON objects
-outside a clean sequence is refused before jsonrepair runs, or decoded
-exactly behind a flag. A property in `parse-structured.property.test.ts` must
-cover all three shapes.
 
 ## Gateway structured output is not strict (found December 6)
 

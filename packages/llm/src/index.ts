@@ -1281,11 +1281,28 @@ export function parseStructuredContent<Output>(
   // (parse-structured.property.test.ts). Then a candidate holding several
   // complete values is decoded exactly too, before jsonrepair's own
   // newline-delimited repair can misread one of their strings.
+  //
+  // Any other text holding two or more complete top-level JSON values (copies
+  // separated only by spaces, each in its own fence, or with prose between)
+  // never reaches jsonrepair: it can merge two copies into one schema-valid
+  // object with a corrupted extra item. Such a text is refused as
+  // OLLAMA_STRUCTURED_JSON_INVALID, the code an undecodable answer already
+  // gets; every caller repairs and retries it as it does a schema failure
+  // (docs/pipeline.md). Which value the answer meant is the model's to say,
+  // so nothing is chosen or joined here.
+  // STRUCTURED_REJECT_MULTIPLE_VALUES=0 restores jsonrepair for these texts.
+  let severalValues: boolean | undefined;
   let decodeError = true;
   for (const decode of [
     JSON.parse,
     parseExactJsonSequence,
-    (text: string) => JSON.parse(jsonrepair(text)),
+    (text: string) => {
+      severalValues ??=
+        process.env.STRUCTURED_REJECT_MULTIPLE_VALUES !== "0" &&
+        jsonCandidates.some(holdsSeveralJsonValues);
+      if (severalValues) throw new Error("SEVERAL_JSON_VALUES");
+      return JSON.parse(jsonrepair(text));
+    },
   ]) {
     for (const jsonCandidate of jsonCandidates) {
       try {
@@ -1396,27 +1413,63 @@ function parseExactJsonSequence(text: string): unknown[] {
       throw new Error("NOT_A_JSON_SEQUENCE");
     }
     const start = index;
-    let depth = 0;
-    let inString = false;
-    for (; index < text.length; index++) {
-      const char = text[index];
-      if (inString) {
-        if (char === "\\") index++;
-        else if (char === '"') inString = false;
-      } else if (char === '"') {
-        inString = true;
-      } else if (char === "{" || char === "[") {
-        depth++;
-      } else if ((char === "}" || char === "]") && --depth === 0) {
-        index++;
-        break;
-      }
-    }
+    index = jsonSpanEnd(text, start);
     // An unbalanced or mismatched value fails here: JSON.parse is the judge.
     values.push(JSON.parse(text.slice(start, index)));
   }
   if (values.length < 2) throw new Error("NOT_A_JSON_SEQUENCE");
   return values;
+}
+
+/**
+ * The index just past the object/array opening at `start`, by bracket depth
+ * outside JSON strings, or `text.length` when it never closes. Bracket kinds
+ * are not matched; callers judge the span with exact JSON.parse.
+ */
+function jsonSpanEnd(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let index = start; index < text.length; index++) {
+    const char = text[index];
+    if (inString) {
+      if (char === "\\") index++;
+      else if (char === '"') inString = false;
+    } else if (char === '"') {
+      inString = true;
+    } else if (char === "{" || char === "[") {
+      depth++;
+    } else if ((char === "}" || char === "]") && --depth === 0) {
+      return index + 1;
+    }
+  }
+  return text.length;
+}
+
+/**
+ * Whether two or more complete JSON objects/arrays stand at the top level of
+ * `text`: spans that open outside any other span and pass exact JSON.parse.
+ * Text between spans (spaces, fences, prose) is skipped unread. A span that
+ * closes but does not parse is skipped whole, so the nested objects of one
+ * malformed answer never count as top-level values; a span that never closes
+ * ends the scan.
+ */
+function holdsSeveralJsonValues(text: string): boolean {
+  let complete = 0;
+  for (let index = 0; index < text.length; ) {
+    if (text[index] !== "{" && text[index] !== "[") {
+      index++;
+      continue;
+    }
+    const end = jsonSpanEnd(text, index);
+    try {
+      JSON.parse(text.slice(index, end));
+      if (++complete >= 2) return true;
+    } catch {
+      // Malformed or unterminated: not a complete value.
+    }
+    index = end;
+  }
+  return false;
 }
 
 type JsonSchemaNode = {

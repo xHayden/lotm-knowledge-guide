@@ -2265,3 +2265,80 @@ describe("blocking model-operation retries", () => {
     ).toBe(false);
   });
 });
+
+describe("a multi-value answer outside a clean sequence on each caller path", () => {
+  const ollama = {
+    OLLAMA_BASE_URL: "http://ollama.invalid",
+    OLLAMA_EXTRACTION_MODEL: "test-model",
+    OLLAMA_VISION_MODEL: "test-vision",
+    OLLAMA_EMBEDDING_MODEL: "test-embedding",
+    OLLAMA_EMBEDDING_DIMENSIONS: 8,
+  };
+  const listSchema = z.object({
+    items: z.array(z.object({ id: z.string(), tags: z.array(z.string()) })),
+  });
+  // Two copies separated by a space, holding the "/[" trigger: jsonrepair
+  // merges them into one schema-valid object with a corrupted third item.
+  const once = JSON.stringify({ items: [{ id: "", tags: ["/"] }, { id: "", tags: ["/["] }] });
+  const twice = `${once} ${once}`;
+  const corrected = { items: [{ id: "a", tags: [] }] };
+  const reply = (contents: string[]) => {
+    const bodies: Array<{ messages: Array<{ content: string }> }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return {
+        ok: true,
+        json: async () => ({
+          message: { role: "assistant", content: contents.shift() ?? twice },
+          done_reason: "stop",
+        }),
+      };
+    }));
+    return bodies;
+  };
+  const feedback = (body: { messages: Array<{ content: string }> }) => body.messages.at(-1)!.content;
+  const list = [{ role: "user" as const, content: "List the items." }];
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("enters structuredChat's repair turn instead of being accepted", async () => {
+    const bodies = reply([twice, JSON.stringify(corrected)]);
+    await expect(structuredChat(ollama, listSchema, list, { think: false, maxRepairs: 1 }))
+      .resolves.toEqual(corrected);
+    expect(bodies).toHaveLength(2);
+    expect(feedback(bodies[1]!)).toContain("Return only one JSON object");
+  });
+
+  it("gets structuredChat's three whole-operation retries when it never changes", async () => {
+    const bodies = reply([]);
+    await expect(structuredChat(ollama, listSchema, list, { think: false, maxRepairs: 0 }))
+      .rejects.toThrow(/^OLLAMA_STRUCTURED_JSON_INVALID$/);
+    expect(bodies).toHaveLength(4);
+  });
+
+  it("gets the agent's one final-answer repair; only a content-final agent is shown the code", async () => {
+    for (const contentFinal of [false, true]) {
+      const bodies = reply([twice, JSON.stringify(corrected)]);
+      await expect(structuredAgentChat(ollama, listSchema, list, [], async () => null, { contentFinal }))
+        .resolves.toEqual(corrected);
+      expect(bodies).toHaveLength(2);
+      expect(feedback(bodies[1]!)).toContain("Return only one JSON object");
+      if (contentFinal) {
+        expect(feedback(bodies[1]!)).toContain("Validation error: OLLAMA_STRUCTURED_JSON_INVALID");
+      } else {
+        expect(feedback(bodies[1]!)).not.toContain("Validation error");
+      }
+    }
+  });
+
+  it("=0 restores accepting the corrupted merge without a repair turn", async () => {
+    vi.stubEnv("STRUCTURED_REJECT_MULTIPLE_VALUES", "0");
+    const bodies = reply([twice]);
+    const merged = await structuredChat(ollama, listSchema, list, { think: false, maxRepairs: 1 });
+    expect(bodies).toHaveLength(1);
+    expect(merged.items).toHaveLength(3);
+  });
+});

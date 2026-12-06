@@ -160,6 +160,12 @@ const environmentSchema = z.object({
   // repair/retry path instead of being concatenated with every item
   // duplicated. Only that case changes; "0" restores concatenation.
   STRUCTURED_REJECT_REPEATED_FRAGMENTS: z.enum(["0", "1"]).optional(),
+  // Read by @lotm/llm parseStructuredContent: an answer text holding two or
+  // more complete top-level JSON values that is not a clean newline- or
+  // comma-separated sequence (copies apart by spaces, fences or prose) is
+  // refused as OLLAMA_STRUCTURED_JSON_INVALID before jsonrepair, which can
+  // merge two copies into one corrupted object. "0" restores jsonrepair.
+  STRUCTURED_REJECT_MULTIPLE_VALUES: z.enum(["0", "1"]).optional(),
   // Heading paratext guard: source blocks with kind "heading" (chapter titles
   // and similar paratext) stay visible as extraction context but are never
   // extraction targets or gap/recall cues, so a chapter title like
