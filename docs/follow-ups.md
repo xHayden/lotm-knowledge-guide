@@ -123,6 +123,20 @@ the naming call. Private replay cases (failures and controls) are in
 *Done when:* a replay over those cases shows the twins joined or distinctly
 named, with the controls unchanged.
 
+**Two components that both continue earlier entities can share a heading,
+and no router asks about them.** In runs f and g, Chapter 6 headed an
+address entity ("Sir") "Zhou Mingrui", and Chapter 7's Zhou Mingrui mentions
+then joined it. The reader's protagonist page is still split ("Sir" 24
+mentions, "Klein" 11). The heading-collision review (default on in the
+batched arm since `e9ad0c6`) only pairs a new component with a prior or with
+another component of the chapter. Two prior-continuing components are out of
+its reach, and the protagonist page policy is not stated in any identity
+prompt. See the page-policy experiment (`exp/page-policy`).
+
+*Done when:* a replay of Chapters 6-7 shows one protagonist page, or the
+pairing is routed to a model judgment, with the persona-disclosure controls
+unchanged.
+
 ## Dead channels (flagged, not fixed)
 
 **`entity_snapshots.key_points` is never written.** Both editorial builders
@@ -262,6 +276,16 @@ sent twice (admission, then heading). The identity windows refuse such
 identifiers (`opaqueIdentifiersIn`); naming does not. Removing them changes
 what the model sees, so it needs a naming replay (see `exp/naming-batched`'s
 harness).
+
+**An ingest run can exit 1 after its last chapter completes.** Run g
+logged `status: complete` and `reader_ready` for Chapter 8, then crashed in
+postgres.js teardown (`TypeError: Cannot read properties of null (reading
+'write')` at `connection.js` `nextWrite`). The corpus was already complete,
+but supervisors that read the exit code see a failure. Something probably
+writes after `sql.end()`; it has not been traced.
+
+*Done when:* the writer that runs after teardown is found, and a completed
+run exits 0.
 
 ## Per-chapter work that grows with the corpus (assessed December 6)
 
