@@ -429,7 +429,9 @@ describe("batched controller soundness", () => {
         accepted.push(...answer().decisions);
       }
     }), { numRuns: 60, examples: [[18, { uncappedMustCompare: true }]] });
-  });
+    // Each run builds and validates a full 40-referent window: about 1 s alone,
+    // 7 s when the whole suite runs beside a GPU job.
+  }, 30_000);
 });
 
 // 050da0e: run e stopped in Chapter 8 after four identical 8,192-token budget
