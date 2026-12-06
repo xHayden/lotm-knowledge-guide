@@ -53,6 +53,8 @@ import type { IngestionConfig } from "../config";
 import type { SourceBlock } from "../epub/contracts";
 import { moduleSourceFingerprint, sha256 } from "../lib/hash";
 import { batchedWindowSettings, identityBatchedPriorDuplicatesEnabled, identityBatchedRequestArm, identityBatchedWindowsEnabled, identityBatchedWindowsModel } from "./identity-batched-windows";
+import { HEADING_COLLISION_PROMPT_VERSION, identityHeadingCollisionReviewEnabled } from "./identity-heading-collision";
+import { MEANING_REFERENCE_PROMPT_VERSION, identityMeaningReferenceReviewEnabled } from "./identity-meaning-reference";
 import { BATCHED_PROMPT_VERSION } from "./identity-batched-core";
 import { identityObjectNamingEnabled } from "./identity-review-naming";
 import { spoilerNeutralSeriesPrimer } from "../prompts/series-primer";
@@ -511,6 +513,17 @@ export async function ensureProvenanceVersions(
         coreFingerprint: await moduleSourceFingerprint(new URL("./identity-batched-core.ts", import.meta.url).href),
         runnerFingerprint: await moduleSourceFingerprint(new URL("./identity-batched-windows.ts", import.meta.url).href),
         priorDuplicates: identityBatchedPriorDuplicatesEnabled(config),
+        // The pair routers after naming re-partition the chapter, so a run's
+        // provenance names them (false = not run).
+        headingCollisionReview: identityHeadingCollisionReviewEnabled(config) ? {
+          promptVersion: HEADING_COLLISION_PROMPT_VERSION,
+          fingerprint: await moduleSourceFingerprint(new URL("./identity-heading-collision.ts", import.meta.url).href),
+          pairJudgmentFingerprint: await moduleSourceFingerprint(new URL("./identity-pair-judgment.ts", import.meta.url).href),
+        } : false,
+        meaningReferenceReview: identityMeaningReferenceReviewEnabled(config) ? {
+          promptVersion: MEANING_REFERENCE_PROMPT_VERSION,
+          fingerprint: await moduleSourceFingerprint(new URL("./identity-meaning-reference.ts", import.meta.url).href),
+        } : false,
       },
     } : {}),
     identityReviewReferentScope: config.IDENTITY_REVIEW_REFERENT_SCOPE !== "0",
