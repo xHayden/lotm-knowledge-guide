@@ -130,6 +130,19 @@ describe("batched identity windows", () => {
     expect(identityBatchedRequestArm({ ...identityReviewTestConfig, IDENTITY_BATCHED_REQUEST: "compact" })).toEqual({ compact: true });
   });
 
+  // 9d7a0f6's A/B contract: IDENTITY_MUST_COMPARE_CAP=0 restores the uncapped
+  // mustCompare list on every request shape; unset keeps the cap.
+  it("maps IDENTITY_MUST_COMPARE_CAP=0 to the uncapped arm on every request shape", () => {
+    for (const request of [undefined, "full", "decided", "compact"] as const) {
+      const config = { ...identityReviewTestConfig, IDENTITY_BATCHED_REQUEST: request };
+      expect(identityBatchedRequestArm(config).uncappedMustCompare).toBeUndefined();
+      expect(identityBatchedRequestArm({ ...config, IDENTITY_MUST_COMPARE_CAP: "0" })).toEqual({
+        ...identityBatchedRequestArm(config),
+        uncappedMustCompare: true,
+      });
+    }
+  });
+
   it("keeps an inherited local window model local even when its name has a slash", () => {
     const local = { ...identityReviewTestConfig, OLLAMA_EXTRACTION_MODEL: "hf.co/someone/model:q4" };
     expect(windowChatConfig(local, local.OLLAMA_EXTRACTION_MODEL).LLM_CHAT_PROVIDER).toBe("ollama");
