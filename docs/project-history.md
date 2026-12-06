@@ -2423,3 +2423,29 @@ hazard; the forced test shows the hazard.
   controller).
 - **Scratch databases to drop when closed.** `lotm_cr_nothink_f_20261206`
   and `lotm_cr_nothink_g_20261206`.
+
+## December 6: extraction shared-prefix layout (measured, not pursued) and a corrected cache model
+
+- **A better cache model.** "Restore `floor(LCP with the previous call /
+  2048) × 2048`" fits only 101 of 142 recorded extraction cache counts (run
+  f). In Ollama 0.40.19 (`mlxrunner/prefix_cache.go`), inkling resumes only
+  where a full-state snapshot exists. Snapshots are taken:
+  - every 8,192 tokens;
+  - at L−4;
+  - at the last full 2,048-token batch;
+  - at branch points left by earlier requests.
+
+  That rule fits 139 of 142 (f) and 96 of 96 (g) extraction calls, and
+  2,942 of 2,991 (f) and 2,867 of 2,921 (g) chat calls overall. A second
+  call sharing a new prefix restores nothing; only the third benefits.
+  Layout predictions made with the older model (component-review, naming
+  and ledger estimates) may be a little optimistic.
+- **The saving is too small.** Moving extraction's shared content into a
+  common prefix saves 11–16 prefill-min per 8 chapters, under every layout
+  and cache variant tried, against a threshold of about 20. Nearly all of
+  it is the chapter registry, which is re-sent about 12 times per chapter.
+  The window text saves nothing, because a single linear prefix can share
+  either the window text or the phase content, not both. Reordering calls
+  gains nothing. Book projection: 34–41 GPU-h for the best layout (1.5–2%),
+  not the ledger's 60–105. No code was written. Private analysis is in
+  `extract-prefix-analysis.md`.
