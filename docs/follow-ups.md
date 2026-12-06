@@ -89,6 +89,23 @@ chapter timeline already resolves citations through `claimsById`.
 *Done when:* the lead hangs `Citation` markers off `summaryClaimIds` resolved
 through the existing map.
 
+## Naming reuses another object's name
+
+**A naming call can give an object a heading that already belongs to another
+object.** Run e's Chapter 3 Melissa twins and both runs' Chapter 8 "Annie"
+twin come from the identity window leaving a descriptor ("his sister", "Audrey's
+maidservant") unjoined, after which naming called it by the person's name.
+The same shape names a dog's breed "Susie" and renames a pair "Tarot Club".
+`buildObjectNamingRequest` shows only peers that share member wording, so the
+call naming "younger sister" never sees that "Melissa" already heads another
+object. The heading-collision router (`exp/heading-collision`) routes
+equal-heading pairs back to the identity model afterwards, but does not stop
+the naming call. Private replay cases (failures and controls) are in
+`.data/replay-fixtures/naming-twins-20261206/`.
+
+*Done when:* a replay over those cases shows the twins joined or distinctly
+named, with the controls unchanged.
+
 ## Dead channels (flagged, not fixed)
 
 **`entity_snapshots.key_points` is never written.** Both editorial builders
