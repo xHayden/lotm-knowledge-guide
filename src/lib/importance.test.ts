@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 
+type EdgeCount = { sourceEntityId: string; targetEntityId: string; count: number };
+const edgeCounts = vi.fn(async (): Promise<EdgeCount[]> => []);
+const pageOfMember = vi.fn((entityId: string) => entityId);
 vi.mock("@/lib/database", () => ({ db: {} }));
 vi.mock("@lotm/db", async (original) => ({
   ...await original<typeof import("@lotm/db")>(),
-  getVisibleReaderEdgeEndpointCounts: async () => [],
-  resolveReaderIdentityIndex: async () => ({ canonicalEntityId: (entityId: string) => entityId }),
+  getVisibleReaderEdgeEndpointCounts: () => edgeCounts(),
+  resolveReaderIdentityIndex: async () => ({ canonicalEntityId: (entityId: string) => pageOfMember(entityId) }),
 }));
-const { pageDegree, readerTopicSignals } = await import("./importance");
+const { pageDegree, readerImportanceByEntity, readerTopicSignals } = await import("./importance");
 
 // Reader topics are merged pages keyed by their canonical entity; edges carry
 // raw member IDs. Run f, Chapter 8: counting raw IDs gave the protagonist's
@@ -76,6 +79,33 @@ describe("readerTopicSignals and the wiki prior", () => {
       expect(visibility.get("trainer")).toBe("article");
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+});
+
+// a2cbc30 through the exported reader signals, not only pageDegree: a merged
+// page whose edges are all recorded on a non-canonical member must be ranked
+// and listed by them. With raw entity IDs it scored 0 and a provisional
+// heading was hidden (run f, Chapter 8: the protagonist's page scored 6).
+describe("reader signals for a merged page", () => {
+  const page = { entityId: "sailor", name: "The old sailor", sourceName: "the old sailor", nameKind: "provisional", kind: "person" };
+  const other = { entityId: "harbor-master", name: "Qzx harbor master", sourceName: "Qzx harbor master", nameKind: "name", kind: "person" };
+
+  it("counts a member's edges for its page in importance and visibility", async () => {
+    edgeCounts.mockResolvedValue([{ sourceEntityId: "sailor-member", targetEntityId: "harbor-master", count: 3 }]);
+    pageOfMember.mockImplementation((entityId) => (entityId === "sailor-member" ? "sailor" : entityId));
+    try {
+      const { importance, visibility } = await readerTopicSignals({} as never, [page, other]);
+      expect(importance.get("sailor")).toBe(importance.get("harbor-master"));
+      expect(importance.get("sailor")).toBeGreaterThan(0);
+      expect(visibility.get("sailor")).toBe("article");
+      const ranked = await readerImportanceByEntity({} as never, [page, other]);
+      expect(ranked.get("sailor")).toBe(importance.get("sailor"));
+    } finally {
+      edgeCounts.mockReset();
+      edgeCounts.mockResolvedValue([]);
+      pageOfMember.mockReset();
+      pageOfMember.mockImplementation((entityId) => entityId);
     }
   });
 });
