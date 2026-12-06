@@ -757,6 +757,13 @@ Klein Moretti page remains the largest single loss.
 - **The 1,500-edge ranking cap** is removed (`26c1f6b`): importance and index
   visibility count every visible edge. Run e's Chapter 4 and 8 pages render
   identically.
+- **Dead code:** eight default-on flags lost their off paths, along with dead
+  database helpers and the August curation SQL (net −697 lines). Editorial
+  requests are byte-identical. Editorial caches rotate, and so does the
+  extraction provenance hash (the configuration no longer records the removed
+  duplicate-skip flag), so the next ingest writes a new extraction model-version
+  row. The article audit's `SUMMARY_TOO_LONG` now uses the writer's
+  1,600-character cap instead of the fallback's 900.
 
 ## December 6: second dead-arm pass (`agent/cut-dead-code`)
 

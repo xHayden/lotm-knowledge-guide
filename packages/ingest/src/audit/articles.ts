@@ -29,6 +29,7 @@ import {
   subsumptionSimilarity,
 } from "@lotm/editorial";
 import {
+  editorialSummaryLengthCap,
   isOwnableEditorialClaim,
   pageClaims,
 } from "../pipeline/snapshots";
@@ -281,7 +282,9 @@ export async function auditReaderArticles(
       }
       if (
         page.summary &&
-        page.summary.length > maximumEditorialSummaryLength
+        // The writer's cap (model summaries reach 1,600 characters); the
+        // 900-character limit binds only the deterministic fallback.
+        page.summary.length > editorialSummaryLengthCap
       ) {
         push("SUMMARY_TOO_LONG", page);
       }
