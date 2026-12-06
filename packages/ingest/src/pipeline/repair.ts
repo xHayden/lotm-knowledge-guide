@@ -95,8 +95,9 @@ export async function buildReaderEditorialBoundary(
  * The chapter just published new designation rows; without this the reader
  * serves the new articles at their internal hashed slugs until someone runs
  * `pnpm project:slugs` by hand (which is exactly what kept happening).
- * Idempotent, wholesale, and outside every pipeline fingerprint, so it changes
- * no model-facing behavior and no build-cache key. A failure here is logged
+ * Idempotent, recomputed whole (writing only the rows that changed), and
+ * outside every pipeline fingerprint, so it changes no model-facing behavior
+ * and no build-cache key. A failure here is logged
  * and swallowed: the projection is derived data with a manual escape hatch,
  * and it must never fail a chapter whose corpus publication already committed.
  */
@@ -120,6 +121,8 @@ export async function projectReaderSlugBoundary(
         designations: result.designations,
         publicUrls: result.publicUrls,
         ladderedUrls: result.ladderedUrls,
+        rowsDeleted: result.rowsDeleted,
+        rowsInserted: result.rowsInserted,
       })}\n`,
     );
   } catch (error) {

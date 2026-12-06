@@ -1,4 +1,4 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import type { Database } from "../client";
 import { artifactSlugs, entityNames } from "../schema";
 import { resolveReaderSlug } from "./routes";
@@ -7,10 +7,13 @@ import { resolveReaderSlug } from "./routes";
  * Rebuild the public-URL projection for one book: one clean slug per
  * (entity, normalized name), every designation row in the group sharing it.
  *
- * Idempotent and wholesale — the projection is a bijection over current
- * designations, so each run deletes and reinserts inside one transaction
- * (readers on READ COMMITTED never observe the empty middle state). Called
- * per-chapter from ingestion's reader-boundary stage and by the manual
+ * Idempotent and transactional: the projection is a bijection over current
+ * designations, computed whole on every run. Only rows whose slug differs
+ * from the projection are written (stale rows deleted, missing rows
+ * inserted, in one transaction), so the table ends exactly as a wholesale
+ * delete-and-reinsert would leave it, without rewriting every unchanged URL
+ * at every chapter. Readers on READ COMMITTED never observe a partial state.
+ * Called per-chapter from ingestion's reader-boundary stage and by the manual
  * `pnpm project:slugs` escape hatch; both go through this one implementation
  * so the URL rules cannot drift.
  *
@@ -40,20 +43,33 @@ export async function projectArtifactSlugs(db: Database, bookId: string) {
     .where(eq(entityNames.bookId, bookId))
     .orderBy(asc(entityNames.visibleFromChapter), asc(entityNames.id));
 
-  const weights = new Map<string, number>();
-  for (const row of await db.execute<{ entity_id: string; chapter: number; weight: number }>(sql`
-    select d.entity_id, d.chapter,
-           (select count(*) from knowledge.observations o
-             where o.entity_id = d.entity_id and o.visible_from_chapter <= d.chapter)
-         + (select count(*) from knowledge.entity_names n
-             where n.entity_id = d.entity_id and n.visible_from_chapter <= d.chapter)
-             as weight
-      from (select distinct entity_id, visible_from_chapter as chapter
-              from knowledge.entity_names
-             where book_id = ${bookId}) d
+  // Per-(entity, chapter) row counts, deliberately ungated: the chapter gate
+  // is applied by chapterAttestationWeights in one pass over these groups.
+  // The former correlated count per (entity, chapter) scanned every
+  // observation once per entity (the observations index is published-only).
+  const counts: AttestationCount[] = [];
+  for (const row of await db.execute<{
+    entity_id: string;
+    chapter: number;
+    count: number;
+  }>(sql`
+    select o.entity_id, o.visible_from_chapter as chapter, count(*) as count
+      from knowledge.observations o
+     where o.entity_id in (select entity_id from knowledge.entity_names where book_id = ${bookId})
+     group by o.entity_id, o.visible_from_chapter
+    union all
+    select n.entity_id, n.visible_from_chapter as chapter, count(*) as count
+      from knowledge.entity_names n
+     where n.entity_id in (select entity_id from knowledge.entity_names where book_id = ${bookId})
+     group by n.entity_id, n.visible_from_chapter
   `)) {
-    weights.set(slugWeightKey(row.entity_id, Number(row.chapter)), Number(row.weight) || 0);
+    counts.push({
+      entityId: row.entity_id,
+      chapter: Number(row.chapter),
+      count: Number(row.count) || 0,
+    });
   }
+  const weights = chapterAttestationWeights(designations, counts);
   designations.sort(designationSlugOrder(weights));
 
   const taken = new Set<string>();
@@ -73,19 +89,34 @@ export async function projectArtifactSlugs(db: Database, bookId: string) {
     projected.push({ entityNameId: designation.id, slug });
   }
 
+  let rowsDeleted = 0;
+  let rowsInserted = 0;
   await db.transaction(async (transaction) => {
-    await transaction
-      .delete(artifactSlugs)
+    const existing = await transaction
+      .select({
+        id: artifactSlugs.id,
+        entityNameId: artifactSlugs.entityNameId,
+        slug: artifactSlugs.slug,
+      })
+      .from(artifactSlugs)
       .where(eq(artifactSlugs.bookId, bookId));
-    for (let start = 0; start < projected.length; start += 500) {
+    const { staleIds, missing } = artifactSlugChanges(existing, projected);
+    for (let start = 0; start < staleIds.length; start += 500) {
+      await transaction
+        .delete(artifactSlugs)
+        .where(inArray(artifactSlugs.id, staleIds.slice(start, start + 500)));
+    }
+    for (let start = 0; start < missing.length; start += 500) {
       await transaction.insert(artifactSlugs).values(
-        projected.slice(start, start + 500).map((row) => ({
+        missing.slice(start, start + 500).map((row) => ({
           bookId,
           slug: row.slug,
           entityNameId: row.entityNameId,
         })),
       );
     }
+    rowsDeleted = staleIds.length;
+    rowsInserted = missing.length;
   });
 
   return {
@@ -98,10 +129,109 @@ export async function projectArtifactSlugs(db: Database, bookId: string) {
           .map((row) => row.slug),
       ),
     ].length,
+    rowsDeleted,
+    rowsInserted,
   };
 }
 
 const slugWeightKey = (entityId: string, chapter: number) => `${entityId}@${chapter}`;
+
+type AttestationCount = { entityId: string; chapter: number; count: number };
+
+/**
+ * The homonym weight of each (entity, designation chapter): the number of
+ * counted rows of that entity visible at or before that chapter, keyed by
+ * slugWeightKey. `counts` are per-(entity, chapter) group counts, several
+ * groups per chapter allowed (observations and designations arrive
+ * separately); a key with no counted row at or before its chapter weighs 0.
+ * Nothing after a designation's own chapter contributes to its weight.
+ */
+export function chapterAttestationWeights(
+  keys: Iterable<{ entityId: string; chapter: number }>,
+  counts: Iterable<AttestationCount>,
+) {
+  const byEntity = new Map<string, Array<{ chapter: number; count: number }>>();
+  for (const row of counts) {
+    const rows = byEntity.get(row.entityId);
+    if (rows) rows.push({ chapter: row.chapter, count: row.count });
+    else byEntity.set(row.entityId, [{ chapter: row.chapter, count: row.count }]);
+  }
+  // Per entity: groups in ascending chapter order, each with the running
+  // total through itself. The last group at or before a chapter therefore
+  // carries every count at or before it, including same-chapter groups.
+  const cumulative = new Map<string, { chapters: number[]; totals: number[] }>();
+  for (const [entityId, rows] of byEntity) {
+    rows.sort((left, right) => left.chapter - right.chapter);
+    const chapters: number[] = [];
+    const totals: number[] = [];
+    let total = 0;
+    for (const row of rows) {
+      total += row.count;
+      chapters.push(row.chapter);
+      totals.push(total);
+    }
+    cumulative.set(entityId, { chapters, totals });
+  }
+  const weights = new Map<string, number>();
+  for (const key of keys) {
+    const weightKey = slugWeightKey(key.entityId, key.chapter);
+    if (weights.has(weightKey)) continue;
+    const entity = cumulative.get(key.entityId);
+    let weight = 0;
+    if (entity) {
+      // The last group whose chapter is <= key.chapter.
+      let low = 0;
+      let high = entity.chapters.length - 1;
+      let found = -1;
+      while (low <= high) {
+        const middle = (low + high) >> 1;
+        if (entity.chapters[middle]! <= key.chapter) {
+          found = middle;
+          low = middle + 1;
+        } else {
+          high = middle - 1;
+        }
+      }
+      if (found >= 0) weight = entity.totals[found]!;
+    }
+    weights.set(weightKey, weight);
+  }
+  return weights;
+}
+
+/**
+ * The writes that turn the book's current slug rows into `projected`: a row
+ * is stale when its designation is no longer projected, carries another
+ * slug, or repeats a designation already kept; a projected designation with
+ * no kept row is missing. Deleting the stale rows and then inserting the
+ * missing ones leaves exactly one row per projected designation, carrying its
+ * projected slug — the (designation, slug) state a wholesale
+ * delete-and-reinsert produces — and writes nothing when nothing changed.
+ */
+export function artifactSlugChanges(
+  existing: ReadonlyArray<{ id: string; entityNameId: string; slug: string }>,
+  projected: ReadonlyArray<{ entityNameId: string; slug: string }>,
+) {
+  const projectedSlug = new Map<string, string>();
+  for (const row of projected) projectedSlug.set(row.entityNameId, row.slug);
+  const kept = new Set<string>();
+  const staleIds: string[] = [];
+  for (const row of existing) {
+    if (
+      projectedSlug.get(row.entityNameId) === row.slug &&
+      !kept.has(row.entityNameId)
+    ) {
+      kept.add(row.entityNameId);
+    } else {
+      staleIds.push(row.id);
+    }
+  }
+  const missing: Array<{ entityNameId: string; slug: string }> = [];
+  for (const [entityNameId, slug] of projectedSlug) {
+    if (!kept.has(entityNameId)) missing.push({ entityNameId, slug });
+  }
+  return { staleIds, missing };
+}
 
 /**
  * Slug claim order: earlier designations first; among designations of one
