@@ -1933,3 +1933,46 @@ dead tuples from interrupted runs; it passed again after `VACUUM FULL`.
   change its choice. The next lever is structural, about what the repair
   turn is asked to decide, rather than more wording in the repair
   message.
+
+## December 6: where component-review time goes (measurement, no change)
+
+- **What was measured.** Run g's 1,166 `component_review` requests, from the
+  private trail.
+  - Token counts come from the inkling tokenizer. They match the recorded
+    `prompt_eval_count` on 1,166 of 1,166 requests, and on 1,195 of 1,195 in
+    run f.
+  - A whole-2,048-token-block model of Ollama's prefix cache matches the
+    recorded cached counts on 99% of requests.
+- **Time split.** 299.8 model minutes:
+  - prefill 55%;
+  - decode 45%, of which 69% is thinking, 26% the final JSON and 5% tool
+    calls.
+- **Prompt tokens.** Subject cards are 63% of uncached prompt tokens.
+  - **Repetition:** 82% of card tokens repeat an earlier card in the same
+    request byte for byte. Every candidate repeats its subject card, and the
+    source-lookup tool result repeats it beside each quote.
+  - **Identity sub-objects:** 80% of card tokens are the two
+    reviewed-identity sub-objects.
+  - **Opaque IDs and hashes:** 32% of card tokens.
+  - **Rest of the prompt:** the system prompt is 13.7%, tool definitions
+    7.9%, candidate claims 4.6% and source blocks 4.6%.
+- **The naming table layout does not transfer.** It adds 1.0% to review
+  minutes, and the best table variant saves only 1.0%. The repetition here is
+  whole identical cards, not repeated keys.
+- **Estimated savings** (share of review minutes, prefill only):
+  - the queued ID strip (`cr-shape-strip-c`): 13.5%;
+  - strip plus removing exact-duplicate cards: 29.8%;
+  - cr-shape's objects arm (`d165b87`): 27.1% together with the strip.
+- **Prefix sharing.**
+  - First-turn calls share only 17% of tokens with the previous call. The
+    match usually breaks in the tool definitions, which carry per-component
+    index bounds.
+  - Token-granular caching would save 9.9%; that is a runtime change.
+- **Forced source round trip.** The first, forced source lookup costs 84
+  minutes of prefill and 7 of decode.
+- **Decision.**
+  - No new flag. The duplicate-card lever belongs to the preregistered
+    cr-shape objects stage, which runs only if strip passes.
+  - `cr-shape-strip-c` moved ahead of run h in the GPU queue.
+  - Stable tool definitions, with index bounds kept out of the cached prefix,
+    are the next layout lead after cr-shape.
