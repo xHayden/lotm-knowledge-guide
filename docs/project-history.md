@@ -2677,7 +2677,9 @@ decode acceleration could cut the book's roughly 940 decode GPU-hours.
     114 (run e) and 8 of 16 (run f) byte-identical requests (memo study,
     above). Prefix-cache state changes prefill chunking, and inkling's results
     depend on batch width. Its repeats are identical only from the same cache
-    state.
+    state. (Corrected later the same day: the PR #20056 check found stock
+    cold≠warm on 7 of 40 component-review requests with no cached prefix at
+    all, so other runner state matters too. See that entry.)
   - gemma4:31b-mlx verifies up to 22 rows with no row-stable path. Its greedy
     output can therefore plausibly change with timing and history. This is a
     hypothesis, not yet tested.
@@ -2925,3 +2927,37 @@ because paraphrases are not caught.
 
   Each needs exact recorded replays, controls and a blinded review of every
   changed decision.
+
+## December 6: Ollama PR #20056 (message-boundary restore points) GPU check; not adopted, and a stock determinism finding
+
+The preregistered check took 40 recorded run-f requests. Each was sent as a
+primer, then warm, then cold, on the stock v0.40.19 runtime and on a private
+build with the PR. Gates: patched cold equals warm on 40 of 40, and at least
+5% book model time saved.
+
+- **Speed: pass.** Primer plus warm model time fell 6.7% on the sample. The
+  book projection is −5.3%, about 108 GPU-hours. Every patched warm request
+  restored a prefix at a message boundary (40 of 40, cached exactly as
+  predicted).
+- **Exactness: FAIL.** Patched cold equalled warm on only 33 of 40. Patched
+  cold equalled stock cold on only 20 of 40, because the PR splits prefill
+  at message boundaries even when nothing is cached. Adopting it would mean
+  re-baselining every replay gate, as predicted.
+- **Stock is not deterministic either.** The stock runtime also matched on
+  only 33 of 40, failing on the same 7 cases, all `component_review_turn1`.
+  In those 7, warm and cold both had **0 cached prompt tokens**. So inkling
+  gave different answers to byte-identical requests with no prefix reuse:
+  the only difference was the runner's history (a fresh load against one
+  that had just served the primer).
+  - This corrects this morning's "identical only from the same cache state":
+    some runner state other than the prefix cache also changes the output.
+  - Candidates, not yet tested: the speculative depth controller's carried
+    acceptance and cost state, which changes the number of verification rows
+    and DSpark's drafts, or a non-row-stable kernel outside the projection.
+  - Recorded only for component-review turn 1 (tools present, thinking low).
+    The other 33 cases matched.
+- **Decision.** Not adopted under the preregistered rule. Wait for upstream.
+  The three-repeat unanimity rule stays necessary for inkling too.
+- **Note.** The run log warns that the Ollama model store changed during the
+  run. I installed the no-draft gemma4 manifest (a 280-byte config blob plus
+  a manifest) mid-run. It touches no inkling file, but it should have waited.
