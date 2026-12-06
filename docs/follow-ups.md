@@ -624,14 +624,6 @@ before it becomes the default.
 
 ## Decoder follow-ups from the December 6 review
 
-- **A clean sequence of two different answers is still joined.** The exact
-  sequence decoder turns `{"items":[a]}` then `{"items":[b]}` on the next line
-  into one answer with items `[a, b]`. If the second value is the model's
-  correction of the first, that join is the kind of judgment the multi-value
-  refusal declines to make. It predates the refusal (the repeated-fragment
-  fix). *Done when:* the recorded trail shows how often clean sequences of
-  distinct values occur and from which runtimes, and either they are refused
-  behind a flag or the join is shown to be the fragments case only.
 - **Decoder flags are not in any cache identity.** `STRUCTURED_REJECT_*`
   changes what an answer decodes to, but neither the structured-output
   protocol version nor any cache key records it. The pipeline map now says an
@@ -655,6 +647,24 @@ runtime configuration, not of temperature-0 decoding. Record this in the
 model-default decision.
 
 ## Recently closed (context for the next reader)
+
+- **Clean sequences of different answers (closed December 6, no change).**
+  The exact sequence decoder would join `{"items":[a]}` and `{"items":[b]}`
+  into one answer, which is wrong if the second is a correction. Across the
+  whole recorded trail (48,894 text answers, six models, September 19 to
+  December 6), it never joined two different values. Only one answer reached
+  it: a Luna window answer holding two identical copies, which
+  `STRUCTURED_REJECT_REPEATED_FRAGMENTS` now refuses. Its operation succeeded
+  after repair with a different, exact answer. No guard was added for a shape
+  never seen.
+  - **Re-check after a meaningful run:** the read-only scan (about 2.5
+    minutes) is kept privately in the session scratchpad as `seqjoin/scan.mts`.
+    Reopen if it finds a distinct-value sequence.
+  - **Rule if reopened:** default-on `STRUCTURED_REJECT_CONFLICTING_SEQUENCE`.
+    Refuse as `JSON_INVALID` when the root came from the sequence decoder and
+    two of its object values share a top-level property with different
+    values. Keep it off the root-array path, whose real fragment fixtures
+    share keys.
 
 - **Multi-value answers that are not a clean sequence** (found December 6)
   no longer reach jsonrepair. These are copies separated only by spaces,
