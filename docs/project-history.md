@@ -2638,3 +2638,42 @@ both were tested together.
 - **Tool.** The differential script (`oracle2.mts`) is kept privately under
   `.data/spoiler-differential-20261206/`, because its mutant output carries
   source text. Committing a reusable version is a follow-up.
+
+## December 6: speculative decoding is already on; prompt lookup is not worth a fork
+
+A desk study (no GPU and no model calls) asked whether output-preserving
+decode acceleration could cut the book's roughly 940 decode GPU-hours.
+
+- **Already on.** Ollama 0.40.19's MLX runner already speculates for both
+  models.
+  - Inkling uses its packaged DSpark block-8 draft head. Over 16,657 logged
+    requests it commits 3.81 tokens per target pass and 0.79 of its drafts
+    are accepted. That saves about 560 decode GPU-hours per book against no
+    speculation.
+  - gemma4:31b-mlx uses its packaged assistant drafter: 5.34 tokens per pass,
+    up to 22 drafts.
+  - The runner applies the JSON-schema grammar mask to draft rows, so grammar
+    enforcement holds.
+- **Prompt lookup loses.** Exact n-gram drafting was simulated against all
+  15,911 recorded inkling generations with the real tokenizer. It commits
+  1.97, 2.45 and 2.86 tokens per pass at k = 2, 4 and 8, which is below DSpark
+  on every operation. It is below even in the most copy-heavy third of
+  requests, because DSpark already handles copied spans.
+  - Fitted pass cost: 21.95 ms + 10.35 ms per draft + 0.30 ms per 1k context.
+  - Every buildable hybrid projects −214 to +37 GPU-hours per book. The
+    perfect-choice ceiling is +85 to +181.
+  - Ollama has no lookup drafter, so any of these would need a runner fork.
+    Not pursued.
+- **Why inkling is deterministic and gemma4 may not be.** The runner's depth
+  controller picks the draft depth that maximizes accepted tokens per unit of
+  measured cost. Cost is an exponentially weighted average of wall-clock round
+  times (`mlxrunner/speculate_depth.go`), and acceptance statistics carry
+  across requests, so the number of verification rows depends on timing and
+  on earlier traffic.
+  - Inkling verifies at most 8 rows on a row-stable kernel
+    (`shortTargetRows = 8`), so its greedy output does not depend on the
+    depth. This matches its byte-identical repeats.
+  - gemma4:31b-mlx verifies up to 22 rows with no row-stable path. Its greedy
+    output can therefore plausibly change with timing and history. That is a
+    candidate cause of the measured temperature-0 flips on byte-identical
+    requests (1 in 8 and 1 in 3). It is a hypothesis, not yet tested.

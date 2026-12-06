@@ -638,6 +638,22 @@ before it becomes the default.
   A/B needs a fresh cache. *Done when:* the flags are folded into the
   protocol version, or the A/B harnesses enforce a fresh cache.
 
+## gemma4 temperature-0 flips may come from adaptive speculative depth (hypothesis, December 6)
+
+The measured 1-in-8 and 1-in-3 flips on byte-identical gemma4 requests,
+which set the three-repeat rule, may come from Ollama's speculative-depth
+controller. Its draft depth follows measured wall-clock cost and acceptance
+carried across requests. gemma4:31b-mlx verifies up to 22 rows without the
+row-stable kernel inkling uses for 8 or fewer. See the project history,
+December 6, "speculative decoding is already on".
+
+*Done when:* a small GPU check settles it. Send the same marginal gemma4
+requests repeatedly to the default model and to a variant created without its
+drafter (same weights), in mixed order, and compare flip rates. If the
+no-draft variant never flips, the three-repeat rule stays a property of the
+runtime configuration, not of temperature-0 decoding. Record this in the
+model-default decision.
+
 ## Recently closed (context for the next reader)
 
 - **Multi-value answers that are not a clean sequence** (found December 6)
