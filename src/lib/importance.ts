@@ -1,9 +1,11 @@
 import {
   classifyArticleVisibility,
+  getReaderPagesWithContent,
   getVisibleReaderEdgeEndpointCounts,
   normalizeReaderTopicKey,
   readerImportanceScore,
   resolveReaderIdentityIndex,
+  type ArticleVisibilitySignals,
   type ReaderArticleVisibility,
   type ReaderScope,
 } from "@lotm/db";
@@ -32,7 +34,7 @@ type ReaderTopicRef = {
 async function loadDegreeSignals(
   scope: ReaderScope,
   topics: ReadonlyArray<ReaderTopicRef>,
-): Promise<Map<string, number>> {
+) {
   const [edgeCounts, identity] = await Promise.all([
     getVisibleReaderEdgeEndpointCounts(db, scope),
     resolveReaderIdentityIndex(
@@ -41,7 +43,10 @@ async function loadDegreeSignals(
       topics.map((topic) => ({ entityId: topic.entityId, name: topic.sourceName ?? topic.name })),
     ),
   ]);
-  return pageDegree(edgeCounts, (entityId) => identity.canonicalEntityId(entityId));
+  return {
+    degree: pageDegree(edgeCounts, (entityId) => identity.canonicalEntityId(entityId)),
+    identity,
+  };
 }
 
 /**
@@ -78,7 +83,7 @@ export async function readerImportanceByEntity(
   scope: ReaderScope,
   topics: ReadonlyArray<ReaderTopicRef>,
 ): Promise<Map<string, number>> {
-  const degree = await loadDegreeSignals(scope, topics);
+  const { degree } = await loadDegreeSignals(scope, topics);
   return new Map(
     topics.map((topic) => {
       const wikiDensity = wikiDensityFor(topic.name);
@@ -95,9 +100,10 @@ export async function readerImportanceByEntity(
 }
 
 /**
- * Both reader ranking signals from a single ledger query: `importance` (for
+ * Both reader ranking signals from one edge count: `importance` (for
  * ordering) and `visibility` ("article" | "hide" | "suppress", for article
- * eligibility). The home index and graph want both; search wants importance
+ * eligibility). Visibility also counts the content of listed pages with no
+ * connection. The home index and graph want both; search wants importance
  * plus a suppress filter. See packages/db/src/reader/article-eligibility.ts.
  */
 export async function readerTopicSignals(
@@ -107,9 +113,9 @@ export async function readerTopicSignals(
   importance: Map<string, number>;
   visibility: Map<string, ReaderArticleVisibility>;
 }> {
-  const degree = await loadDegreeSignals(scope, topics);
+  const { degree, identity } = await loadDegreeSignals(scope, topics);
   const importance = new Map<string, number>();
-  const visibility = new Map<string, ReaderArticleVisibility>();
+  const signals = new Map<string, ArticleVisibilitySignals>();
   for (const topic of topics) {
     const wikiDensity = wikiDensityFor(topic.name);
     const wikiPresent = wikiDensity !== undefined;
@@ -122,23 +128,50 @@ export async function readerTopicSignals(
         wikiDensity: wikiDensity ?? 0,
       }),
     );
+    signals.set(topic.entityId, {
+      // The stored designation, not the title-cased display heading: the
+      // eligibility rules read capitalization, and title-casing made every
+      // one-word provisional heading ("chair", "key") look like a proper
+      // noun (run f, Chapter 8: 54 such pages indexed).
+      heading: topic.sourceName ?? topic.name,
+      headingNameKind: topic.nameKind,
+      kind: topic.kind,
+      connectionCount,
+      // The wiki prior knows the whole book, so it may order pages but not
+      // decide which ones the index lists: a minor Chapter 3 figure with a
+      // wiki page would otherwise be listed because of what comes later.
+      // READER_VISIBILITY_WITHOUT_WIKI=0 restores the wiki rescue.
+      wikiPresent:
+        process.env.READER_VISIBILITY_WITHOUT_WIKI === "0" && wikiPresent,
+    });
+  }
+  // A listed page with no connection may still have nothing else to show
+  // (run f, Chapter 8: 13 of 189 index articles rendered a heading only).
+  // Count the rest of its article for those pages alone; the count lowers
+  // "article" to "hide", which keeps the page searchable and linkable.
+  // READER_HIDE_EMPTY_PAGES=0 lists them again.
+  const unconnected = [...signals]
+    .filter(
+      ([, topicSignals]) =>
+        topicSignals.connectionCount === 0 &&
+        classifyArticleVisibility(topicSignals) === "article",
+    )
+    .map(([entityId]) => entityId);
+  const withContent =
+    process.env.READER_HIDE_EMPTY_PAGES !== "0" && unconnected.length > 0
+      ? await getReaderPagesWithContent(db, scope, identity, unconnected)
+      : null;
+  const counted = new Set(unconnected);
+  const visibility = new Map<string, ReaderArticleVisibility>();
+  for (const [entityId, topicSignals] of signals) {
     visibility.set(
-      topic.entityId,
+      entityId,
       classifyArticleVisibility({
-        // The stored designation, not the title-cased display heading: the
-        // eligibility rules read capitalization, and title-casing made every
-        // one-word provisional heading ("chair", "key") look like a proper
-        // noun (run f, Chapter 8: 54 such pages indexed).
-        heading: topic.sourceName ?? topic.name,
-        headingNameKind: topic.nameKind,
-        kind: topic.kind,
-        connectionCount,
-        // The wiki prior knows the whole book, so it may order pages but not
-        // decide which ones the index lists: a minor Chapter 3 figure with a
-        // wiki page would otherwise be listed because of what comes later.
-        // READER_VISIBILITY_WITHOUT_WIKI=0 restores the wiki rescue.
-        wikiPresent:
-          process.env.READER_VISIBILITY_WITHOUT_WIKI === "0" && wikiPresent,
+        ...topicSignals,
+        hasPageContent:
+          withContent && counted.has(entityId)
+            ? withContent.has(entityId)
+            : undefined,
       }),
     );
   }

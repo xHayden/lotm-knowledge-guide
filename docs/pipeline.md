@@ -1062,10 +1062,25 @@ The two edge stores are relationship observations and structured details with
 a related endpoint. `getVisibleReaderEdgeLedger` combines them for the full
 graph and graph audit (earliest 1,500 rows, for display).
 `getVisibleReaderEdgeEndpointCounts` counts the same edges per endpoint pair
-with no row cap; index importance and article visibility read only that count.
+with no row cap; index importance reads only that count, and article
+visibility reads it with the content count below.
 Article/focused connections read the same endpoint families and group by
 canonical entity ID. Equal display names never merge
 homonyms, and generated article prose never creates an edge.
+
+The index does not list a page whose article would show nothing but its
+heading. For each listed page with no connection, `getReaderPagesWithContent`
+checks the chapter-gated published rows the article renders: an own
+observation or structured detail, a relationship or structured connection, a
+summary or chapter update, and an article Context row. The Context check uses
+the same `contextMentionPredicate` as `getEntityPage`. A page with none of
+these is classified `hide`: it stays searchable and linkable, and it is listed
+again at the first boundary where it has anything to show. The count only
+lowers `article` to `hide`; it never returns a suppressed page to search, and
+it judges nothing about the entity, which keeps its names, occurrences and
+claims. Run f, Chapter 8: 13 of 189 index articles (Rome, Elvish, Jotun1)
+showed a heading only and are no longer listed (run e: 15 of 192).
+`READER_HIDE_EMPTY_PAGES=0` lists them again.
 
 Current prose producers supply no occurrence-to-entity bindings, so prose
 renders unchanged as plain text. Neither a lexical hyperlink nor

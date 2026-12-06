@@ -139,3 +139,33 @@ describe("classifyArticleVisibility", () => {
     ).toBe("article");
   });
 });
+
+// Run f, Chapter 8: 13 of 189 index articles ("Rome", "Elvish", "Jotun1")
+// rendered a heading and nothing else. They are real, named entities, so no
+// heading rule hides them; only a count of what the page shows can.
+describe("classifyArticleVisibility for a page with nothing to show", () => {
+  it("hides a named page whose article shows nothing", () => {
+    const rome = { ...base, heading: "Rome", headingNameKind: "name", kind: "place" };
+    expect(classifyArticleVisibility({ ...rome, hasPageContent: false })).toBe("hide");
+    expect(classifyArticleVisibility({ ...rome, hasPageContent: true })).toBe("article");
+    // Not counted (the caller did not ask): the heading rules alone decide.
+    expect(classifyArticleVisibility(rome)).toBe("article");
+  });
+
+  it("applies to every kind, including the mysticism domain", () => {
+    expect(
+      classifyArticleVisibility({
+        ...base,
+        heading: "Sequence 9",
+        kind: "sequence",
+        hasPageContent: false,
+      }),
+    ).toBe("hide");
+  });
+
+  it("never returns a suppressed page to search", () => {
+    expect(
+      classifyArticleVisibility({ ...base, heading: "July", hasPageContent: false }),
+    ).toBe("suppress");
+  });
+});

@@ -46,6 +46,12 @@ export interface ArticleVisibilitySignals {
   connectionCount: number;
   /** Whether the external wiki relevance prior matched this name. */
   wikiPresent: boolean;
+  /**
+   * Whether the page's article shows anything besides its heading (own facts,
+   * connections, summary or chapter update, Context rows). `false` hides a
+   * page that would otherwise be listed; `undefined` means not counted.
+   */
+  hasPageContent?: boolean;
 }
 
 /**
@@ -60,6 +66,12 @@ export interface ArticleVisibilitySignals {
  *     searchable and prose-linkable.
  *   - "article": everything else.
  *
+ * A page that would be listed but whose article shows nothing besides its
+ * heading (`hasPageContent === false`) is hidden instead, whatever its kind
+ * or heading. This only lowers "article" to "hide": a suppressed page is not
+ * returned to search. Counted at every boundary, so the page is listed again
+ * the moment it gains a fact, connection, summary or Context row.
+ *
  * Degree does NOT rescue two classes, because incidental things accrue
  * incidental edges (a copper penny inserted into a meter twelve times is still
  * not an article): calendar/currency noise and plural collectives are decided by
@@ -72,6 +84,15 @@ export interface ArticleVisibilitySignals {
  * so a noise/descriptor heading is a reliable, cheap proxy for a noise entity.
  */
 export function classifyArticleVisibility(
+  signals: ArticleVisibilitySignals,
+): ReaderArticleVisibility {
+  const visibility = classifyByHeadingAndDegree(signals);
+  return visibility === "article" && signals.hasPageContent === false
+    ? "hide"
+    : visibility;
+}
+
+function classifyByHeadingAndDegree(
   signals: ArticleVisibilitySignals,
 ): ReaderArticleVisibility {
   // The mysticism domain and any wiki-matched subject are always real articles.
