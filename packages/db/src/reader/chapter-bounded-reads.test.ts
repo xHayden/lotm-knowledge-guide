@@ -31,7 +31,7 @@ const scope = createReaderScope({
 // Tables whose rows carry the chapter a reader may first see them in: every
 // knowledge table with a visible_from_chapter column, read from the schema.
 const chapterStamped = new Set(
-  Object.values(schema)
+  Object.values(schema as Record<string, unknown>)
     .filter((value): value is PgTable => value instanceof PgTable)
     .map((table) => getTableConfig(table))
     .filter((config) => config.schema === "knowledge" && config.columns.some((column) => column.name === "visible_from_chapter"))
