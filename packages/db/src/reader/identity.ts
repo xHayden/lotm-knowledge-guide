@@ -327,20 +327,33 @@ export async function resolveReaderIdentityIndex(
     scope,
     [...parent.keys()],
   );
-  for (const members of membersByRoot.values()) {
-    const memberSet = new Set(members);
+  // Grouped once by component, in the statement's order, rather than scanned
+  // per component: the same lists, linear in the seeds. Both endpoints of
+  // every identity row share a component, so a component's first row is the
+  // first row inside it.
+  const designationsByRoot = new Map<string, typeof componentDesignations>();
+  for (const designation of componentDesignations) {
+    const root = find(designation.entityId);
+    const designations = designationsByRoot.get(root) ?? [];
+    designations.push(designation);
+    designationsByRoot.set(root, designations);
+  }
+  const edgeCanonicalByRoot = new Map<string, string>();
+  for (const row of identityRows) {
+    const root = find(row.subjectEntityId);
+    if (!edgeCanonicalByRoot.has(root)) {
+      edgeCanonicalByRoot.set(root, row.subjectEntityId);
+    }
+  }
+  for (const [root, members] of membersByRoot) {
     const designationResolution =
       selectReaderIdentityPolicyWithinComponent(
         scope.bookSlug,
         scope.chapter,
         members,
-        componentDesignations,
+        designationsByRoot.get(root) ?? [],
       );
-    const edgeCanonical = identityRows.find(
-      (row) =>
-        memberSet.has(row.subjectEntityId) &&
-        memberSet.has(row.objectEntityId),
-    )?.subjectEntityId;
+    const edgeCanonical = edgeCanonicalByRoot.get(root);
     const canonicalEntityId =
       designationResolution?.canonicalName.entityId ??
       edgeCanonical ??

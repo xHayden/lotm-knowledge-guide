@@ -16,6 +16,9 @@
  * Reading stops early for a page once `settled(material)` says so, checked
  * after the own facts and again after the relationships, so a caller that
  * needs only some of the rows does not read the rest.
+ *
+ * Pages are read in consecutive batches (`readerBatchLimits`) so that no
+ * statement exceeds Postgres's bind-parameter limit.
  */
 import { and, eq, sql, type AnyColumn } from "drizzle-orm";
 import type { Database } from "../client";
@@ -33,7 +36,12 @@ import type {
   ReaderStructuredDetail,
   ReaderTopic,
 } from "./contracts";
-import type { ReaderPageHead } from "./page-heads";
+import {
+  readerBatchLimits,
+  readerBatches,
+  type ReaderBatchLimits,
+  type ReaderPageHead,
+} from "./page-heads";
 import {
   compareEntityPageRelationships,
   contextMentionPatterns,
@@ -127,11 +135,62 @@ export async function loadReaderPageClaimMaterial(
   scope: ReaderScope,
   heads: readonly ReaderPageHead[],
   settled: (material: ReaderPageClaimMaterial) => boolean = () => false,
+  limits: ReaderBatchLimits = readerBatchLimits,
 ): Promise<Map<string, ReaderPageClaimMaterial>> {
   const pages = new Map<string, ReaderPageHead>();
   for (const head of heads) {
     if (!pages.has(head.topic.entityId)) pages.set(head.topic.entityId, head);
   }
+  // A page's material depends only on its own head and rows: a relationship
+  // between pages of two batches is read by both, each for its own page.
+  const materials = new Map<string, ReaderPageClaimMaterial>();
+  for (const batch of readerBatches(
+    [...pages],
+    limits.pages,
+    ([, head]) => head.memberEntityIds.length,
+    limits.members,
+  )) {
+    for (const [pageKey, material] of await loadReaderPageClaimMaterialBatch(
+      db,
+      scope,
+      new Map(batch),
+      settled,
+      limits,
+    )) {
+      materials.set(pageKey, material);
+    }
+  }
+  return materials;
+}
+
+/**
+ * `loadVisibleReaderTopics(...).bySourceEntityId` in batches of `limit` ids.
+ * Each id's topic comes from its own identity component, whatever the other
+ * ids are.
+ */
+async function visibleTopicsBySourceEntityId(
+  db: Database,
+  scope: ReaderScope,
+  entityIds: readonly string[],
+  limit: number,
+): Promise<Map<string, ReaderTopic>> {
+  const topics = new Map<string, ReaderTopic>();
+  for (const batch of readerBatches(entityIds, limit)) {
+    const { bySourceEntityId } = await loadVisibleReaderTopics(db, scope, {
+      entityIds: batch,
+    });
+    for (const [entityId, topic] of bySourceEntityId) topics.set(entityId, topic);
+  }
+  return topics;
+}
+
+async function loadReaderPageClaimMaterialBatch(
+  db: Database,
+  scope: ReaderScope,
+  pages: ReadonlyMap<string, ReaderPageHead>,
+  settled: (material: ReaderPageClaimMaterial) => boolean,
+  limits: ReaderBatchLimits,
+): Promise<Map<string, ReaderPageClaimMaterial>> {
   const materials = new Map<string, ReaderPageClaimMaterial>();
   if (pages.size === 0) return materials;
   const pageOfMember = new Map<string, string>();
@@ -241,9 +300,12 @@ export async function loadReaderPageClaimMaterial(
       relatedIds.add(entityPageRelatedEntityId(row, members));
     }
   }
-  const relatedById = (
-    await loadVisibleReaderTopics(db, scope, { entityIds: [...relatedIds] })
-  ).bySourceEntityId;
+  const relatedById = await visibleTopicsBySourceEntityId(
+    db,
+    scope,
+    [...relatedIds],
+    limits.slugs,
+  );
   for (const pageKey of relationshipPages) {
     const members = pages.get(pageKey)!.memberEntityIds;
     materials.get(pageKey)!.relationships = (relationshipRowsOf.get(pageKey) ?? [])
@@ -360,17 +422,18 @@ export async function loadReaderPageClaimMaterial(
     }
     mergedOf.set(pageKey, mergeEntityPageContextRows(structured, observed));
   }
-  const contextNamesById = (
-    await loadVisibleReaderTopics(db, scope, {
-      entityIds: [
-        ...new Set(
-          [...mergedOf.values()].flatMap((rows) =>
-            rows.map((row) => row.sourceEntityId),
-          ),
+  const contextNamesById = await visibleTopicsBySourceEntityId(
+    db,
+    scope,
+    [
+      ...new Set(
+        [...mergedOf.values()].flatMap((rows) =>
+          rows.map((row) => row.sourceEntityId),
         ),
-      ],
-    })
-  ).bySourceEntityId;
+      ),
+    ],
+    limits.slugs,
+  );
   for (const [pageKey, rows] of mergedOf) {
     materials.get(pageKey)!.contextualMentions = entityPageContextualMentions(
       rows,
