@@ -380,8 +380,22 @@ describe.skipIf(!scratch)("vector retrieval total order (live pgvector)", () => 
       ].map((shape, index) => ({ ...shape, id: randomUUID(), body: `fixture body ${index}` }));
       const corpus: Corpus = { docs, candidateLimit: 32, readerLimit: 200, order: docs.map((_, index) => index) };
       const entityIds = Array.from({ length: 11 }, () => randomUUID());
-      const forward = await observe(db, corpus, entityIds, corpus.order);
-      const reversed = await observe(db, corpus, entityIds, [...corpus.order].reverse());
+      // Without the tiebreak, tied rows keep the order the scan delivers them
+      // in, so the hole shows only when that is heap order: pin a serial,
+      // unsynchronized sequential scan. Left to the planner, a scratch table
+      // whose last vacuum counted no live tuples over many dead pages
+      // estimates one row and full-scans search_documents_identity_idx. This
+      // fixture's content hash is the document id, so both heap orders then
+      // reach the sort in id order and tie alike. The production statements
+      // run under the same pin and must still agree.
+      const heapOrderScan = async (database: Database) => {
+        await database.execute(sql`set local enable_indexscan = off`);
+        await database.execute(sql`set local enable_bitmapscan = off`);
+        await database.execute(sql`set local max_parallel_workers_per_gather = 0`);
+        await database.execute(sql`set local synchronize_seqscans = off`);
+      };
+      const forward = await observe(db, corpus, entityIds, corpus.order, heapOrderScan);
+      const reversed = await observe(db, corpus, entityIds, [...corpus.order].reverse(), heapOrderScan);
       expect(forward.historianWithoutTiebreak).not.toEqual(reversed.historianWithoutTiebreak);
       expect(forward.historian).toEqual(reversed.historian);
       expect(forward.historian).toEqual(reference(corpus, entityIds, forward.distances).historian);
