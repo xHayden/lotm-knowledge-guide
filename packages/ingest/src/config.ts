@@ -294,17 +294,6 @@ const environmentSchema = z.object({
   // filters. "0" restores the prior
   // covered-by-claim adjudication byte-identically.
   COVERAGE_CLAIM_DESIGNATION_MATCH: z.enum(["0", "1"]).optional(),
-  // Byte-identical duplicate suppression at the publication boundary
-  // (ingest.ts): a claim is skipped only when an already-inserted claim in
-  // the same chapter batch has a byte-identical claim-shape tuple —
-  // normalized reader_text, evidence span, and bound entities, plus the
-  // relationship predicate/durability with ORDERED endpoints and any
-  // structured-detail content fields (detailKind/amount/unit/position), so
-  // different predicates, asymmetric-edge directions, and typed detail
-  // content are never collapsed. Pure string equality, no model judgment,
-  // nothing published is removed. "0" restores the previous
-  // publish-everything behavior byte-identically.
-  PUBLISH_DUPLICATE_SKIP: z.enum(["0", "1"]).optional(),
   // Conjunction guard (concept arm): a conjoined "X and Y" mention is a
   // designation of neither conjunct - return unresolved. Replay-validated
   // 6/6 at 3/3. "0" restores the plain concept prompt.
