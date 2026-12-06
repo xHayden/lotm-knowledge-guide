@@ -9,9 +9,17 @@
  *   databases, and every closed-loop run, legacy, restore and context-replay
  *   database;
  * - by content, on the connection itself: any database, whatever its name,
- *   that already holds a source document, an entity, a claim or a search
- *   document. Run clones such as `lotm_agent_f_20261206` are refused here, so
- *   scratch databases may share their `lotm_agent_` prefix.
+ *   that holds a row in any table of the `source`, `knowledge` or `reader`
+ *   schemas other than the seeded books and administrators. That covers
+ *   knowledge (documents, entities, claims, search documents) and run
+ *   bookkeeping (ingestion runs, model versions, work items), so a fresh or
+ *   just-started run database is refused too. Run clones such as
+ *   `lotm_agent_f_20261206` are refused here, so scratch databases may share
+ *   their `lotm_agent_` prefix.
+ *
+ * A URL with a query string is refused: postgres.js sends unknown query
+ * parameters as startup parameters, so `?database=postgres` would override the
+ * checked path.
  *
  * A scratch database migrated with `pnpm db:migrate` holds only the seeded
  * book row and administrators, so it passes. An unmigrated one passes too: a
@@ -28,16 +36,10 @@ const REFUSED_PREFIXES = [
   "lotm_ctx_replay",
 ] as const;
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
-/** A row in any of these means the database holds real source or knowledge. */
-const KNOWLEDGE_TABLES = [
-  "source.documents",
-  "knowledge.entities",
-  "knowledge.observations",
-  "knowledge.relationship_observations",
-  "knowledge.structured_observations",
-  "knowledge.entity_snapshots",
-  "knowledge.search_documents",
-] as const;
+/** The schemas the migrations create. A row in any of their tables refuses the database... */
+const APP_SCHEMAS = ["source", "knowledge", "reader"] as const;
+/** ...except in these, which `pnpm db:migrate` seeds. */
+const SEEDED_TABLES: ReadonlySet<string> = new Set(["source.books", "reader.admin_emails"]);
 
 /** Why an opt-in suite must not use the database `name`, or null when the name is allowed. */
 export function testDatabaseNameRefusal(name: string): string | null {
@@ -67,6 +69,9 @@ function localUrl(value: string) {
     return refuse("the database URL does not parse");
   }
   if (!LOCAL_HOSTS.has(url.hostname)) refuse("the database endpoint is not local");
+  // postgres.js sends unknown query parameters as startup parameters, so
+  // `?database=` would override the path checked here.
+  if (url.search !== "" || value.includes("?")) refuse("the database URL has a query string");
   return url;
 }
 
@@ -86,18 +91,24 @@ export function checkedLocalTestDatabaseUrl(value: string): string {
 
 /**
  * Refuses the database `sql` is connected to unless its own name is allowed
- * and it holds no source or knowledge. Pass a transaction to see its rows.
+ * and no table in the app schemas, other than the seeded ones, holds a row.
+ * Pass a transaction to see its rows.
  */
 export async function assertScratchDatabase(sql: Pick<postgres.Sql, "unsafe">): Promise<void> {
   const [current] = await sql.unsafe<{ name: string }[]>("select current_database() as name");
   if (!current) refuse("the connection reported no database");
   assertAllowedName(current.name);
-  // Constants only: no value from the environment reaches these statements.
-  const listed = KNOWLEDGE_TABLES.map((table) => `'${table}'`).join(", ");
-  const present = await sql.unsafe<{ relation: string }[]>(
-    `select relation from unnest(array[${listed}]) as relation where to_regclass(relation) is not null`,
+  // Constants and catalog names only: no value from the environment reaches
+  // these statements, and format('%I') quotes every identifier.
+  const schemas = APP_SCHEMAS.map((schema) => `'${schema}'`).join(", ");
+  const tables = await sql.unsafe<{ relation: string }[]>(
+    `select format('%I.%I', n.nspname, c.relname) as relation
+       from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+      where n.nspname in (${schemas}) and c.relkind in ('r', 'p')
+      order by n.nspname, c.relname`,
   );
-  for (const { relation } of present) {
+  for (const { relation } of tables) {
+    if (SEEDED_TABLES.has(relation)) continue;
     const [row] = await sql.unsafe<{ held: boolean }[]>(`select exists (select 1 from ${relation}) as held`);
     if (row?.held !== false) refuse(`${current.name} already holds rows in ${relation}`);
   }

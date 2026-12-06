@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseIngestionConfig } from "./config";
+import { parseIngestionConfig, REMOVED_FLAGS } from "./config";
 import { identityHeadingCollisionReviewEnabled } from "./pipeline/identity-heading-collision";
 
 const requiredEnvironment = {
@@ -38,9 +38,18 @@ describe("ingestion chat provider configuration", () => {
       .toThrow(/IDENTITY_HEADING_COLLISION_REQUIRES_KIND_REVIEW_OFF/);
   });
 
-  it("drops a removed experiment's flag instead of carrying it into the configuration", () => {
-    const parsed = parseIngestionConfig({ ...requiredEnvironment, COMPONENT_KIND_REVIEW: "0", IDENTITY_MEANING_REFERENCE_REVIEW: "1" });
-    expect("IDENTITY_MEANING_REFERENCE_REVIEW" in parsed).toBe(false);
+  it("refuses a removed experiment's flag unless it is unset or 0, naming its record", () => {
+    for (const [name, record] of Object.entries(REMOVED_FLAGS)) {
+      const parsed = parseIngestionConfig({ ...requiredEnvironment, COMPONENT_KIND_REVIEW: "0", [name]: "0" });
+      expect(name in parsed).toBe(false); // the off arm is what remains; nothing is carried
+      for (const value of ["1", "", "true", "off"]) {
+        expect(() => parseIngestionConfig({ ...requiredEnvironment, [name]: value }))
+          .toThrow(`REMOVED_FLAG: ${name} was removed and has no effect; unset it or set it to "0". Record: ${record}.`);
+      }
+    }
+    expect(Object.keys(REMOVED_FLAGS).sort()).toEqual(["COMPONENT_REVIEW_EDGE_GROUPS", "IDENTITY_MEANING_REFERENCE_REVIEW"]);
+    expect(REMOVED_FLAGS.COMPONENT_REVIEW_EDGE_GROUPS).toMatch(/project-history\.md.*queue 7/);
+    expect(REMOVED_FLAGS.IDENTITY_MEANING_REFERENCE_REVIEW).toMatch(/project-history\.md.*meaning-reference review/);
   });
 
   it("retains explicit rollback for self-relationship observation routing", () => {

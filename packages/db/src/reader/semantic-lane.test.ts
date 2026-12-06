@@ -1,6 +1,6 @@
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "../client";
 import { searchReaderSemanticLane } from "./repository";
 import { createReaderScope } from "./scope";
@@ -55,13 +55,16 @@ function expectFullSort(statement: Statement) {
   expect(statement.sql).not.toContain("with scored as");
 }
 
+// Every case starts from the default (flag unset), whatever the shell sets.
+beforeEach(() => {
+  vi.stubEnv("READER_SEMANTIC_PREFIX", undefined);
+});
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
 describe("reader semantic lane statements (READER_SEMANTIC_PREFIX)", () => {
   it("ranks a prefix of twice the limit and tests adjudication only on it", async () => {
-    vi.stubEnv("READER_SEMANTIC_PREFIX", undefined);
     const { statements } = await laneStatements([{ ...row("a", 0.1), complete: true }]);
     expect(statements).toHaveLength(1);
     const [statement] = statements as [Statement];
@@ -138,7 +141,7 @@ describe("reader semantic lane statements (READER_SEMANTIC_PREFIX)", () => {
     expectFullSort(off.statements[0]!);
     expect(off.rows).toEqual([row("exact", 0.4)]);
     // The flag-off statement is the fallback's, byte for byte.
-    vi.unstubAllEnvs();
+    vi.stubEnv("READER_SEMANTIC_PREFIX", undefined);
     const fallback = await laneStatements([]);
     expect(fallback.statements[1]).toEqual(off.statements[0]);
   });

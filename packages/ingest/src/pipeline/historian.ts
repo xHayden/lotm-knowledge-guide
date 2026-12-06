@@ -302,8 +302,12 @@ export type SemanticPriorProbeRow = {
  * index (20261206042142_drop_unused_embedding_hnsw). The planner never chose
  * the former HNSW index for this query. Forced to use it, the probe returned
  * 4 of 32 rows, because `hnsw.ef_search` (default 40) bounds the candidates
- * before the chapter, entity and adjudication filters run. A future index
- * here needs its own recall gate.
+ * before the chapter, entity and adjudication filters run. A database migrated
+ * before that drop may still hold one, so the distance is written as
+ * `cosine_distance(...)`, the function `<=>` calls on two vectors, with the
+ * same parameters: the same float8, but not an index ordering operator, so
+ * no vector index can order this scan (see `rankFirstPriorProbe`). A future
+ * index here needs its own recall gate.
  *
  * Exact embedding ties are common: two documents with the same title and
  * body embed identically, and 18% of run f's documents repeat another's
@@ -357,7 +361,7 @@ export async function semanticPriorProbe(
       select
         ${searchDocuments.entityId} as entity_id,
         ${searchDocuments.body} as body,
-        ${searchDocuments.embedding} <=> ${query} as distance${tieColumns}
+        cosine_distance(${searchDocuments.embedding}, ${query}) as distance${tieColumns}
       from ${searchDocuments}
       where ${searchDocuments.bookId} = ${scope.bookId}
         and ${searchDocuments.publicationState} = 'published'
@@ -369,7 +373,7 @@ export async function semanticPriorProbe(
           sql`${searchDocuments.sourceClaimKind}`,
           searchDocuments.sourceClaimId,
         )}
-      order by ${searchDocuments.embedding} <=> ${query}${documentTiebreak}
+      order by cosine_distance(${searchDocuments.embedding}, ${query})${documentTiebreak}
       limit ${annProbeLimit}
     ),
     deduped as (

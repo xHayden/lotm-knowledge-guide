@@ -53,9 +53,17 @@ async function probeStatement(config: Record<string, string>) {
   return statements[0]!;
 }
 
+/** The exact statement's distance: a function call, so no vector index can order its scan. */
+const exactDistance = (statement: string) => {
+  expect(statement).not.toContain("<=>");
+  expect(statement.match(/cosine_distance\("knowledge"\."search_documents"\."embedding", \$\d+::vector\)/gu)).toHaveLength(2);
+  expect(statement).toMatch(/cosine_distance\("knowledge"\."search_documents"\."embedding", \$\d+::vector\) as distance/u);
+};
+
 const exactTotalOrder = (statement: string) => {
+  exactDistance(statement);
   expect(statement).toMatch(
-    /order by "knowledge"\."search_documents"\."embedding" <=> \$\d+::vector, "knowledge"\."search_documents"\."visible_from_chapter" asc, "knowledge"\."search_documents"\."id" asc limit \$\d+/u,
+    /order by cosine_distance\("knowledge"\."search_documents"\."embedding", \$\d+::vector\), "knowledge"\."search_documents"\."visible_from_chapter" asc, "knowledge"\."search_documents"\."id" asc limit \$\d+/u,
   );
   expect(statement).toContain("order by entity_id, distance, visible_from_chapter asc, id asc )");
   expect(statement).toMatch(/order by distance asc, entity_id asc limit \$\d+ $/u);
@@ -94,7 +102,8 @@ describe("historian vector probe order", () => {
 
   it('restores the distance-only order with RETRIEVAL_TOTAL_ORDER="0"', async () => {
     const statement = await probeStatement({ RETRIEVAL_TOTAL_ORDER: "0" });
-    expect(statement).toMatch(/order by "knowledge"\."search_documents"\."embedding" <=> \$\d+::vector limit \$\d+/u);
+    exactDistance(statement);
+    expect(statement).toMatch(/order by cosine_distance\("knowledge"\."search_documents"\."embedding", \$\d+::vector\) limit \$\d+/u);
     expect(statement).toContain("order by entity_id, distance )");
     expect(statement).not.toContain("visible_from_chapter asc");
     expect(statement).not.toContain('"search_documents"."id"');

@@ -427,9 +427,28 @@ const environmentSchema = z.object({
 
 export type IngestionConfig = z.infer<typeof environmentSchema>;
 
+/**
+ * Flags of rejected experiments whose code is gone, each with where its record
+ * is. The schema would drop one silently, so a resumed run whose env still
+ * turns one on would change behaviour without a word. Unset and "0" (the off
+ * arm, which is what remains) are accepted; anything else is refused.
+ */
+export const REMOVED_FLAGS: Readonly<Record<string, string>> = {
+  IDENTITY_MEANING_REFERENCE_REVIEW:
+    'docs/project-history.md, "December 6: meaning-reference review and combined identity-component review fail on inkling"; last code at 55e28f0',
+  COMPONENT_REVIEW_EDGE_GROUPS:
+    'docs/project-history.md, "December 5, afternoon: queue 7 replays of the refactor branches"; last code at 55e28f0',
+};
+
 export function parseIngestionConfig(
   environment: NodeJS.ProcessEnv,
 ): IngestionConfig {
+  for (const [name, record] of Object.entries(REMOVED_FLAGS)) {
+    const value = environment[name];
+    if (value !== undefined && value !== "0") {
+      throw new Error(`REMOVED_FLAG: ${name} was removed and has no effect; unset it or set it to "0". Record: ${record}.`);
+    }
+  }
   return environmentSchema.parse(environment);
 }
 

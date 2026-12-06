@@ -454,22 +454,23 @@ describe.skipIf(!scratch)("vector retrieval total order (live pgvector)", () => 
     }
   }, 300_000);
 
-  it("keeps the rank-first rows when a vector index could order the scan", async () => {
+  it("keeps the rank-first and exact rows when a vector index could order the scan", async () => {
     const { db, connection } = await scratchDatabase(scratch!);
     try {
       // There is no vector index. An approximate one returns at most
       // `ef_search` rows: a short prefix the "every eligible document"
-      // certificate would accept. The prefix orders by a function call,
-      // which no index can supply. (The exact statements are not checked
-      // here: forced onto such an index, the former probe returned 4 of 32.)
-      // Forty entities, so a short prefix cannot still hold the nearest 32.
+      // certificate would accept. The prefix, and the exact statement a failed
+      // certificate falls back to, order by a function call, which no index
+      // can supply. (Forced onto such an index, the former `<=>` probe
+      // returned 4 of 32.) Forty entities, so a short prefix cannot still hold
+      // the nearest 32.
       const docs: Doc[] = Array.from({ length: 450 }, (_, index) => ({
         id: randomUUID(), entity: index % 40, rank: index / 2, chapter: 1 + (index % SCOPE_CHAPTER),
         body: `fixture body ${index}`,
       }));
       const corpus: Corpus = { docs, candidateLimit: 32, readerLimit: 60, order: docs.map((_, index) => index) };
       const entityIds = Array.from({ length: 40 }, () => randomUUID());
-      const observed = await observe(db, corpus, entityIds, corpus.order, async (database) => {
+      const forceIndex = async (database: Database) => {
         // Before any insert: deferred triggers block DDL on a written table.
         await database.execute(sql`create index retrieval_order_fixture_hnsw
           on ${searchDocuments} using hnsw (embedding vector_cosine_ops)`);
@@ -477,13 +478,29 @@ describe.skipIf(!scratch)("vector retrieval total order (live pgvector)", () => 
         await database.execute(sql`set local enable_bitmapscan = off`);
         await database.execute(sql`set local enable_sort = off`);
         await database.execute(sql`set local hnsw.ef_search = 10`);
-      });
+      };
+      const observed = await observe(db, corpus, entityIds, corpus.order, forceIndex);
       const expected = reference(corpus, entityIds, observed.distances);
       expect(expected.historian).toHaveLength(32);
       expect(expected.historianStatements).toBe(1);
       expect(observed.historianStatements).toBe(1);
       expect(observed.historian).toEqual(expected.historian);
+      expect(observed.historianExact).toEqual(expected.historian);
+      expect(observed.historianWithoutTiebreak).toEqual(expected.historian); // distinct distances: no ties
       expect(observed.reader).toEqual(expected.reader);
+      // The nearest 250 retracted: the prefix's 150 survivors cannot prove the
+      // 200-document window, so the default probe falls back to the exact
+      // statement, which must still return the exact rows.
+      const retracted: Corpus = { ...corpus,
+        adjudications: new Map(docs.slice(0, 250).map((_, index) => [index, "retract" as const])) };
+      const fallback = await observe(db, retracted, entityIds, retracted.order, forceIndex);
+      const exact = reference(retracted, entityIds, fallback.distances);
+      expect(exact.historian).toHaveLength(32);
+      expect(exact.historianStatements).toBe(2);
+      expect(fallback.historianStatements).toBe(2);
+      expect(fallback.historian).toEqual(exact.historian);
+      expect(fallback.historianExact).toEqual(exact.historian);
+      expect(fallback.historianWithoutTiebreak).toEqual(exact.historian);
     } finally {
       await connection.end();
     }

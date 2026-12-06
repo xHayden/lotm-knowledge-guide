@@ -5,12 +5,15 @@
  * fixture transaction).
  *
  * Opt-in only: point AUDIT_VIEWS_TEST_DATABASE_URL at a local scratch database
- * with migrations applied. Every fixture row and schema change rolls back; the
- * corpus databases and `postgres` are refused.
+ * with migrations applied. Every fixture row and schema change rolls back. The
+ * shared guard (`@lotm/db/test-support/live-database`) refuses `postgres`, run,
+ * legacy, restore and context-replay databases, and any database that already
+ * holds knowledge or run bookkeeping.
  */
 import { randomUUID } from "node:crypto";
-import { books, claimAdjudications, createDatabase, createReaderScope, documents, entityNames, extractionWorkItems,
+import { books, claimAdjudications, createReaderScope, documents, entityNames, extractionWorkItems,
   ingestionRuns, modelVersions, relationshipObservations, sourceBlocks, type Database } from "@lotm/db";
+import { openScratchDatabase } from "@lotm/db/test-support/live-database";
 import { and, eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { getConfig } from "../config";
@@ -33,12 +36,7 @@ const source = texts.join("\n");
 const rollback = new Error("EXPECTED_AUDIT_VIEW_FIXTURE_ROLLBACK");
 
 async function inRolledBackFixture(body: (input: { tx: Database; bookId: string; runId: string }) => Promise<void>) {
-  const url = new URL(databaseUrl!);
-  const name = url.pathname.slice(1);
-  if (!["127.0.0.1", "localhost"].includes(url.hostname) || name === "postgres" ||
-    /^lotm_(batched_closed_loop|agent)_/.test(name))
-    throw new Error("AUDIT_VIEWS_TEST_DATABASE_REFUSED");
-  const { db, connection } = createDatabase(databaseUrl, { maxConnections: 1 });
+  const { db, connection } = await openScratchDatabase(databaseUrl!);
   // Per-row source lists: the only form a database before migration 40 holds.
   const config = { ...getConfig(), DATABASE_URL: databaseUrl!, MODEL_AUDIT: "0" as const,
     IDENTITY_REVIEW_PERSISTENT_CONTEXT: "1" as const, IDENTITY_SOURCE_SETS: "0" as const };
@@ -137,9 +135,9 @@ describe.skipIf(!databaseUrl)("audit views on a live database", () => {
         action: "retract", reasonCode: "fixture_retraction", ingestionRunId: runId,
         recordedAt: sql`clock_timestamp() + interval '1 second'` });
       const [document] = await tx.select({ id: documents.id }).from(documents).where(eq(documents.bookId, bookId));
-      await tx.insert(extractionWorkItems).values({ ingestionRunId: runId, bookId, sourceDocumentId: document!.id,
-        chapter: 1, windowIndex: 0, protocol: "semantic_validation", targetBlockIds: ["b0", "b1", "b2"],
-        inputHash: "fixture", state: "completed", candidateCount: 3, acceptedCount: 2, auditPayload: {
+      const reviewItem = (ingestionRunId: string) => ({ ingestionRunId, bookId, sourceDocumentId: document!.id,
+        chapter: 1, windowIndex: 0, protocol: "semantic_validation" as const, targetBlockIds: ["b0", "b1", "b2"],
+        inputHash: "fixture", state: "completed" as const, candidateCount: 3, acceptedCount: 2, auditPayload: {
           identityOwnedCandidateIds: ["e0", "e1"], rejectedCandidateIds: ["c0:observation:obs:tide"],
           reviews: [{ componentHandle: "component:ilse", componentKind: "entity",
             candidateIds: ["c0:observation:obs:lamp", "c0:observation:obs:tide"],
@@ -152,6 +150,7 @@ describe.skipIf(!databaseUrl)("audit views on a live database", () => {
               sourceBlocks: [{ blockId: "b0", role: "target", kind: "paragraph", text: texts[0] }],
             } }], cacheHit: false }],
         } });
+      await tx.insert(extractionWorkItems).values(reviewItem(runId));
       const view = await loadChapterClaims(tx, scopeFor(bookId));
       expect(view.coverage).toMatchObject({ reviewPayload: "recorded", reviewRunId: runId, identityOwnedCandidates: 2 });
       expect(view.counts).toMatchObject({ storedClaims: 2, reviewDecisions: 2, joinedOnEvidence: 1,
@@ -170,6 +169,25 @@ describe.skipIf(!databaseUrl)("audit views on a live database", () => {
       for (const text of texts) expect(JSON.stringify(view)).not.toContain(text);
       const rejected = await loadChapterClaims(tx, scopeFor(bookId), { statuses: ["rejected"] });
       expect(rejected.rows.map((row) => row.candidateId)).toEqual(["c0:observation:obs:tide"]);
+
+      // A later extract run reviews the same candidates and is blocked before it
+      // stores a claim. Its decisions are its own rows; the stored claim keeps
+      // its own run's decision.
+      const [model] = await tx.select({ id: modelVersions.id }).from(modelVersions)
+        .where(and(eq(modelVersions.modelTag, bookId), eq(modelVersions.role, "extraction")));
+      const [blocked] = await tx.insert(ingestionRuns).values({ bookId, documentId: document!.id, chapter: 1,
+        stage: "extract", state: "failed", modelVersionId: model!.id,
+        createdAt: sql`clock_timestamp() + interval '1 second'` }).returning({ id: ingestionRuns.id });
+      await tx.insert(extractionWorkItems).values(reviewItem(blocked!.id));
+      const after = await loadChapterClaims(tx, scopeFor(bookId));
+      expect(after.coverage).toMatchObject({ reviewRunId: blocked!.id, reviewRuns: [
+        { runId: blocked!.id, state: "failed", latest: true, payload: "recorded", decisions: 2 },
+        { runId, latest: false, payload: "recorded", decisions: 2 }] });
+      expect(after.counts).toMatchObject({ storedClaims: 2, reviewDecisions: 4, joinedOnEvidence: 1 });
+      const decisionRows = after.rows.filter((row) => row.review)
+        .map((row) => `${row.extractionRunId === runId ? "stored" : "blocked"} ${row.candidateId} ${row.claimId ? "claim" : "-"}`);
+      expect(decisionRows.sort()).toEqual(["blocked c0:observation:obs:lamp -", "blocked c0:observation:obs:tide -",
+        "stored c0:observation:obs:lamp claim", "stored c0:observation:obs:tide -"]);
     });
   });
 

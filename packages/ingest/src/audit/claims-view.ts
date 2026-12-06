@@ -20,7 +20,8 @@ import { sha256 } from "../lib/hash";
 /**
  * Read-only chapter claim listing for `audit:db --claims`. It reports what the
  * database stored: published fact rows with their latest adjudication, and the
- * latest extract run's component-review decisions. It never re-judges a claim.
+ * component-review decisions of the latest extract run and of each run whose
+ * claims are listed. It never re-judges a claim.
  */
 export const claimViewStatuses = ["accepted", "rejected", "published", "retracted", "superseded",
   "candidate", "quarantined"] as const;
@@ -56,6 +57,8 @@ export interface StoredFactClaim {
 }
 
 export interface StoredReviewDecision {
+  /** The extract run whose component review made the decision. */
+  runId: string | null;
   candidateId: string;
   componentHandle: string;
   componentKind: string | null;
@@ -101,8 +104,8 @@ const reviewPayloadSchema = z.object({
 const shownEndpoint = (value: z.infer<typeof traceEndpointSchema>): ShownEndpoint =>
   value ? { name: value.name ?? null, kind: value.kind ?? null, status: value.status ?? null } : null;
 
-/** Component-review decisions from a semantic_validation work item's audit payload. */
-export function reviewDecisionsFromPayload(payload: unknown) {
+/** Component-review decisions from a semantic_validation work item's audit payload of run `runId`. */
+export function reviewDecisionsFromPayload(payload: unknown, runId: string | null = null) {
   if (payload === null || payload === undefined)
     return { status: "not_recorded" as const, decisions: [], identityOwnedCount: 0 };
   const parsed = reviewPayloadSchema.safeParse(payload);
@@ -122,7 +125,7 @@ export function reviewDecisionsFromPayload(payload: unknown) {
       if (candidateId === undefined) continue;
       const source = traced.get(index);
       decisions.push({
-        candidateId, componentHandle: review.componentHandle, componentKind: review.componentKind ?? null,
+        runId, candidateId, componentHandle: review.componentHandle, componentKind: review.componentKind ?? null,
         decision, rationale, removedByReview: removed.has(candidateId),
         sourceBlockId: source?.targetBlockId ?? null,
         evidenceTextHash: source?.evidenceQuote === undefined ? null : sha256(source.evidenceQuote),
@@ -144,7 +147,9 @@ export function storedClaimStatus(claim: Pick<StoredFactClaim, "adjudication" | 
 
 export const claimViewCoverage = {
   scope: "fact claims (observations, relationships, structured details) visible from this chapter, " +
-    "and the component-review decisions of the chapter's latest extract run",
+    "and the component-review decisions of the chapter's latest extract run and of each run whose claims " +
+    "are listed; every decision is one row, named by its run (extractionRunId), and joins only its own " +
+    "run's claims (reviewRuns lists each run and its state)",
   candidateToClaimLineage: "not_recorded_in_database: a stored claim shares a row with a review decision only " +
     "when, in that run, it is the single stored claim and the decision the single accepted decision with its " +
     "exact evidence span (block id and quote hash) and claim kind (from the source card's shape); the decision " +
@@ -161,13 +166,13 @@ export const claimViewCoverage = {
  * exact evidence span and kind, present owners through the reader's identity
  * projection, and filter. Mechanical only: equal keys, counts, and exact
  * designation text. The true source of a stored claim is an accepted decision
- * with the same span and kind, so a unique pair cannot be a wrong join; an
- * ambiguous group stays unjoined and lists its members.
+ * of its run with the same span and kind, so a unique pair cannot be a wrong
+ * join; an ambiguous group stays unjoined and lists its members. A decision of
+ * another run (a later blocked run, say) never joins, and stays its own row.
  */
 export function projectChapterClaims(input: {
   claims: readonly StoredFactClaim[];
   reviews: readonly StoredReviewDecision[];
-  reviewRunId: string | null;
   presented: ReadonlyMap<string, Presented>;
   blockOrder: ReadonlyMap<string, number>;
   statuses?: readonly ClaimViewStatus[];
@@ -185,15 +190,15 @@ export function projectChapterClaims(input: {
   for (const claim of input.claims) {
     const evidence = key(claim.sourceBlockId, claim.evidenceTextHash);
     push(claimsByKey, evidence, claim);
-    if (evidence && input.reviewRunId !== null && claim.extractionRunId === input.reviewRunId)
-      push(claimsByJoin, `${evidence}\0${claim.claimKind}`, claim);
+    if (evidence && claim.extractionRunId !== null)
+      push(claimsByJoin, `${evidence}\0${claim.claimKind}\0${claim.extractionRunId}`, claim);
   }
   for (const review of input.reviews) {
     const evidence = key(review.sourceBlockId, review.evidenceTextHash);
     push(reviewsByKey, evidence, review);
     // A decision the review did not keep never became a stored claim.
-    if (evidence && review.decision === "accept" && !review.removedByReview)
-      push(reviewsByJoin, `${evidence}\0${review.cardKind ?? "observation"}`, review);
+    if (evidence && review.runId !== null && review.decision === "accept" && !review.removedByReview)
+      push(reviewsByJoin, `${evidence}\0${review.cardKind ?? "observation"}\0${review.runId}`, review);
   }
   const unique = new Map<StoredFactClaim | StoredReviewDecision, StoredFactClaim | StoredReviewDecision>();
   for (const [join, claims] of claimsByJoin) {
@@ -234,7 +239,7 @@ export function projectChapterClaims(input: {
     status: (review.removedByReview || review.decision !== "accept" ? "rejected" : "accepted") as ClaimViewStatus,
     owner: null, other: null, review: reviewFields(review), adjudication: null,
     sourceBlockIds: review.sourceBlockId === null ? [] : [review.sourceBlockId],
-    epistemicStatus: null, readerText: null, extractionRunId: input.reviewRunId, link: null,
+    epistemicStatus: null, readerText: null, extractionRunId: review.runId, link: null,
     sameEvidence: sameEvidence(key(review.sourceBlockId, review.evidenceTextHash), review),
   }));
   const all = [...claimRows, ...reviewRows];
@@ -272,7 +277,9 @@ export async function loadChapterClaims(db: Database, scope: ReaderScope, option
   const chapterClaim = <T extends typeof observations | typeof relationshipObservations | typeof structuredObservations>(table: T) =>
     and(eq(table.bookId, scope.bookId), eq(table.visibleFromChapter, scope.chapter));
   const evidence = { sourceBlockId: sourceBlocks.blockId, evidenceTextHash: evidenceSpans.exactTextHash };
-  const [observationRows, relationshipRows, detailRows, blockRows, reviewRows] = await Promise.all([
+  const reviewedRun = and(eq(extractionWorkItems.bookId, scope.bookId), eq(extractionWorkItems.chapter, scope.chapter),
+    eq(extractionWorkItems.protocol, "semantic_validation"), eq(ingestionRuns.stage, "extract"));
+  const [observationRows, relationshipRows, detailRows, blockRows, latestRows] = await Promise.all([
     db.select({ claimId: observations.id, ownerEntityId: observations.entityId,
       readerText: observations.readerText, epistemicStatus: observations.epistemicStatus,
       publicationState: observations.publicationState, visibleFromChapter: observations.visibleFromChapter,
@@ -304,11 +311,9 @@ export async function loadChapterClaims(db: Database, scope: ReaderScope, option
       .innerJoin(documents, eq(documents.id, sourceBlocks.documentId))
       .where(and(eq(documents.bookId, scope.bookId), eq(documents.canonicalChapter, scope.chapter)))
       .orderBy(asc(sourceBlocks.order)),
-    db.select({ runId: ingestionRuns.id, auditPayload: extractionWorkItems.auditPayload })
+    db.select({ runId: ingestionRuns.id })
       .from(extractionWorkItems).innerJoin(ingestionRuns, eq(ingestionRuns.id, extractionWorkItems.ingestionRunId))
-      .where(and(eq(extractionWorkItems.bookId, scope.bookId), eq(extractionWorkItems.chapter, scope.chapter),
-        eq(extractionWorkItems.protocol, "semantic_validation"), eq(ingestionRuns.stage, "extract")))
-      .orderBy(desc(ingestionRuns.createdAt)).limit(1),
+      .where(reviewedRun).orderBy(desc(ingestionRuns.createdAt), desc(ingestionRuns.id)).limit(1),
   ]);
   const unadjudicated = [
     ...observationRows.map((row) => ({ ...row, claimKind: "observation" as const, otherEntityId: null, predicate: null })),
@@ -329,7 +334,20 @@ export async function loadChapterClaims(db: Database, scope: ReaderScope, option
   }
   const claims: StoredFactClaim[] = unadjudicated.map((row) => ({ ...row,
     adjudication: latestAdjudication.get(`${row.claimKind}\0${row.claimId}`) ?? null }));
-  const review = reviewDecisionsFromPayload(reviewRows[0]?.auditPayload);
+  // The latest run's decisions, and each listed claim's own run's, so that a
+  // claim meets its decision and a later (say, blocked) run's decisions stay
+  // their own rows instead of repeating claims they did not produce.
+  const latestRunId = latestRows[0]?.runId ?? null;
+  const runIds = [...new Set([...(latestRunId ? [latestRunId] : []),
+    ...claims.flatMap((row) => (row.extractionRunId ? [row.extractionRunId] : []))])];
+  const reviewRows = runIds.length ? await db.select({ runId: ingestionRuns.id, state: ingestionRuns.state,
+    auditPayload: extractionWorkItems.auditPayload })
+    .from(extractionWorkItems).innerJoin(ingestionRuns, eq(ingestionRuns.id, extractionWorkItems.ingestionRunId))
+    .where(and(reviewedRun, inArray(ingestionRuns.id, runIds)))
+    .orderBy(desc(ingestionRuns.createdAt), desc(ingestionRuns.id)) : [];
+  const reviewRuns = reviewRows.map((row) => ({ runId: row.runId, state: row.state,
+    ...reviewDecisionsFromPayload(row.auditPayload, row.runId) }));
+  const review = reviewRuns.find((run) => run.runId === latestRunId) ?? reviewDecisionsFromPayload(undefined);
   const entityIds = [...new Set(claims.flatMap((row) =>
     row.otherEntityId ? [row.ownerEntityId, row.otherEntityId] : [row.ownerEntityId]))];
   const topics = await loadVisibleReaderTopics(db, scope, { entityIds });
@@ -341,12 +359,14 @@ export async function loadChapterClaims(db: Database, scope: ReaderScope, option
   } : undefined;
   const projection = options.entitySlug && !page
     ? { counts: null, rows: [] }
-    : projectChapterClaims({ claims, reviews: review.decisions, reviewRunId: reviewRows[0]?.runId ?? null,
+    : projectChapterClaims({ claims, reviews: reviewRuns.flatMap((run) => run.decisions),
       presented, blockOrder: new Map(blockRows.map((row) => [row.blockId, row.order])),
       statuses: options.statuses, entity });
   return {
-    coverage: { ...claimViewCoverage, reviewPayload: review.status, reviewRunId: reviewRows[0]?.runId ?? null,
+    coverage: { ...claimViewCoverage, reviewPayload: review.status, reviewRunId: latestRunId,
       identityOwnedCandidates: review.identityOwnedCount,
+      reviewRuns: reviewRuns.map((run) => ({ runId: run.runId, state: run.state, latest: run.runId === latestRunId,
+        payload: run.status, decisions: run.decisions.length })),
       identityOwnedNote: "designations belong to the identity review: see --details chapterIdentityReview" },
     filters: { statuses: options.statuses ?? null, entity: options.entitySlug ?? null,
       ...(options.entitySlug ? { entityPage: page ? { slug: page.topic.slug, name: page.topic.name } : null } : {}) },

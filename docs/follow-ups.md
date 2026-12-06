@@ -383,14 +383,20 @@ accepts.
 *Done when:* a long run measures the probe's share of book time. Adopt inline
 storage if that share exceeds 1%.
 
-**Two always-on suites still reach whatever `DATABASE_URL` names.** The
-opt-in suites share one guard (`@lotm/db/test-support/live-database`), but
+**Two always-on suites still reach whatever `DATABASE_URL` names.** Every
+opt-in suite opens its database through one guard
+(`@lotm/db/test-support/live-database`): name, local endpoint, no query
+string, and no row outside the seeded books and administrators. The one
+exception is `search-pages.property.test.ts`, which reads a corpus clone and
+so applies only the guard's URL checks. But
 `src/lib/chats.db.test.ts` runs whenever a database answers. It writes chats
 for the first book it finds and deletes them afterwards, so with the default
 URL it writes to the live `postgres` database. `mention-patterns.property.test.ts`
 connects the same way but reads no table: it only evaluates regexes in
-Postgres. Left alone because neither is opt-in, and the chat suite needs a
-book row, which the guard's empty-database rule does not allow to pre-exist.
+Postgres. Left alone because neither is opt-in. The guard allows a migrated
+scratch database's seeded book row, but it refuses a database holding any
+other app row, so the chat suite's own rows must stay inside a rolled-back
+fixture.
 *Done when:* both are opt-in through the shared guard, with the chat suite
 creating its book inside its own rolled-back fixture.
 
