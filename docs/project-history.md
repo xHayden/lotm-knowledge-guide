@@ -669,3 +669,91 @@ sheet, safety, smaller models).
   protagonist on its own line, the split and joined units that cost the most
   pairs, and duplicate titles in the rendered index.
 - Gateway spend stands at $28.02 on the ledger (stop line $34.91).
+
+## December 6, early: metric audits, a protagonist policy, and seven agent findings
+
+Hayden doubted the scores. Four agents audited them (scorer mechanics,
+reference labels, review screens, timing and cost), four more researched how
+to run the evaluation loop, and an external reviewer (Codex) critiqued the
+result. The arithmetic held, as two auditors reproduced every number, but
+several conclusions above were overstated. **Corrections to earlier entries:**
+
+- **Run f vs run e is not a measured gain.** As the reader sees it, e scores
+  pair F1 0.760 and f 0.772. Without e's retried Chapter 8 the raw gap is
+  0.002. The December 5 morning entry already called it noise, and later
+  wording that treated f as better is withdrawn.
+- **The headline scores flatter both runs.** Reader B³ (0.935 for f) is
+  inflated by reference singletons, which are 41% of scored mentions; without
+  them it is about 0.90. One unlabelled "Sir" mention caused 24 of f's 40
+  wrong pairs. Only 43% of run mentions align with the reference, and those
+  are the easier ones.
+- **The reference is about 4% wrong** (19–22 of 509 labels, one annotator),
+  and it contradicted itself on the protagonist's former owner and on
+  personas.
+- **The review prefix agent's −35% (December 5 afternoon table) is −32%,**
+  and its neutral verdict hid two opposite effects: all 9 speaker-lore flips
+  went against it, while other flips favoured it 25 to 11. It is not adopted
+  until the lore regression is understood.
+- **The S1 vs topic-sentence screen counted accepts, not correct accepts.**
+  In a blind label of 20 accepted claims, 7 should have been rejected. The
+  topic sentence stays a candidate, not a winner.
+- **Hosted inkling costs $287–315 per book,** not about $240. Uncached input
+  is billed as a cache write.
+- **Run g's slow Chapter 3 was battery power,** not concurrent CPU work. The
+  Mac reached 1% and entered a low-power sleep. Timing comparisons now check
+  the power log first.
+
+**Hayden's protagonist policy (December 6).** The transmigrated protagonist
+and the body's former owner share one page. Personas (The Fool, Justice, The
+Hanged Man) join their holder's page once the story reveals them to the
+reader. Scoring now applies it: the former owner's mentions are scored on the
+protagonist, and only the audit's ambiguous mentions are left out. Under the
+corrected reference, run f's reader pair F1 is 0.798 (e 0.760) and B³ 0.947
+(e 0.932). The protagonist split into a Zhou Mingrui / The Fool page and a
+Klein Moretti page remains the largest single loss.
+
+**Evaluation process, as decided after the critique:**
+
+- Each closed-loop flag decision is written down before its run and decided
+  by inspecting every unit whose page partition changed, attributed to the
+  flag's own joins or to drift. Metric deltas under about 0.03 only veto.
+- `run-diff.mjs` (private tools) compares two runs on mentions aligned in
+  both, in strata, with chapter-gated B³, and lists every fixed or broken
+  unit. A sign test and bootstrap were dropped: one false join breaks several
+  units at once, so units are not independent trials.
+- Dropped as overbuilt: a 100-item gold set for Hayden, Luna as a screen,
+  placebo and A/A closed loops (about 16 GPU-hours), and a new job runner.
+
+**Agent findings, December 6 (CPU only, on database clones):**
+
+- **Personas are never joined by the model.** The batched window mints each
+  persona as a separate `identity`-kind entity; its `mustCompare` routing
+  reaches only the namesake tarot card. Component review then rejects the
+  persona→holder identity edges extraction did propose, reading them as the
+  card. Zhou and Klein are never compared in Chapter 1. This needs a model-
+  facing change. A 25-case replay battery (failures plus controls such as the
+  card terms, a role vs its holder, a different man addressed as "Sir") is in
+  `.data/replay-fixtures/persona-join-20261206/`, split into dev and held-out
+  chapters. A live false merge also showed up: a second man addressed as
+  "Sir" in Chapter 5 joined the protagonist's "Sir" entity.
+- **Throughput scales linearly.** Per-chapter cost is flat across Chapters
+  2–8 because every per-item input is bounded (8 candidates, 12 prior facts).
+  The book projects to about 1,870 GPU-hours plus about 120 of digests and
+  recaps. Prefill is 51% of model time and decode 48%. No output-identical
+  lever in the repository exceeds 2%. The largest output-identical one is in
+  Ollama's prefix cache (reuse only at 2,048-token checkpoints), worth 6.5–14%.
+  Model-facing levers stack to about 1.5× on this Mac.
+- **Spoiler safety holds on runs e and f, Chapters 1–7.** Each reader
+  surface was compared with the same view computed on a copy truncated to the
+  reader's chapter, and two injected gate bugs were caught. The one leak is
+  in the ask agent: history written at a later chapter was replayed into
+  answers after the reader moved back. It is fixed on `agent/spoiler-
+  invariants` behind `READER_ASK_HISTORY_GATED`, with invariant tests, and is
+  under review before merging.
+- **A joined persona took its bearer's heading.** Run f's protagonist page
+  read "The Fool" from Chapter 6. `fix/persona-heading` keeps the bearer's
+  primary name as the heading (flag `READER_PERSONA_HEADING`); re-rendering
+  runs e and f changes only those pages.
+- **The 1,500-edge ranking cap** is removed (`26c1f6b`): importance and index
+  visibility count every visible edge. Run e's Chapter 4 and 8 pages render
+  identically.
