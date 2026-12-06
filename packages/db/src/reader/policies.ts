@@ -48,6 +48,8 @@ export interface EligibleReaderDesignation {
   namingReviewed?: boolean;
   sourceOrder?: number;
   evidenceStartCodePoint?: number;
+  /** Chapter-visible kind of the entity that carries this designation. */
+  entityKind?: string;
 }
 
 export interface ResolvedReaderIdentityPolicy {
@@ -113,6 +115,21 @@ function compareByLatestSource<
   );
 }
 
+/** A primary `name` that may head a page: reviewed by the naming owner, or
+ * (legacy rows) not a descriptor. The same test the heading selector uses. */
+export function isProperPrimaryDesignation(name: {
+  text: string;
+  nameKind?: string;
+  namingReviewed?: boolean;
+}) {
+  return (
+    (name.nameKind ?? "name") === "name" &&
+    (name.namingReviewed === true ||
+      (!isDescriptorDesignation(name.text) &&
+        !isCollectiveDescriptor(name.text)))
+  );
+}
+
 /**
  * One chapter-safe heading selector for every caller.
  *
@@ -144,11 +161,7 @@ export function selectReaderDesignation<
   // Applied at read time, this also corrects rows persisted before the write-side
   // descriptor guard, with no re-run. Falls back to the full primary pool only
   // when every primary name is a descriptor.
-  const properPrimary = primary.filter(
-    (name) =>
-      name.namingReviewed === true ||
-      (!isDescriptorDesignation(name.text) && !isCollectiveDescriptor(name.text)),
-  );
+  const properPrimary = primary.filter(isProperPrimaryDesignation);
   const pool =
     properPrimary.length > 0
       ? properPrimary

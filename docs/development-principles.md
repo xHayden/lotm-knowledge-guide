@@ -108,7 +108,7 @@ testing is temporarily free.
 | Designation identity and kind | The complete pre-claim assignment review |
 | Source-attested entity/designation acceptance | The same pre-claim identity owner; claim review cannot veto these mentions again |
 | Article collapse | One resolved object, except an explicit later confirmed-identity event |
-| Canonical heading | Pure chapter-gated hierarchy over source-attested designations |
+| Canonical heading | Pure chapter-gated hierarchy over source-attested designations; a joined persona never heads its person bearer's page |
 | Article prose | Replaceable projection over the validated ledger |
 | Extraction correction | Append-only retract/supersede adjudication |
 | In-story uncertainty | Chapter-stamped epistemic relationship, never silent merge |
@@ -180,7 +180,9 @@ extends the resolved object. Contextual references retain their entity binding
 and exact source without becoming reusable names; unnamed real entities retain
 model-approved qualified provisional labels. At reader boundary N, the latest eligible source-attested
 primary `name` is the heading; if no primary name exists, the latest eligible
-provisional or secondary designation is the fallback. Aliases, titles, and
+provisional or secondary designation is the fallback. In a joined component
+that holds a person-kind member with such a primary name, persona
+(`identity`-kind) names are secondary and never the heading. Aliases, titles, and
 translations remain searchable but do not replace an established primary
 name. This projection has no mutable preferred flag, book-specific identity
 policy, token-length rule, or generated prose override.

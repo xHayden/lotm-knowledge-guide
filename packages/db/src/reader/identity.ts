@@ -28,6 +28,7 @@ import {
 } from "./eligibility";
 import { visibleEntityKindSql } from "./entity-kinds";
 import {
+  isProperPrimaryDesignation,
   selectReaderDesignation,
   reviewedDesignationSql,
   type EligibleReaderDesignation,
@@ -78,10 +79,33 @@ export function selectReaderIdentityPolicyWithinComponent(
   const componentDesignations = designations.filter((name) =>
     memberSet.has(name.entityId),
   );
+  // A persona joins its bearer's page (Hayden, Dec 6 2026), so the persona's
+  // own name must not head that page. When a person-kind member has a visible
+  // primary name that could head a page on its own, persona names (entity kind
+  // "identity") leave the heading pool; they stay on the page as secondary
+  // names. Kinds are the chapter-visible kinds the model assigned; a component
+  // without such a person keeps the plain hierarchy.
+  // READER_PERSONA_HEADING=0 restores the plain latest-name hierarchy.
+  const bearerHasPrimary =
+    process.env.READER_PERSONA_HEADING !== "0" &&
+    componentDesignations.some(
+      (designation) =>
+        designation.entityKind === "person" &&
+        designation.firstKnownChapter <= chapter &&
+        isProperPrimaryDesignation({
+          ...designation,
+          text: designation.displayName,
+        }),
+    );
+  const headingPool = bearerHasPrimary
+    ? componentDesignations.filter(
+        (designation) => designation.entityKind !== "identity",
+      )
+    : componentDesignations;
   const selected = selectReaderDesignation(
     bookSlug,
     chapter,
-    componentDesignations.map((designation) => ({
+    headingPool.map((designation) => ({
       ...designation,
       text: designation.displayName,
       chapter: designation.firstKnownChapter,
@@ -148,8 +172,10 @@ async function loadEligibleDesignations(
       namingReviewed: reviewedDesignationSql(),
       sourceOrder: sourceBlocks.order,
       evidenceStartCodePoint: evidenceSpans.startCodePoint,
+      entityKind: visibleEntityKindSql(scope),
     })
     .from(entityNames)
+    .innerJoin(entities, eq(entities.id, entityNames.entityId))
     .innerJoin(
       evidenceSpans,
       eq(evidenceSpans.id, entityNames.evidenceSpanId),

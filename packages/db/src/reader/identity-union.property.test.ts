@@ -19,7 +19,8 @@ import { createReaderScope } from "./scope";
 type Edge = { left: number; right: number; chapter: number };
 type Duplicate = Edge & { runState: "succeeded" | "failed" | "running"; runChapter: number };
 type Name = { entity: number; chapter: number; nameKind: "name" | "alias" | "title" };
-type Corpus = { entityCount: number; edges: Edge[]; duplicates: Duplicate[]; names: Name[] };
+type Kind = "person" | "identity" | "unknown";
+type Corpus = { entityCount: number; edges: Edge[]; duplicates: Duplicate[]; names: Name[]; kinds?: Kind[] };
 
 const MAX_CHAPTER = 8;
 const entityId = (index: number) => `entity-${index}`;
@@ -37,6 +38,7 @@ const corpus = fc.integer({ min: 1, max: 8 }).chain((entityCount) => {
       runChapter: fc.oneof({ weight: 4, arbitrary: fc.constant(-1) }, { weight: 1, arbitrary: chapter }),
     }).map((row) => ({ ...row, runChapter: row.runChapter === -1 ? row.chapter : row.runChapter })), { maxLength: 6 }),
     names: fc.array(fc.record({ entity, chapter, nameKind: fc.constantFrom("name" as const, "alias" as const, "title" as const) }), { maxLength: 10 }),
+    kinds: fc.array(fc.constantFrom<Kind>("person", "identity", "unknown"), { minLength: entityCount, maxLength: entityCount }),
   });
 });
 
@@ -44,7 +46,8 @@ const corpus = fc.integer({ min: 1, max: 8 }).chain((entityCount) => {
 function fakeDatabase(world: Corpus, options: { reverseDuplicates?: boolean } = {}) {
   return drizzle(async (sql, params) => {
     const chapters = params.filter((value): value is number => typeof value === "number");
-    if (chapters.length !== 1) throw new Error(`expected one chapter parameter: ${sql}`);
+    // The designation query binds the chapter more than once (its kind subquery is gated too).
+    if (chapters.length === 0 || new Set(chapters).size !== 1) throw new Error(`expected one chapter value: ${sql}`);
     const [chapter] = chapters as [number];
     if (sql.includes('from "knowledge"."reviewed_identity_duplicates"')) {
       const rows = world.duplicates
@@ -71,7 +74,7 @@ function fakeDatabase(world: Corpus, options: { reverseDuplicates?: boolean } = 
           .sort((a, b) => a.chapter - b.chapter || a.index - b.index)
           .map((row) => [
             `name-${row.index}`, entityId(row.entity), `name ${row.index}`, `Name ${row.index}`, `name-${row.index}`,
-            row.chapter, row.nameKind, false, row.index, 0,
+            row.chapter, row.nameKind, false, row.index, 0, world.kinds?.[row.entity] ?? "person",
           ]),
       };
     }
@@ -172,3 +175,44 @@ describe("reader identity index properties", () => {
     }), { numRuns: 200 });
   });
 });
+
+describe("persona heading through the production loader (READER_PERSONA_HEADING)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  // Entity 0 is a person named in Ch1; entity 1 is a persona (identity kind)
+  // named in Ch6 and joined to it by a confirmed Ch6 edge.
+  const world: Corpus = {
+    entityCount: 2,
+    edges: [{ left: 0, right: 1, chapter: 6 }],
+    duplicates: [],
+    names: [{ entity: 0, chapter: 1, nameKind: "name" }, { entity: 1, chapter: 6, nameKind: "name" }],
+    kinds: ["person", "identity"],
+  };
+  const canonicalAt = async (chapter: number) => (await componentsAt(world, chapter)).index.resolve(entityId(1)).canonicalEntityId;
+
+  it("heads the joined page with the person's name, not the later persona's", async () => {
+    vi.stubEnv("READER_LEDGER_IDENTITY_ONLY", "1");
+    expect(await canonicalAt(8)).toBe(entityId(0));
+  });
+
+  it("restores the latest-name heading when the flag is 0", async () => {
+    vi.stubEnv("READER_LEDGER_IDENTITY_ONLY", "1");
+    vi.stubEnv("READER_PERSONA_HEADING", "0");
+    expect(await canonicalAt(8)).toBe(entityId(1));
+  });
+
+  it("never lets a persona head a component holding a person with a visible primary name", async () => {
+    vi.stubEnv("READER_LEDGER_IDENTITY_ONLY", "1");
+    await fc.assert(fc.asyncProperty(corpus, fc.integer({ min: 1, max: MAX_CHAPTER }), async (generated, chapter) => {
+      const { index } = await componentsAt(generated, chapter);
+      const kindOf = (id: string) => generated.kinds![Number(id.slice("entity-".length))]!;
+      for (let entity = 0; entity < generated.entityCount; entity++) {
+        const resolution = index.resolve(entityId(entity));
+        const personNamed = resolution.memberEntityIds.some((member) =>
+          kindOf(member) === "person" &&
+          generated.names.some((name) => entityId(name.entity) === member && name.nameKind === "name" && name.chapter <= chapter));
+        if (personNamed && resolution.memberEntityIds.length > 1) expect(kindOf(resolution.canonicalEntityId)).not.toBe("identity");
+      }
+    }), { numRuns: 200 });
+  });
+});
+
