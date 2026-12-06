@@ -1862,3 +1862,46 @@ dead tuples from interrupted runs; it passed again after `VACUUM FULL`.
   identity-predicate claims. That is being investigated (`exp/page-claims`).
 - **Cost.** $0.47 of Gateway calls (315). No GPU. Battery and results are in
   ignored `.data/replay-fixtures/page-policy-20261206/`.
+
+## December 6: the component-review topic sentence on inkling (not adopted)
+
+- **Arm.** `COMPONENT_REVIEW_TOPIC_SUBJECT=1` (`822fb5b`, experimental) adds
+  one sentence to the claim review: what a speaker states about a topic
+  belongs to that topic. It passed a three-pass Luna screen, so it went to
+  local confirmation. That ran on inkling, replaying run e's Chapters 3 and 6
+  component review.
+- **Changed decisions.** 72 of 742: Ch6 37 of 339, Ch3 35 of 403. Every one
+  was judged from the source:
+  - fixed 14;
+  - broken 28;
+  - neutral 25;
+  - unclear 5.
+- **Unique real knowledge lost.** Seven broken rows carried facts that no
+  other accepted candidate holds:
+  - the Blasphemy Slate's only Ch6 fact;
+  - the definition of core characteristics;
+  - the clandestine route to becoming a Beyonder;
+  - the church conflict that school neutrality avoids;
+  - three minor school facts.
+- **New false accepts.**
+  - Scenery filed on a character pair's page.
+  - A spoken line attributed to the wrong speaker.
+- **The target class was not rescued.** On Ch6, 6 targeted rows were rescued
+  (2 correct, 1 acceptable, 3 misattributed) and 5 were lost, 4 of them
+  unique. On Ch3 no targeted row changed.
+- **Failure pattern.** The sentence makes the reviewer find a narrower
+  "topic" inside each statement, such as "the essence of potions" or "the
+  schools", and then reject the fact because the owner is not that topic.
+  Those narrower topics are not registry entities, so the fact has nowhere
+  to go.
+  - The deeper cause looks like extraction. It files facts about non-registry
+    topics under the nearest existing entity. This is a lead, not verified.
+- **Noise.**
+  - **Same-model repeat:** the inkling base replay of Ch6, with no cache hits
+    and identical messages, reproduced all 339 production decisions. So
+    every flip comes from the sentence, not from sampling.
+  - **Marginal rows:** 25 of the 37 Ch6 flips also move under unrelated
+    inkling arms. Many rows are marginal under any prompt change, and the flip
+    rate of a meaningless edit is unmeasured.
+- **Lesson.** Luna's within-model screen passed an arm that local inkling
+  then failed. A Luna pass still only means the arm is "not rejected yet".
