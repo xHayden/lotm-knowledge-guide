@@ -344,16 +344,6 @@ but from that moment no lock keeps a second compiler out.
 a refusal stops the run) or stops the run at once, with a test that drops
 the session.
 
-**The opt-in identity-context SQL suite uses a stale scratch database.**
-`identity-context-data.test.ts` (`IDENTITY_CONTEXT_DB_TEST=1`) hard-codes
-`lotm_identity_context_scratch_20260925_sol1`, which predates the December 6
-source-sets migration, so 2 of its 3 tests fail on `shown_sources_hash` (at
-`d111442` and after). Every other opt-in suite takes its database from an
-environment variable and passes on a freshly migrated scratch database.
-
-*Done when:* the suite takes its scratch database from an environment variable
-like the others (or that database is migrated) and passes.
-
 ## Default-off arms kept by the December 6 flag sweep
 
 The sweep (`agent/flag-sweep-2`) found one removable flag,
@@ -672,6 +662,16 @@ manifest installed beside the default model, with no weight copy. Record the
 result in the model-default decision.
 
 ## Recently closed (context for the next reader)
+
+- **The opt-in identity-context SQL suite used a stale scratch database
+  (closed December 6, `agent/writer-lock`).** `identity-context-data.test.ts`
+  hard-coded `lotm_identity_context_scratch_20260925_sol1`, which predates the
+  December 6 source-sets migration, so 2 of its 3 tests failed on
+  `shown_sources_hash`. Like the other opt-in suites, it now takes the scratch
+  database's name from an environment variable,
+  `IDENTITY_CONTEXT_TEST_DATABASE` (this replaces `IDENTITY_CONTEXT_DB_TEST=1`).
+  All 3 tests pass on a freshly migrated scratch database. The suite builds
+  its configuration with `getConfig()`, so run it with `.env.local` loaded.
 
 - **Never-snapshotted pages were built at every chapter (closed December 6,
   `agent/snapshot-recovery-gate`).** The zero-snapshot recovery set put every
