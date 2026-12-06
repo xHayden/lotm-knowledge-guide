@@ -460,16 +460,20 @@ accepts.
 *Done when:* a long run measures the probe's share of book time. Adopt inline
 storage if that share exceeds 1%.
 
-**The lexical name lanes have no total order.** `search_prior_entities`
-orders the exact-designation lane and the substring lane by
-`visible_from_chapter` only, and the final card sort falls back to that SQL
-order. On the restored run f clone, run f's own code reproduced 844 of 850
-recorded candidate lists byte for byte. In the other 6, two lexical-only
-cards with the same first chapter swapped places: the heap order differed
-after dump and restore. The vector lane caused none of the 6.
-*Done when:* both lanes end in a mechanical total key (for example
-`entity_names.id`), behind a flag, and the change is replayed against the
-recorded candidate lists.
+**The retrieval total orders are not gated for a closed loop.**
+`RETRIEVAL_TOTAL_ORDER` (the vector lane) and `RETRIEVAL_LEXICAL_TOTAL_ORDER`
+(the two lexical name lanes) default on, and both decide which tied rows
+become identity cards. On run f the vector order changed no candidate list.
+The lexical order changes 74 of 850, and 116 recorded requests render one of
+them directly: 38 of the 62 window requests and 39 heading and 39 admission
+naming requests. The first is in Chapter 3; in a closed loop, any of the
+12,325 of the run's 14,983 requests from there on can differ through model
+outputs. No model saw either order.
+*Done when:* the standing joint gates (`.replay-joint-gate.mjs` and, for
+`IDENTITY_BATCHED_WINDOWS=1`, `.replay-batched-gate.mjs`) pass with both
+flags on, and a closed-loop replay over a meaningful chapter range shows no
+identity regression against the `0` arms. A later run can tie where run f
+did not.
 
 **Reader reads that still grow with the corpus (after `agent/reader-perf`).**
 That branch kept every rendered byte the same and removed the worst growth:
@@ -647,6 +651,16 @@ runtime configuration, not of temperature-0 decoding. Record this in the
 model-default decision.
 
 ## Recently closed (context for the next reader)
+
+- **The lexical name lanes had no total order (closed December 6,
+  `agent/lexical-total-order`).** Both lanes of `search_prior_entities` now
+  end in `entity_names.id` behind default-on `RETRIEVAL_LEXICAL_TOTAL_ORDER`
+  (see the [pipeline map](./pipeline.md#3-per-referent-identity-proposal)).
+  The six recorded lists that run f's own code did not reproduce were not
+  caused by the dump and restore. A file-level copy of run f's database
+  (`createdb -T`) gives the same six, and a dump/restore changed no list in
+  either arm, so the tie order moved during the run itself. Its closed-loop
+  gate is the open entry above.
 
 - **Clean sequences of different answers (closed December 6, no change).**
   The exact sequence decoder would join `{"items":[a]}` and `{"items":[b]}`

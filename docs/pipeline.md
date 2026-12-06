@@ -190,8 +190,7 @@ recorded probes, 157 had a tie across the 200-document cut. The tiebreak
 changed the vector lane's 32 entities in 2 probes (reversing it changed 6),
 and changed no final candidate list. The flag is recorded in
 publication provenance as `retrievalTotalOrder`. `0` restores the
-distance-only order for A/B. The two lexical name lanes still order by first
-visible chapter only (see [follow-ups](./follow-ups.md)).
+distance-only order for A/B.
 
 With the total order on, default-on `SEMANTIC_PROBE_RANK_FIRST` returns the
 same rows from a cheaper statement. It ranks the eligible documents without
@@ -206,6 +205,32 @@ can order `<=>` and return a short prefix that the certificate would accept.
 `0` runs only the exact statement. The flag changes no row, so publication
 provenance does not record it; the trail's configuration does when it is
 set.
+
+The two lexical name lanes (`priorNameLanes`) recall published,
+chapter-visible names whose normalized designation equals the mention (the
+exact-designation lane) or contains one of its useful tokens (the substring
+lane). Each lane keeps the probe's first `candidateLimit` rows by earliest
+visible chapter. A chapter publishes all of its names in one transaction, so
+same-chapter names tie on that key. Without a tiebreak, the plan's row order
+decides which tied names pass each limit, the order of tied cards (the card
+sort is stable, so cards equal on its keys keep lane order), and an entity's
+first matched designation. With default-on `RETRIEVAL_LEXICAL_TOTAL_ORDER`,
+both lanes end in `entity_names.id`, the lanes' row identity. Earliest
+chapter first stays the leading key because it is append-stable: a later
+chapter's names sort after every name already visible. Replayed on run f's
+850 recorded probes, the total order returns 776 of the recorded candidate
+lists (the chapter-only statements return 844, as run f's own code does).
+Each of the 74 differences is a same-chapter tie: 52 lists reorder cards
+that are equal on the card sort's keys, 6 swap such a card at the eight-card
+cut, and 31 show a same-chapter alias of the same entity as
+`matchedDesignation` (a list can do more than one). With the names' and
+documents' heaps reversed, the chapter-only statements change 41 lists and
+the total order none. The flag is recorded in publication provenance as
+`retrievalLexicalTotalOrder`, separately from `retrievalTotalOrder` so each
+lane's A/B stays separable. `0` restores the chapter-only statements. The
+lists become identity cards, so the change is model-facing: the standing
+joint gate must pass with it before a closed loop trusts it default-on (see
+[follow-ups](./follow-ups.md)).
 
 `IDENTITY_REVIEW_PERSISTENT_CONTEXT` defaults on. For each exposed prior
 candidate, the historian chapter-gates operational review history to the

@@ -203,6 +203,13 @@ const environmentSchema = z.object({
   // the probe LIMIT never depends on heap scan order. "0" restores the
   // distance-only ORDER BY for A/B.
   RETRIEVAL_TOTAL_ORDER: z.enum(["0", "1"]).optional(),
+  // Total order for the historian's two lexical name lanes (exact designation
+  // and substring): same-chapter names break ties by entity_names.id, so which
+  // names pass each lane's LIMIT, and the order the stable card sort keeps for
+  // tied cards, never depend on heap scan order. Separate from the vector
+  // lane's flag so each A/B stays separable. "0" restores the chapter-only
+  // ORDER BY.
+  RETRIEVAL_LEXICAL_TOTAL_ORDER: z.enum(["0", "1"]).optional(),
   // Historian vector probe: rank by that total order first, then run the
   // claim-adjudication test on the nearest documents only, falling back to
   // the full statement when it cannot prove the same rows. Same rows by
