@@ -3097,3 +3097,38 @@ Not queued: the G2 replay. A preregistered rule is in the private report
 (`.data/analysis-tools-20261206/gleaning-g1/REPORT.md`) in case it is wanted;
 G1 projects it fails its own cost criterion. The remaining levers are listed
 in the follow-up register.
+
+## December 6: recall referents that repeat a known string (E1, measured, no model)
+
+About 160 of the roughly 300 entity-recall referents per 8 chapters repeat a
+string that a primary referent in the same chapter already carries (runs f
+and g, Chapters 1–8). The value ledger asked whether they could be carried
+more cheaply.
+
+- **They are not inert.** Their bindings feed six model-facing consumers:
+  later identity cards, distinctions, claim-pass `priorReferences`, naming
+  packets, component-review cards and editorial inputs. In a counterfactual
+  on clones (their alias rows retracted through the adjudication ledger, then
+  restored byte for byte), one rendered page-chapter per run changed, and no
+  topic, visibility, importance or snapshot candidate. No gleaning gap depends
+  on them.
+- **Their cost is about 25.5 GPU-minutes per 8 chapters** (run f, measured;
+  about 67 book GPU-hours). Half of their window output is forced `same` rows:
+  the window must answer every `mustCompare` handle, including earlier
+  identical-text referents the model already joined into one entity. Their
+  decode cost per token matches other tokens, so drafting does not make these
+  rows cheap.
+- **A string-specific compact form is rejected on principle.** The "known"
+  primary often comes later in the source than the repeat. Showing it as the
+  anchor is a selection cue, and the one homonym in the set (a language and a
+  place sharing a name, run f Chapter 6) is the case it would push toward a
+  false merge.
+- **A general arm is preregistered but not built:** one `mustCompare` handle per
+  component of the model's own earlier `same` rows. Its projected upper bound is
+  about 22 book GPU-hours (1.1%). The rule (joint gate dev set, 20 invariance
+  windows, homonym controls, decode-seconds threshold) is in the private report
+  (`.data/analysis-tools-20261206/recall-e1/REPORT.md`). Low priority.
+- **Side finding.** Naming writes one alias row per reusable member whose text
+  differs from the heading, with no deduplication, and editorial inputs receive
+  the duplicates (one entity's names list holds 20 entries where 8 are
+  distinct). The reader deduplicates them for display.

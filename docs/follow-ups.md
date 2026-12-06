@@ -841,6 +841,19 @@ result in the model-default decision.
 
 ## Architecture research leads not yet started (December 6)
 
+- **Duplicate alias rows reach the editorial model (E1, December 6).**
+  `identity-review-naming.ts` writes one `:reviewed-designation` alias per
+  reusable member whose text differs from the heading, and the snapshot
+  builder passes `page.aliases` to the editorial input with the duplicates
+  (20 entries where 8 are distinct, in one case). Removing exact-text repeats
+  is a mechanical step, but it changes editorial request bytes, so it needs
+  the editorial replay. The reader already deduplicates for display.
+- **`mustCompare` per component (E1, December 6).** About half of the window
+  output for referents repeating a known string is forced rows against earlier
+  referents already joined into one entity. One handle per component of the
+  model's own earlier `same` rows could save up to about 22 book GPU-hours. A
+  preregistered rule is in the private E1 report. Low priority.
+
 - **Targeted gleaning's fixed per-request cost (G1, December 6).** A gap
   router does not work (see the project history). Three levers remain, each
   model-facing and needing the replay protocol:
