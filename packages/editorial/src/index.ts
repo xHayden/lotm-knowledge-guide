@@ -290,7 +290,7 @@ const factIgnoredWords = new Set([
   "had",
 ]);
 
-function factTokens(text: string) {
+function factTokens(text: string): ReadonlySet<string> {
   return new Set(
     text
       .toLocaleLowerCase()
@@ -300,14 +300,161 @@ function factTokens(text: string) {
   );
 }
 
+/** The token set `substantiallyDuplicatesFact` compares for a text. */
+export type FactTokens = (text: string) => ReadonlySet<string>;
+
+/**
+ * The same token sets, each distinct text tokenized once. Deduplication
+ * compares each fact with every fact kept before it, and tokenizing both
+ * texts again for every pair was most of an article's build time (legacy
+ * Chapter 290 protagonist: 2.8 s of 4.3 s).
+ */
+export function cachedFactTokens(): FactTokens {
+  const cache = new Map<string, ReadonlySet<string>>();
+  return (text) => {
+    let tokens = cache.get(text);
+    if (!tokens) {
+      tokens = factTokens(text);
+      cache.set(text, tokens);
+    }
+    return tokens;
+  };
+}
+
+const factDuplicateRatio = 0.72;
+
+function sharedFactTokens(
+  left: ReadonlySet<string>,
+  right: ReadonlySet<string>,
+) {
+  const [smaller, larger] =
+    left.size <= right.size ? [left, right] : [right, left];
+  let shared = 0;
+  for (const token of smaller) if (larger.has(token)) shared += 1;
+  return shared;
+}
+
 export function substantiallyDuplicatesFact(
   left: string,
   right: string,
+  tokens: FactTokens = factTokens,
 ) {
-  const a = factTokens(left);
-  const b = factTokens(right);
+  const a = tokens(left);
+  const b = tokens(right);
   if (a.size === 0 || b.size === 0) return false;
-  let shared = 0;
-  for (const token of a) if (b.has(token)) shared += 1;
-  return shared / Math.min(a.size, b.size) >= 0.72;
+  return (
+    sharedFactTokens(a, b) / Math.min(a.size, b.size) >= factDuplicateRatio
+  );
+}
+
+/**
+ * How many tokens of a set of `size` tokens a duplicate must share with it:
+ * the smallest count that passes the ratio test above, computed with the
+ * same floating-point division.
+ */
+function minimumSharedFactTokens(size: number) {
+  let shared = Math.max(0, Math.floor(factDuplicateRatio * size) - 1);
+  while (shared / size < factDuplicateRatio) shared += 1;
+  return shared;
+}
+
+/**
+ * How many of a set's tokens are certain to include one shared with any
+ * duplicate at least its size: a duplicate misses at most
+ * `size - minimumSharedFactTokens(size)` of them.
+ */
+function factProbeLength(size: number) {
+  return size - minimumSharedFactTokens(size) + 1;
+}
+
+function appendPosting(
+  postings: Map<string, number[]>,
+  token: string,
+  fact: number,
+) {
+  const facts = postings.get(token);
+  if (facts) facts.push(fact);
+  else postings.set(token, [fact]);
+}
+
+/**
+ * The facts kept so far, indexed so that `duplicates(text)` returns exactly
+ * `kept.some((fact) => substantiallyDuplicatesFact(fact, text))` without
+ * comparing the text with every kept fact. In a duplicate pair, the smaller
+ * token set (of `s` tokens) shares at least `minimumSharedFactTokens(s)` of
+ * them, so any `factProbeLength(s)` of its tokens include a shared one. A
+ * query therefore compares only with kept facts that are at least its size
+ * and contain one of its first `factProbeLength` tokens, or smaller and have
+ * one of their own first `factProbeLength` tokens in it, and decides each
+ * with the same test. That holds for any token order; rarest first (by
+ * frequency in `corpus`) only keeps the candidate lists short. Pairwise
+ * deduplication was quadratic in a page's facts.
+ */
+export class FactDuplicateIndex {
+  private readonly kept: ReadonlySet<string>[] = [];
+  /** Token → kept facts containing it. */
+  private readonly containing = new Map<string, number[]>();
+  /** Token → kept facts with it among their first `factProbeLength` tokens. */
+  private readonly probing = new Map<string, number[]>();
+  private readonly frequency = new Map<string, number>();
+
+  constructor(
+    corpus: Iterable<string> = [],
+    private readonly tokens: FactTokens = cachedFactTokens(),
+  ) {
+    for (const text of corpus) {
+      for (const token of tokens(text)) {
+        this.frequency.set(token, (this.frequency.get(token) ?? 0) + 1);
+      }
+    }
+  }
+
+  private probe(tokens: ReadonlySet<string>) {
+    return [...tokens]
+      .sort(
+        (left, right) =>
+          (this.frequency.get(left) ?? 0) - (this.frequency.get(right) ?? 0) ||
+          (left < right ? -1 : left > right ? 1 : 0),
+      )
+      .slice(0, factProbeLength(tokens.size));
+  }
+
+  duplicates(text: string) {
+    const tokens = this.tokens(text);
+    const size = tokens.size;
+    if (size === 0) return false;
+    const compared = new Set<number>();
+    const duplicate = (fact: number) => {
+      if (compared.has(fact)) return false;
+      compared.add(fact);
+      const kept = this.kept[fact]!;
+      return (
+        sharedFactTokens(tokens, kept) / Math.min(size, kept.size) >=
+        factDuplicateRatio
+      );
+    };
+    for (const token of this.probe(tokens)) {
+      for (const fact of this.containing.get(token) ?? []) {
+        if (this.kept[fact]!.size >= size && duplicate(fact)) return true;
+      }
+    }
+    for (const token of tokens) {
+      for (const fact of this.probing.get(token) ?? []) {
+        if (this.kept[fact]!.size < size && duplicate(fact)) return true;
+      }
+    }
+    return false;
+  }
+
+  add(text: string) {
+    const tokens = this.tokens(text);
+    // A fact without tokens neither duplicates nor is duplicated.
+    if (tokens.size === 0) return;
+    const fact = this.kept.length;
+    this.kept.push(tokens);
+    for (const token of tokens) appendPosting(this.containing, token, fact);
+    for (const token of this.probe(tokens)) {
+      appendPosting(this.probing, token, fact);
+    }
+  }
 }

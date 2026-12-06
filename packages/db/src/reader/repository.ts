@@ -42,6 +42,7 @@ import type {
 } from "./contracts";
 import { searchInputSchema } from "./contracts";
 import { createReaderScope, type ReaderScope } from "./scope";
+import { loadReaderSearchPages } from "./search-pages";
 import { activeClaimSql } from "./eligibility";
 import { visibleEntityKindSql } from "./entity-kinds";
 import { isDescriptorDesignation } from "../designations";
@@ -54,7 +55,7 @@ import {
   normalizeReaderSearchText,
   placeLinkNameVariants,
   readerTextContainsName,
-  readerTextMentionPattern,
+  readerTextMentionPatterns,
 } from "./text";
 import {
   loadVisiblePreferredNameRows,
@@ -78,7 +79,7 @@ export function contextMentionPredicate(input: {
   scope: ReaderScope;
   /** A `uuid[]` expression: the page's member entities. */
   memberEntityIds: SQL;
-  /** A `text[]` expression: `readerTextMentionPattern` of each name. */
+  /** A `text[]` expression: `readerTextMentionPatterns` of the names. */
   mentionPatterns: SQL;
   readerText: AnyColumn;
 }): SQL {
@@ -90,14 +91,14 @@ function contextMentionPatterns(
   heading: string,
   aliases: ReadonlyArray<{ name: string; kind: string | null }>,
 ) {
-  return [
+  return readerTextMentionPatterns([
     ...new Set([
       heading,
       ...aliases
         .filter((alias) => !isDescriptorDesignation(alias.name, alias.kind))
         .map((alias) => alias.name),
     ]),
-  ].map(readerTextMentionPattern);
+  ]);
 }
 
 function sqlArray(values: readonly string[], type: "uuid" | "text") {
@@ -1613,7 +1614,15 @@ export async function searchReaderKnowledge(
       distance: number;
     }>
   > = input.embedding
-    ? db
+    ? // The materialized CTE keeps the scan exact (the HNSW index would
+      // answer approximately). It carries the distance, not the embedding or
+      // body, and a claim's adjudication is read in distance order only until
+      // the limit is met, not for every document: a condition with a subquery
+      // is never pushed into the ordered subquery. The order is total (id
+      // last), so the rows equal filtering every document first. The body is
+      // joined back by id; its chapter bound holds for every ranked row and
+      // keeps the read visibly bounded (chapter-bounded-reads.test.ts).
+      db
         .execute<{
           id: string;
           entityId: string | null;
@@ -1621,13 +1630,14 @@ export async function searchReaderKnowledge(
           chapter: number;
           distance: number;
         }>(sql`
-          with eligible as materialized (
+          with ranked as materialized (
             select
               ${searchDocuments.id} as id,
               ${searchDocuments.entityId} as entity_id,
-              ${searchDocuments.body} as body,
               ${searchDocuments.visibleFromChapter} as visible_from_chapter,
-              ${searchDocuments.embedding} as embedding
+              ${searchDocuments.sourceClaimKind} as source_claim_kind,
+              ${searchDocuments.sourceClaimId} as source_claim_id,
+              ${searchDocuments.embedding} <=> ${JSON.stringify(input.embedding)}::vector as distance
             from ${searchDocuments}
             where
               ${searchDocuments.bookId} = ${scope.bookId}
@@ -1635,19 +1645,25 @@ export async function searchReaderKnowledge(
               and ${searchDocuments.visibleFromChapter} <= ${scope.chapter}
               and ${searchDocuments.embedding} is not null
               and ${searchDocuments.documentKind} <> 'entity_name'
-              and ${activeClaimSql(
-                sql`${searchDocuments.sourceClaimKind}`,
-                searchDocuments.sourceClaimId,
-              )}
           )
           select
-            id,
-            entity_id as "entityId",
-            body,
-            visible_from_chapter as chapter,
-            embedding <=> ${JSON.stringify(input.embedding)}::vector as distance
-          from eligible
-          order by distance asc, visible_from_chapter asc, id asc
+            ordered.id,
+            ordered.entity_id as "entityId",
+            document.body,
+            ordered.visible_from_chapter as chapter,
+            ordered.distance
+          from (
+            select * from ranked
+            order by distance asc, visible_from_chapter asc, id asc
+          ) as ordered
+          inner join ${searchDocuments} document
+            on document.id = ordered.id
+            and document.visible_from_chapter <= ${scope.chapter}
+          where ${activeClaimSql(
+            sql`ordered.source_claim_kind`,
+            sql`ordered.source_claim_id`,
+          )}
+          order by ordered.distance asc, ordered.visible_from_chapter asc, ordered.id asc
           limit ${candidateLimit}
         `)
         .then((rows) => Array.from(rows))
@@ -1693,34 +1709,30 @@ export async function searchReaderKnowledge(
       },
     ];
   });
-  const canonicalResults = await Promise.all(
-    rawResults.map(async (result) => {
-      const page = await getEntityPage(db, scope, result.slug);
-      if (!page) {
-        return null;
-      }
-      const evidenceFallback =
-        page.observations[0]?.text ??
-        page.structuredDetails[0]?.text ??
-        page.relationships[0]?.text ??
-        page.contextualMentions[0]?.text ??
-        null;
-      if (!page.summary && !evidenceFallback) return null;
-      const eligibleNames = [
-        page.topic.name,
-        ...page.aliases.map((alias) => alias.name),
-      ];
-      return {
-        ...page.topic,
-        excerpt: readerSearchExcerpt(
-          page.summary ?? evidenceFallback ?? result.excerpt,
-        ),
-        score:
-          result.score +
-          readerNameMatchBoost(input.query, eligibleNames),
-      };
-    }),
+  // Each result is read as its article: what getEntityPage shows, loaded
+  // for every result at once.
+  const pages = await loadReaderSearchPages(
+    db,
+    scope,
+    rawResults.map((result) => result.slug),
+    (slug) => getEntityPage(db, scope, slug),
   );
+  const canonicalResults = rawResults.map((result) => {
+    const page = pages.get(result.slug);
+    if (!page) {
+      return null;
+    }
+    if (!page.summary && !page.evidence) return null;
+    return {
+      ...page.topic,
+      excerpt: readerSearchExcerpt(
+        page.summary ?? page.evidence ?? result.excerpt,
+      ),
+      score:
+        result.score +
+        readerNameMatchBoost(input.query, page.names),
+    };
+  });
   const deduplicated = new Map<string, ReaderSearchResult>();
   for (const result of canonicalResults) {
     if (!result) continue;

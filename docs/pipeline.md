@@ -1132,6 +1132,32 @@ Run f, Chapter 8: 13 of 189 index articles (Rome, Elvish, Jotun1) had no
 content and are no longer listed (run e: 15 of 192).
 `READER_HIDE_EMPTY_PAGES=0` lists them again.
 
+How the reader evaluates these reads, not what they select (`agent/reader-perf`,
+December 2026; every rendered byte was unchanged on run f, Chapters 4 and 8):
+
+- **Context patterns.** `contextMentionPatterns` joins a page's names into at
+  most 16 alternations, each of up to 32 escaped names between the same token
+  boundaries (`readerTextMentionPatterns`). A text matches an alternation
+  exactly when it matches one of its names, so the rows are the same.
+  Postgres caches only 32 compiled expressions per connection. With one
+  expression per name, a page with more names recompiled each one on every
+  row.
+- **Trigram index.** Published `reader_text` on observations and structured
+  details has a trigram GIN index (`pg_trgm`). The Context checks probe it
+  instead of testing every claim.
+- **Search result lines.** Search reads each candidate's heading, names and
+  summary in a fixed number of statements (`loadReaderSearchPages`). It
+  calls `getEntityPage` only for a page with no summary, whose line comes
+  from a fact, relation or Context row, or whose two latest snapshots tie
+  on their order key.
+- **Exact semantic lane.** The semantic lane still ranks by exact distance.
+  A materialized scan keeps the approximate HNSW index out of the plan.
+- **Adjudication lookup.** The claim-status check finds the latest
+  adjudication through an index that ends in its `id` tie-breaker.
+- **Duplicate facts.** The article's duplicate-fact filter compares a fact
+  only with kept facts that share a token any duplicate must share. It
+  keeps the same facts as the pairwise loop.
+
 A page with no own observation or structured detail is known only through
 claims other topics own. Extraction gives a fact to its grammatical subject,
 and component review rejects attaching it to a mere participant, so a place,

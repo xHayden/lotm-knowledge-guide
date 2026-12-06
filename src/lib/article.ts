@@ -7,7 +7,12 @@ import {
   type ReaderStructuredConnection,
   type ReaderStructuredDetail,
 } from "@lotm/db";
-import { substantiallyDuplicatesFact } from "@lotm/editorial";
+import {
+  cachedFactTokens,
+  FactDuplicateIndex,
+  substantiallyDuplicatesFact,
+  type FactTokens,
+} from "@lotm/editorial";
 
 /**
  * `READER_CONNECTION_RECORD` (default on). A page with no own observation or
@@ -154,7 +159,11 @@ function sectionLimit(title: string) {
   return 6;
 }
 
-function curateSectionFacts(title: string, facts: ArticleFact[]) {
+function curateSectionFacts(
+  title: string,
+  facts: ArticleFact[],
+  tokens: FactTokens,
+) {
   const importance = { critical: 3, notable: 2, context: 1 } as const;
   const curated: ArticleFact[] = [];
   for (const fact of [...facts].sort(
@@ -165,7 +174,7 @@ function curateSectionFacts(title: string, facts: ArticleFact[]) {
   )) {
     if (
       curated.some((existing) =>
-        substantiallyDuplicatesFact(existing.text, fact.text),
+        substantiallyDuplicatesFact(existing.text, fact.text, tokens),
       )
     ) {
       continue;
@@ -263,14 +272,17 @@ export function buildReaderArticle(
     (left, right) =>
       left.chapter - right.chapter || left.sequence - right.sequence,
   );
+  // Each fact is compared with the facts kept before it, through an index
+  // that returns the same answer as comparing it with every one of them.
+  const tokens = cachedFactTokens();
+  const kept = new FactDuplicateIndex(
+    rawFacts.map((fact) => fact.text),
+    tokens,
+  );
   const unique: typeof rawFacts = [];
   for (const fact of rawFacts) {
-    if (
-      unique.some((existing) =>
-        substantiallyDuplicatesFact(existing.text, fact.text),
-      )
-    )
-      continue;
+    if (kept.duplicates(fact.text)) continue;
+    kept.add(fact.text);
     unique.push(fact);
   }
   const facts = unique.map<ArticleFact>((fact) => ({
@@ -284,7 +296,7 @@ export function buildReaderArticle(
   const lead = chooseLead(entity, facts, connectionRecord);
   const sections = new Map<string, ArticleFact[]>();
   for (const fact of unique) {
-    if (lead && substantiallyDuplicatesFact(lead, fact.text)) continue;
+    if (lead && substantiallyDuplicatesFact(lead, fact.text, tokens)) continue;
     const title = sectionFor(entity.topic.kind, fact);
     if (!title) continue;
     const values = sections.get(title) ?? [];
@@ -309,7 +321,10 @@ export function buildReaderArticle(
         status: mention.status,
       }),
     );
-    sections.set("Context", curateSectionFacts("Context", contextFacts));
+    sections.set(
+      "Context",
+      curateSectionFacts("Context", contextFacts, tokens),
+    );
   }
   const chapterRecord = new Map<number, ArticleFact[]>();
   for (const fact of facts) {
@@ -322,7 +337,7 @@ export function buildReaderArticle(
     sections: [...sections]
       .map(([title, sectionFacts]) => ({
         title,
-        facts: curateSectionFacts(title, sectionFacts),
+        facts: curateSectionFacts(title, sectionFacts, tokens),
       }))
       .filter((section) => section.facts.length > 0),
     chapterRecord: [...chapterRecord]

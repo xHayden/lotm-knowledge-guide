@@ -1050,6 +1050,12 @@ export const observations = knowledgeSchema.table(
     index("observations_entity_chapter_idx")
       .on(table.entityId, table.visibleFromChapter, table.sequenceInChapter)
       .where(sql`${table.publicationState} = 'published'`),
+    // Trigrams let the reader's Context name match (`~*`, repository.ts
+    // contextMentionPredicate) probe only rows that can contain a page's
+    // names, instead of running every pattern over every claim.
+    index("observations_reader_text_trgm_idx")
+      .using("gin", table.readerText.op("gin_trgm_ops"))
+      .where(sql`${table.publicationState} = 'published'`),
     check(
       "observations_sequence_nonnegative",
       sql`${table.sequenceInChapter} >= 0`,
@@ -1173,6 +1179,10 @@ export const structuredObservations = knowledgeSchema.table(
         table.detailKind,
         table.visibleFromChapter,
       )
+      .where(sql`${table.publicationState} = 'published'`),
+    // See observations_reader_text_trgm_idx.
+    index("structured_reader_text_trgm_idx")
+      .using("gin", table.readerText.op("gin_trgm_ops"))
       .where(sql`${table.publicationState} = 'published'`),
     check(
       "structured_sequence_nonnegative",
@@ -1303,10 +1313,14 @@ export const claimAdjudications = knowledgeSchema.table(
       .notNull(),
   },
   (table) => [
+    // Ends with `id` so the reader's eligibility test (latest adjudication,
+    // `recorded_at desc, id desc`) reads one index entry instead of sorting
+    // every adjudication of the claim (`activeClaimSql`).
     index("claim_adjudications_claim_idx").on(
       table.claimKind,
       table.claimId,
       table.recordedAt,
+      table.id,
     ),
     check(
       "claim_adjudications_kind_known",
