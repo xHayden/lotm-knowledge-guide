@@ -45,6 +45,52 @@ it("keeps Jev shadow failures outside the authoritative acceptance path", async 
   expect(result.output.entities).toHaveLength(1);
   expect(result.jevShadow.status).toBe("observer_failed");
 });
+
+// 95adbf5: reviews run over the bound parts of an over-size component, so the
+// Jev shadow packets must be assembled from those same parts. Assembling from
+// the unbounded components paired a split component's claims with another
+// part's trace (and, paired by handle, finds no review at all).
+it("assembles Jev shadow claims from the bound parts the reviews ran over", async () => {
+  const texts = ["Mara arrived.", "She sat down.", "She left early."];
+  const splitBlocks = texts.map((text, order) => ({
+    id: `b${order + 1}`, order, text, kind: "paragraph" as const, startCodePoint: 0, endCodePoint: text.length,
+  }));
+  const observations = texts.map((quote, index) => ({
+    candidateId: `fact-${index}`, entityRef: entity.ref, readerText: quote,
+    importance: "context", epistemicStatus: "observed", confidence: 1,
+    blockId: `b${index + 1}`, evidenceQuote: quote,
+  }));
+  vi.mocked(structuredAgentChat).mockImplementation(async (_config, schema, _messages, _tools, execute) => {
+    for (let count = 1; count <= 2; count += 1) {
+      const indexes = Array.from({ length: count }, (_, index) => index);
+      const keyed = { decisions: Object.fromEntries(indexes.map((index) => [String(index), ["accept", "Source supports it."]])) };
+      const listed = { decisions: indexes.map((candidateIndex) => ({ candidateIndex, disposition: "accept", rationale: "Source supports it." })) };
+      for (const answer of [keyed, listed]) {
+        if (!schema.safeParse(answer).success) continue;
+        await execute("get_component_source", { candidateIndexes: indexes });
+        return schema.parse(answer);
+      }
+    }
+    throw new Error("TEST_UNEXPECTED_PART_SIZE");
+  });
+  vi.mocked(runJevClaimShadow).mockResolvedValueOnce({ status: "skipped", reason: "disabled", candidates: 0 } as never);
+
+  await reviewExtractionComponents({
+    config: { ...config, JEV_CLAIM_SHADOW: "1", COMPONENT_REVIEW_MAX_CANDIDATES: 2 } as IngestionConfig,
+    historian, chapter: 1, blocks: splitBlocks,
+    output: extractionOutputSchema.parse({ entities: [{ ...entity, blockId: "b1" }], aliases: [], observations, relationships: [], details: [] }),
+    reviewedIdentity: { entities: [{ ...entity, blockId: "b1" }], aliases: [] }, registry: [],
+  });
+
+  expect(vi.mocked(structuredAgentChat).mock.calls.length).toBeGreaterThan(1);
+  expect(runJevClaimShadow).toHaveBeenCalledTimes(1);
+  const claims = vi.mocked(runJevClaimShadow).mock.calls[0]![0].claims;
+  expect(claims.map((claim) => claim.candidateId).sort()).toEqual(["fact-0", "fact-1", "fact-2"]);
+  for (const claim of claims) {
+    const own = observations.find((observation) => observation.candidateId === claim.candidateId)!;
+    expect(claim.sourceBlocks.map((block) => block.blockId)).toContain(own.blockId);
+  }
+});
 describe.each(["component", "identity"] as const)("%s review failure boundary", (owner) => {
   it.each(["OLLAMA_STRUCTURED_SCHEMA_INVALID:bad", "OLLAMA_AGENT_TURN_BUDGET_EXHAUSTED", "OLLAMA_NETWORK_FAILURE", "OLLAMA_TIMEOUT"])(
     "stops after initial plus three whole-operation attempts: %s", async (code) => {

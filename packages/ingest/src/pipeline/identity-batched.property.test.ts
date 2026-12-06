@@ -389,6 +389,63 @@ describe("batched controller soundness", () => {
     expect(conservativeRun(sameTextChapter(17), { uncappedMustCompare: true })).toBe(true);
     expect(conservativeRun(sameTextChapter(18), { uncappedMustCompare: true })).toBe(false);
   });
+
+  // The request and the controller each compute mustCompare, and 9d7a0f6 had
+  // to thread the request arm through both. If they disagree the model is
+  // asked for one list and validated against another: either an answer that
+  // covers the request is refused (repairs, then a closed chapter), or a row
+  // the request demands is silently optional. Invariant over every arm: the
+  // controller demands a row for exactly the handles the request lists.
+  it("demands a cmp row for exactly the handles the request lists, under every request arm", () => {
+    const arms: RequestArm[] = [
+      {}, { uncappedMustCompare: true }, { decidedList: true }, { decidedList: true, uncappedMustCompare: true },
+    ];
+    fc.assert(fc.property(fc.integer({ min: 1, max: 40 }), fc.constantFrom(...arms), (count, arm) => {
+      const chapter = sameTextChapter(count);
+      const windows = planWindows(chapter.referents, batchedWindowSettings.windowSize);
+      const accepted: BatchedDecision[] = [];
+      for (const [index, window] of windows.entries()) {
+        const request = JSON.parse(buildWindowMessages(chapter, windows, index, [], arm).at(-1)!.content) as {
+          decide: Array<{ r: string; mustCompare: string[] }>;
+        };
+        const listed = new Map(request.decide.map((entry) => [entry.r, entry.mustCompare]));
+        const answer = (omit?: { r: string; h: string }): BatchedWindowOutput => ({
+          decisions: window.map((r) => ({
+            r, m: `meaning of ${r}`,
+            cmp: listed.get(r)!
+              .filter((h) => !(omit?.r === r && omit.h === h))
+              .map((h) => ({ h, hm: `meaning of ${h}`, rel: "uncertain" as const })),
+            ifNoPrior: "new" as const, dk: null, dt: null,
+          })),
+          priorDuplicates: [],
+        });
+        expect(windowIssues(chapter, windows, index, accepted, answer(), arm)).toEqual([]);
+        for (const r of window) {
+          for (const h of listed.get(r)!) {
+            const issues = windowIssues(chapter, windows, index, accepted, answer({ r, h }), arm);
+            expect(issues.some((issue) => issue.split("needs a cmp row for")[1]?.includes(`${h} (`))).toBe(true);
+          }
+        }
+        accepted.push(...answer().decisions);
+      }
+    }), { numRuns: 60, examples: [[18, { uncappedMustCompare: true }]] });
+  });
+});
+
+// 050da0e: run e stopped in Chapter 8 after four identical 8,192-token budget
+// stops on a 21-referent window. Measured window output reaches ~390 tokens
+// per referent (mostly cmp rows). The ceiling must fit the largest window the
+// production planner can emit at that rate, so a first attempt can succeed
+// (AGENTS.md: size bounded output ceilings for a successful first attempt).
+describe("window output ceiling", () => {
+  const measuredMaxOutputTokensPerReferent = 390;
+  it("fits every window the production planner emits at the measured per-referent output", () => {
+    fc.assert(fc.property(blockSizes, (sizes) => {
+      for (const window of planWindows(referentsFromBlockSizes(sizes), batchedWindowSettings.windowSize)) {
+        expect(window.length * measuredMaxOutputTokensPerReferent).toBeLessThanOrEqual(batchedWindowSettings.numPredict);
+      }
+    }), { ...runs, examples: [[[19, 12]]] });
+  });
 });
 
 // ------------------------------------------------------------------ request determinism
