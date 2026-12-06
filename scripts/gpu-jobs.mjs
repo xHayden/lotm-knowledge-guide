@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // One-GPU job runner: a durable job directory, the shared `lockf -k` GPU lock, an
-// AC-power gate and a launchd agent for reboots. See docs/pipeline.md, "GPU job runner".
+// AC-power gate, a stall watch and a launchd agent for reboots. See docs/pipeline.md,
+// "GPU job runner".
 //
 //   node scripts/gpu-jobs.mjs add [--replace] [--force] [--no-preflight] <manifest.json>
 //                             list | status | lint [<id>...] | bump <id> <priority> | cancel <id> | run [--drain]
@@ -19,6 +20,7 @@ import { constants as os } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { cpuSeconds, stallTracker } from "./gpu-jobs-stall.mjs";
 
 const env = process.env;
 const ROOT = env.GPU_JOBS_ROOT ?? mainCheckout(); // tests point this at a temporary directory
@@ -38,14 +40,21 @@ const MAX_RESTARTS = 3; // an idempotent job interrupted this often fails instea
 const STALE_HOURS = Number(env.GPU_JOBS_PREFLIGHT_STALE_HOURS || 6);
 const PREFLIGHT_TIMEOUT_MINUTES = 10;
 const MAX_PREFLIGHT_TIMEOUT_MINUTES = 24 * 60; // setTimeout overflows past ~35,791 min
+// A running job whose log does not grow, and whose process group and the model server
+// spend no CPU, for this many minutes is stalled. A manifest's stall.minutes overrides it.
+const STALL_MINUTES = Number(env.GPU_JOBS_STALL_MINUTES || 120);
+// The local model server's processes. A job waiting on a model call is idle itself;
+// the server's CPU is that call's only sign of progress.
+const MODEL_PROCESS = new RegExp(env.GPU_JOBS_MODEL_PROCESS || "\\bollama (runner|serve)\\b");
 // Credentials a preflight does not inherit from the caller's or runner's environment
 // or the job's env; its own preflight.env may still name one explicitly.
 const CREDENTIAL = /(^|_)(API_KEY|TOKEN|SECRET)$|^AI_GATEWAY_/i;
 const STATES = ["queued", "running", "done", "failed"];
 const ARCHIVE = "failed-archive"; // add --replace moves the earlier failed record here
 const FIELDS = ["id", "priority", "cwd", "command", "env", "requiresCommit", "after", "idempotent",
-  "estimateMinutes", "nice", "note", "preflight"];
+  "estimateMinutes", "nice", "note", "preflight", "stall"];
 const PREFLIGHT_FIELDS = ["command", "cwd", "env", "timeoutMinutes", "staleHours"];
+const STALL_FIELDS = ["minutes", "action"];
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 // $1 = started marker, $2 = exit marker. The started marker appears only once lockf
 // holds the lock, which separates "lock busy" (lockf exit 75) from a job that exits
@@ -62,6 +71,7 @@ function mainCheckout() {
 
 const now = () => new Date().toISOString();
 const iso = (ms) => new Date(ms).toISOString();
+const minutesAgo = (ms) => Math.round((Date.now() - ms) / 60_000);
 const say = (message) => console.log(`[${now()}] ${message}`);
 const die = (message) => (console.error(`gpu-jobs: ${message}`), process.exit(1));
 const fileOf = (state, id) => join(DIR, state, `${id}.json`);
@@ -105,9 +115,9 @@ function move(id, from, to, update = (job) => job) {
 }
 
 function processes() {
-  const out = execFileSync("ps", ["-axww", "-o", "pid=,pgid=,command="], { encoding: "utf8", maxBuffer: 64 << 20 });
-  return out.split("\n").map((line) => /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line)).filter(Boolean)
-    .map(([, pid, pgid, command]) => ({ pid: Number(pid), pgid: Number(pgid), command }));
+  const out = execFileSync("ps", ["-axww", "-o", "pid=,pgid=,time=,command="], { encoding: "utf8", maxBuffer: 64 << 20 });
+  return out.split("\n").map((line) => /^\s*(\d+)\s+(\d+)\s+([\d:.-]+)\s(.*)$/.exec(line)).filter(Boolean)
+    .map(([, pid, pgid, cpu, command]) => ({ pid: Number(pid), pgid: Number(pgid), cpu: cpuSeconds(cpu), command }));
 }
 
 function power() {
@@ -392,6 +402,57 @@ async function refreshPreflight(job) {
   return false;
 }
 
+// Adds fields and a note to a running record in place. Only the runner writes running/.
+function annotate(id, fields, note) {
+  try {
+    const job = JSON.parse(readFileSync(fileOf("running", id), "utf8"));
+    writeJson(fileOf("running", id), { ...job, ...fields, notes: noted(job, note) });
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+// Watches one running job, whose process group is pgid, for a stall (see
+// gpu-jobs-stall.mjs). Call it with each poll's processes. A stall is reported in the
+// runner's log and the running record. With stall.action "kill", the job is cancelled
+// as `cancel` does it (a cancel marker, then SIGTERM to its process group), so it fails
+// with the stall as its reason and is never requeued. Anything left in the group a
+// poll later gets SIGKILL.
+function stallWatch(job, pgid) {
+  const action = job.stall?.action ?? "warn";
+  // More than four polls apart, plus a minute, means the runner itself was not running.
+  const observe = stallTracker({ limitMs: (job.stall?.minutes ?? STALL_MINUTES) * 60_000, maxGapMs: 4 * POLL_MS + 60_000 });
+  let cancelled = false;
+  return (procs) => {
+    if (cancelled) return;
+    const watched = procs.filter((p) => p.pgid === pgid || MODEL_PROCESS.test(p.command));
+    const logBytes = statSync(marker(job.id, "log"), { throwIfNoEntry: false })?.size ?? 0;
+    const { quietMs, change } = observe({ at: Date.now(), logBytes, cpu: new Map(watched.map((p) => [p.pid, p.cpu])) });
+    if (change === "resumed") {
+      say(`${job.id} is making progress again; stall warning cleared`);
+      annotate(job.id, { stalledSince: undefined }, "stall warning cleared: progress resumed");
+    }
+    if (change !== "stalled") return;
+    const why = `no log output, job CPU or model-server CPU for ${Math.round(quietMs / 6_000) / 10} min`;
+    annotate(job.id, { stalledSince: iso(Date.now() - quietMs) }, `stalled: ${why}`);
+    if (action === "warn") return say(`${job.id} stalled: ${why}; still running (stall action warn)`);
+    cancelled = true;
+    writeFileSync(marker(job.id, "cancel"), `stalled: ${why} (stall action kill)\n`);
+    say(`${job.id} stalled: ${why}; cancelling it (stall action kill)`);
+    const signal = (name) => {
+      try {
+        process.kill(-pgid, name);
+      } catch {}
+    };
+    signal("SIGTERM");
+    setTimeout(() => {
+      if (!processes().some((p) => p.pgid === pgid)) return;
+      signal("SIGKILL");
+      say(`${job.id} process group ${pgid} outlived SIGTERM; killed`);
+    }, POLL_MS);
+  };
+}
+
 async function launch(job) {
   const problem = launchProblem(job);
   if (problem) {
@@ -423,8 +484,10 @@ async function launch(job) {
   // A harness that takes the shared lock itself, inside the job, waits forever for the
   // lock its own job holds. Seen in two consecutive polls, that is a deadlock.
   let suspect = null;
+  const stall = stallWatch(claimed, child.pid);
   const watch = setInterval(() => {
-    const inner = processes().find((p) => p.pgid === child.pid && p.pid !== child.pid
+    const procs = processes();
+    const inner = procs.find((p) => p.pgid === child.pid && p.pid !== child.pid
       && /^\S*lockf /.test(p.command) && p.command.includes(` ${LOCK} `));
     if (inner && inner.pid === suspect) {
       writeFileSync(marker(job.id, "cancel"), `self-deadlock: pid ${inner.pid} in the job waits for the GPU lock `
@@ -432,6 +495,7 @@ async function launch(job) {
       process.kill(-child.pid, "SIGTERM");
     }
     suspect = inner?.pid ?? null;
+    stall(procs);
   }, POLL_MS);
   const error = await new Promise((settle) => {
     child.once("exit", () => settle(null));
@@ -452,6 +516,7 @@ async function run(drain) {
   const other = activeRunner();
   if (other) return say(`runner ${other} is already active; exiting`);
   if (!(STALE_HOURS >= 0)) die(`GPU_JOBS_PREFLIGHT_STALE_HOURS must be a number of hours >= 0`);
+  if (!(STALL_MINUTES > 0)) die(`GPU_JOBS_STALL_MINUTES must be a number of minutes > 0`);
   writeFileSync(join(DIR, "runner.pid"), `${process.pid}\n`);
   writeFileSync(RUNNER_PATH, `${env.PATH ?? ""}\n`); // `add` lints commands against this PATH
   say(`runner ${process.pid} started (jobs ${DIR}, lock ${LOCK})`);
@@ -462,14 +527,22 @@ async function run(drain) {
     last = message;
     await sleep(POLL_MS);
   };
+  const adopted = new Map(); // stall watchers for running jobs this runner did not launch
   for (;;) {
     reconcile(liveId);
     liveId = null;
     const running = jobs("running");
     if (running.length) {
+      const procs = processes();
+      for (const job of running.filter((j) => j.pid)) {
+        const key = `${job.id} ${job.attempt}`;
+        if (!adopted.has(key)) adopted.set(key, stallWatch(job, job.pid));
+        adopted.get(key)(procs);
+      }
       await pause(`waiting for running job ${running[0].id}`);
       continue;
     }
+    adopted.clear();
     skipDependents();
     const done = new Set(jobs("done").map((job) => job.id));
     const next = plan(jobs("queued"), done)[0];
@@ -562,6 +635,11 @@ async function add(...args) {
     && timeoutOk(pre.timeoutMinutes) && atLeast(pre.staleHours, 0);
   check(optional("preflight", preflightOk), "preflight must be {command: [strings], cwd?: absolute path, "
     + `env?: {name: string}, timeoutMinutes?: > 0 and <= ${MAX_PREFLIGHT_TIMEOUT_MINUTES}, staleHours?: >= 0}`);
+  const stallOk = (stall) => stall && typeof stall === "object" && !Array.isArray(stall)
+    && Object.keys(stall).every((key) => STALL_FIELDS.includes(key))
+    && (stall.minutes === undefined || (Number.isFinite(stall.minutes) && stall.minutes > 0))
+    && (stall.action === undefined || ["warn", "kill"].includes(stall.action));
+  check(optional("stall", stallOk), 'stall must be {minutes?: > 0, action?: "warn" or "kill"}');
   if (errors.length) die(`${path}: ${errors.join("; ")}`);
   const notes = [];
   const problems = lint(m);
@@ -643,7 +721,8 @@ function list() {
     const elapsed = started ? Math.round((Date.now() - started) / 60_000) : 0;
     const left = job.estimateMinutes ? Math.max(0, Math.round(job.estimateMinutes - elapsed)) : null;
     const startCell = started ? `${elapsed}m ago` : "starting";
-    rows.push(["running", job.priority, job.id, estimate(job), startCell, left === null ? "" : `~${left}m left`]);
+    const notes = [left === null ? "" : `~${left}m left`, job.stalledSince ? `stalled ${minutesAgo(Date.parse(job.stalledSince))}m` : ""];
+    rows.push(["running", job.priority, job.id, estimate(job), startCell, notes.filter(Boolean).join("; ")]);
     offset += left ?? 0;
     exact &&= left !== null;
   }
@@ -667,6 +746,12 @@ function status() {
   console.log(`power    ${power()}`);
   console.log(`gate     ${gate() ?? "clear"}`);
   console.log(`jobs     ${STATES.map((state) => `${state} ${jobs(state).length}`).join(", ")}`);
+  for (const job of jobs("running")) {
+    const started = mtime(marker(job.id, "started"));
+    const logged = mtime(marker(job.id, "log"));
+    const stalled = job.stalledSince ? `; stalled: no progress since ${job.stalledSince} (stall action ${job.stall?.action ?? "warn"})` : "";
+    console.log(`running  ${job.id}  ${started ? `started ${minutesAgo(started)}m ago` : "starting"}, log quiet ${logged ? `${minutesAgo(logged)}m` : "-"}${stalled}`);
+  }
   for (const job of recent) {
     console.log(`recent   ${job.endedAt}  ${job.id}  ${where(job.id)}${job.reason ? `  (${job.reason})` : ""}`);
   }

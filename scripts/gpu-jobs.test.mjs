@@ -3,12 +3,13 @@
 // lock, the real job directory or the real closed-loop runs.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync,
+  appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync,
 } from "node:fs";
 import { getPriority, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { cpuSeconds, stallTracker } from "./gpu-jobs-stall.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./gpu-jobs.mjs", import.meta.url));
 const AC = "Now drawing from 'AC Power'\n";
@@ -26,6 +27,8 @@ beforeEach(() => {
     GPU_JOBS_LOCK: join(root, "lock", "gpu.lock"),
     GPU_JOBS_POWER_CMD: `cat '${join(root, "power")}'`,
     GPU_JOBS_POLL_MS: "25",
+    // Never the real model server, which a live queue keeps busy: only a test's fake.
+    GPU_JOBS_MODEL_PROCESS: `fake-model-${basename(root)}`,
   };
 });
 afterEach(() => {
@@ -521,5 +524,141 @@ describe.skipIf(process.platform !== "darwin")("gpu-jobs", { timeout: 20_000 }, 
     expect(linted.stdout).toMatch(/^forced: cwd .*later does not exist$/m);
     expect(linted.stdout).toMatch(/^pin-right: ok$/m);
     expect(cli("lint", "pin-right", "wt-env")).toBe("pin-right: ok\nwt-env: ok\n");
+  });
+
+  // Stall windows here are 0.6-1.8 s against 25 ms polls. ps counts CPU in 10 ms ticks,
+  // so at these polls one tick of a job's start-up is progress, and a loaded machine
+  // delays a stall. So a job that must stall stays idle until the test has seen the
+  // verdict, and a job that must not stall shows progress throughout.
+  test("a job with no log output, job CPU or model-server CPU for its stall window is reported, not stopped", { timeout: 60_000 }, async () => {
+    addJob("quiet", { stall: { minutes: 0.01 }, command: ["/bin/sh", "-c", "sleep 60"] });
+    const run = runner("--drain");
+    const stalls = () => (run.output().match(/quiet stalled: /g) ?? []).length;
+    await waitFor(() => stalls() === 1, 20_000);
+    appendFileSync(join(jobsDir(), "logs", "quiet.log"), "awake\n"); // as if the job printed a line
+    await waitFor(() => stalls() === 2, 20_000);
+    expect(run.output()).toMatch(new RegExp("quiet stalled: no log output, job CPU or model-server CPU for [\\d.]+ min; "
+      + "still running \\(stall action warn\\)[\\s\\S]*quiet is making progress again; stall warning cleared[\\s\\S]*quiet stalled: "));
+    const quiet = record("running", "quiet");
+    expect(Date.parse(quiet.stalledSince)).toBeGreaterThan(Date.parse(quiet.claimedAt));
+    expect(quiet.notes.map((note) => note.replace(/^\S+ /, "").replace(/for [\d.]+ min/, "for N min"))).toEqual([
+      "stalled: no log output, job CPU or model-server CPU for N min",
+      "stall warning cleared: progress resumed",
+      "stalled: no log output, job CPU or model-server CPU for N min",
+    ]);
+    expect(cli("status")).toMatch(/^running  quiet  started \d+m ago, log quiet \d+m; stalled: no progress since \S+Z \(stall action warn\)$/m);
+    expect(cli("list")).toMatch(/^running\s+0\s+quiet\s+\?\s+\d+m ago\s+stalled \d+m$/m);
+    cli("cancel", "quiet");
+    expect((await run.done).code).toBe(0);
+    expect(record("failed", "quiet").reason).toBe("cancelled");
+  });
+
+  test("stall action kill cancels a stalled job: it fails with the stall as its reason, is never requeued, and SIGKILL follows", { timeout: 60_000 }, async () => {
+    const pidFile = join(root, "hung.pid");
+    const hang = `trap '' TERM; sleep 30 & echo $! > '${pidFile}'; wait`; // ignores SIGTERM
+    addJob("hung", { priority: 2, idempotent: true, stall: { minutes: 0.01, action: "kill" }, command: ["/bin/sh", "-c", hang] });
+    addJob("next", { priority: 1 });
+    const { output } = await drain();
+    expect(output).toMatch(/hung stalled: no log output, job CPU or model-server CPU for [\d.]+ min; cancelling it \(stall action kill\)/);
+    expect(output).toMatch(/hung process group \d+ outlived SIGTERM; killed/);
+    const hung = record("failed", "hung");
+    expect(hung.reason).toMatch(/^stalled: no log output, job CPU or model-server CPU for [\d.]+ min \(stall action kill\)$/);
+    expect(hung.attempt).toBe(1);
+    expect(hung.restarts).toBeUndefined(); // idempotent, but a cancelled job is never requeued
+    await waitFor(() => !alive(Number(readFileSync(pidFile, "utf8"))));
+    expect(order()).toEqual(["next"]);
+  });
+
+  test("log output, job CPU and model-server CPU each count as progress; the same idle job without them is stalled", { timeout: 60_000 }, async () => {
+    env.GPU_JOBS_STALL_MINUTES = "0.03"; // 1.8 s, as the default window for every job here
+    const prints = "i=0; while [ $i -lt 40 ]; do echo tick; sleep 0.1; i=$((i + 1)); done";
+    addJob("prints", { priority: 2, nice: 0, command: ["/bin/sh", "-c", prints] });
+    addJob("computes", { priority: 1, nice: 0, command: ["/bin/sh", "-c", "yes > /dev/null & sleep 4; kill $!"] });
+    let { output } = await drain();
+    const model = spawn("yes", [`fake-model-${basename(root)}`], { stdio: "ignore" }); // a busy model server
+    cleanup.push(model);
+    addJob("waits-on-model", { command: ["/bin/sh", "-c", "sleep 6"] });
+    output += (await drain()).output;
+    model.kill("SIGKILL");
+    expect(output).not.toMatch(/stalled/);
+    for (const id of ["prints", "computes", "waits-on-model"]) expect(record("done", id).notes).toEqual([]);
+    addJob("idle", { command: ["/bin/sh", "-c", "sleep 60"] }); // the control: the same job with nothing busy
+    const run = runner("--drain");
+    await waitFor(() => /idle stalled: .*still running \(stall action warn\)/.test(run.output()), 20_000);
+    cli("cancel", "idle");
+    await run.done;
+    expect(record("failed", "idle").notes.join("\n")).toMatch(/stalled: no log output/);
+  });
+
+  test("a running job adopted from an earlier runner is watched for a stall too", { timeout: 60_000 }, async () => {
+    addJob("adopted", { stall: { minutes: 0.01, action: "kill" }, command: ["/bin/sh", "-c", "sleep 60"] });
+    const first = runner();
+    await waitFor(() => existsSync(startedMarker("adopted")) && existsSync(join(jobsDir(), "running", "adopted.json"))
+      && record("running", "adopted").pid, 20_000);
+    first.kill("SIGKILL");
+    await first.done;
+    const { output } = await drain();
+    expect(output).toMatch(/waiting for running job adopted[\s\S]*adopted stalled: .*cancelling it \(stall action kill\)/);
+    expect(record("failed", "adopted").reason).toMatch(/^stalled: .*\(stall action kill\)$/);
+  });
+
+  test("add checks a manifest's stall, and run refuses a GPU_JOBS_STALL_MINUTES that is not > 0", async () => {
+    for (const stall of [{ minutes: 0 }, { minutes: -1 }, { minutes: "5" }, { action: "stop" }, { minute: 5 }, "kill", [], null]) {
+      expect(cliError("add", manifest("bad-stall", { stall }))).toMatch(/stall must be \{minutes\?: > 0, action\?: "warn" or "kill"\}/);
+    }
+    addJob("good-stall", { stall: { minutes: 90, action: "kill" } });
+    expect(record("queued", "good-stall").stall).toEqual({ minutes: 90, action: "kill" });
+    for (const minutes of ["0", "-5", "soon"]) {
+      env.GPU_JOBS_STALL_MINUTES = minutes;
+      const { code, output } = await drain();
+      expect(code).toBe(1);
+      expect(output).toMatch(/GPU_JOBS_STALL_MINUTES must be a number of minutes > 0/);
+    }
+    expect(record("queued", "good-stall").id).toBe("good-stall");
+  });
+});
+
+describe("gpu-jobs stall tracker", () => {
+  const poller = (limitMs) => {
+    const observe = stallTracker({ limitMs, maxGapMs: 180_000 });
+    let at = 0;
+    // A fake clock: each poll comes `after` ms after the previous one.
+    return (logBytes, cpu, after = 30_000) => observe({ at: (at += after), logBytes, cpu: new Map(cpu) });
+  };
+
+  test("quiet time grows only while neither the log nor any watched CPU moves, and a stall is reported once", () => {
+    const poll = poller(60_000);
+    expect(poll(100, [[1, 5]])).toEqual({ quietMs: 0, change: null }); // the first poll starts the clock
+    expect(poll(100, [[1, 5]])).toEqual({ quietMs: 30_000, change: null });
+    expect(poll(100, [[1, 5.2]])).toEqual({ quietMs: 60_000, change: "stalled" }); // 0.2 s is under 1% of 30 s
+    expect(poll(100, [[1, 5.2]])).toEqual({ quietMs: 90_000, change: null }); // reported once
+    expect(poll(101, [[1, 5.2]])).toEqual({ quietMs: 0, change: "resumed" }); // the log grew
+    expect(poll(101, [[1, 5.2]])).toEqual({ quietMs: 30_000, change: null });
+    expect(poll(101, [[1, 5.6]])).toEqual({ quietMs: 0, change: null }); // 0.4 s is over 1% of 30 s
+  });
+
+  test("a new process's CPU counts; a process that exits does not count against the rest", () => {
+    const poll = poller(60_000);
+    poll(0, [[1, 5]]);
+    expect(poll(0, [[1, 5], [2, 0.5]]).quietMs).toBe(0); // e.g. the model server starting a runner
+    expect(poll(0, [[2, 0.5]]).quietMs).toBe(30_000);
+    expect(poll(0, [[2, 0.5], [3, 0.1]]).quietMs).toBe(60_000);
+  });
+
+  test("a gap between polls longer than maxGapMs (the machine slept) is neither quiet time nor progress", () => {
+    const poll = poller(60_000);
+    poll(0, []);
+    expect(poll(0, [], 30_000)).toEqual({ quietMs: 30_000, change: null });
+    expect(poll(0, [], 8 * 3_600_000)).toEqual({ quietMs: 30_000, change: null });
+    expect(poll(0, [], 30_000)).toEqual({ quietMs: 60_000, change: "stalled" });
+    expect(poll(0, [], 8 * 3_600_000)).toEqual({ quietMs: 60_000, change: null }); // not "resumed"
+    expect(poll(1, [], 8 * 3_600_000)).toEqual({ quietMs: 0, change: "resumed" }); // its log grew meanwhile
+  });
+
+  test("cpuSeconds reads ps's cumulative CPU time", () => {
+    expect(cpuSeconds("0:02.45")).toBeCloseTo(2.45);
+    expect(cpuSeconds("6785:33.38")).toBeCloseTo(407_133.38); // macOS: minutes past 59
+    expect(cpuSeconds("1:02:03.50")).toBeCloseTo(3723.5);
+    expect(cpuSeconds("2-01:00:00")).toBe(176_400);
   });
 });

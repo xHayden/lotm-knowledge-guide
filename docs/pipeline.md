@@ -2271,7 +2271,8 @@ launchd, `lockf`, `caffeinate`, `nice` and `pmset`. Usage:
   - A manifest has an `id`, an integer `priority`, an absolute `cwd`, a `command`
     array and an `env` map.
   - Optional fields: `requiresCommit` (`{repo, sha}`), `after` (job ids),
-    `idempotent`, `estimateMinutes`, `nice` (default 10), `note` and `preflight`.
+    `idempotent`, `estimateMinutes`, `nice` (default 10), `note`, `preflight` and
+    `stall`.
   - `add` copies the manifest. Editing the source file afterwards changes nothing.
   - `add --replace` re-queues an id whose job failed or was cancelled. It moves the
     old record to `failed-archive/<id>.<UTC timestamp>.json` and notes the move in
@@ -2353,9 +2354,44 @@ launchd, `lockf`, `caffeinate`, `nice` and `pmset`. Usage:
   - Jobs that list it in `after` are moved to `failed/` as skipped. Independent
     jobs still run.
   - `cancel` fails a queued job, or sends SIGTERM to a running job's process group.
-  - A job that stops making progress without exiting is not noticed. It holds
-    the lock until it exits or is cancelled; `estimateMinutes` only feeds
-    `status` (see [follow-ups](./follow-ups.md)).
+  - A job that stops making progress without exiting is reported as stalled (below).
+    `estimateMinutes` only feeds `list`.
+- **Stall.** The runner polls a running job every 30 s. A poll shows progress if
+  the job's log grew, or if the job's process group or the local model server spent
+  CPU of at least 1% of the time since the last poll. A job waiting on a model call
+  is idle itself, so the model server's CPU is the only sign of that call's progress.
+  No progress for the whole stall window is a stall.
+  - The model server is any process whose `ps` command line matches
+    `GPU_JOBS_MODEL_PROCESS`, a regular expression; the default matches
+    `ollama runner` and `ollama serve`. Tests point it at a fake.
+  - The window is the manifest's `stall.minutes`, else `GPU_JOBS_STALL_MINUTES`,
+    else 120 minutes. `stall.action` is `warn` (the default) or `kill`.
+  - A stall writes `<id> stalled: no log output, job CPU or model-server CPU for
+    <N> min; …` to the runner's log, where watchers grep for `stalled`. It also
+    adds a note and `stalledSince` to the running record, and `status` and `list`
+    show it. `status` shows how long each running job's log has been quiet.
+    Progress after a warning clears `stalledSince` and adds a note.
+  - `kill` cancels the job the way `cancel` does: a cancel marker, then SIGTERM to
+    its process group. The job fails with the stall as its reason and is never
+    requeued, even if it is `idempotent`. Anything left in the group a poll later
+    gets SIGKILL.
+  - Polls more than four intervals plus a minute apart (the Mac slept, or the
+    runner was stopped) do not add quiet time. A job adopted from an earlier runner
+    is watched from adoption.
+  - Why 120 minutes. On December 6, 21 job logs and 7 closed-loop ingest logs were
+    measured. Working jobs left their logs quiet for up to about 62 minutes (harnesses
+    that print once per run or chapter), and one model call took up to 14 minutes.
+    Where it could be checked, the model server stayed busy: in the 6 job runs the
+    private model-audit archive covers, no stretch without a local model call in
+    flight exceeded 1.6 minutes, and in the ingest logs none exceeded 0.2 minutes.
+    The other job runs have no model-call record to check. A job waiting on
+    a model call used 0.08% of a core and `ollama serve` at most 0.2%; a generating
+    `ollama runner` used 4.7% to 61%. So the window is about twice the longest quiet
+    log even if the model server were missed.
+  - Not seen: CPU the job causes elsewhere, such as Postgres or a remote (Gateway)
+    model. A job that waits only on those, printing nothing for the whole window,
+    is reported. A job that spins on CPU is not a stall. Another client keeping the
+    model server busy hides a stalled job.
 - **No deadlock by construction.** The runner never holds the lock; it waits only
   before a job's `lockf` exists.
   - A harness that takes the lock itself would wait forever behind its own job.
