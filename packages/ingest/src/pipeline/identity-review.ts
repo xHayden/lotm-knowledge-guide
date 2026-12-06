@@ -18,7 +18,7 @@ import {
   reviewIdentityBatchedWindows,
 } from "./identity-batched-windows";
 import { BATCHED_INPUT_FORMAT, BATCHED_PROMPT_VERSION } from "./identity-batched-core";
-import { identityPairReviewEnabled, reviewIdentityPairs } from "./identity-pair-review";
+import { identityHeadingCollisionReviewEnabled, reviewHeadingCollisions } from "./identity-heading-collision";
 import { buildObjectNamingRequest, identityNamingChapterPrefix, identityObjectNamingEnabled, materializeReviewedObjectNames, reviewObjectNaming, reviewObjectNamingAdmission, reviewObjectNamingHeading, type ReviewedObjectNaming } from "./identity-review-naming";
 import {
   resolvedDesignationKindSchema,
@@ -1314,14 +1314,13 @@ export async function reviewChapterAssignments(input: {
   let namingComponents = identityObjectNamingEnabled(input.config)
     ? assignmentPartitionComponents(items, review.decisions, priorObjectReviewHandle, undefined, true) : [];
   let namingDecisions = await nameComponents(namingComponents.filter(isNamed), namingComponents);
-  // IDENTITY_HEADING_COLLISION_REVIEW and IDENTITY_MEANING_REFERENCE_REVIEW:
-  // equal headings, or a window meaning containing another entity's name,
-  // select pairs for the window model; its same verdicts re-assemble the
-  // partition, and only the components that changed are named again.
+  // IDENTITY_HEADING_COLLISION_REVIEW: equal headings select pairs for the
+  // window model; its same verdicts re-assemble the partition, and only the
+  // components that changed are named again.
   let collisionCacheHit = true;
-  if (batchedWindows && identityObjectNamingEnabled(input.config) && identityPairReviewEnabled(input.config)) {
+  if (batchedWindows && identityObjectNamingEnabled(input.config) && identityHeadingCollisionReviewEnabled(input.config)) {
     if (componentKindReviewEnabled) throw new Error("IDENTITY_HEADING_COLLISION_REQUIRES_KIND_REVIEW_OFF");
-    const collision = await reviewIdentityPairs({
+    const collision = await reviewHeadingCollisions({
       config: input.config, chapter: input.chapter, blocks: input.blocks, items, toolTrace,
       components: namingComponents, naming: namingDecisions,
     });

@@ -27,6 +27,17 @@ describe("ingestion chat provider configuration", () => {
     expect(() => parseIngestionConfig({ ...requiredEnvironment, IDENTITY_REVIEW_RECONSIDERATION: "disabled" })).toThrow();
   });
 
+  it("accepts the meaning-reference review only on top of the heading-collision review", () => {
+    expect(parseIngestionConfig(requiredEnvironment).IDENTITY_MEANING_REFERENCE_REVIEW).toBeUndefined();
+    expect(parseIngestionConfig({ ...requiredEnvironment, IDENTITY_MEANING_REFERENCE_REVIEW: "0" }).IDENTITY_MEANING_REFERENCE_REVIEW).toBe("0");
+    expect(parseIngestionConfig({ ...requiredEnvironment, IDENTITY_HEADING_COLLISION_REVIEW: "1", IDENTITY_MEANING_REFERENCE_REVIEW: "1" })
+      .IDENTITY_MEANING_REFERENCE_REVIEW).toBe("1");
+    expect(() => parseIngestionConfig({ ...requiredEnvironment, IDENTITY_MEANING_REFERENCE_REVIEW: "1" }))
+      .toThrow(/IDENTITY_MEANING_REFERENCE_REQUIRES_HEADING_COLLISION/);
+    expect(() => parseIngestionConfig({ ...requiredEnvironment, IDENTITY_HEADING_COLLISION_REVIEW: "0", IDENTITY_MEANING_REFERENCE_REVIEW: "1" }))
+      .toThrow(/IDENTITY_MEANING_REFERENCE_REQUIRES_HEADING_COLLISION/);
+  });
+
   it("retains explicit rollback for self-relationship observation routing", () => {
     expect(parseIngestionConfig(requiredEnvironment).SELF_RELATIONSHIP_AS_OBSERVATION).toBeUndefined();
     expect(parseIngestionConfig({ ...requiredEnvironment, SELF_RELATIONSHIP_AS_OBSERVATION: "0" }).SELF_RELATIONSHIP_AS_OBSERVATION).toBe("0");

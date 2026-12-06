@@ -104,11 +104,12 @@ const environmentSchema = z.object({
   // (or a new entity named like a prior it retrieved); only its same verdict
   // joins them (identity-heading-collision.ts). Requires COMPONENT_KIND_REVIEW=0.
   IDENTITY_HEADING_COLLISION_REVIEW: z.enum(["0", "1"]).optional(),
-  // Inside batched mode, experimental, default off: after naming, ask the
-  // window model about each new entity whose own window meaning contains
-  // another entity's name (exact whole tokens, compatible kind, no window row);
-  // only its same verdict joins them, and the meaning is not shown
-  // (identity-meaning-reference.ts). Requires COMPONENT_KIND_REVIEW=0.
+  // Inside batched mode, experimental, default off: after the heading-collision
+  // review, ask the window model about each new entity whose own window meaning
+  // contains another entity's name (exact whole tokens, compatible kind, no
+  // window row); only its same verdict joins them, and the meaning is not shown
+  // (identity-meaning-reference.ts). Requires IDENTITY_HEADING_COLLISION_REVIEW=1
+  // (and so COMPONENT_KIND_REVIEW=0).
   IDENTITY_MEANING_REFERENCE_REVIEW: z.enum(["0", "1"]).optional(),
   // Inside batched mode: the window request shape. "full" (default) keeps the
   // growing conversation; "decided" sends each window as one turn with a
@@ -451,6 +452,13 @@ const environmentSchema = z.object({
       runtimeDefaults.embeddingDimensions as typeof readerEmbeddingDimensions,
     ),
 }).superRefine((environment, context) => {
+  if (environment.IDENTITY_MEANING_REFERENCE_REVIEW === "1" && environment.IDENTITY_HEADING_COLLISION_REVIEW !== "1") {
+    context.addIssue({
+      code: "custom",
+      path: ["IDENTITY_MEANING_REFERENCE_REVIEW"],
+      message: "IDENTITY_MEANING_REFERENCE_REQUIRES_HEADING_COLLISION: IDENTITY_MEANING_REFERENCE_REVIEW=1 runs after the heading-collision review and requires IDENTITY_HEADING_COLLISION_REVIEW=1.",
+    });
+  }
   if (
     environment.LLM_CHAT_PROVIDER === "vercel-ai-gateway" &&
     !environment.AI_GATEWAY_API_KEY

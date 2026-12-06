@@ -570,3 +570,26 @@ measuring. None is validated against the model yet; their replays are queued
 - **Status.** Prototype only. A labeled battery and controls are in the
   ignored `.data/replay-fixtures/meaning-reference-20261206/`. The next step
   is a three-repeat replay, dev chapters first, with the combined HC+MR flags.
+
+## December 5, evening: independent review of the meaning router (exp/meaning-router, offline only)
+
+- **Found.** Two blockers in `b26b245`:
+  - Verdicts chained. "younger sister" judged the same as Klein and as a
+    Melissa page would have merged Klein and Melissa. A description judged the
+    same as two pages that HC had called different would have merged those
+    pages.
+  - MR selected on the pre-HC partition but applied after HC.
+- **Fixed.** Verdict application is now shared by both routers
+  (`identity-pair-judgment.ts`). A routed entity joins one target that does
+  not itself move. Several targets, a moving target, two priors, or a
+  window/pair-review `different` inside the group refuses the whole group,
+  with a recorded reason. Different verdicts constrain later routers. MR now
+  selects on the post-HC entities and requires the HC flag, which keeps
+  `identity-review.ts` and the flag-off cache keys byte-identical to `12b7091`.
+- **Trade-off.** f6 "The Fool" retrieves three duplicate Zhou priors. A same
+  verdict to more than one is now `several_targets` and joins nothing; before,
+  the first row won. The conflict is recorded in the trace, not routed.
+- **Tests.** An exhaustive property test over 3^6 verdict combinations, and
+  35 mutants (the reviewer's list plus new ones), all killed.
+- **Status.** Unchanged: prototype only. The preregistered three-repeat
+  battery is prepared and waits for the GPU.
