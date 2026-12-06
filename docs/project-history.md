@@ -1082,3 +1082,23 @@ built. `node:sqlite` is still experimental; packs stay readable with the
 `sqlite3` and `zstd` tools. Private tools under `.data/` that open `blobs/` or
 `sessions/` directly must move to the accessor before they read a packed
 session.
+
+*Review fixes, same day.* An independent review found two ways to lose a
+shared blob's only copy. Locks were per session, but blob dedupe and pack
+retirement act on the whole archive. In one race, a pack of session B removed
+the loose copy that session A's unverified pack still relied on, and A's
+failed verification then retired that pack. In the other, a pack removed a
+shared blob between an unpack's verification and its retirement of the pack
+holding it. Pack, unpack, reindex and the seal now share one archive lock, an
+OS lock that the kernel frees when its holder dies, so there is no stale-lock
+takeover to race. The seal skips when the lock is busy. A failed verification
+now retires its pack only while every object is still loose. A lost catalog
+used to be recreated empty, so other sessions' packs vanished from listings
+without an error. Now every operation reconciles the catalog with all pack
+files first, and readers probe packs the catalog does not list. Regression
+tests for both races and both catalog cases fail at `c6a7f97` and pass now.
+With the lock disabled, the two race tests fail again: one loses the blob, the
+other is no longer refused. `engines` now requires Node 22.15, the first release
+with zstd in `node:zlib`. Memo response blobs are trail `response.raw` blobs,
+so `readAuditBlob` must delegate to `readTrailBlob` before or with the memo
+merge.

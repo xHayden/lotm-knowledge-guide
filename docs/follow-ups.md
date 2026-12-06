@@ -166,6 +166,14 @@ under `.data/replay-fixtures/`. Until they move, restore a sealed session with
 `--unpack` before running them, or run its ingestion with `TRAIL_PACK=0`.
 *Done when:* each tool reads through `openTrailStore` or `readTrailBlob`.
 
+**The model-call memo must read sealed blobs.** `agent/request-memo` reads
+response blobs through `readAuditBlob(hash, directory)` in `audit.ts`, which
+opens `blobs/<hash>` directly. Memo response blobs are trail `response.raw`
+blobs, so a seal packs them, and the memo would miss every sealed chapter and
+pay for those calls again. Merge the two branches together, or make
+`readAuditBlob` delegate first. *Done when:* `readAuditBlob` returns
+`readTrailBlob(hash, directory)` and the memo's tests pass on a sealed archive.
+
 ## Pre-existing, not introduced here
 
 **Migration `20260726035210_backfill_claim_publications` has no snapshot.** A

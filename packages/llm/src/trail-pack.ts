@@ -15,11 +15,14 @@
  * only by that writer itself (its committed chapters) or after it has exited.
  * Legacy sessions without a writer identity need a run pid file that matches
  * the session start; otherwise packing refuses.
+ *
+ * Blob dedupe and pack retirement act on objects that several sessions share,
+ * so every pack, unpack, reindex and seal holds one archive-wide lock.
  */
 import { randomUUID } from "node:crypto";
 import {
   chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync,
-  renameSync, rmdirSync, statSync, unlinkSync, writeFileSync,
+  renameSync, rmdirSync, statSync, unlinkSync,
 } from "node:fs";
 import { chmod, open, readFile, rename, unlink, utimes } from "node:fs/promises";
 import { join } from "node:path";
@@ -38,7 +41,11 @@ export const trailPackLevel = 3;
 const hexHash = /^[0-9a-f]{64}$/;
 const sessionName = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-export type TrailPackAuthority = { kind: "writer_self" } | { kind: "finished"; writerPidFile?: string };
+/**
+ * `sameHost`: the operator asserts that a session recorded under another host hash was
+ * written on this machine (macOS renames hosts with the network); its pid is still checked.
+ */
+export type TrailPackAuthority = { kind: "writer_self" } | { kind: "finished"; writerPidFile?: string; sameHost?: boolean };
 export type TrailPackStep = "selected" | "pack_written" | "pack_synced" | "pack_renamed" | "catalog_registered"
   | "verified" | "loose_removing" | "loose_removed";
 export type TrailUnpackStep = "restored" | "restore_verified" | "pack_retired" | "catalog_unregistered";
@@ -57,6 +64,8 @@ export type TrailPackReport = {
   alreadyPacked: number;
   removedLoose: number;
   conflicts: string[];
+  /** Pack files the catalog could not index; they stay on disk and are reported, never removed. */
+  unreadablePacks: string[];
   milliseconds: { select: number; write: number; verify: number; remove: number; total: number };
 };
 
@@ -97,7 +106,7 @@ function looseStat(directory: string, path: string): LooseObject | null {
  * `unknown` always means "refuse": another host, an unreadable manifest, or a
  * legacy session whose pid file is absent or does not match the session.
  */
-export function trailWriterState(directory: string, sessionId: string, options: { writerPidFile?: string; now?: number } = {}): TrailWriterState {
+export function trailWriterState(directory: string, sessionId: string, options: { writerPidFile?: string; now?: number; sameHost?: boolean } = {}): TrailWriterState {
   const store = openTrailStore(directory);
   let manifest: { startedAt?: unknown; writer?: { pid?: unknown; host?: unknown } };
   try {
@@ -108,11 +117,13 @@ export function trailWriterState(directory: string, sessionId: string, options: 
   const writer = manifest.writer;
   const self = auditWriterIdentity();
   if (writer && typeof writer.pid === "number" && Number.isSafeInteger(writer.pid) && writer.pid > 0 && typeof writer.host === "string") {
-    if (writer.host !== self.host) return { state: "unknown", reason: "writer_on_another_host" };
-    if (writer.pid === self.pid) return { state: "self", reason: "writer_is_this_process", evidence: { kind: "writer_self", pid: writer.pid } };
+    const hostAssumed = writer.host !== self.host;
+    if (hostAssumed && !options.sameHost) return { state: "unknown", reason: "writer_on_another_host" };
+    if (writer.pid === self.pid && !hostAssumed) return { state: "self", reason: "writer_is_this_process", evidence: { kind: "writer_self", pid: writer.pid } };
     return processRunning(writer.pid)
       ? { state: "running", reason: "writer_process_running" }
-      : { state: "exited", reason: "writer_process_exited", evidence: { kind: "recorded_writer_exited", pid: writer.pid } };
+      : { state: "exited", reason: "writer_process_exited",
+        evidence: { kind: "recorded_writer_exited", pid: writer.pid, ...(hostAssumed ? { recordedHost: writer.host, sameHostAsserted: true } : {}) } };
   }
   if (!options.writerPidFile) return { state: "unknown", reason: "legacy_session_without_writer_identity" };
   let text: string; let pidFileMtime: number;
@@ -136,22 +147,54 @@ export function trailWriterState(directory: string, sessionId: string, options: 
     evidence: { kind: "legacy_writer_pid_file", pid, pidFile: options.writerPidFile, pidFileMtime: new Date(pidFileMtime).toISOString() } };
 }
 
-function openCatalogWriter(directory: string) {
+export const trailLockName = "archive.lock";
+
+/**
+ * Take the archive-wide lock, or throw TRAIL_PACK_BUSY at once; never wait. Pack,
+ * unpack, reindex and the in-process seal all hold it, because blob dedupe and pack
+ * retirement act on objects that several sessions share: under per-session locks, two
+ * operations on different sessions could each delete the other's only copy of a blob.
+ *
+ * It is an OS file lock: SQLite's exclusive transaction on packs/archive.lock. The
+ * kernel releases it however its holder exits, so there is no stale lock to detect or
+ * steal, and no window in which two takers both win. Nothing may open that file except
+ * through this function: closing any other descriptor of it would drop a POSIX lock.
+ */
+function lockTrailArchive(directory: string): () => void {
   const packs = join(directory, "packs");
   mkdirSync(packs, { recursive: true, mode: 0o700 });
-  const path = join(packs, trailCatalogName);
-  const created = !existsSync(path);
+  const path = join(packs, trailLockName);
   const { DatabaseSync } = trailSqlite();
-  const db = new DatabaseSync(path);
+  const lock = new DatabaseSync(path);
+  try {
+    lock.exec("PRAGMA busy_timeout = 0; PRAGMA journal_mode = OFF; BEGIN EXCLUSIVE");
+  } catch (error) {
+    lock.close();
+    const code = (error as { errcode?: number }).errcode;
+    if (code === 5 || code === 6) throw new Error("TRAIL_PACK_BUSY"); // SQLITE_BUSY, SQLITE_LOCKED
+    throw error;
+  }
+  chmodSync(path, 0o600);
+  return () => { try { lock.exec("ROLLBACK"); } finally { lock.close(); } };
+}
+
+async function withTrailArchiveLock<T>(directory: string, run: () => Promise<T>): Promise<T> {
+  const release = lockTrailArchive(directory);
+  try { return await run(); } finally { release(); }
+}
+
+/** Catalog schema version (`PRAGMA user_version`). Any other version is rebuilt from the packs. */
+const catalogVersion = 1;
+
+function catalogSchema(db: DatabaseSync) {
   db.exec("PRAGMA busy_timeout = 10000");
   // AUTOINCREMENT: a retired pack's id is never reused, so a reader's cached handle cannot alias a new pack.
+  // stored_bytes and mtime_ms identify the file a row describes; packs are immutable after their rename.
   db.exec(`CREATE TABLE IF NOT EXISTS packs(id INTEGER PRIMARY KEY AUTOINCREMENT, file TEXT NOT NULL UNIQUE, session TEXT NOT NULL,
       chapter INTEGER, part INTEGER NOT NULL, objects INTEGER NOT NULL, raw_bytes INTEGER NOT NULL,
-      stored_bytes INTEGER NOT NULL, created_at TEXT NOT NULL);
+      stored_bytes INTEGER NOT NULL, mtime_ms INTEGER NOT NULL, created_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS packs_by_session ON packs(session, chapter, part);
     CREATE TABLE IF NOT EXISTS routes(key INTEGER NOT NULL, pack INTEGER NOT NULL, PRIMARY KEY(key, pack)) WITHOUT ROWID;`);
-  if (created) chmodSync(path, 0o600);
-  return db;
 }
 
 function transaction<T>(db: DatabaseSync, run: () => T): T {
@@ -159,70 +202,154 @@ function transaction<T>(db: DatabaseSync, run: () => T): T {
   try { const result = run(); db.exec("COMMIT"); return result; } catch (error) { db.exec("ROLLBACK"); throw error; }
 }
 
-/** Register a pack file from its own index; adoption, fresh packs and reindex share this. */
-function registerPack(catalog: DatabaseSync, directory: string, file: string) {
+type PackIdentity = { size: number; mtimeMs: number };
+
+function packIdentity(path: string): PackIdentity {
+  const stat = statSync(path);
+  return { size: stat.size, mtimeMs: Math.round(stat.mtimeMs) };
+}
+
+/** Every pack file on disk (catalog file name -> identity). Temporaries start with "." and are not packs. */
+function packFiles(directory: string) {
+  const files = new Map<string, PackIdentity>();
+  for (const session of children(join(directory, "packs"))) {
+    if (!sessionName.test(session)) continue;
+    for (const name of children(join(directory, "packs", session))) {
+      if (name.startsWith(".") || !name.endsWith(trailPackExtension)) continue;
+      files.set(`${session}/${name}`, packIdentity(join(directory, "packs", session, name)));
+    }
+  }
+  return files;
+}
+
+/** Under the archive lock no operation is in flight, so every temporary belongs to a dead one. */
+function sweepTemporaries(directory: string) {
+  const packs = join(directory, "packs");
+  for (const name of children(packs)) if (/^\..+\.tmp(-journal)?$/.test(name)) unlinkSync(join(packs, name)); // Catalog rebuilds.
+  for (const session of children(packs)) {
+    if (!sessionName.test(session)) continue;
+    // Unwritten packs, and packs an unpack retired after verifying every restored file.
+    for (const name of children(join(packs, session))) if (name.startsWith(".") && name.endsWith(".tmp")) unlinkSync(join(packs, session, name));
+  }
+}
+
+type PackIndex = { session: string; chapter: number | null; part: number; createdAt: string; keys: Uint8Array[]; rawBytes: number; identity: PackIdentity };
+
+/** A pack's own description. Throws for a file that is not a readable pack. */
+function readPackIndex(directory: string, file: string): PackIndex {
   const path = join(directory, "packs", file);
+  const identity = packIdentity(path);
   const { DatabaseSync } = trailSqlite();
   const pack = new DatabaseSync(path, { readOnly: true });
-  let meta: Record<string, string>; let keys: Uint8Array[]; let rawBytes: number;
   try {
-    meta = Object.fromEntries(pack.prepare("SELECT key, value FROM meta").all().map((row) => [String(row.key), String(row.value)]));
+    const meta = Object.fromEntries(pack.prepare("SELECT key, value FROM meta").all().map((row) => [String(row.key), String(row.value)]));
     if (meta.format !== trailPackFormat || !sessionName.test(meta.session ?? "")) throw new Error("TRAIL_PACK_FORMAT_UNKNOWN");
-    keys = pack.prepare("SELECT key FROM objects").all().map((row) => row.key as Uint8Array);
-    rawBytes = Number(pack.prepare("SELECT coalesce(sum(size), 0) AS bytes FROM objects").get()!.bytes);
+    const keys = pack.prepare("SELECT key FROM objects").all().map((row) => row.key as Uint8Array);
+    const rawBytes = Number(pack.prepare("SELECT coalesce(sum(size), 0) AS bytes FROM objects").get()!.bytes);
+    return { session: meta.session!, chapter: meta.chapter === "" ? null : Number(meta.chapter), part: Number(meta.part),
+      createdAt: meta.created_at!, keys, rawBytes, identity };
   } finally { pack.close(); }
-  const chapter = meta.chapter === "" ? null : Number(meta.chapter);
+}
+
+/** Register a pack from its own index; fresh packs, reconciliation and rebuilds share this. */
+function registerPack(catalog: DatabaseSync, directory: string, file: string, index = readPackIndex(directory, file)) {
   return transaction(catalog, () => {
-    const existing = catalog.prepare("SELECT id FROM packs WHERE file = ?").get(file);
-    const id = existing ? Number(existing.id) : Number(catalog.prepare(
-      "INSERT INTO packs(file, session, chapter, part, objects, raw_bytes, stored_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(file, meta.session!, chapter, Number(meta.part), keys.length, rawBytes, statSync(path).size, meta.created_at!).lastInsertRowid);
+    const id = Number(catalog.prepare(
+      "INSERT INTO packs(file, session, chapter, part, objects, raw_bytes, stored_bytes, mtime_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(file, index.session, index.chapter, index.part, index.keys.length, index.rawBytes, index.identity.size, index.identity.mtimeMs, index.createdAt).lastInsertRowid);
     const route = catalog.prepare("INSERT OR IGNORE INTO routes(key, pack) VALUES (?, ?)");
-    for (const key of keys) route.run(trailRouteKey(trailObjectPath(key, meta.session!)), id);
-    return { id, session: meta.session!, chapter, part: Number(meta.part), objects: keys.length, rawBytes, storedBytes: statSync(path).size };
+    for (const key of index.keys) route.run(trailRouteKey(trailObjectPath(key, index.session)), id);
+    return { id, objects: index.keys.length, rawBytes: index.rawBytes, storedBytes: index.identity.size };
   });
 }
 
 function unregisterPack(catalog: DatabaseSync, id: number, keys: number[] | null) {
   transaction(catalog, () => {
     if (keys) { const drop = catalog.prepare("DELETE FROM routes WHERE key = ? AND pack = ?"); for (const key of keys) drop.run(key, id); }
-    else catalog.prepare("DELETE FROM routes WHERE pack = ?").run(id); // The file is gone; a full scan is rare and acceptable.
+    else catalog.prepare("DELETE FROM routes WHERE pack = ?").run(id); // The file is gone or replaced; a full scan is rare and acceptable.
     catalog.prepare("DELETE FROM packs WHERE id = ?").run(id);
   });
 }
 
-/** Under the session lock: remove temporaries and reconcile the catalog with the session's pack files. */
-function reconcileSession(catalog: DatabaseSync, directory: string, sessionId: string) {
-  const folder = join(directory, "packs", sessionId);
-  for (const name of children(folder)) if (name.startsWith(".") && name.endsWith(".tmp")) unlinkSync(join(folder, name));
-  const registered = new Map(catalog.prepare("SELECT id, file FROM packs WHERE session = ?").all(sessionId).map((row) => [String(row.file), Number(row.id)]));
-  for (const name of children(folder)) {
-    const file = `${sessionId}/${name}`;
-    if (name.endsWith(trailPackExtension) && !registered.has(file)) registerPack(catalog, directory, file);
+/**
+ * Build a complete catalog from every readable pack in a private file, then rename it
+ * into place: readers see the old catalog or the complete new one, never a partial one.
+ */
+function rebuildCatalog(directory: string, unreadable: string[]) {
+  const packs = join(directory, "packs");
+  const temporary = join(packs, `.${trailCatalogName}.${randomUUID()}.tmp`);
+  const { DatabaseSync } = trailSqlite();
+  let registered = 0;
+  try {
+    const db = new DatabaseSync(temporary);
+    try {
+      catalogSchema(db);
+      for (const file of packFiles(directory).keys()) {
+        let index: PackIndex;
+        try { index = readPackIndex(directory, file); } catch { unreadable.push(file); continue; }
+        registerPack(db, directory, file, index);
+        registered += 1;
+      }
+      db.exec(`PRAGMA user_version = ${catalogVersion}`);
+    } finally { db.close(); }
+    chmodSync(temporary, 0o600);
+    fsyncPath(temporary);
+    // A journal left by a writer that died on the old catalog would be replayed onto the new one.
+    for (const suffix of ["-journal", "-wal", "-shm"]) {
+      try { unlinkSync(join(packs, `${trailCatalogName}${suffix}`)); } catch (error) { if (!missing(error)) throw error; }
+    }
+    renameSync(temporary, join(packs, trailCatalogName));
+    fsyncPath(packs);
+  } catch (error) {
+    try { unlinkSync(temporary); } catch { /* Never created, or swept later. */ }
+    throw error;
   }
-  for (const [file, id] of registered) if (!existsSync(join(directory, "packs", file))) unregisterPack(catalog, id, null);
+  return registered;
 }
 
-async function withSessionLock<T>(directory: string, sessionId: string, run: () => Promise<T>): Promise<T> {
-  const folder = join(directory, "packs", sessionId);
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const lock = join(folder, ".lock");
-  const holder = JSON.stringify(auditWriterIdentity());
-  for (let attempt = 0; ; attempt += 1) {
+/**
+ * Open the catalog under the archive lock and make it describe exactly the pack files on
+ * disk before any decision relies on it. A missing, damaged or older-version catalog is
+ * rebuilt from every pack. An existing one (perhaps restored from an older backup) gains
+ * the packs it does not list, re-registers a file replaced under a listed name, and drops
+ * rows whose file is gone. Unreadable packs are reported, never removed.
+ */
+function openCatalogWriter(directory: string, unreadable: string[]) {
+  const packs = join(directory, "packs");
+  mkdirSync(packs, { recursive: true, mode: 0o700 });
+  sweepTemporaries(directory);
+  const path = join(packs, trailCatalogName);
+  const { DatabaseSync } = trailSqlite();
+  let current = false;
+  if (existsSync(path)) {
     try {
-      const fd = openSync(lock, "wx", 0o600);
-      try { writeFileSync(fd, holder); fsyncSync(fd); } finally { closeSync(fd); }
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt > 0) throw new Error("TRAIL_PACK_BUSY");
-      let previous: { pid?: number; host?: string } = {};
-      try { previous = JSON.parse(readFileSync(lock, "utf8")); } catch { /* A torn lock is stale only if its writer is gone; unknown means busy. */ }
-      const stale = previous.host === auditWriterIdentity().host && typeof previous.pid === "number" && !processRunning(previous.pid);
-      if (!stale) throw new Error("TRAIL_PACK_BUSY");
-      unlinkSync(lock);
-    }
+      // Writable, so SQLite rolls back a transaction a dead writer left in the catalog's journal.
+      const probe = new DatabaseSync(path);
+      try { current = Number(probe.prepare("PRAGMA user_version").get()!.user_version) === catalogVersion; } finally { probe.close(); }
+    } catch { current = false; } // Derived and unreadable: rebuilt from the packs.
   }
-  try { return await run(); } finally { try { unlinkSync(lock); } catch { /* Already gone. */ } }
+  if (!current) rebuildCatalog(directory, unreadable);
+  const catalog = new DatabaseSync(path);
+  try {
+    catalogSchema(catalog);
+    if (current) {
+      const onDisk = packFiles(directory);
+      const listed = new Set<string>();
+      for (const row of catalog.prepare("SELECT id, file, stored_bytes, mtime_ms FROM packs").all()) {
+        const file = String(row.file);
+        const disk = onDisk.get(file);
+        if (disk && disk.size === Number(row.stored_bytes) && disk.mtimeMs === Number(row.mtime_ms)) listed.add(file);
+        else unregisterPack(catalog, Number(row.id), null);
+      }
+      for (const file of onDisk.keys()) {
+        if (listed.has(file)) continue;
+        let index: PackIndex;
+        try { index = readPackIndex(directory, file); } catch { unreadable.push(file); continue; }
+        registerPack(catalog, directory, file, index);
+      }
+    }
+  } catch (error) { catalog.close(); throw error; }
+  return catalog;
 }
 
 /** Mechanical blob links, exactly those the writer creates: payload, response raw, manifest code refs. */
@@ -281,11 +408,32 @@ function unitPaths(store: ReturnType<typeof openTrailStore>, sessionId: string, 
   return paths;
 }
 
+/** Write, fsync and rename one pack. Returns its file and the SHA-256 of every object as it was read. */
 async function writePack(directory: string, sessionId: string, unit: Unit, part: number, objects: LooseObject[],
   evidence: Record<string, unknown>, hooks: TrailPackHooks | undefined) {
   const folder = join(directory, "packs", sessionId);
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
   const name = `${unit.name}.${part}${trailPackExtension}`;
   const temporary = join(folder, `.${name}.${randomUUID()}.tmp`);
+  const digests = new Map<string, Buffer>();
+  try {
+    await writePackFile(directory, sessionId, unit, part, objects, evidence, temporary, digests);
+    await hooks?.step?.("pack_written");
+    chmodSync(temporary, 0o600);
+    fsyncPath(temporary);
+    await hooks?.step?.("pack_synced");
+  } catch (error) {
+    try { unlinkSync(temporary); } catch { /* Never created. */ }
+    throw error;
+  }
+  renameSync(temporary, join(folder, name));
+  fsyncPath(folder);
+  await hooks?.step?.("pack_renamed");
+  return { file: `${sessionId}/${name}`, digests };
+}
+
+async function writePackFile(directory: string, sessionId: string, unit: Unit, part: number, objects: LooseObject[],
+  evidence: Record<string, unknown>, temporary: string, digests: Map<string, Buffer>) {
   const { DatabaseSync } = trailSqlite();
   const db = new DatabaseSync(temporary);
   try {
@@ -316,6 +464,7 @@ async function writePack(directory: string, sessionId: string, unit: Unit, part:
       if (bytes.length >= trailPackBlockBytes) await flush(); // A large object gets its own block.
       const key = trailObjectKey(object.path, sessionId);
       const sha256 = trailSha256(bytes);
+      digests.set(object.path, sha256);
       // A blob's key is its SHA-256; store a digest only when the loose bytes do not match their name.
       index.push([key, blockId, blockSize, bytes.length, key.length === 32 && sha256.equals(key) ? null : sha256, object.mode, object.mtimeMs]);
       block.push(bytes); blockSize += bytes.length;
@@ -326,14 +475,10 @@ async function writePack(directory: string, sessionId: string, unit: Unit, part:
     for (const row of index.sort((left, right) => Buffer.compare(left[0], right[0]))) insertObject.run(...row);
     db.exec("COMMIT");
   } finally { db.close(); }
-  await hooks?.step?.("pack_written");
-  chmodSync(temporary, 0o600);
-  fsyncPath(temporary);
-  await hooks?.step?.("pack_synced");
-  renameSync(temporary, join(folder, name));
-  fsyncPath(folder);
-  await hooks?.step?.("pack_renamed");
-  return `${sessionId}/${name}`;
+}
+
+function looseMatches(directory: string, path: string, digest: Buffer) {
+  try { return trailSha256(readFileSync(join(directory, path))).equals(digest); } catch { return false; }
 }
 
 function nextPart(directory: string, sessionId: string, unitName: string) {
@@ -360,7 +505,8 @@ export async function packTrailSession(input: {
   if (!sessionName.test(sessionId)) throw new Error("TRAIL_SESSION_ID_INVALID");
   if (input.chapter !== undefined && input.throughChapter !== undefined) throw new Error("TRAIL_PACK_SELECTION_INVALID");
   const whole = input.chapter === undefined && input.throughChapter === undefined;
-  const writer = trailWriterState(directory, sessionId, input.authority.kind === "finished" ? { writerPidFile: input.authority.writerPidFile } : {});
+  const writer = trailWriterState(directory, sessionId, input.authority.kind === "finished"
+    ? { writerPidFile: input.authority.writerPidFile, sameHost: input.authority.sameHost } : {});
   if (input.authority.kind === "writer_self") {
     if (whole || writer.state !== "self" || auditSessionLocation().sessionId !== sessionId) throw new Error("TRAIL_PACK_NOT_SESSION_WRITER");
   } else if (writer.state !== "exited") {
@@ -368,11 +514,10 @@ export async function packTrailSession(input: {
   }
   const evidence = { ...writer.evidence, reason: writer.reason };
   const report: TrailPackReport = { sessionId, evidence, packs: [], alreadyPacked: 0, removedLoose: 0, conflicts: [],
-    milliseconds: { select: 0, write: 0, verify: 0, remove: 0, total: 0 } };
-  const catalog = openCatalogWriter(directory);
-  try {
-    await withSessionLock(directory, sessionId, async () => {
-      reconcileSession(catalog, directory, sessionId);
+    unreadablePacks: [], milliseconds: { select: 0, write: 0, verify: 0, remove: 0, total: 0 } };
+  await withTrailArchiveLock(directory, async () => {
+    const catalog = openCatalogWriter(directory, report.unreadablePacks);
+    try {
       let clock = performance.now();
       const records = looseRecords(directory, sessionId);
       const units = new Map<string, Unit>();
@@ -412,31 +557,35 @@ export async function packTrailSession(input: {
         report.milliseconds.select += performance.now() - clock;
         if (!added.length && !already.length) continue;
         clock = performance.now();
-        let written: { id: number; file: string } | null = null;
+        let written: { id: number; file: string; digests: Map<string, Buffer> } | null = null;
         if (added.length) {
           const part = nextPart(directory, sessionId, unit.name);
-          const file = await writePack(directory, sessionId, unit, part, added, evidence, hooks);
+          const { file, digests } = await writePack(directory, sessionId, unit, part, added, evidence, hooks);
           const registered = registerPack(catalog, directory, file);
-          written = { id: registered.id, file };
+          written = { id: registered.id, file, digests };
           report.packs.push({ file, chapter: unit.chapter, part, objects: registered.objects, rawBytes: registered.rawBytes, storedBytes: registered.storedBytes });
           await hooks?.step?.("catalog_registered");
         }
         report.milliseconds.write += performance.now() - clock;
         clock = performance.now();
-        // Verify before delete: every object must read back through the catalog, from a fresh
-        // reader, with the SHA-256 of the loose file as it is on disk now. This is the only gate.
+        // Verify before delete: every object must read back from a fresh reader (catalog routes,
+        // then unlisted packs) with the SHA-256 of the loose file as it is on disk now. This is
+        // the only gate; a loose file that vanished meanwhile fails it.
         const verifier = openTrailStore(directory);
         try {
           for (const object of [...added, ...already]) {
             let packed: Buffer | null = null;
             try { packed = verifier.readPacked(object.path); } catch { packed = null; }
-            const loose = readFileSync(join(directory, object.path));
-            if (!packed || !trailSha256(packed).equals(trailSha256(loose))) throw new Error("TRAIL_PACK_VERIFY_FAILED");
+            let loose: Buffer | null = null;
+            try { loose = readFileSync(join(directory, object.path)); } catch (error) { if (!missing(error)) throw error; }
+            if (!packed || !loose || !trailSha256(packed).equals(trailSha256(loose))) throw new Error("TRAIL_PACK_VERIFY_FAILED");
           }
         } catch (error) {
-          // Nothing of this unit was removed, so the pack that failed is redundant: retire it.
-          if (written) {
-            unregisterPack(catalog, written.id, null);
+          // Nothing of this unit was removed. The failed pack is retired only while every object
+          // it holds is still loose with the bytes it was written from; otherwise it may be the
+          // last copy of something, so it stays registered and a rerun converges.
+          if (written && [...written.digests].every(([path, digest]) => looseMatches(directory, path, digest))) {
+            unregisterPack(catalog, written.id, [...written.digests.keys()].map(trailRouteKey));
             try { unlinkSync(join(directory, "packs", written.file)); } catch { /* Reconcile drops it later. */ }
             report.packs.pop();
           }
@@ -464,8 +613,8 @@ export async function packTrailSession(input: {
           try { rmdirSync(folder); } catch (error) { if (!missing(error) && (error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error; }
         }
       }
-    });
-  } finally { catalog.close(); }
+    } finally { catalog.close(); }
+  });
   report.milliseconds.total = performance.now() - started;
   return report;
 }
@@ -476,11 +625,10 @@ export async function unpackTrailSession(input: { directory: string; sessionId: 
   if (!sessionName.test(sessionId)) throw new Error("TRAIL_SESSION_ID_INVALID");
   const writer = trailWriterState(directory, sessionId);
   if (writer.state === "running") throw new Error("TRAIL_UNPACK_SESSION_LIVE");
-  const report = { sessionId, packs: [] as string[], restored: 0, alreadyLoose: 0 };
-  const catalog = openCatalogWriter(directory);
-  try {
-    await withSessionLock(directory, sessionId, async () => {
-      reconcileSession(catalog, directory, sessionId);
+  const report = { sessionId, packs: [] as string[], restored: 0, alreadyLoose: 0, unreadablePacks: [] as string[] };
+  await withTrailArchiveLock(directory, async () => {
+    const catalog = openCatalogWriter(directory, report.unreadablePacks);
+    try {
       const rows = catalog.prepare("SELECT id, file, chapter FROM packs WHERE session = ? ORDER BY chapter IS NULL DESC, chapter DESC, part DESC").all(sessionId)
         .filter((row) => input.chapter === undefined || (row.chapter === null ? null : Number(row.chapter)) === input.chapter);
       const { DatabaseSync } = trailSqlite();
@@ -548,38 +696,33 @@ export async function unpackTrailSession(input: { directory: string; sessionId: 
         unlinkSync(retired);
         report.packs.push(file);
       }
-    });
-  } finally { catalog.close(); }
-  try { rmdirSync(join(directory, "packs", sessionId)); } catch { /* Other packs or a concurrent lock remain. */ }
+    } finally { catalog.close(); }
+    try { rmdirSync(join(directory, "packs", sessionId)); } catch { /* Other packs remain. */ }
+  });
   return report;
 }
 
-/** Rebuild the derived catalog from the self-describing pack files. */
+/**
+ * Rebuild the derived catalog from the self-describing pack files, under the archive
+ * lock. An unreadable pack is skipped and reported; it stays on disk untouched.
+ */
 export function reindexTrailPacks(directory: string) {
-  const catalog = openCatalogWriter(directory);
+  const release = lockTrailArchive(directory);
   try {
-    const report = { registered: 0, droppedStale: 0 };
-    const known = new Map(catalog.prepare("SELECT id, file FROM packs").all().map((row) => [String(row.file), Number(row.id)]));
-    for (const session of children(join(directory, "packs"))) {
-      if (!sessionName.test(session)) continue;
-      for (const name of children(join(directory, "packs", session))) {
-        if (!name.endsWith(trailPackExtension)) continue;
-        registerPack(catalog, directory, `${session}/${name}`);
-        report.registered += 1;
-      }
-    }
-    for (const [file, id] of known) {
-      if (!existsSync(join(directory, "packs", file))) { unregisterPack(catalog, id, null); report.droppedStale += 1; }
-    }
-    return report;
-  } finally { catalog.close(); }
+    sweepTemporaries(directory);
+    const unreadablePacks: string[] = [];
+    const registered = rebuildCatalog(directory, unreadablePacks);
+    return { registered, unreadablePacks };
+  } finally { release(); }
 }
 
 /**
  * In-process seal after a chapter commits: the writer packs its own session's
  * loose records of chapters <= `throughChapter`. `TRAIL_PACK=0` keeps loose
  * files only. Fail-soft: a failed seal never fails a committed chapter, and
- * every loose file it removed was first verified in a registered pack.
+ * every loose file it removed was first verified in a registered pack. It never
+ * waits for the archive lock: while another operation holds it, the seal is
+ * skipped, and a later chapter's seal includes these chapters.
  */
 export async function sealAuditChapters(throughChapter: number, hooks?: TrailPackHooks) {
   if (process.env.TRAIL_PACK === "0") return null;
@@ -590,7 +733,9 @@ export async function sealAuditChapters(throughChapter: number, hooks?: TrailPac
       authority: { kind: "writer_self" }, hooks });
   } catch (error) {
     const code = error instanceof Error && /^[A-Z_:a-z0-9]+$/.test(error.message) ? error.message : "TRAIL_PACK_FAILED";
-    process.stderr.write(`MODEL_AUDIT_PACK_FAILED: ${code}; the trail remains readable\n`);
+    process.stderr.write(code === "TRAIL_PACK_BUSY"
+      ? "MODEL_AUDIT_PACK_SKIPPED: TRAIL_PACK_BUSY; another pack, unpack or reindex holds the archive, and a later seal includes these chapters\n"
+      : `MODEL_AUDIT_PACK_FAILED: ${code}; the trail remains readable\n`);
     return null;
   }
 }

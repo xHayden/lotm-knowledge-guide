@@ -69,12 +69,17 @@ export function auditHash(bytes: string | Uint8Array) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+let writerIdentity: { pid: number; host: string } | null = null;
+
 /**
  * The writing process, recorded in session.json so a packer can decide
  * mechanically whether a session can still grow. The host is hashed, not named.
+ * It is fixed at first use: macOS renames a host when its network changes, and
+ * the writer must still recognize its own session afterwards.
  */
 export function auditWriterIdentity() {
-  return { pid: process.pid, host: auditHash(hostname()).slice(0, 16) };
+  if (writerIdentity?.pid !== process.pid) writerIdentity = { pid: process.pid, host: auditHash(hostname()).slice(0, 16) };
+  return { ...writerIdentity };
 }
 
 /** Where the current scope's records go; used only by the in-process chapter seal. */

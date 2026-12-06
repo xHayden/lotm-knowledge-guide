@@ -22,12 +22,14 @@
  * routes a 48-bit hash of the loose relative path to the packs that hold it.
  * Loose files are read first, so the writer's crash semantics are unchanged and
  * a pack only ever adds a second route to the same bytes. Packed bytes are
- * returned only after their SHA-256 matches the pack index.
+ * returned only after their SHA-256 matches the pack index. The catalog only
+ * routes: a pack file it does not list (a lost, restored or still-building
+ * catalog) is probed directly, so packed data is never silently hidden.
  *
  * Read-only: this module never writes, repairs, or deletes trail state.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 
@@ -38,6 +40,7 @@ export const trailCatalogName = "catalog.sqlite";
 const hexHash = /^[0-9a-f]{64}$/;
 const canonicalUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const safeName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const packUnit = /^(?:chapter-(\d+)|session)\.(\d+)\.trailpack$/;
 const BLOCK_CACHE_BYTES = 64 * 1024 * 1024;
 const OPEN_PACK_LIMIT = 64;
 
@@ -132,56 +135,89 @@ function missing(error) {
 export function openTrailStore(directory) {
   const packsDirectory = join(directory, "packs");
   const catalogPath = join(packsDirectory, trailCatalogName);
-  /** @type {import("node:sqlite").DatabaseSync | null} */
+  /** @typedef {{ id: number | null, file: string, session: string, chapter: number | null, part: number }} PackRow */
+  /** @typedef {{ db: import("node:sqlite").DatabaseSync, session: string, lookup: import("node:sqlite").StatementSync, block: import("node:sqlite").StatementSync, keys: import("node:sqlite").StatementSync, records: import("node:sqlite").StatementSync }} OpenPack */
+  /** @type {{ db: import("node:sqlite").DatabaseSync, dev: number, ino: number, unlisted: PackRow[] } | null} */
   let catalog = null;
-  /** @type {Map<number, { db: import("node:sqlite").DatabaseSync, session: string, lookup: import("node:sqlite").StatementSync, block: import("node:sqlite").StatementSync, keys: import("node:sqlite").StatementSync, records: import("node:sqlite").StatementSync }>} */
+  /** Open packs by cache key: `i:<catalog id>` for a listed pack, `f:<file>` for an unlisted one. @type {Map<string, OpenPack>} */
   const packs = new Map();
   /** @type {Map<string, Buffer>} */
   const blocks = new Map();
   let cachedBytes = 0;
 
+  /**
+   * The catalog and the pack files it does not list. A catalog replaced on disk (a
+   * rebuild) is reopened, because pack IDs are not comparable across catalogs. Without
+   * a catalog every pack is unlisted: reads stay correct, only slower.
+   * @returns {{ db: import("node:sqlite").DatabaseSync | null, unlisted: PackRow[] }}
+   */
   function openCatalog() {
-    if (catalog) return catalog;
-    if (!existsSync(catalogPath)) {
-      if (existsSync(packsDirectory) && unregisteredPacksExist()) throw new Error("TRAIL_CATALOG_MISSING");
-      return null;
-    }
+    let stat = null;
+    try { stat = statSync(catalogPath); } catch (error) { if (!missing(error)) throw error; }
+    if (catalog && stat && catalog.dev === stat.dev && catalog.ino === stat.ino) return catalog;
+    if (catalog) reset();
+    if (!stat) return { db: null, unlisted: unlistedPacks(new Set()) };
     const { DatabaseSync } = trailSqlite();
-    catalog = new DatabaseSync(catalogPath, { readOnly: true });
-    catalog.exec("PRAGMA busy_timeout = 10000");
+    const db = new DatabaseSync(catalogPath, { readOnly: true });
+    try {
+      db.exec("PRAGMA busy_timeout = 10000");
+      const listed = new Set(db.prepare("SELECT file FROM packs").all().map((row) => String(row.file)));
+      catalog = { db, dev: stat.dev, ino: stat.ino, unlisted: unlistedPacks(listed) };
+    } catch (error) { db.close(); throw error; }
     return catalog;
   }
 
-  function unregisteredPacksExist() {
-    for (const entry of readdirSync(packsDirectory, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      if (readdirSync(join(packsDirectory, entry.name)).some((file) => file.endsWith(trailPackExtension))) return true;
+  /** Pack files on disk that the catalog does not list; they are probed directly. @param {Set<string>} listed @returns {PackRow[]} */
+  function unlistedPacks(listed) {
+    /** @type {PackRow[]} */
+    const rows = [];
+    for (const session of looseChildren("packs")) {
+      if (!canonicalUuid.test(session)) continue;
+      for (const file of looseChildren(`packs/${session}`)) {
+        if (file.startsWith(".") || !file.endsWith(trailPackExtension) || listed.has(`${session}/${file}`)) continue;
+        const unit = packUnit.exec(file);
+        rows.push({ id: null, file: `${session}/${file}`, session,
+          chapter: unit?.[1] === undefined ? null : Number(unit[1]), part: unit ? Number(unit[2]) : 0 });
+      }
     }
-    return false;
+    return rows;
   }
 
-  /** @param {number} id @param {string} file @param {string} session */
-  function openPack(id, file, session) {
-    const cached = packs.get(id);
-    if (cached) { packs.delete(id); packs.set(id, cached); return cached; }
-    const path = join(packsDirectory, file);
+  /** @param {PackRow} row */
+  function packKey(row) { return row.id === null ? `f:${row.file}` : `i:${row.id}`; }
+
+  /** @param {PackRow} row @returns {OpenPack | null} */
+  function openPack(row) {
+    const key = packKey(row);
+    const cached = packs.get(key);
+    if (cached) { packs.delete(key); packs.set(key, cached); return cached; }
+    const path = join(packsDirectory, row.file);
     // An unpack retires the file before its catalog row; that stale row is a miss, not an error.
     if (!existsSync(path)) return null;
     const { DatabaseSync } = trailSqlite();
+    /** @type {OpenPack} */
+    let pack;
+    /** @type {import("node:sqlite").DatabaseSync | undefined} */
     let db;
-    try { db = new DatabaseSync(path, { readOnly: true }); } catch { if (!existsSync(path)) return null; throw new Error("TRAIL_PACK_UNREADABLE"); }
-    db.exec("PRAGMA busy_timeout = 10000");
-    const pack = { db, session,
-      lookup: db.prepare("SELECT key, block, offset, size, sha256 FROM objects WHERE key = ?"),
-      block: db.prepare("SELECT data FROM blocks WHERE id = ?"),
-      keys: db.prepare("SELECT key FROM objects WHERE key >= ? AND key < ? ORDER BY key"),
-      // Record keys (0x01 canonical, 0x04 verbatim) in storage order, so each block is decoded once.
-      records: db.prepare("SELECT key, block, offset, size, sha256 FROM objects WHERE (key >= x'01' AND key < x'02') OR (key >= x'04' AND key < x'05') ORDER BY block, offset") };
-    packs.set(id, pack);
+    try {
+      db = new DatabaseSync(path, { readOnly: true });
+      db.exec("PRAGMA busy_timeout = 10000");
+      pack = { db, session: row.session,
+        lookup: db.prepare("SELECT key, block, offset, size, sha256 FROM objects WHERE key = ?"),
+        block: db.prepare("SELECT data FROM blocks WHERE id = ?"),
+        keys: db.prepare("SELECT key FROM objects WHERE key >= ? AND key < ? ORDER BY key"),
+        // Record keys (0x01 canonical, 0x04 verbatim) in storage order, so each block is decoded once.
+        records: db.prepare("SELECT key, block, offset, size, sha256 FROM objects WHERE (key >= x'01' AND key < x'02') OR (key >= x'04' AND key < x'05') ORDER BY block, offset") };
+    } catch {
+      try { db?.close(); } catch { /* Already unusable. */ }
+      if (!existsSync(path)) return null;
+      throw new Error("TRAIL_PACK_UNREADABLE");
+    }
+    packs.set(key, pack);
     if (packs.size > OPEN_PACK_LIMIT) {
-      const [oldest, entry] = /** @type {[number, { db: import("node:sqlite").DatabaseSync }]} */ (packs.entries().next().value);
+      const [oldest, entry] = /** @type {[string, OpenPack]} */ (packs.entries().next().value);
       packs.delete(oldest); entry.db.close();
-      for (const key of [...blocks.keys()]) if (key.startsWith(`${oldest}:`)) dropBlock(key);
+      for (const cachedKey of [...blocks.keys()]) if (cachedKey.startsWith(`${oldest}:`)) dropBlock(cachedKey);
     }
     return pack;
   }
@@ -192,7 +228,7 @@ export function openTrailStore(directory) {
     if (bytes) { cachedBytes -= bytes.length; blocks.delete(key); }
   }
 
-  /** @param {number} packId @param {NonNullable<ReturnType<typeof openPack>>} pack @param {number} id */
+  /** @param {string} packId @param {OpenPack} pack @param {number} id */
   function blockBytes(packId, pack, id) {
     const key = `${packId}:${id}`;
     const cached = blocks.get(key);
@@ -209,7 +245,7 @@ export function openTrailStore(directory) {
   }
 
   /**
-   * @param {number} packId @param {NonNullable<ReturnType<typeof openPack>>} pack @param {string} path
+   * @param {string} packId @param {OpenPack} pack @param {string} path
    * @returns {Buffer | null | "corrupt"}
    */
   function fromPack(packId, pack, path) {
@@ -218,7 +254,7 @@ export function openTrailStore(directory) {
   }
 
   /**
-   * @param {number} packId @param {NonNullable<ReturnType<typeof openPack>>} pack
+   * @param {string} packId @param {OpenPack} pack
    * @param {Record<string, unknown>} row @returns {Buffer | "corrupt"}
    */
   function objectBytes(packId, pack, row) {
@@ -240,26 +276,35 @@ export function openTrailStore(directory) {
     return prepared;
   }
 
-  /** @param {string} path */
+  /** Packs that may hold a path: catalog routes first, then every unlisted pack. @param {string} path @returns {PackRow[]} */
   function candidates(path) {
-    const db = openCatalog();
-    if (!db) return [];
-    return /** @type {Array<{ id: number, file: string, session: string }>} */ (/** @type {unknown} */ (statement(db,
-      "SELECT p.id AS id, p.file AS file, p.session AS session FROM routes r JOIN packs p ON p.id = r.pack WHERE r.key = ? ORDER BY p.id",
-    ).all(trailRouteKey(path))));
+    const { db, unlisted } = openCatalog();
+    const routed = db ? /** @type {PackRow[]} */ (/** @type {unknown} */ (statement(db,
+      "SELECT p.id AS id, p.file AS file, p.session AS session, p.chapter AS chapter, p.part AS part FROM routes r JOIN packs p ON p.id = r.pack WHERE r.key = ? ORDER BY p.id",
+    ).all(trailRouteKey(path)))) : [];
+    return [...routed, ...unlisted];
   }
 
-  /** Exact bytes of a loose relative path from packs only, or null. Throws on corruption. @param {string} path */
+  /**
+   * Exact bytes of a loose relative path from packs only, or null. Throws when the
+   * bytes cannot be ruled out: a copy that fails its digest, or a pack that cannot be read.
+   * @param {string} path
+   */
   function readPacked(path) {
-    let corrupt = false;
+    let corrupt = false; let unreadable = false;
     for (const candidate of candidates(path)) {
-      const pack = openPack(candidate.id, candidate.file, candidate.session);
-      if (!pack) continue;
-      const bytes = fromPack(candidate.id, pack, path);
+      /** @type {Buffer | null | "corrupt"} */
+      let bytes;
+      try {
+        const pack = openPack(candidate);
+        if (!pack) continue;
+        bytes = fromPack(packKey(candidate), pack, path);
+      } catch { unreadable = true; continue; }
       if (bytes === "corrupt") { corrupt = true; continue; }
       if (bytes) return bytes;
     }
     if (corrupt) throw new Error("TRAIL_PACK_OBJECT_CORRUPT");
+    if (unreadable) throw new Error("TRAIL_PACK_UNREADABLE");
     return null;
   }
 
@@ -269,13 +314,22 @@ export function openTrailStore(directory) {
     return readPacked(path);
   }
 
-  /** @param {string} sessionId */
+  /** Listed and unlisted packs of one session, by chapter then part, the session remainder last. @param {string} sessionId */
   function sessionPacks(sessionId) {
-    const db = openCatalog();
-    if (!db) return [];
-    return /** @type {Array<{ id: number, file: string, session: string, chapter: number | null, part: number }>} */ (/** @type {unknown} */ (statement(db,
-      "SELECT id, file, session, chapter, part FROM packs WHERE session = ? ORDER BY chapter IS NULL, chapter, part, id",
-    ).all(sessionId)));
+    const { db, unlisted } = openCatalog();
+    const listed = db ? /** @type {PackRow[]} */ (/** @type {unknown} */ (statement(db,
+      "SELECT id, file, session, chapter, part FROM packs WHERE session = ?",
+    ).all(sessionId))) : [];
+    const last = Number.MAX_SAFE_INTEGER;
+    return [...listed, ...unlisted.filter((row) => row.session === sessionId)].sort((left, right) =>
+      Number(left.chapter === null) - Number(right.chapter === null) || (left.chapter ?? 0) - (right.chapter ?? 0)
+      || left.part - right.part || (left.id ?? last) - (right.id ?? last));
+  }
+
+  function reset() {
+    for (const pack of packs.values()) pack.db.close();
+    packs.clear(); blocks.clear(); cachedBytes = 0;
+    statements.clear(); catalog?.db.close(); catalog = null;
   }
 
   /** @param {string} path */
@@ -295,8 +349,9 @@ export function openTrailStore(directory) {
     readPartialResponse(sessionId, requestId) { return readFile(trailPaths.partial(sessionId, requestId)); },
     listSessions() {
       const names = new Set(looseChildren("sessions").filter((entry) => !entry.startsWith(".")));
-      const db = openCatalog();
+      const { db, unlisted } = openCatalog();
       if (db) for (const row of statement(db, "SELECT DISTINCT session FROM packs").all()) names.add(String(row.session));
+      for (const row of unlisted) names.add(row.session);
       return [...names].sort();
     },
     /** Record IDs (file names without `.json`), loose and packed, sorted. @param {string} sessionId */
@@ -304,7 +359,7 @@ export function openTrailStore(directory) {
       const prefix = `sessions/${name(sessionId)}/records/`;
       const ids = new Set(looseChildren(prefix).filter((entry) => entry.endsWith(".json")).map((entry) => entry.slice(0, -5)));
       for (const row of sessionPacks(sessionId)) {
-        const pack = openPack(row.id, row.file, row.session);
+        const pack = openPack(row);
         if (!pack) continue;
         // Record keys start with 0x01 (canonical) or 0x04 (verbatim path); a 32-byte blob
         // key can share that first byte, so every key is decoded before it is trusted.
@@ -332,14 +387,14 @@ export function openTrailStore(directory) {
         catch (error) { if (!missing(error)) throw error; } // Sealed meanwhile: its pack is registered first.
       }
       for (const row of sessionPacks(sessionId)) {
-        const pack = openPack(row.id, row.file, row.session);
+        const pack = openPack(row);
         if (!pack) continue;
         for (const object of pack.records.all()) {
           const path = trailObjectPath(/** @type {Uint8Array} */ (object.key), sessionId);
           if (!path.startsWith(prefix) || !path.endsWith(".json") || path.slice(prefix.length).includes("/")) continue;
           const id = path.slice(prefix.length, -5);
           if (records.has(id)) continue;
-          const bytes = objectBytes(row.id, pack, object);
+          const bytes = objectBytes(packKey(row), pack, object);
           if (bytes === "corrupt") throw new Error("TRAIL_PACK_OBJECT_CORRUPT");
           records.set(id, bytes);
         }
@@ -350,11 +405,7 @@ export function openTrailStore(directory) {
     readFile,
     readPacked,
     sessionPacks,
-    close() {
-      for (const pack of packs.values()) pack.db.close();
-      packs.clear(); blocks.clear(); cachedBytes = 0;
-      statements.clear(); catalog?.close(); catalog = null;
-    },
+    close: reset,
   };
 }
 
@@ -366,6 +417,13 @@ const blobStores = new Map();
  * the bytes of `blobs/<hash>`, loose or packed, only when their SHA-256 is
  * `hash`. An invalid name, a missing object, or corruption is null (a miss),
  * never an error. One store per directory stays open for the process.
+ *
+ * Merge seam: the request-memo branch reads response blobs through
+ * `readAuditBlob(hash, directory)` in `audit.ts`, which opens `blobs/<hash>`
+ * directly. Those are the same content-addressed bytes as trail `response.raw`
+ * blobs, so a sealed chapter's memo entries would become misses (paid
+ * regeneration). `readAuditBlob` must return `readTrailBlob(hash, directory)`
+ * before or in the same merge as that branch.
  * @param {string} hash @param {string} directory @returns {Buffer | null}
  */
 export function readTrailBlob(hash, directory) {

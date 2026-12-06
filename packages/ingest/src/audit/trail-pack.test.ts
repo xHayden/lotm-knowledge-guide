@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { constants as zlib, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { auditRecord, auditScope, auditWriterIdentity } from "@lotm/llm/audit";
@@ -207,6 +207,9 @@ describe("decision trail packs", { timeout: 120_000 }, () => {
     const remote = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("remote") }], { pid: exitedPid(), host: "0000000000000000" });
     const legacy = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("legacy") }], null);
     const own = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("own") }], { pid: process.pid, host });
+    // Recorded under a host hash this machine no longer has (macOS renames hosts with the network).
+    const renamedLive = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("renamed live") }], { pid: livePid(), host: "0000000000000000" });
+    const renamedSelf = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("renamed self") }], { pid: process.pid, host: "0000000000000000" });
     const before = looseTree(directory);
     await expect(packTrailSession({ directory, sessionId: live.sessionId, authority: { kind: "finished" } })).rejects.toThrow("TRAIL_PACK_SESSION_LIVE");
     await expect(packTrailSession({ directory, sessionId: live.sessionId, chapter: 1, authority: { kind: "finished" } })).rejects.toThrow("TRAIL_PACK_SESSION_LIVE");
@@ -230,6 +233,13 @@ describe("decision trail packs", { timeout: 120_000 }, () => {
     const old = (Date.now() - 86_400_000) / 1000;
     utimesSync(pidFile, old, old);
     expect(trailWriterState(directory, legacy.sessionId, { writerPidFile: pidFile, now: later }).reason).toBe("writer_pid_file_does_not_match_session_start");
+
+    // A renamed host: refused by default; with the operator's same-host assertion the pid decides.
+    expect(trailWriterState(directory, remote.sessionId, { sameHost: true })).toMatchObject({ state: "exited",
+      evidence: { kind: "recorded_writer_exited", recordedHost: "0000000000000000", sameHostAsserted: true } });
+    expect(trailWriterState(directory, renamedLive.sessionId, { sameHost: true }).state).toBe("running");
+    expect(trailWriterState(directory, renamedSelf.sessionId, { sameHost: true }).state).toBe("running"); // An assertion never makes "self".
+    await expect(packTrailSession({ directory, sessionId: renamedLive.sessionId, authority: { kind: "finished", sameHost: true } })).rejects.toThrow("TRAIL_PACK_SESSION_LIVE");
 
     expect(looseTree(directory)).toEqual(before);
     expect(existsSync(join(directory, "packs")) ? readdirSync(join(directory, "packs")).filter((name) => name.endsWith(".trailpack")) : []).toEqual([]);
@@ -305,7 +315,7 @@ await packTrailSession({ directory, sessionId, authority: { kind: "finished" },
       { cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8" });
     expect(child.signal).toBe("SIGKILL");
     expectReadable(directory, before);
-    // The dead packer's lock is stale and its temporaries are swept by the next run.
+    // The kernel released the dead packer's lock; the next run sweeps its temporaries.
     await packTrailSession({ directory, sessionId, authority: { kind: "finished" } });
     expectReadable(directory, before);
     expect([...looseTree(directory).keys()]).toEqual([]);
@@ -368,15 +378,23 @@ await packTrailSession({ directory, sessionId, authority: { kind: "finished" },
     expect(readTrailBlob(orphan, directory)).toBeNull();
   });
 
-  it("rebuilds a lost catalog from the self-describing packs", async () => {
+  it("reads through a lost catalog and rebuilds it from the self-describing packs", async () => {
     const directory = join(scratch(), "trail");
     const { sessionId } = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("invented") }],
       { pid: exitedPid(), host: auditWriterIdentity().host });
     const before = looseTree(directory);
     await packTrailSession({ directory, sessionId, authority: { kind: "finished" } });
     rmSync(join(directory, "packs", "catalog.sqlite"));
-    expect(() => openTrailStore(directory).listSessions()).toThrow("TRAIL_CATALOG_MISSING");
-    expect(reindexTrailPacks(directory).registered).toBe(2);
+    // The catalog only routes: without it every pack is probed directly, so nothing is hidden.
+    const store = openTrailStore(directory);
+    try {
+      expect(store.listSessions()).toEqual([sessionId]);
+      expect(store.sessionPacks(sessionId).map((pack) => pack.id)).toEqual([null, null]);
+    } finally { store.close(); }
+    expectReadable(directory, before);
+    expect(reindexTrailPacks(directory)).toEqual({ registered: 2, unreadablePacks: [] });
+    const rebuilt = openTrailStore(directory);
+    try { expect(rebuilt.sessionPacks(sessionId).every((pack) => typeof pack.id === "number")).toBe(true); } finally { rebuilt.close(); }
     expectReadable(directory, before);
   });
 
@@ -406,5 +424,241 @@ await packTrailSession({ directory, sessionId, authority: { kind: "finished" },
     // session.json, the process-level record and its payload stay loose until the session is finished.
     expect(left.filter((path) => path.startsWith("sessions/")).length).toBe(2);
     expect(trailWriterState(directory, sessionId).state).toBe("self");
+  });
+});
+
+/** Tamper with a pack in place (test-only): open it writable and run `change`. */
+function alterPack(directory: string, sessionId: string, change: (db: import("node:sqlite").DatabaseSync) => void, file?: string) {
+  const folder = join(directory, "packs", sessionId);
+  const name = file ?? readdirSync(folder).find((entry) => entry.endsWith(".trailpack"))!;
+  const { DatabaseSync } = trailSqlite();
+  const db = new DatabaseSync(join(folder, name));
+  try { change(db); } finally { db.close(); }
+}
+
+/** Union of two loose trees captured at different times. */
+function union(...trees: Array<Map<string, { bytes: Buffer; mode: number; mtimeMs: number }>>) {
+  return new Map(trees.flatMap((tree) => [...tree]));
+}
+
+// Review findings B1 (archive-wide lock), S1 (atomic lock), S2 (lost catalog) and S3 (digest check).
+// R1, R2 and R3 each lost or hid data at c6a7f97 and must keep failing without the fix.
+describe("decision trail packs: one archive, one lock, one complete catalog", { timeout: 120_000 }, () => {
+  const finished = { kind: "finished" } as const;
+  const exitedWriter = () => ({ pid: exitedPid(), host: auditWriterIdentity().host });
+
+  it("R1: another session's pack cannot strip the loose copy an unverified pack still relies on", async () => {
+    const directory = join(scratch(), "trail");
+    const writer = exitedWriter();
+    const shared = Buffer.from("an invented payload that two sessions both recorded");
+    const a = writeSession(directory, [{ chapter: 1, type: "request", payload: shared }], writer);
+    const b = writeSession(directory, [{ chapter: 1, type: "request", payload: shared }], writer);
+    const before = looseTree(directory);
+    const concurrent: unknown[] = [];
+    // A has registered the pack that holds the shared blob but not verified it yet; B runs now.
+    const outcome = await packTrailSession({ directory, sessionId: a.sessionId, authority: finished, hooks: { step: async (step) => {
+      if (step !== "catalog_registered" || concurrent.length) return;
+      concurrent.push(await packTrailSession({ directory, sessionId: b.sessionId, authority: finished })
+        .then(() => "completed", (error: Error) => error.message));
+    } } }).then(() => "completed", (error: Error) => error.message);
+    expectReadable(directory, before); // c6a7f97: B removed the loose blob, A's verify failed and retired the only pack holding it.
+    expect(concurrent).toEqual(["TRAIL_PACK_BUSY"]);
+    expect(outcome).toBe("completed");
+    await packTrailSession({ directory, sessionId: b.sessionId, authority: finished }); // The refused pack runs once the archive is free.
+    expectReadable(directory, before);
+    expect([...looseTree(directory).keys()]).toEqual([]);
+  });
+
+  it("R2: a pack cannot strip a shared loose blob between an unpack's verification and its retirement", async () => {
+    const directory = join(scratch(), "trail");
+    const writer = exitedWriter();
+    const shared = Buffer.from("an invented payload sealed by one session and recorded again by another");
+    const b = writeSession(directory, [{ chapter: 1, type: "request", payload: shared }], writer);
+    const sealed = looseTree(directory);
+    await packTrailSession({ directory, sessionId: b.sessionId, authority: finished });
+    const a = writeSession(directory, [{ chapter: 1, type: "request", payload: shared }], writer); // Re-creates the sealed blob loose.
+    const expected = union(sealed, looseTree(directory));
+    const concurrent: unknown[] = [];
+    // The unpack found the shared blob already loose and verified it; A's pack runs before the unpack retires B's pack.
+    await unpackTrailSession({ directory, sessionId: b.sessionId, chapter: 1, hooks: { step: async (step) => {
+      if (step !== "restore_verified" || concurrent.length) return;
+      concurrent.push(await packTrailSession({ directory, sessionId: a.sessionId, authority: finished })
+        .then(() => "completed", (error: Error) => error.message));
+    } } });
+    expectReadable(directory, expected); // c6a7f97: A removed the loose blob (verified in B's pack), then the unpack retired that pack.
+    expect(concurrent).toEqual(["TRAIL_PACK_BUSY"]);
+    await packTrailSession({ directory, sessionId: a.sessionId, authority: finished });
+    expectReadable(directory, expected);
+  });
+
+  it("R3: a packer that finds no catalog indexes every existing pack before it relies on the new one", async () => {
+    const directory = join(scratch(), "trail");
+    const writer = exitedWriter();
+    // Export parses payloads, so these invented ones are JSON.
+    const a = writeSession(directory, [{ chapter: 1, type: "operation_start", payload: Buffer.from(JSON.stringify({ invented: "A" })) }], writer);
+    const b = writeSession(directory, [{ chapter: 2, type: "operation_start", payload: Buffer.from(JSON.stringify({ invented: "B" })) }], writer);
+    const before = looseTree(directory);
+    await packTrailSession({ directory, sessionId: a.sessionId, authority: finished });
+    rmSync(join(directory, "packs", "catalog.sqlite"));
+    await packTrailSession({ directory, sessionId: b.sessionId, authority: finished });
+    // c6a7f97: the new catalog held only B, so A vanished from listings and exports without an error.
+    expect((await listAuditSessions(directory)).map((session) => session.id).sort()).toEqual([a.sessionId, b.sessionId].sort());
+    expectReadable(directory, before);
+    const bundle = await exportAuditBundle({ directory, out: join(scratch(), "bundle"), chapter: 1 });
+    expect(bundle).toMatchObject({ integrity: "verified", records: 1, gaps: [`operation_unfinished:${a.ids[0]}`] });
+    const store = openTrailStore(directory);
+    try {
+      for (const session of [a.sessionId, b.sessionId]) expect(store.sessionPacks(session).every((pack) => typeof pack.id === "number")).toBe(true);
+    } finally { store.close(); }
+  });
+
+  it("R3: a catalog restored from an older backup never hides newer packs, and the next packer relists them", async () => {
+    const root = scratch();
+    const directory = join(root, "trail");
+    const writer = exitedWriter();
+    const a = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("invented A") }], writer);
+    const b = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("invented B") }], writer);
+    const c = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("invented C") }], writer);
+    const before = looseTree(directory);
+    await packTrailSession({ directory, sessionId: a.sessionId, authority: finished });
+    cpSync(join(directory, "packs", "catalog.sqlite"), join(root, "catalog-backup.sqlite"));
+    await packTrailSession({ directory, sessionId: b.sessionId, authority: finished });
+    cpSync(join(root, "catalog-backup.sqlite"), join(directory, "packs", "catalog.sqlite")); // Restored: it predates B's packs.
+    // c6a7f97: B's records and blobs were silently missing for every reader.
+    expect((await listAuditSessions(directory)).map((session) => session.id).sort()).toEqual([a.sessionId, b.sessionId, c.sessionId].sort());
+    expectReadable(directory, before);
+    await packTrailSession({ directory, sessionId: c.sessionId, authority: finished });
+    const store = openTrailStore(directory);
+    try { expect(store.sessionPacks(b.sessionId).every((pack) => typeof pack.id === "number")).toBe(true); } finally { store.close(); }
+    expectReadable(directory, before);
+  });
+
+  it("a long-lived reader (the memo seam) follows a rebuilt catalog to packs sealed after the rebuild", async () => {
+    const directory = join(scratch(), "trail");
+    const writer = exitedWriter();
+    const first = Buffer.from("an invented answer sealed before the rebuild");
+    const later = Buffer.from("an invented answer sealed after the rebuild");
+    const a = writeSession(directory, [{ chapter: 1, type: "request", payload: first }], writer);
+    await packTrailSession({ directory, sessionId: a.sessionId, authority: finished });
+    expect(readTrailBlob(sha(first), directory)).toEqual(first); // Opens the process-wide store and its catalog.
+    reindexTrailPacks(directory); // Renames a new catalog into place.
+    const b = writeSession(directory, [{ chapter: 1, type: "request", payload: later }], writer);
+    await packTrailSession({ directory, sessionId: b.sessionId, authority: finished });
+    expect(readTrailBlob(sha(later), directory)).toEqual(later);
+    expect(readTrailBlob(sha(first), directory)).toEqual(first);
+  });
+
+  it("keeps a pack whose verification failed while a loose copy it holds has vanished", async () => {
+    const directory = join(scratch(), "trail");
+    const payload = Buffer.from("an invented payload deleted behind the packer's back");
+    const { sessionId } = writeSession(directory, [{ chapter: 1, type: "request", payload }], exitedWriter());
+    const before = looseTree(directory);
+    await expect(packTrailSession({ directory, sessionId, chapter: 1, authority: finished, hooks: { step: (step) => {
+      if (step === "catalog_registered") rmSync(join(directory, "blobs", sha(payload)));
+    } } })).rejects.toThrow("TRAIL_PACK_VERIFY_FAILED");
+    expectReadable(directory, before); // The new pack is now the only copy, so it was not retired.
+    expect(readdirSync(join(directory, "packs", sessionId)).filter((name) => name.endsWith(".trailpack"))).toHaveLength(1);
+    await packTrailSession({ directory, sessionId, chapter: 1, authority: finished }); // A rerun converges.
+    expectReadable(directory, before);
+  });
+
+  it("S1: the archive lock is an OS lock: busy while its holder lives, free once it is killed", async () => {
+    const root = scratch();
+    const directory = join(root, "trail");
+    const writer = exitedWriter();
+    const held = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("invented held") }], writer);
+    const other = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("invented other") }], writer);
+    const before = looseTree(directory);
+    const ready = join(root, "ready");
+    const packer = fileURLToPath(new URL("../../../llm/src/trail-pack.ts", import.meta.url));
+    const script = join(root, "hold.mts");
+    writeFileSync(script, `import { writeFileSync } from "node:fs";
+import { packTrailSession } from ${JSON.stringify(packer)};
+const [directory, sessionId, ready] = process.argv.slice(2);
+await packTrailSession({ directory, sessionId, authority: { kind: "finished" }, hooks: { step: async (name) => {
+  if (name === "selected") { writeFileSync(ready, "held"); await new Promise(() => setInterval(() => {}, 1000)); }
+} } });\n`);
+    const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "--import", "tsx", script, directory, held.sessionId, ready],
+      { cwd: fileURLToPath(new URL("../../", import.meta.url)), stdio: "ignore" });
+    children.push(child);
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    for (let waited = 0; !existsSync(ready); waited += 50) {
+      if (waited > 60_000 || child.exitCode !== null) throw new Error("holder did not take the lock");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    // Another process holds the archive: every operation on any session is refused at once.
+    await expect(packTrailSession({ directory, sessionId: other.sessionId, authority: finished })).rejects.toThrow("TRAIL_PACK_BUSY");
+    await expect(unpackTrailSession({ directory, sessionId: other.sessionId })).rejects.toThrow("TRAIL_PACK_BUSY");
+    expect(() => reindexTrailPacks(directory)).toThrow("TRAIL_PACK_BUSY");
+    child.kill("SIGKILL");
+    await exited;
+    // The kernel released the dead holder's lock: nothing stale to detect, steal or race for.
+    await packTrailSession({ directory, sessionId: other.sessionId, authority: finished });
+    await packTrailSession({ directory, sessionId: held.sessionId, authority: finished });
+    expectReadable(directory, before);
+    expect([...looseTree(directory).keys()]).toEqual([]);
+  });
+
+  it("skips the in-process seal while another operation holds the archive: no wait, no failure", async () => {
+    const directory = join(scratch(), "trail");
+    const sessionId = randomUUID();
+    const scope = { directory, enabled: true, sessionId };
+    auditScope({ ...scope, context: { chapter: 1 } }, () => { for (let index = 0; index < 3; index += 1) auditRecord("invented", { index }); });
+    const other = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("invented other") }], exitedWriter());
+    const before = looseTree(directory);
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    let sealed: unknown = "not run";
+    try {
+      await packTrailSession({ directory, sessionId: other.sessionId, chapter: 1, authority: finished, hooks: { step: async (step) => {
+        if (step === "selected" && sealed === "not run") sealed = await auditScope(scope, () => sealAuditChapters(1));
+      } } });
+      expect(sealed).toBeNull();
+      expect(stderr.mock.calls.map(([text]) => String(text)).join("")).toContain("MODEL_AUDIT_PACK_SKIPPED: TRAIL_PACK_BUSY");
+    } finally { stderr.mockRestore(); }
+    expect([...looseTree(directory).keys()].filter((path) => path.includes(sessionId)).length).toBeGreaterThan(3); // Still loose.
+    // The next seal includes the skipped chapter.
+    expect((await auditScope(scope, () => sealAuditChapters(1)))!.packs.map((pack) => pack.chapter)).toEqual([1]);
+    expectReadable(directory, before);
+  });
+
+  it("S3: rejects packed bytes that differ from the index digest even inside a valid zstd frame", async () => {
+    const directory = join(scratch(), "trail");
+    const payload = Buffer.from("an invented request payload");
+    const { sessionId, ids } = writeSession(directory, [{ chapter: 1, type: "request", payload }], exitedWriter());
+    await packTrailSession({ directory, sessionId, chapter: 1, authority: finished });
+    alterPack(directory, sessionId, (db) => {
+      // Flip one byte of every object, blob (digest = key) and record (stored digest) alike, and
+      // recompress: each block is a valid, checksummed zstd frame; the index is untouched.
+      for (const object of db.prepare("SELECT block, offset FROM objects WHERE size > 0").all()) {
+        const block = Buffer.from(zstdDecompressSync(db.prepare("SELECT data FROM blocks WHERE id = ?").get(object.block)!.data as Uint8Array));
+        block[Number(object.offset)] ^= 0xff;
+        db.prepare("UPDATE blocks SET data = ? WHERE id = ?").run(zstdCompressSync(block, { params: { [zlib.ZSTD_c_checksumFlag]: 1 } }), object.block);
+      }
+      expect(Number(db.prepare("SELECT count(*) AS n FROM objects WHERE sha256 IS NULL").get()!.n)).toBeGreaterThan(0);
+      expect(Number(db.prepare("SELECT count(*) AS n FROM objects WHERE sha256 IS NOT NULL").get()!.n)).toBeGreaterThan(0);
+    });
+    const store = openTrailStore(directory);
+    try {
+      expect(() => store.readBlob(sha(payload))).toThrow("TRAIL_PACK_OBJECT_CORRUPT");
+      expect(() => store.readRecord(sessionId, ids[0]!)).toThrow("TRAIL_PACK_OBJECT_CORRUPT");
+      expect(() => store.readSessionRecords(sessionId)).toThrow("TRAIL_PACK_OBJECT_CORRUPT");
+    } finally { store.close(); }
+    expect(readTrailBlob(sha(payload), directory)).toBeNull();
+    await expect(unpackTrailSession({ directory, sessionId })).rejects.toThrow("TRAIL_UNPACK_CORRUPT");
+  });
+
+  it("reindex continues past an unreadable pack, reports it and leaves it in place", async () => {
+    const directory = join(scratch(), "trail");
+    const { sessionId } = writeSession(directory, [{ chapter: 1, type: "request", payload: Buffer.from("invented") }], exitedWriter());
+    const before = looseTree(directory);
+    await packTrailSession({ directory, sessionId, authority: finished });
+    const damaged = join(directory, "packs", sessionId, "chapter-0009.1.trailpack");
+    writeFileSync(damaged, "not a pack", { mode: 0o600 });
+    expect(reindexTrailPacks(directory)).toEqual({ registered: 2, unreadablePacks: [`${sessionId}/chapter-0009.1.trailpack`] });
+    expect(readFileSync(damaged, "utf8")).toBe("not a pack");
+    expectReadable(directory, before);
+    // A miss cannot be ruled out while a pack is unreadable, so the reader says so instead of guessing.
+    const store = openTrailStore(directory);
+    try { expect(() => store.readBlob(sha("never written"))).toThrow("TRAIL_PACK_UNREADABLE"); } finally { store.close(); }
   });
 });
