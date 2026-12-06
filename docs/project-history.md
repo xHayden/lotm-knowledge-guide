@@ -2718,3 +2718,37 @@ under `.data/spoiler-audits/`. See "Spoiler differential" in the pipeline map.
 - **End-to-end mutant.** With `getEntityPage`'s observation gate removed,
   Chapter 4 reported 78 differences (76 pages, 2 searches) and a non-zero
   exit.
+
+## December 6: telling recall not to restate existing claims (R1 screen; fewer tokens, more time; not adopted)
+
+In run f, 21% of claim-recall and gleaning output tokens restated a listed
+`existingClaims` entry word for word. R1 added one sentence to both tasks: "Do
+not restate any existingClaims entry". The rule was registered before any arm
+ran (private fixture `recall-copies-20261206`). R2, a compact tuple list, was
+dropped after its Luna screen suppressed real recall.
+
+- **Screen.** One repeat on 24 dev calls (Chapters 3, 4, 6 and 8, run f's
+  exact requests). The canary reproduced the recorded output byte for byte,
+  and every call completed.
+
+| | control | R1 |
+|---|---:|---:|
+| output tokens | 108,406 | 91,451 (−16%) |
+| decode seconds | 1,681 | 1,847 (+10%) |
+| decode rate, recall / gleaning (tok/s) | 64.8 / 63.0 | 50.1 / 46.0 |
+| listed copies | 370 | 272 |
+| candidate losses / gains | | 286 / 308 |
+
+- **Reading.**
+  - Removing copies did not save time. Copied text is what inkling's DSpark
+    draft head predicts best, so the remaining output decoded more slowly
+    per token. Total model time also rose (2,647 to 3,225 s), though prefill
+    is confounded by cache state.
+  - Copies fell only 26%. The answers changed widely: 286 control claims are
+    missing and 308 new ones appear, each of which would need a reviewer's
+    rewording check.
+- **Decision.** Not adopted. Under the preregistered rule it cannot pass (b)
+  without inspecting 286 losses, and its purpose, saving time, already
+  failed. **General lesson:** output-token savings are not time savings when
+  the removed tokens are copies. Decode-side levers must be judged on
+  measured decode seconds.
