@@ -114,6 +114,12 @@ const environmentSchema = z.object({
   // conversation for A/B; "compact" (experimental) also asks for cmp rows
   // only for same/uncertain candidates.
   IDENTITY_BATCHED_REQUEST: z.enum(["full", "decided", "compact"]).optional(),
+  // Experimental, default OFF: a window shows at most 128 priorDistinctions
+  // rows, keeping namesake rows, then rows among one referent's own retrieved
+  // priors, then the rest (each in chapter order). Unchanged at or below the
+  // cap, which no recorded Chapter 1-8 window reaches. Part of the request arm
+  // (cache key and provenance) only when "1"; unset or "0" sends identical bytes.
+  IDENTITY_WINDOW_DISTINCTION_CAP: z.enum(["0", "1"]).optional(),
   // Default on: a window referent's mustCompare list holds at most the 16
   // rows an answer can carry, keeping the nearest earlier identical-text
   // mentions (unchanged below the cap). "0" lists every earlier identical

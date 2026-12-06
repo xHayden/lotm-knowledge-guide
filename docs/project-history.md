@@ -2358,9 +2358,12 @@ hazard; the forced test shows the hazard.
   extraction and embeddings stay flat per referent because their inputs are
   capped.
 - **Growth terms.**
-  - **Window `priorDistinctions`: the only uncapped superlinear term.**
-    They grew from 4 to 41 per window over Chapters 2–8 and are quadratic in
-    the priors shown. Prior-card tokens grew from 3.7k to 8.3k per window.
+  - **Window `priorDistinctions`.** They grew from 4 to 41 per window over
+    Chapters 2–8, and prior-card tokens grew from 3.7k to 8.3k. The ledger
+    called the rows uncapped and quadratic, but that was wrong. The
+    8-candidate limit bounds them, and they grow linearly in the priors
+    shown. See "window prior distinctions are bounded by the candidate cap"
+    below.
   - **Capped ramps.** The editorial planner re-sends up to 120 claims per
     entity each chapter. Digests, if on, add about 50–120 GPU-h.
 - **Structural waste.**
@@ -2386,8 +2389,8 @@ hazard; the forced test shows the hazard.
     only; queued.
   - **cr-shape strip: about 80–93 h.** Queued.
   - If the plausible levers land, about 1,950 h falls to roughly
-    1,250–1,350 h (about 1.5×). Bounding the planner slate and the window's
-    prior distinctions would avoid 200–500 h of growth.
+    1,250–1,350 h (about 1.5×). Bounding the planner slate would avoid most of the
+    projected growth. The window distinctions add only 2–71 h.
 
 ## December 6: component-review thinking "off" is not off on inkling (battery prepared, not run)
 
@@ -2449,3 +2452,40 @@ hazard; the forced test shows the hazard.
   gains nothing. Book projection: 34–41 GPU-h for the best layout (1.5–2%),
   not the ledger's 60–105. No code was written. Private analysis is in
   `extract-prefix-analysis.md`.
+
+## December 6: window prior distinctions are bounded by the candidate cap (exp/window-distinction-bound)
+
+- **What they are.** `priorDistinctions` lists `[a, b, chapter]` for two
+  priors shown in a window that an earlier identity review judged different.
+  The rows reached the windows from the September 25 reviewed-identity
+  context. That context was added after the Chapter 4 r7 failure, in which a
+  referent selected two same-headed priors that Chapters 2–3 had
+  distinguished. Every window `different` row now persists as such a
+  distinction.
+- **Not quadratic in the corpus.** The ledger above called the rows the one
+  uncapped superlinear term. The historian reads distinctions only within
+  one referent's candidate set of at most 8, so a window can show only pairs
+  that some chapter referent retrieved together: at most 28 per referent.
+  - Runs f and g: about 6.5–8.5 possible rows per shown prior; 38–45 shown
+    at Chapter 8 (largest 85), 9–12% of the possible rows.
+  - At 14 tokens a row, they are under 3% of a window prompt.
+  - Projected: about 2 GPU-h per book at today's fill, and 22–71 GPU-h only
+    if every co-retrieved pair is distinguished.
+  - The prior cards themselves, at 191 tokens each, are the larger term.
+- **Use is unmeasured.** No decision text or duplicate reason refers to the
+  rows. The rate of `uncertain` against a second prior is no lower for
+  distinguished pairs (5.7%) than for others (4.1%). 6 of the 19 invalid
+  two-prior joins joined a pair the window had just shown as distinguished.
+- **Bound (default off).** `IDENTITY_WINDOW_DISTINCTION_CAP=1` shows at most
+  128 rows. Over the cap it keeps namesake rows first, then rows among one
+  decided referent's own priors, then the rest, each in chapter order.
+  - All 132 recorded windows of runs e, f and g, Chapters 1–8, rebuild with
+    the same message hash; the 88 f and g windows also with the same wire
+    bytes.
+  - A synthetic test with invented registries of 400 to 40,000 priors shows
+    the uncapped rows growing to about 750 per window while the capped rows
+    stay at 128.
+  - In the legacy Chapters 1–21 freeze, the cap first binds at Chapter 13.
+- **Needs before adoption.** A GPU replay of over-cap windows with controls,
+  then the batched joint gate (follow-up register). No model call was made
+  here.

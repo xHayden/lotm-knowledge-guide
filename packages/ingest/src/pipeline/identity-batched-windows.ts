@@ -77,11 +77,16 @@ export function identityBatchedWindowsModel(config: IngestionConfig) {
   return config.IDENTITY_BATCHED_WINDOWS_MODEL ?? config.OLLAMA_EXTRACTION_MODEL;
 }
 
-/** The window request arm (IDENTITY_BATCHED_REQUEST, default "decided"); "full" is the v8 conversation. */
+/**
+ * The window request arm (IDENTITY_BATCHED_REQUEST, default "decided"); "full" is the v8 conversation.
+ * IDENTITY_WINDOW_DISTINCTION_CAP=1 (default off) adds distinctionCap; unset or "0" leaves the arm, and
+ * so every request, cache key and provenance block, unchanged.
+ */
 export function identityBatchedRequestArm(config: IngestionConfig): RequestArm {
   const value = config.IDENTITY_BATCHED_REQUEST ?? "decided";
   const shape: RequestArm = value === "compact" ? { compact: true } : value === "decided" ? { decidedList: true } : {};
-  return config.IDENTITY_MUST_COMPARE_CAP === "0" ? { ...shape, uncappedMustCompare: true } : shape;
+  const arm = config.IDENTITY_MUST_COMPARE_CAP === "0" ? { ...shape, uncappedMustCompare: true } : shape;
+  return config.IDENTITY_WINDOW_DISTINCTION_CAP === "1" ? { ...arm, distinctionCap: true } : arm;
 }
 
 /**

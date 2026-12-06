@@ -457,6 +457,58 @@ serve only that arm and can be dropped.
 *Done when:* growth here is measured at a real later chapter, not the
 synthetic copies, and the largest term is fixed with the same byte proof.
 
+**Window `priorDistinctions` fill toward a chapter-bounded ceiling.** The
+December 6 GPU-time ledger called them the one uncapped superlinear term.
+They are bounded, but the bound is loose. The historian reads distinctions
+only within one referent's candidate set of at most 8, so a window shows only
+pairs that some chapter referent retrieved together. Runs f and g, Chapters
+2–8, per window:
+- Priors shown: 21 at Chapter 2, 48–51 at Chapter 8 (largest 83).
+- Rows the current rule could show (the ceiling): 150–160, then 380–430. That
+  is about 6.5–8.5 per shown prior, linear rather than quadratic.
+- Rows shown: 5–6, then 38–45 (largest 85), 9–12% of the ceiling at
+  Chapter 8.
+- A row costs 14 tokens and a prior card 191. Rows are under 3% of a window
+  prompt.
+
+The legacy Chapters 1–21 freeze (per-referent pipeline, its distinctions
+restricted to co-retrieved pairs) reaches 81 priors and 527 ceiling rows per
+window by Chapter 21, with 143 shown (largest 183). At full candidate
+diversity, about 165 priors per window, the ceiling is about 1,100–1,400
+rows. Each 1k tokens of rows per window costs about 3–4 book GPU-h, counting
+first attempts only (repairs restore the prompt from the prefix cache). The
+term is about 2 GPU-h per book today, 2–21 at 10–30% fill, and 22–71 if every
+co-retrieved pair is distinguished. In that worst case it also takes up to
+about 20k tokens of the window's 131,072-token context.
+
+There is no offline evidence that the model uses the rows. In runs f and g:
+- No decision or duplicate reason cites them (0 of 1,826 decisions, 0 of 14
+  `priorDuplicates`).
+- When a referent joins one prior, it marks the other `uncertain` in 5.7% of
+  distinguished pairs and 4.1% of undistinguished ones.
+- 6 of the 19 invalid attempts that joined two priors joined a pair the
+  window had just shown as distinguished. The controller repaired them, not
+  the rows.
+- 3 of the 14 duplicate signals named a distinguished pair, a reconsideration
+  the prompt allows.
+
+Only an ablation replay could measure their effect. The measurement scripts
+and per-window counts are in the ignored
+`.data/identity-batched-eval/distinction-cap-proof-20261206/`.
+
+`IDENTITY_WINDOW_DISTINCTION_CAP` (`exp/window-distinction-bound`, default
+off) caps the rows at 128. No recorded Chapter 1–8 request changes (see the
+pipeline map). In the legacy freeze the cap would bind in 15 of the 29
+windows of Chapters 13–21 and in none earlier.
+
+*Done when:* a run or a historian-read freeze has windows over the cap. Then
+the capped arm is replayed on those windows against recorded failures and
+controls: namesake priors, and the protagonist and former-owner pair that
+motivated the rows in September. Each case runs three times and is scored at
+entity level, and the batched joint gate follows. Make the cap the default
+only if no control flips. If an ablation shows the rows change no decision,
+remove them instead.
+
 ## Model-call memo adoption
 
 **Two caching layers answer model work until the memo is adopted.** The
