@@ -98,3 +98,68 @@ describe("chatHistory", () => {
     expect(chatHistory([turn("user", "one")])).toEqual([]);
   });
 });
+
+// Spoiler invariant: a new answer at Chapter N depends only on Chapters <= N.
+// A reader can move their progress back (/api/progress accepts any chapter),
+// and a stored turn written at a later chapter holds what that later scope
+// could see. Feeding it to the agent lets a Chapter 3 answer repeat Chapter 8.
+describe("chatHistory spoiler gate", () => {
+  const at = (role: "user" | "assistant", content: string, chapter: number) =>
+    ({ ...turn(role, content), chapter }) as ChatMessage;
+
+  it("omits turns stored at a later chapter than the reader's current one", () => {
+    const conversation = [
+      at("user", "early question", 2),
+      at("assistant", "early answer", 2),
+      at("user", "later question", 8),
+      at("assistant", "later answer naming a Chapter 8 secret", 8),
+      at("user", "asked after moving back to Chapter 3", 3),
+    ];
+    expect(chatHistory(conversation, 6, 3).map((m) => m.content)).toEqual([
+      "early question",
+      "early answer",
+    ]);
+  });
+
+  it("never lets a later turn into the history, for every small conversation", () => {
+    // Exhaustive over chapters {1, 3, 8} for conversations of up to five turns.
+    const chapters = [1, 3, 8];
+    const conversations: number[][] = [[]];
+    for (let length = 1; length <= 5; length += 1) {
+      for (const prefix of conversations.filter((c) => c.length === length - 1)) {
+        for (const chapter of chapters) conversations.push([...prefix, chapter]);
+      }
+    }
+    for (const turnChapters of conversations) {
+      const conversation = turnChapters.map((chapter, index) =>
+        at(index % 2 === 0 ? "user" : "assistant", `m${index}@${chapter}`, chapter),
+      );
+      for (const readerChapter of chapters) {
+        for (const turns of [1, 2, 6]) {
+          const history = chatHistory(conversation, turns, readerChapter);
+          expect(history.length).toBeLessThanOrEqual(turns);
+          for (const entry of history) {
+            expect(Number(entry.content.split("@")[1])).toBeLessThanOrEqual(readerChapter);
+          }
+          // The trailing turn is the question being answered: never history.
+          const last = conversation.at(-1);
+          if (last) {
+            expect(history.map((entry) => entry.content)).not.toContain(last.content);
+          }
+        }
+      }
+    }
+  });
+
+  it("keeps the previous behavior when no chapter bound is passed (flag 0 arm)", () => {
+    const conversation = [
+      at("user", "later question", 8),
+      at("assistant", "later answer", 8),
+      at("user", "now", 3),
+    ];
+    expect(chatHistory(conversation).map((m) => m.content)).toEqual([
+      "later question",
+      "later answer",
+    ]);
+  });
+});

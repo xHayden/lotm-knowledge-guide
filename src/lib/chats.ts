@@ -14,7 +14,8 @@ import type { AskAnswer, AskStep } from "./ask";
  * Chapter gating is untouched by any of this. A stored chat is a transcript,
  * not a capability: re-opening one shows the text that was written at the time,
  * and every NEW answer is re-gated against the reader's current chapter by the
- * same repository calls that gate the rest of the guide.
+ * same repository calls that gate the rest of the guide. Only turns stored at
+ * or below that chapter are fed back to the agent as history (`chatHistory`).
  */
 
 export interface ChatSummary {
@@ -225,10 +226,22 @@ export function pendingMessage(messages: readonly ChatMessage[]) {
  * Assistant turns carry a compact trailer naming the articles they consulted:
  * without it the agent forgets what it already read and either re-searches
  * everything on each follow-up or answers from prose with no way to re-cite.
+ *
+ * `throughChapter` is the reader's current chapter. A turn stored at a later
+ * chapter (the reader has since moved their progress back) holds what that
+ * later scope could see, so it stays in the transcript but never reaches a new
+ * answer. The trailing question is removed first, so a filtered turn cannot
+ * shift which message counts as the one being answered. Omitting the bound is
+ * the former behavior (READER_ASK_HISTORY_GATED=0).
  */
-export function chatHistory(messages: readonly ChatMessage[], turns = 6) {
+export function chatHistory(
+  messages: readonly ChatMessage[],
+  turns = 6,
+  throughChapter = Number.POSITIVE_INFINITY,
+) {
   return messages
     .slice(0, -1)
+    .filter((message) => message.chapter <= throughChapter)
     .slice(-turns)
     .map((message) => {
       const consulted =

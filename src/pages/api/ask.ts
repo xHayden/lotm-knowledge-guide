@@ -28,6 +28,10 @@ import { readerScope } from "@/lib/database";
  * - `error`   a terminal failure; nothing follows it
  */
 
+const askEnv: Record<string, string | undefined> =
+  (import.meta as { env?: Record<string, string | undefined> }).env ??
+  process.env;
+
 const askRequestSchema = z.object({
   /** Absent on a resumed chat, where the question is already stored. */
   question: z.string().trim().min(1).max(500).optional(),
@@ -76,8 +80,17 @@ export const POST: APIRoute = async ({ request, locals }) => {
     // A chat belonging to someone else is reported exactly as one that does
     // not exist. The response must not confirm that an id is real.
     if (!owned) return json({ error: "That conversation was not found." }, 404);
+    // Turns stored at a later chapter (the reader has since moved back) stay in
+    // the transcript but never reach a new answer: they carry what that later
+    // scope could see. READER_ASK_HISTORY_GATED=0 restores the ungated history.
+    const historyThrough =
+      askEnv.READER_ASK_HISTORY_GATED === "0"
+        ? Number.POSITIVE_INFINITY
+        : scope.chapter;
     priorSources = owned.messages.flatMap((message) =>
-      message.role === "assistant" ? message.sources : [],
+      message.role === "assistant" && message.chapter <= historyThrough
+        ? message.sources
+        : [],
     );
 
     if (question) {
@@ -95,7 +108,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         followUps: [],
         steps: [],
         chapter: scope.chapter,
-      }]);
+      }], undefined, historyThrough);
     } else {
       // Resume: the question is the trailing unanswered turn.
       const pending = pendingMessage(owned.messages);
@@ -104,7 +117,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       }
       question = pending.content;
       answersMessageId = pending.id;
-      history = chatHistory(owned.messages);
+      history = chatHistory(owned.messages, undefined, historyThrough);
     }
   }
 

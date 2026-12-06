@@ -1353,6 +1353,13 @@ stored digests whose input hash differs from the milestone page and, with
 `--delete-mismatched`, removes them for regeneration (derived data; take a
 database dump first).
 
+The interactive ask agent replays prior turns of a stored chat as history.
+`READER_ASK_HISTORY_GATED` defaults on: only turns (and their cited sources)
+stored at or below the reader's current chapter reach a new answer, so a
+reader who moves their progress back is not answered from a later scope's
+turns. The transcript itself still shows every turn. `0` restores the ungated
+history.
+
 ### Live telemetry on `/maintenance`
 
 The launchers bind the worker PID, log path, start time and chapter target in
