@@ -27,10 +27,7 @@ import { and, desc, eq, lte, sql } from "drizzle-orm";
 import { stillRunningRun } from "./run-state";
 import { z } from "zod";
 import type { IngestionConfig } from "../config";
-import {
-  editorialDemonstrationGuide,
-  presentationDemonstrationGuide,
-} from "../prompts/demonstrations";
+import { editorialDemonstrationGuide } from "../prompts/demonstrations";
 import { cachedJsonArtifact } from "../lib/cache";
 import { modelUsageLedger } from "./model-usage";
 import {
@@ -940,19 +937,6 @@ export function compileEditorialPlan(
   );
 }
 
-export const editorialPresentationFormatSchema = z.object({
-  title: z.string().trim().min(1).max(160),
-  shortDescription: z.string().trim().min(1).max(280).nullable(),
-  titleKind: z.enum(["attested", "normalized", "contextual"]),
-  sourceNameIndexes: z.array(z.number().int().nonnegative()).min(1).max(4),
-  claimIndexes: z.array(z.number().int().nonnegative()).max(8),
-});
-
-export const presentationVerificationSchema = z.object({
-  supported: z.boolean(),
-  useful: z.boolean(),
-});
-
 type ClaimKind =
   | "entity_name"
   | "observation"
@@ -1004,33 +988,6 @@ export function isOwnableEditorialClaim(
     return true;
   }
   return statementDefinesSubject(claim.statement, subjectName);
-}
-
-/**
- * The presentation writer's claim slate, filtered through the SAME
- * isOwnableEditorialClaim gate its planner sibling uses.
- * Without it a foreign contextual claim — whose contextual/mentionSourceName
- * fields the writer packet strips, so the model cannot detect foreignness —
- * can supply the "stable distinguishing attribute" a contextual title
- * requires, qualifying a generic-named topic with another topic's fact
- * (the Lanti Wine fabrication class, presentation-title flavor). Selection
- * only, order preserved: the model still judges the title wording.
- *
- * When filtering would empty the slate, the unfiltered slate is returned
- * deliberately: a contextual title distinguished by a weak (foreign-
- * perspective) attribute still beats the writer failing its own contract —
- * contextual titles and shortDescriptions REQUIRE at least one cited claim,
- * so a zero-claim slate can only collapse to the generic deterministic
- * fallback title, which is worse for the reader than a weakly-qualified one.
- */
-export function presentationEligibleClaims(
-  claims: EditorialClaim[],
-  subjectName: string,
-): EditorialClaim[] {
-  const ownable = claims.filter((claim) =>
-    isOwnableEditorialClaim(claim, subjectName),
-  );
-  return ownable.length > 0 ? ownable : claims;
 }
 
 export function validatedEditorialClaimForWriter(
@@ -1146,12 +1103,6 @@ export const editorialRealizationTask =
 export const editorialGroundingBatchVerifierSystemPrompt =
   'You are a fail-closed grounding and attribution verifier for an ordered array of encyclopedia unit realizations about one subject. Input sentences is an array; each has a sentenceIndex, a proposition (the complete realization for one unit, one to three sentences), and evidence (its complete compiler-assigned fact set). For EVERY input sentence return exactly one verdict {sentenceIndex, supported}, preserving that sentenceIndex; return one verdict per input sentence and no extras. Judge each sentence independently against its OWN evidence only. supported=true only when (1) the proposition follows from its evidence and (2) the proposition materially expresses every evidence item; extra unused evidence is unsupported. subjectName and subjectKind may support only tautological orientation, never ownership, location, affiliation, purpose, importance, or events. A supported paraphrase may combine the supplied evidence and need not copy wording. Do not judge prose style or infer from outside knowledge. Example: proposition "Oren is Mara’s elder brother and an archivist at the Lantern Archive." with evidence "Oren is Mara’s elder brother." and "Oren works as an archivist at the Lantern Archive." => supported. Proposition "Oren is Mara’s elder brother." with those same two evidence statements => unsupported because the workplace fact is omitted. Proposition "Oren owns the Lantern Archive." with evidence "Oren works at the Lantern Archive." => unsupported. Proposition "North Ward is located inside Orvale City." with evidence "Mara is a citizen of Orvale, North Ward, Orvale City." => unsupported because a citizenship description does not establish geographic containment. Return exactly {verdicts:[{sentenceIndex,supported}]} with one entry per input sentence.';
 
-export const editorialPresentationWriterTask =
-  'Choose the reader-facing page title and optional short disambiguation for this subject at the current chapter boundary. Preserve source-attested proper-name capitalization. Otherwise use sentence case: capitalize the first word and proper nouns, not every word. Prefer a distinctive attested name. When the available name is a generic object, room, document, role, or fragment and a selected claim supplies a stable distinguishing attribute, the title MUST add the shortest supported qualifier and titleKind MUST be "contextual"; use "normalized" only when no supplied claim can safely distinguish it. A later source-attested name may replace an earlier contextual title, but do not infer ownership, discovery, identity, location, importance, or purpose. The title must contain one supplied source name. The description must be a concise noun phrase or sentence that helps distinguish the topic without repeating the title. Cite support by zero-based indexes. titleKind MUST be exactly one of "attested", "normalized", or "contextual"; it is never the subject kind. Return exactly {title, shortDescription, titleKind, sourceNameIndexes, claimIndexes}.';
-
-export const editorialPresentationVerifierSystemPrompt =
-  `You are a fail-closed verifier for a chapter-bounded encyclopedia page title. supported=true only if the title contains a supplied source designation and every contextual word or disambiguating phrase in the title and description follows from the selected claims with the same uncertainty. useful=true only if the title is concise, natural, sentence-cased, and identifies the subject better than an unsupported or vague embellishment. A plain normalized source designation is useful for a distinctive proper name. Reject inferred possession, discovery, identity, location, purpose, canonical status, or significance. Return exactly {supported: boolean, useful: boolean}.\n\n${presentationDemonstrationGuide}`;
-
 function needsEditorialReasoning(input: EditorialInput) {
   const directClaims = input.claims.filter(
     (claim) =>
@@ -1177,7 +1128,6 @@ function needsEditorialReasoning(input: EditorialInput) {
 // that a too-tight ceiling would cause is far cheaper than a 120s abort. The
 // planner (4,096) and writer (3,072) ceilings are set at their call sites.
 export const editorialNumPredict = {
-  presentation: 1_536,
   verifier: 1_024,
 } as const;
 
@@ -1419,234 +1369,32 @@ export function buildDeterministicEntityPresentation(
   };
 }
 
-export function needsGeneratedEntityPresentation(
-  input: Pick<EditorialInput, "kind" | "name">,
-) {
-  if (
-    ![
-      "item",
-      "artifact",
-      "document",
-      "other",
-      "unknown",
-    ].includes(input.kind)
-  ) {
-    return false;
-  }
-  const words =
-    input.name.normalize("NFKC").match(/[\p{L}\p{N}'’.-]+/gu) ?? [];
-  if (words.length === 0) return false;
-  if (words.length === 1) {
-    const [firstCharacter] = [...(words[0] ?? "")];
-    return Boolean(
-      firstCharacter &&
-        firstCharacter === firstCharacter.toLocaleLowerCase(),
-    );
-  }
-  return !words.slice(1).some((word) => {
-    const [firstCharacter] = [...word];
-    return Boolean(
-      firstCharacter &&
-        firstCharacter === firstCharacter.toLocaleUpperCase() &&
-        firstCharacter !== firstCharacter.toLocaleLowerCase(),
-    );
-  });
-}
-
-function normalizePresentationIndexes(
-  indexes: number[],
-  length: number,
-) {
-  return [
-    ...new Set(
-      indexes.filter(
-        (index) =>
-          Number.isSafeInteger(index) &&
-          index >= 0 &&
-          index < length,
-      ),
-    ),
-  ];
-}
-
-async function generateEntityPresentation(
-  config: IngestionConfig,
-  input: EditorialInput,
-): Promise<GeneratedEntityPresentation> {
+/**
+ * The presentation for one editorial boundary. Every input the snapshot
+ * builder supplies has a chapter-visible name (page aliases and the heading
+ * fallback row are both chapter-gated), so the heading directive applies and
+ * the row carries the heading designation with no claims and no description.
+ * An input with no name gets the deterministic fallback, whose empty
+ * sourceNameIds publication rejects as SNAPSHOT_PRESENTATION_NAME_MISSING.
+ * The model title-and-description writer that followed the directive was
+ * unreachable from V1 on and has been removed (docs/follow-ups.md).
+ */
+export function buildEntityPresentation(
+  bookSlug: string,
+  input: Pick<EditorialInput, "chapter" | "name" | "names">,
+): GeneratedEntityPresentation {
   const curated = selectReaderPresentationDirective(
-    config.BOOK_SLUG,
+    bookSlug,
     input.chapter,
     input.names,
   );
-  if (curated) {
-    return {
-      title: curated.sourceName.text,
-      shortDescription: null,
-      titleKind: "attested",
-      sourceNameIds: [curated.sourceName.id],
-      claimIds: [],
-    };
-  }
-  const fallback = buildDeterministicEntityPresentation(input);
-  if (!needsGeneratedEntityPresentation(input)) return fallback;
-  const useFallback = (diagnosticCode: string) => {
-    reportSnapshotProgress({
-      chapter: input.chapter,
-      entityId: input.entityId,
-      stage: "presentation",
-      state: "fallback",
-      diagnosticCode,
-    });
-    return fallback;
-  };
-  const presentationClaims = presentationEligibleClaims(
-    input.claims,
-    input.name,
-  );
-  const writerPacket = {
-    task: editorialPresentationWriterTask,
-    subject: {
-      kind: input.kind,
-      chapter: input.chapter,
-      sourceNames: input.names.map((name, index) => ({
-        index,
-        text: name.text,
-        kind: name.kind,
-        firstKnownChapter: name.chapter,
-      })),
-      eligibleClaims: presentationClaims.map((claim, index) => ({
-        index,
-        kind: claim.kind,
-        chapter: claim.chapter,
-        statement: claim.statement,
-        status: claim.status,
-        importance: claim.importance,
-      })),
-    },
-  };
-  let candidate: z.infer<typeof editorialPresentationFormatSchema>;
-  try {
-    candidate = await cachedStructured(
-      config,
-      "writer-entity-presentation",
-      editorialPresentationFormatSchema,
-      writerPacket,
-      () =>
-        editorialStructuredChat(
-          config,
-          editorialPresentationFormatSchema,
-          [
-            {
-              role: "system",
-              content: `${editorialSystemPrompt}\n\n${presentationDemonstrationGuide}`,
-            },
-            { role: "user", content: JSON.stringify(writerPacket) },
-          ],
-          {
-            reasoning: false,
-            operation: "editorial:writer-entity-presentation",
-            formatSchema: editorialPresentationFormatSchema,
-            numPredict: editorialNumPredict.presentation,
-          },
-        ),
-    );
-  } catch (error) {
-    return useFallback(
-      error instanceof Error &&
-        /^(?:OLLAMA|AI_GATEWAY)_[A-Z0-9_:.-]+$/u.test(
-          error.message,
-        )
-        ? error.message.slice(0, 180)
-        : "PRESENTATION_WRITER_REJECTED",
-    );
-  }
-  const sourceNameIndexes = normalizePresentationIndexes(
-    candidate.sourceNameIndexes,
-    input.names.length,
-  );
-  const claimIndexes = normalizePresentationIndexes(
-    candidate.claimIndexes,
-    presentationClaims.length,
-  );
-  const selectedNames = sourceNameIndexes.flatMap((index) => {
-    const name = input.names[index];
-    return name ? [name] : [];
-  });
-  const selectedClaims = claimIndexes.flatMap((index) => {
-    const claim = presentationClaims[index];
-    return claim ? [claim] : [];
-  });
-  const title = readerTitleFallback(
-    candidate.title.replace(/[.!?]+$/u, "").trim(),
-  );
-  const shortDescription = candidate.shortDescription?.trim() ?? null;
-  if (
-    selectedNames.length === 0 ||
-    !selectedNames.some((name) => mentionsTopicName(title, name.text)) ||
-    (candidate.titleKind === "contextual" && selectedClaims.length === 0) ||
-    (shortDescription !== null && selectedClaims.length === 0) ||
-    hasEditorialMetaProse(title) ||
-    (shortDescription !== null && hasEditorialMetaProse(shortDescription))
-  ) {
-    return useFallback("PRESENTATION_CANDIDATE_REJECTED");
-  }
-  const verifierPacket = {
-    candidate: {
-      title,
-      shortDescription,
-      titleKind: candidate.titleKind,
-    },
-    selectedSourceNames: selectedNames.map((name) => ({
-      text: name.text,
-      kind: name.kind,
-      firstKnownChapter: name.chapter,
-    })),
-    selectedClaims,
-    boundaryChapter: input.chapter,
-  };
-  try {
-    const verification = await cachedStructured(
-      config,
-      "verifier-entity-presentation",
-      presentationVerificationSchema,
-      verifierPacket,
-      () =>
-        editorialStructuredChat(
-          config,
-          presentationVerificationSchema,
-          [
-            {
-              role: "system",
-              content: editorialPresentationVerifierSystemPrompt,
-            },
-            { role: "user", content: JSON.stringify(verifierPacket) },
-          ],
-          {
-            reasoning: false,
-            operation: "editorial:verifier-entity-presentation",
-            numPredict: editorialNumPredict.verifier,
-          },
-        ),
-    );
-    if (!verification.supported || !verification.useful) {
-      return useFallback("PRESENTATION_VERIFIER_REJECTED");
-    }
-  } catch (error) {
-    return useFallback(
-      error instanceof Error &&
-        /^(?:OLLAMA|AI_GATEWAY)_[A-Z0-9_:.-]+$/u.test(
-          error.message,
-        )
-        ? error.message.slice(0, 180)
-        : "PRESENTATION_VERIFIER_UNAVAILABLE",
-    );
-  }
+  if (!curated) return buildDeterministicEntityPresentation(input);
   return {
-    title,
-    shortDescription,
-    titleKind: candidate.titleKind,
-    sourceNameIds: selectedNames.map((name) => name.id),
-    claimIds: selectedClaims.map((claim) => claim.id),
+    title: curated.sourceName.text,
+    shortDescription: null,
+    titleKind: "attested",
+    sourceNameIds: [curated.sourceName.id],
+    claimIds: [],
   };
 }
 
@@ -3675,7 +3423,7 @@ export async function backfillPublishedSnapshots(
         if (editorialNames.length === 0) {
           // Reader-visible aliases exclude descriptor designations, so an
           // entity whose only designations are provisional ("Klein's mother")
-          // hands the presentation writer an empty source-name list and can
+          // hands the presentation an empty source-name list and can
           // never publish a snapshot. Supply one of the canonical entity's own
           // active designation rows as the last-resort presentation source
           // (descriptors are already the heading's last-resort tier). The
@@ -3850,9 +3598,7 @@ export async function backfillPublishedSnapshots(
             let presentation: GeneratedEntityPresentation | null;
             try {
               presentation = item.input.needsPresentation
-                ? await modelUsageLedger.scopeChapter(chapter, () =>
-                    generateEntityPresentation(config, item.input),
-                  )
+                ? buildEntityPresentation(config.BOOK_SLUG, item.input)
                 : null;
             } catch (error) {
               throw new Error(

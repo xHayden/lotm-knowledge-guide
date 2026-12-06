@@ -540,21 +540,6 @@ Do not copy these names or facts into another answer. Apply only the editorial
 pattern to the supplied subject and claims.
 `.trim();
 
-export const presentationDemonstrationGuide = `
-Spoiler-neutral title examples:
-
-- Source name "brass key" plus a supported claim that Mara carries it:
-  "Brass key carried by Mara" (contextual).
-- Later attested source name "Archive master key":
-  "Archive master key" (attested), which may replace the earlier contextual
-  title from that later boundary onward.
-- Source name "Oren":
-  "Oren" (attested), not "Oren with shaking hands."
-
-Never add a qualifier that is only visually adjacent, transient, inferred, or
-unsupported.
-`.trim();
-
 export const identityDemonstrationGuide = `
 Spoiler-neutral identity examples:
 
