@@ -2978,3 +2978,43 @@ select a claim id?" from the page's own rows, read with the page's own steps.
   the boundary passing no recovery flag to the gate. The compiler
   fingerprints hash snapshots.ts, so the next run's already-built
   boundaries republish from the editorial cache.
+- **Review follow-up (same day).** An independent review found no
+  correctness bug and reproduced exactness on an adversarial clone of run g.
+  It raised three items, all addressed below. Fixing the first exposed a
+  quadratic cost in the identity index, also fixed.
+  - *Bind-parameter ceiling.* The batched reads bound a few parameters per
+    slug, page or member in one statement. Claim material would have failed
+    at about 22,000 pages and page heads at about 33,000 slugs (Postgres
+    accepts 65,535). Both now read in consecutive batches
+    (`readerBatchLimits`: 5,000 slugs; 1,000 pages with at most 8,000
+    members), as do the related-topic and Context-name lookups. Results are
+    per slug or page, so the batch changes none. A pg-proxy test answers each
+    statement from its own parameters: 40,001 slugs and 25,000 pages stay
+    under the limit, one unbounded read exceeds it, and both give the same
+    heads and material. That includes identity components and relationships
+    that cross batch boundaries, and pages that stop early. Four mutants were
+    killed: limits too large (two), a relationship dropped across a
+    boundary, and components cut at a batch.
+  - *Identity index cost.* The same test showed `resolveReaderIdentityIndex`
+    scanning every designation and identity row once per component, which is
+    quadratic in its seeds (40,001 slugs: 25.7 s unbatched, 4.4 s in batches,
+    in the fake). It now groups both by component once, with the same lists
+    in the same order: 1.2 s either way.
+  - *Multi-member pages were untested.* The live-database fixture never
+    confirmed an identity edge or wrote a reviewed duplicate, so dropping a
+    non-canonical member's own facts survived. Corpora now carry confirmed
+    and merely claimed identity claims, and reviewed duplicates from review
+    runs that succeeded or failed. Both review mutants are now killed:
+    dropping non-canonical members' own facts, and excluding only the first
+    member from Context (`<> context_page.member_ids[1]`). The tally:
+    100 skipped candidates, 309 builds, 172 multi-member pages, duplicates
+    visible in 29 chapter scopes, 45 gate-decided retractions. Heads and
+    material read in batches of two pages equal one batch.
+  - *Audit of gate-decided retractions.* The `snapshot_candidates` line
+    lists `gatedRetractions` (page entity, claim kind and ID). Skipped
+    candidates are not listed; see the follow-up register.
+  - *Real corpora.* On fresh clones of runs f and g, every page and summary
+    for every slug at Chapters 1–8 (13,078 pairs) hashed the same with the
+    previous commit and with these changes. The boundary's 2,639 decisions,
+    inputs and retractions were identical with the gate on and off; the gate
+    decided 10 retractions. No model was called.

@@ -529,6 +529,30 @@ entity level, and the batched joint gate follows. Make the cap the default
 only if no control flips. If an ablation shows the rows change no decision,
 remove them instead.
 
+**The snapshot gate's skipped candidates are not logged.** Each boundary's
+`snapshot_candidates` line counts the pages the gate skipped, and lists only
+the retractions it decided without a build (`gatedRetractions`). Listing
+every skipped candidate would grow with the recovery set (tens of thousands
+of IDs per line late in the book). The decision can be reproduced: on a
+clone in the boundary's state, `collectSnapshotBoundaryInputs` only reads and
+returns every candidate's outcome with its `gated` flag. No audit command
+wraps that yet.
+
+*Done when:* an audit needs a skipped candidate's decision. Then add a
+read-only `pnpm audit:*` option that runs the boundary's collection on a
+clone, rather than logging every ID during the run.
+
+**The reader identity index binds every identity-graph endpoint at once.**
+`resolveReaderIdentityIndex` reads the designations of its seeds and of
+every entity on a confirmed identity edge or a reviewed duplicate in the
+book, in one statement. The page reads now pass at most 5,000 seeds per
+call, but the identity-graph part does not shrink with the batch. That
+statement reaches Postgres's 65,535 bind parameters only when the book's
+identity graph has about 60,000 entities.
+
+*Done when:* a run's identity graph approaches that size. Then read the
+designations in batches as well; components do not depend on the batch.
+
 ## Model-call memo adoption
 
 **Two caching layers answer model work until the memo is adopted.** The
@@ -640,9 +664,10 @@ result in the model-default decision.
   each got a full `getEntityPage` build; at run f's Chapter 8, 176 of the 177
   candidates there only for that reason ended in a no-op. Default-on
   `SNAPSHOT_OWNABLE_GATE` now reads every candidate's head and claim rows in
-  a fixed number of statements, with `getEntityPage`'s own steps
-  (`resolveReaderPageHeads`, `loadReaderPageClaimMaterial`), and builds only
-  pages that `pageMaySelectBoundaryClaims` allows to select a claim. The
+  a fixed number of statements per batch of pages, with `getEntityPage`'s
+  own steps (`resolveReaderPageHeads`, `loadReaderPageClaimMaterial`), and
+  builds only pages that `pageMaySelectBoundaryClaims` allows to select a
+  claim. The
   previous chapter's summary comes from `getEntityPageSummary`. See the
   [pipeline map](./pipeline.md#9-reader-projections).
   - **Exact.** The gate asks the boundary's own ownability question of every

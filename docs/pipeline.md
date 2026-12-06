@@ -1494,7 +1494,15 @@ December 2026; every rendered byte was unchanged on run f, Chapters 4 and 8):
   snapshot boundary call the same two functions for many slugs at once.
   `loadReaderPageClaimMaterial` reads the rows a page turns into claims
   (aliases, own facts, relationships, Context) with the page's own
-  statement builders and mappers, in a fixed number of statements. When the
+  statement builders and mappers, in a fixed number of statements per
+  batch. Both read in consecutive batches (`readerBatchLimits`: 5,000 slugs,
+  or 1,000 pages with at most 8,000 identity members), because Postgres
+  accepts at most 65,535 bind parameters in one statement. One unbatched
+  statement would reach that limit at about 22,000 pages or 33,000 slugs.
+  Every result is per slug or per page, so the batch does not change it; a
+  relationship between pages of two batches is read by both. The identity
+  index groups designations and its first identity row by component once,
+  instead of scanning every designation per component. When the
   article's 24-row Context cut falls inside a tie on its ORDER BY, the
   database's order would decide which rows the page keeps, so the material
   withholds them (`contextCutTied`). `getEntityPageSummary` returns a page's
@@ -1530,6 +1538,11 @@ full build. This term therefore still grows with the corpus, at about an
 eightieth of its former cost per candidate.
 The boundary logs one `snapshot_candidates` line: candidates, recovery
 candidates, pages skipped and built, inputs and the pass's milliseconds.
+Its `gatedRetractions` lists each retraction that the gate decided without
+a page build, with the page's entity and the retracted claim. The skipped
+candidates themselves are not listed, because that list grows with the
+recovery set. `collectSnapshotBoundaryInputs` only reads, so a clone in the
+boundary's state reproduces them (see the follow-up register).
 `0` restores a full `getEntityPage` per candidate and for the previous page.
 The compiler fingerprints hash snapshots.ts, so re-running an already-built
 boundary republishes from the editorial cache instead of skipping.

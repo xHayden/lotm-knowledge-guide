@@ -3115,6 +3115,11 @@ export type SnapshotCandidateOutcome =
 export interface SnapshotBoundaryInputs {
   inputs: EditorialInput[];
   staleProjectionRetractions: Array<typeof claimAdjudications.$inferInsert>;
+  /**
+   * The retractions the batched check decided without a page build, for the
+   * boundary's log line: each retracted claim and its page's entity.
+   */
+  gatedRetractions: Array<{ entityId: string; claimKind: string; claimId: string }>;
   outcomes: Array<{
     entityId: string;
     outcome: SnapshotCandidateOutcome;
@@ -3297,6 +3302,7 @@ export async function collectSnapshotBoundaryInputs(
     return {
       inputs: [],
       staleProjectionRetractions: [],
+      gatedRetractions: [],
       outcomes: [],
       existingSnapshots: [],
       existingPresentations: [],
@@ -3403,6 +3409,7 @@ export async function collectSnapshotBoundaryInputs(
   const staleProjectionRetractions: Array<
     typeof claimAdjudications.$inferInsert
   > = [];
+  const gatedRetractions: SnapshotBoundaryInputs["gatedRetractions"] = [];
   const outcomes: SnapshotBoundaryInputs["outcomes"] = [];
   let pageBuilds = 0;
   // A page that selects no claim ids publishes nothing at this boundary.
@@ -3410,7 +3417,8 @@ export async function collectSnapshotBoundaryInputs(
   // longer qualify (the fabricated-from-foreign-mentions class): retract it
   // so the reader stops serving it, instead of leaving it live forever.
   // Reversible via the adjudication ledger (latest action wins).
-  const retractStaleProjections = (pageEntityId: string) => {
+  const retractStaleProjections = (pageEntityId: string, gated = false) => {
+    const first = staleProjectionRetractions.length;
     for (const row of existingSnapshots) {
       if (row.entityId !== pageEntityId) continue;
       staleProjectionRetractions.push({
@@ -3431,9 +3439,13 @@ export async function collectSnapshotBoundaryInputs(
         reasonCode: "EDITORIAL_CONTEXTUAL_ONLY_RETRACTED",
       });
     }
+    if (!gated) return;
+    for (const { claimKind, claimId } of staleProjectionRetractions.slice(first)) {
+      gatedRetractions.push({ entityId: pageEntityId, claimKind, claimId });
+    }
   };
   // SNAPSHOT_OWNABLE_GATE: read every candidate page's head and claim rows in
-  // a fixed number of statements (`getEntityPage`'s own steps, batched), and
+  // a few statements per batch of pages (`getEntityPage`'s own steps), and
   // skip the full build of a page that provably selects no claim ids
   // (`pageMaySelectBoundaryClaims`). Every other page is built and decided
   // as before. Once a page may select a claim it is built anyway, so its
@@ -3498,7 +3510,7 @@ export async function collectSnapshotBoundaryInputs(
           outcome("duplicate", true);
           continue;
         }
-        retractStaleProjections(head.topic.entityId);
+        retractStaleProjections(head.topic.entityId, true);
         outcome("no_ownable_claim", true);
         continue;
       }
@@ -3673,6 +3685,7 @@ export async function collectSnapshotBoundaryInputs(
   return {
     inputs,
     staleProjectionRetractions,
+    gatedRetractions,
     outcomes,
     existingSnapshots,
     existingPresentations,
@@ -3808,6 +3821,7 @@ export async function backfillPublishedSnapshots(
         candidates: boundary.outcomes.length,
         recoveryCandidates: boundary.recoveryCandidates,
         gatedWithoutBuild: boundary.outcomes.filter((row) => row.gated).length,
+        gatedRetractions: boundary.gatedRetractions,
         pageBuilds: boundary.pageBuilds,
         inputs: inputs.length,
         ms: Math.round(performance.now() - candidatesStarted),

@@ -7,7 +7,12 @@
  * - every page's batched head and claim material equal `getEntityPage`'s
  *   (rows as sets; Context rows unless the cut falls inside a tie), and a
  *   page the gate skips selects no claim id in its full build;
- * - `getEntityPageSummary` equals the page's summary and key points.
+ * - `getEntityPageSummary` equals the page's summary and key points;
+ * - heads and material read in batches of two pages equal one batch.
+ *
+ * Some corpora join entities into one page: confirmed identity claims, and
+ * the identity owner's reviewed duplicates from review runs that succeeded
+ * (a failed run's duplicates and a merely claimed identity do not join).
  *
  * Opt-in only: point SNAPSHOT_GATE_TEST_DATABASE_URL at a local scratch
  * database with migrations applied. Every fixture row rolls back. The shared
@@ -28,14 +33,20 @@ import {
   getEntityPageSummary,
   ingestionRuns,
   loadReaderPageClaimMaterial,
+  loadReviewedIdentityDuplicatePairs,
   modelVersions,
   observations,
   relationshipObservations,
   resolveReaderPageHeads,
+  reviewedIdentityDuplicates,
+  reviewedIdentityOccurrences,
   sourceBlocks,
   structuredObservations,
   type Database,
+  type ReaderBatchLimits,
   type ReaderEntityPage,
+  type ReaderPageClaimMaterial,
+  type ReaderPageHead,
 } from "@lotm/db";
 import { openScratchDatabase } from "@lotm/db/test-support/live-database";
 import { eq } from "drizzle-orm";
@@ -64,6 +75,7 @@ const TEMPLATES: Array<(a: string, b: string) => string> = [
   (a, b) => `${b} owed ${a} three copper coins.`,
 ];
 const PREDICATES = ["same_identity_as", "is_located_in", "is_part_of", "rowed_with", "is_a"];
+const IDENTITY_PREDICATES = ["same_identity_as", "is_identity_of"];
 const DETAIL_KINDS = ["classification", "title", "use"] as const;
 
 const entityIndex = fc.integer({ min: 0, max: NAMES.length - 1 });
@@ -94,10 +106,31 @@ const corpus = fc.record({
       chapter,
       sequence,
       predicate: fc.constantFrom(...PREDICATES),
+      status: fc.constantFrom("observed", "confirmed"),
       statement: fc.option(statement, { nil: null }),
     }),
     { maxLength: 6 },
   ),
+  // Identity claims: a confirmed one joins its two entities into one page.
+  identities: fc.array(
+    fc.record({
+      subject: entityIndex,
+      object: entityIndex,
+      chapter,
+      sequence,
+      predicate: fc.constantFrom(...IDENTITY_PREDICATES),
+      status: fc.constantFrom("confirmed", "confirmed", "claimed"),
+      statement: fc.option(statement, { nil: null }),
+    }),
+    { maxLength: 3 },
+  ),
+  // The identity owner's reviewed duplicates, each from its chapter's review
+  // run; the reader joins them only where that run succeeded.
+  duplicates: fc.array(fc.record({ kept: entityIndex, other: entityIndex, chapter }), { maxLength: 3 }),
+  reviewRuns: fc.array(fc.constantFrom("succeeded" as const, "succeeded" as const, "failed" as const), {
+    minLength: CHAPTERS.length,
+    maxLength: CHAPTERS.length,
+  }),
   snapshots: fc.array(fc.option(fc.record({ chapter, keyPoints: fc.integer({ min: 0, max: 2 }) }), { nil: null }), {
     minLength: NAMES.length,
     maxLength: NAMES.length,
@@ -115,7 +148,7 @@ async function insertCorpus(tx: Database, input: Corpus) {
     parsedThroughChapter: 3, publishedThroughChapter: 3 });
   await tx.insert(modelVersions).values({ id: ids.model, role: "extraction", provider: "fixture", modelTag: ids.book,
     configurationHash: ids.book });
-  const perChapter = new Map<number, { document: string; span: string }>();
+  const perChapter = new Map<number, { document: string; block: string; span: string }>();
   for (const number of CHAPTERS) {
     const text = `Invented chapter ${number}.`;
     const document = randomUUID();
@@ -133,7 +166,7 @@ async function insertCorpus(tx: Database, input: Corpus) {
       sourceBlockId: block, originChapter: number, startCodePoint: 0, endCodePoint: text.length,
       exactTextHash: sha256(text), sourceContentHash: sha256(text), extractionRunId: ids.run,
       publicationState: "published" }).returning({ id: evidenceSpans.id });
-    perChapter.set(number, { document, span: span!.id });
+    perChapter.set(number, { document, block, span: span!.id });
   }
   const at = (number: number) => {
     const { document, span } = perChapter.get(number)!;
@@ -167,13 +200,14 @@ async function insertCorpus(tx: Database, input: Corpus) {
       subjectEntityId: entityIds[row.entity]!, sequenceInChapter: row.sequence, detailKind: row.kind,
       readerText: write(row.statement) })));
   }
-  const edges = input.relationships.filter((row) => row.subject !== row.object);
+  const edges = [...input.relationships, ...input.identities].filter((row) => row.subject !== row.object);
   if (edges.length > 0) {
     await tx.insert(relationshipObservations).values(edges.map((row) => ({ ...at(row.chapter),
       subjectEntityId: entityIds[row.subject]!, objectEntityId: entityIds[row.object]!,
-      sequenceInChapter: row.sequence, predicate: row.predicate,
+      sequenceInChapter: row.sequence, predicate: row.predicate, epistemicStatus: row.status,
       readerText: row.statement ? write(row.statement) : null })));
   }
+  await insertReviewedDuplicates(tx, input, { ...ids, perChapter, entityIds });
   const snapshotRows = input.snapshots.flatMap((snapshot, index) =>
     snapshot
       ? [{ ...at(Math.max(snapshot.chapter, input.firstChapter[index]!)), entityId: entityIds[index]!,
@@ -186,13 +220,69 @@ async function insertCorpus(tx: Database, input: Corpus) {
   return { bookId: ids.book, bookSlug };
 }
 
+/** The duplicates as the identity review records them: one per pair and run. */
+async function insertReviewedDuplicates(
+  tx: Database,
+  input: Corpus,
+  context: { book: string; model: string; perChapter: Map<number, { document: string; block: string }>;
+    entityIds: string[] },
+) {
+  const pairs = new Map<string, { kept: string; other: string; chapter: number }>();
+  for (const row of input.duplicates) {
+    if (row.kept === row.other) continue;
+    const kept = context.entityIds[row.kept]!;
+    const other = context.entityIds[row.other]!;
+    const key = `${row.chapter}:${[kept, other].sort().join(":")}`;
+    if (!pairs.has(key)) pairs.set(key, { kept, other, chapter: row.chapter });
+  }
+  const reviewRuns = new Map<number, string>();
+  for (const [index, pair] of [...pairs.values()].entries()) {
+    const { document, block } = context.perChapter.get(pair.chapter)!;
+    if (!reviewRuns.has(pair.chapter)) {
+      const [run] = await tx.insert(ingestionRuns).values({ bookId: context.book, documentId: document,
+        chapter: pair.chapter, stage: "extract", state: input.reviewRuns[pair.chapter - 1]!,
+        modelVersionId: context.model }).returning({ id: ingestionRuns.id });
+      reviewRuns.set(pair.chapter, run!.id);
+    }
+    const run = reviewRuns.get(pair.chapter)!;
+    const text = `Invented chapter ${pair.chapter}.`;
+    const [occurrence] = await tx.insert(reviewedIdentityOccurrences).values({ bookId: context.book,
+      entityId: pair.kept, ingestionRunId: run, sourceDocumentId: document, sourceBlockId: block,
+      modelVersionId: context.model, visibleFromChapter: pair.chapter, sourceContentHash: sha256(text),
+      sourceBlockTextHash: sha256(text), reviewInputHash: `fixture-review-${index}`, referentHandle: `r${index}`,
+      candidateId: `c${index}`, entityRef: `e${index}`, occurrenceText: "Invented", exactText: "Invented",
+      exactTextHash: sha256("Invented"), startCodePoint: 0, endCodePoint: 8,
+      reviewedMeaning: "An invented referent.", shownCompleteCurrentSources: [],
+      inspectedCompleteCurrentSources: [] }).returning({ id: reviewedIdentityOccurrences.id });
+    const prior = (entityId: string, candidateHandle: string) => ({ candidateSetId: `fixture-set-${index}`,
+      candidateHandle, entityId, bookId: context.book, boundaryChapter: pair.chapter });
+    const [left, right] = [pair.kept, pair.other].sort();
+    await tx.insert(reviewedIdentityDuplicates).values({ bookId: context.book, ingestionRunId: run,
+      originOccurrenceId: occurrence!.id, keptEntityId: pair.kept, otherEntityId: pair.other,
+      leftEntityId: left!, rightEntityId: right!, visibleFromChapter: pair.chapter, referentHandle: `r${index}`,
+      keptCandidateHandle: "p1", otherCandidateHandle: "p2", keptPriorProvenance: prior(pair.kept, "p1"),
+      otherPriorProvenance: prior(pair.other, "p2"), currentMeaning: "An invented referent.",
+      keptCandidateMeaning: "An invented referent.", otherCandidateMeaning: "An invented referent.",
+      rationale: "Invented fixture duplicate." });
+  }
+}
+
 /** Rows compared as sets: sorted by id, then serialized. */
 const asSet = (rows: ReadonlyArray<{ id: string }>) =>
   rows.slice().sort((left, right) => left.id.localeCompare(right.id)).map((row) => JSON.stringify(row));
 const withoutParagraph = <Row extends { sourceParagraph: unknown }>(rows: readonly Row[]) =>
   rows.map(({ sourceParagraph: _paragraph, ...row }) => row);
 
-const tally = { gated: 0, built: 0, cutTied: 0, contextCompared: 0 };
+// Batches of two slugs or pages, at most three members: every batch boundary.
+const tiny: ReaderBatchLimits = { slugs: 2, pages: 2, members: 3 };
+const headAsSet = (head: ReaderPageHead | null) => head && { ...head, memberEntityIds: [...head.memberEntityIds].sort() };
+const materialAsSets = ({ aliases, observations, structuredDetails, relationships, contextualMentions,
+  ...rest }: ReaderPageClaimMaterial) => ({ ...rest, aliases: asSet(aliases), observations: asSet(observations),
+  structuredDetails: asSet(structuredDetails), relationships: relationships && asSet(relationships),
+  contextualMentions: contextualMentions && asSet(contextualMentions) });
+
+const tally = { gated: 0, built: 0, cutTied: 0, contextCompared: 0, multiMemberPages: 0, duplicateChapters: 0,
+  gatedRetractions: 0 };
 
 async function checkCorpus(tx: Database, input: Corpus) {
   const { bookId, bookSlug } = await insertCorpus(tx, input);
@@ -208,6 +298,12 @@ async function checkCorpus(tx: Database, input: Corpus) {
     expect(gated.staleProjectionRetractions).toEqual(former.staleProjectionRetractions);
     expect(gated.outcomes.map(({ gated: _gated, ...row }) => row)).toEqual(
       former.outcomes.map(({ gated: _gated, ...row }) => row));
+    // The log's gate-decided retractions are some of the boundary's own.
+    expect(former.gatedRetractions).toEqual([]);
+    for (const { claimKind, claimId } of gated.gatedRetractions) {
+      expect(gated.staleProjectionRetractions).toContainEqual(expect.objectContaining({ claimKind, claimId }));
+    }
+    tally.gatedRetractions += gated.gatedRetractions.length;
     tally.gated += gated.outcomes.filter((row) => row.gated).length;
     tally.built += gated.pageBuilds;
 
@@ -215,8 +311,18 @@ async function checkCorpus(tx: Database, input: Corpus) {
     const slugs = (await tx.select({ slug: entityNames.slug }).from(entityNames)
       .where(eq(entityNames.bookId, bookId))).map((row) => row.slug);
     const heads = await resolveReaderPageHeads(tx, scope, slugs);
-    const material = await loadReaderPageClaimMaterial(tx, scope,
-      [...heads.values()].flatMap((head) => (head ? [head] : [])));
+    const pageHeads = [...heads.values()].flatMap((head) => (head ? [head] : []));
+    const material = await loadReaderPageClaimMaterial(tx, scope, pageHeads);
+    const smallHeads = await resolveReaderPageHeads(tx, scope, slugs, tiny);
+    expect([...smallHeads.keys()].sort()).toEqual([...heads.keys()].sort());
+    for (const [slug, head] of heads) expect(headAsSet(smallHeads.get(slug)!), slug).toEqual(headAsSet(head));
+    const smallMaterial = await loadReaderPageClaimMaterial(tx, scope, pageHeads, undefined, tiny);
+    expect([...smallMaterial.keys()].sort()).toEqual([...material.keys()].sort());
+    for (const [pageKey, rows] of material) {
+      expect(materialAsSets(smallMaterial.get(pageKey)!), pageKey).toEqual(materialAsSets(rows));
+    }
+    tally.multiMemberPages += pageHeads.filter((head) => head.memberEntityIds.length > 1).length;
+    if ((await loadReviewedIdentityDuplicatePairs(tx, scope)).length > 0) tally.duplicateChapters += 1;
     for (const slug of slugs) {
       const page = await getEntityPage(tx, scope, slug);
       const head = heads.get(slug) ?? null;
@@ -263,11 +369,17 @@ describe.skipIf(!databaseUrl)("snapshot boundary gate on a live database", () =>
       );
       expect(fetch).not.toHaveBeenCalled();
       // Not vacuous: candidates were skipped and built, and Context was
-      // compared both below the cut and with a tie at it.
+      // compared both below the cut and with a tie at it. The tally is
+      // printed for whoever runs this opt-in test.
+      process.stderr.write(`snapshot gate tally ${JSON.stringify(tally)}\n`);
       expect(tally.gated).toBeGreaterThan(0);
       expect(tally.built).toBeGreaterThan(0);
       expect(tally.contextCompared).toBeGreaterThan(0);
       expect(tally.cutTied).toBeGreaterThan(0);
+      // Pages joined from several entities, some by reviewed duplicates.
+      expect(tally.multiMemberPages).toBeGreaterThan(0);
+      expect(tally.duplicateChapters).toBeGreaterThan(0);
+      expect(tally.gatedRetractions).toBeGreaterThan(0);
       expect(await db.select({ id: books.id }).from(books).where(eq(books.title, "Invented snapshot-gate fixture")))
         .toEqual([]);
     } finally {
