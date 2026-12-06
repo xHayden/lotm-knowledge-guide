@@ -3205,3 +3205,45 @@ more cheaply.
   calibration on one chapter set and fail on another. Future judge studies
   need the reviewer's form and epistemic rules in the rubric, or controls that
   exclude them.
+
+## December 6: where an order-of-magnitude saving could come from (analysis, no model)
+
+A read-only decomposition of the book's roughly 2,070 GPU-hours, from the
+throughput and value ledgers and the trail.
+
+- **Floor at today's product: about 765 h.** It covers:
+  - writing the published claims and the inventory (about 220 h);
+  - review reasoning on accepted candidates (about 180 h, about 450 h at
+    measured per-candidate review costs);
+  - required window rows (about 100 h);
+  - naming, editorial and prose decode (about 125 h);
+  - prompt content sent for the first time (about 110 h);
+  - embeddings (29 h).
+- **Repetition and overhead: about 1,245 h.** Most of it is prompt content
+  re-sent within or across chapters (about 950 h).
+- **Verdict.** Removing all repetition gives at most about 2.7×. The three
+  repetition removals already tested all moved decisions:
+  - single-call review;
+  - the card strip;
+  - the prefix agent.
+
+  The realistic stack without product changes is about 1.6×, and only if every
+  untested lever passes. Ten times would need fewer claims per character, no
+  per-claim reasoning, and faster tokens.
+- **Untested levers, by expected value per test cost:**
+  - Fold naming into the identity window (C1). About 400 h gross, about 190 h
+    beyond the queued naming arms. Its first screen is a no-GPU
+    card-containment check.
+  - Product change: publish `critical` and `notable` claims and defer review
+    of `context` candidates (C2). Deferred, never deleted. About 255–300 h of
+    review.
+  - Product change: compile editorial prose on a page's first view (C3).
+    About 121 h, plus the planner-slate growth. It would reverse the design
+    brief's rule that opening a page never invokes a model.
+  - Others, smaller or riskier:
+    - pack single-candidate review components into bounded requests (C4,
+      60–130 h);
+    - late naming (C5);
+    - extraction self-check (C6, which resembles the single-call failure);
+    - dropping gleaning and recall (C7, a product choice; G1 and E1 measured
+      it).
