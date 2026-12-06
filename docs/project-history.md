@@ -2505,6 +2505,28 @@ hazard; the forced test shows the hazard.
   ledger took from Chapter 6 alone. The same-configuration baseline replay
   reproduces production exactly (339 of 339 on Chapter 6), so every change
   is caused by the arm. That churn exceeds the rejected topic-subject arm's
-  9–11%. Speed alone cannot justify adoption. A blinded Gateway judgement of
-  the changed decisions, calibrated on agreed controls, is running to tell
-  whether the flips are better or worse.
+  9–11%. Speed alone cannot justify adoption.
+- **Blinded judgement of the 123 changed decisions: no measurable
+  difference.** The rule was preregistered.
+  - **Judges.** DeepSeek v4.1 flash and gpt-6-luna, each with reasoning off
+    and 3 repeats. Each gave its own verdict from the source and never
+    picked a side. The cost was $0.21.
+  - **Calibration.** On 40 controls where the arm and production agreed,
+    accuracy was 85.0% (DeepSeek) and 87.5% (Luna). Both pass, but only
+    just.
+  - **Result.** Among flips with a unanimous verdict from both judges, the
+    arm was favoured 30 times and production 32 (p = 0.90). Every direction,
+    chapter and single-judge cut is also non-significant.
+  - **Single-judge results reflect leniency.** DeepSeek favours whichever
+    side accepted and Luna whichever side rejected, so these show where each
+    judge draws the line on marginal claims, not which arm is right.
+  - **Where the flips are.** Most fall in two contested areas: a person's
+    action filed under a topic card, and epistemic labels.
+  - **Unregistered hint.** On real content-support and reference errors,
+    the arm was favoured 4 times and production 12 (p = 0.077). One example:
+    the arm accepted a claim that the source contradicts.
+- **Next.** A third chapter (run e Chapter 4) is queued. It firms up the
+  speed estimate and adds content-support flips. If production stays
+  favoured on content and reference errors, the arm is rejected even with
+  its speed-up. Private material is in
+  `replay-fixtures/prefix-agent-judge-20261206/`.
