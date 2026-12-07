@@ -1524,9 +1524,11 @@ December 2026; every rendered byte was unchanged on run f, Chapters 4 and 8):
   (`READER_SEMANTIC_PREFIX`), keep any later vector index out of the plan.
 - **Adjudication lookup.** The claim-status check finds the latest
   adjudication through an index that ends in its `id` tie-breaker.
-- **Duplicate facts.** The article's duplicate-fact filter compares a fact
-  only with kept facts that share a token any duplicate must share. It
-  keeps the same facts as the pairwise loop.
+- **Duplicate facts.** With `READER_FACT_DEDUPE_MECHANICAL=0`, the article's
+  duplicate-fact filter compares a fact only with kept facts that share a
+  token any duplicate must share. It keeps the same facts as the pairwise
+  loop. The default filter (below) compares a fact only with kept facts of
+  its own source block.
 - **Article steps for many pages** (`agent/snapshot-recovery-gate`).
   `getEntityPage`'s head (slug, identity component, canonical heading,
   presented topic) is `resolveReaderPageIdentities` and
@@ -1610,6 +1612,46 @@ their record. Run f, Chapter 8: all 83 listed pages without own facts changed
 and no other listed page did. 36 gained a timeline (61 items) and a lead taken
 from a connection, and 47 known only through Context lost the template lead.
 `READER_CONNECTION_RECORD=0` restores the former lead and the empty record.
+
+**Duplicate facts in an article** (`buildReaderArticle`, src/lib/article.ts).
+A page's own facts are read in story order, and a fact that restates a kept
+fact is left out of the article's sections and of its fact record. The fact
+record is the timeline only for a page with no snapshot chapter updates.
+With default-on `READER_FACT_DEDUPE_MECHANICAL`, one fact restates another
+only when:
+
+- their normalized wording is equal (letters and digits in order;
+  `normalizedFactWording`), wherever each is cited; or
+- their evidence spans overlap in one source block
+  (`readerEvidenceSpanFields`) and the wording rule also holds.
+
+The wording rule is the former whole filter: 72% of the shorter fact's
+words, less eight ignored words, occur in the other
+(`substantiallyDuplicatesFact`). It applied to any two facts on a page, so a
+sentence in another paragraph or chapter hid a different fact that shared
+its common words. On run g at Chapter 8 it dropped 442 of 1,458 own facts.
+89 of those had no shared evidence (75 in another paragraph or chapter, 14
+on another span of the same paragraph), and on reading, 58 of the 89 were
+different facts: steps two to four of a ritual behind step one, a second
+interview behind the first, an age behind "had just turned". Whether two
+sentences about different evidence state one fact is a language judgment,
+so code no longer makes it. Overlapping evidence alone is not used either:
+it would newly drop 60 facts, because one sentence often yields several
+facts (where a thing is, and what it looks like). The same rule curates a
+section's facts and the Context rows. A lead taken from an own fact is
+compared as that fact. A summary lead is prose without a span and keeps the
+wording rule ([follow-up](./follow-ups.md#reader-wording-rule-residue-found-december-7)).
+
+Runs g and f, Chapter 8: kept own facts rose from 1,016 to 1,076 and from
+956 to 998. 62 and 47 of the facts dropped without shared evidence return;
+each of the others collapses into a kept fact with overlapping evidence or
+equal wording. The rendered change is small, because every page whose kept
+facts changed takes its timeline from snapshot chapter updates: 26 and 32
+pages differ, with a net four and six more section facts and 17 and 21 more
+Context rows. The claims a page is eligible to show are unchanged: the
+statements gained three selected columns and no condition. `0` restores the
+former filter exactly (every article and timeline was identical to the
+previous code on both runs).
 
 Current prose producers supply no occurrence-to-entity bindings, so prose
 renders unchanged as plain text. Neither a lexical hyperlink nor

@@ -126,7 +126,7 @@ function answer(book: Book, { sql, params }: Statement): unknown[] {
   }
   if (sql.startsWith('select "knowledge"."observations"."id"')) {
     return entitiesIn(params).filter((entity) => indexOf(entity) % 3 !== 0).map((entity) =>
-      [`o:${entity}`, 1, indexOf(entity) % 5, `${nameOf(entity)} keeps a ledger.`, null, "minor", "observed", entity]);
+      [`o:${entity}`, 1, indexOf(entity) % 5, `${nameOf(entity)} keeps a ledger.`, null, `b:${entity}`, 0, 9, "minor", "observed", entity]);
   }
   if (sql.startsWith('select "knowledge"."structured_observations"."id"')) return [];
   if (sql.startsWith('select "knowledge"."relationship_observations"."id"')) {

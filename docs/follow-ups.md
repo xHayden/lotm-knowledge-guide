@@ -212,6 +212,39 @@ chapter-gating leaks. It did find three issues:
   - *Re-measure on run h's 20 chapters.* The crawl is chained after run h's
     scoring.
 
+## Reader wording-rule residue (found December 7)
+
+`READER_FACT_DEDUPE_MECHANICAL` confined the article's 72% shared-words rule
+to facts whose evidence spans overlap (pipeline map, Stage 9). Three uses of
+a wording rule remain. Each is a code-made language judgment.
+
+- **Summary lead against section facts.** A fact is left out of the
+  article's sections when 72% of its words occur anywhere in the summary.
+  Run g, Chapter 8: 346 kept facts match their page's lead this way, 38 with
+  equal wording. A sample of twelve pages read as restatements of the
+  summary, which is written from those facts. Replacing the rule with equal
+  wording put 227 more facts into sections on 125 pages, nearly all
+  repeating the lead, and pushed other facts past the section limits, so it
+  was not adopted. The mechanical replacement is the summary's own cited
+  claim ids, which the page does not load.
+- **Overlapping evidence.** Among facts that cite overlapping spans, the
+  wording rule still chooses which are restatements, and the article keeps
+  the earliest wording. In a seeded sample of 45 of the 295 such drops on
+  run g, none was a different fact (95% interval 0–8%), and about a quarter
+  carried a detail that the kept wording lacks.
+- **Snapshot claims at ingestion.** `deduplicateEditorialClaims`
+  (snapshots.ts) has its own 72% rule, within one chapter and status. It
+  decides which claims the editorial model sees, and so what the timeline of
+  a page with a snapshot can cite. On run g it removes 450 of 2,933 page
+  claims; of the 160 own facts among them, 155 overlap a kept fact's span
+  and 5 do not. The other 290 (relationships and Context claims) were not
+  classified. It is model-facing, so changing it needs the recorded
+  failure/control replay.
+
+**Done when** each remaining use either compares model-declared values
+(cited claim ids, a reviewed restatement verdict) or is removed, with the
+before/after page measurement recorded.
+
 ## Ask agent and stored chats
 
 **Digest status never reaches the agent.** `read_article` re-derives "where is

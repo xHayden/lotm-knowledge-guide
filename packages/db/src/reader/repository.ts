@@ -125,6 +125,15 @@ export function readerSourceParagraphSql() {
   `;
 }
 
+/** A claim's evidence span columns (the statement joins `evidenceSpans`). */
+export function readerEvidenceSpanFields() {
+  return {
+    evidenceBlockId: evidenceSpans.sourceBlockId,
+    evidenceStart: evidenceSpans.startCodePoint,
+    evidenceEnd: evidenceSpans.endCodePoint,
+  };
+}
+
 export async function getMentionedReaderTopics(
   db: Database,
   scope: ReaderScope,
@@ -946,6 +955,7 @@ export function entityPageStructuredContextFields() {
     text: structuredObservations.readerText,
     quote: structuredObservations.evidenceText,
     sourceParagraph: readerSourceParagraphSql(),
+    ...readerEvidenceSpanFields(),
     importance: structuredObservations.importance,
     status: structuredObservations.epistemicStatus,
     kind: structuredObservations.detailKind,
@@ -962,6 +972,7 @@ export function entityPageObservationContextFields() {
     text: observations.readerText,
     quote: observations.evidenceText,
     sourceParagraph: readerSourceParagraphSql(),
+    ...readerEvidenceSpanFields(),
     importance: observations.importance,
     status: observations.epistemicStatus,
     sourceEntityId: observations.entityId,
@@ -1112,6 +1123,7 @@ export async function getEntityPage(
         text: observations.readerText,
         quote: observations.evidenceText,
         sourceParagraph: readerSourceParagraphSql(),
+        ...readerEvidenceSpanFields(),
         importance: observations.importance,
         status: observations.epistemicStatus,
       })
@@ -1134,6 +1146,7 @@ export async function getEntityPage(
         text: structuredObservations.readerText,
         quote: structuredObservations.evidenceText,
         sourceParagraph: readerSourceParagraphSql(),
+        ...readerEvidenceSpanFields(),
         importance: structuredObservations.importance,
         status: structuredObservations.epistemicStatus,
         kind: structuredObservations.detailKind,

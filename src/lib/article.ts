@@ -10,6 +10,7 @@ import {
 import {
   cachedFactTokens,
   FactDuplicateIndex,
+  normalizedFactWording,
   substantiallyDuplicatesFact,
   type FactTokens,
 } from "@lotm/editorial";
@@ -34,10 +35,64 @@ export function connectionRecordEnabled(
   return env.READER_CONNECTION_RECORD !== "0";
 }
 
+/**
+ * `READER_FACT_DEDUPE_MECHANICAL` (default on). The article collapses one
+ * fact into another only where their sameness is a recorded fact: equal
+ * normalized wording, or evidence spans that overlap in one source block
+ * together with the wording rule. The former filter applied the
+ * wording rule (72% of the shorter fact's words shared) to any two facts on
+ * the page, so a sentence in another paragraph or chapter that shared common
+ * words hid a different fact. Whether two sentences about different evidence
+ * state one fact is a language judgment, and code does not make it. `0`
+ * restores the former filter.
+ */
+export function mechanicalFactDedupeEnabled(
+  env: Record<string, string | undefined> = process.env,
+) {
+  return env.READER_FACT_DEDUPE_MECHANICAL !== "0";
+}
+
 export interface ReaderArticleOptions {
   /** Defaults to `connectionRecordEnabled()`. */
   connectionRecord?: boolean;
+  /** Defaults to `mechanicalFactDedupeEnabled()`. */
+  mechanicalFactDedupe?: boolean;
 }
+
+type EvidencedText = Pick<
+  ReaderObservation,
+  "text" | "evidenceBlockId" | "evidenceStart" | "evidenceEnd"
+>;
+
+function evidenceOverlaps(left: EvidencedText, right: EvidencedText) {
+  return (
+    left.evidenceBlockId !== undefined &&
+    left.evidenceBlockId === right.evidenceBlockId &&
+    left.evidenceStart !== undefined &&
+    left.evidenceEnd !== undefined &&
+    right.evidenceStart !== undefined &&
+    right.evidenceEnd !== undefined &&
+    left.evidenceStart < right.evidenceEnd &&
+    right.evidenceStart < left.evidenceEnd
+  );
+}
+
+/** Whether `right` restates `left` under the mechanical rule. */
+function restatesFact(
+  left: EvidencedText,
+  right: EvidencedText,
+  tokens: FactTokens,
+) {
+  const wording = normalizedFactWording(left.text);
+  return (
+    (wording !== "" && wording === normalizedFactWording(right.text)) ||
+    (evidenceOverlaps(left, right) &&
+      substantiallyDuplicatesFact(left.text, right.text, tokens))
+  );
+}
+
+/** A fact's evidence span, by claim id. */
+type EvidenceById = ReadonlyMap<string, EvidencedText>;
 
 export interface ArticleFact {
   id: string;
@@ -163,6 +218,7 @@ function curateSectionFacts(
   title: string,
   facts: ArticleFact[],
   tokens: FactTokens,
+  evidence: EvidenceById | null,
 ) {
   const importance = { critical: 3, notable: 2, context: 1 } as const;
   const curated: ArticleFact[] = [];
@@ -174,7 +230,13 @@ function curateSectionFacts(
   )) {
     if (
       curated.some((existing) =>
-        substantiallyDuplicatesFact(existing.text, fact.text, tokens),
+        evidence
+          ? restatesFact(
+              evidence.get(existing.id) ?? existing,
+              evidence.get(fact.id) ?? fact,
+              tokens,
+            )
+          : substantiallyDuplicatesFact(existing.text, fact.text, tokens),
       )
     ) {
       continue;
@@ -272,18 +334,49 @@ export function buildReaderArticle(
     (left, right) =>
       left.chapter - right.chapter || left.sequence - right.sequence,
   );
-  // Each fact is compared with the facts kept before it, through an index
-  // that returns the same answer as comparing it with every one of them.
   const tokens = cachedFactTokens();
-  const kept = new FactDuplicateIndex(
-    rawFacts.map((fact) => fact.text),
-    tokens,
-  );
+  const evidence: EvidenceById | null =
+    (options.mechanicalFactDedupe ?? mechanicalFactDedupeEnabled())
+      ? new Map(
+          [...rawFacts, ...entity.contextualMentions].map((fact) => [
+            fact.id,
+            fact,
+          ]),
+        )
+      : null;
   const unique: typeof rawFacts = [];
-  for (const fact of rawFacts) {
-    if (kept.duplicates(fact.text)) continue;
-    kept.add(fact.text);
-    unique.push(fact);
+  if (evidence) {
+    // A fact is compared with the kept facts of its own wording or its own
+    // source block: no other kept fact can restate it.
+    const wordings = new Set<string>();
+    const keptInBlock = new Map<string, typeof rawFacts>();
+    for (const fact of rawFacts) {
+      const wording = normalizedFactWording(fact.text);
+      const block = fact.evidenceBlockId;
+      const neighbours = block === undefined ? undefined : keptInBlock.get(block);
+      if (
+        (wording !== "" && wordings.has(wording)) ||
+        neighbours?.some((existing) => restatesFact(existing, fact, tokens))
+      ) {
+        continue;
+      }
+      wordings.add(wording);
+      if (neighbours) neighbours.push(fact);
+      else if (block !== undefined) keptInBlock.set(block, [fact]);
+      unique.push(fact);
+    }
+  } else {
+    // Each fact is compared with the facts kept before it, through an index
+    // that returns the same answer as comparing it with every one of them.
+    const kept = new FactDuplicateIndex(
+      rawFacts.map((fact) => fact.text),
+      tokens,
+    );
+    for (const fact of rawFacts) {
+      if (kept.duplicates(fact.text)) continue;
+      kept.add(fact.text);
+      unique.push(fact);
+    }
   }
   const facts = unique.map<ArticleFact>((fact) => ({
     id: fact.id,
@@ -294,9 +387,23 @@ export function buildReaderArticle(
     status: fact.status,
   }));
   const lead = chooseLead(entity, facts, connectionRecord);
+  // A lead taken from an own fact is compared as that fact. A summary is
+  // prose with no evidence span, so its comparison stays the wording rule
+  // under either setting (docs/follow-ups.md).
+  const leadFact =
+    evidence && lead !== entity.summary
+      ? rawFacts.find((fact) => fact.text === lead)
+      : undefined;
   const sections = new Map<string, ArticleFact[]>();
   for (const fact of unique) {
-    if (lead && substantiallyDuplicatesFact(lead, fact.text, tokens)) continue;
+    if (
+      lead &&
+      (leadFact
+        ? restatesFact(leadFact, fact, tokens)
+        : substantiallyDuplicatesFact(lead, fact.text, tokens))
+    ) {
+      continue;
+    }
     const title = sectionFor(entity.topic.kind, fact);
     if (!title) continue;
     const values = sections.get(title) ?? [];
@@ -323,7 +430,7 @@ export function buildReaderArticle(
     );
     sections.set(
       "Context",
-      curateSectionFacts("Context", contextFacts, tokens),
+      curateSectionFacts("Context", contextFacts, tokens, evidence),
     );
   }
   const chapterRecord = new Map<number, ArticleFact[]>();
@@ -337,7 +444,7 @@ export function buildReaderArticle(
     sections: [...sections]
       .map(([title, sectionFacts]) => ({
         title,
-        facts: curateSectionFacts(title, sectionFacts, tokens),
+        facts: curateSectionFacts(title, sectionFacts, tokens, evidence),
       }))
       .filter((section) => section.facts.length > 0),
     chapterRecord: [...chapterRecord]

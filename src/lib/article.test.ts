@@ -11,6 +11,7 @@ import {
   buildReaderArticle,
   buildReaderChapterTimeline,
   connectionRecordEnabled,
+  mechanicalFactDedupeEnabled,
 } from "./article";
 
 const fact = (
@@ -127,6 +128,142 @@ describe("reader article curation", () => {
         ],
       },
     ]);
+  });
+});
+
+describe("READER_FACT_DEDUPE_MECHANICAL", () => {
+  const evidenced = (
+    id: string,
+    text: string,
+    evidenceBlockId: string,
+    evidenceStart: number,
+    evidenceEnd: number,
+    chapter = 1,
+  ): ReaderObservation => ({
+    ...fact(id, text, "notable", chapter),
+    evidenceBlockId,
+    evidenceStart,
+    evidenceEnd,
+  });
+  const lampPage = (observations: ReaderObservation[]): ReaderEntityPage => ({
+    ...personPage(observations),
+    topic: {
+      entityId: "lamp",
+      slug: "lamp",
+      name: "Harbor lamp",
+      firstKnownChapter: 1,
+      kind: "item",
+    },
+    summary: null,
+    summaryChapter: null,
+    overviewStatus: "evidence_fallback",
+  });
+  const recorded = (page: ReaderEntityPage, mechanicalFactDedupe?: boolean) =>
+    buildReaderArticle(page, { mechanicalFactDedupe })
+      .chapterRecord.flatMap((group) => group.facts.map((item) => item.id))
+      .sort();
+  const sectioned = (page: ReaderEntityPage, mechanicalFactDedupe?: boolean) =>
+    buildReaderArticle(page, { mechanicalFactDedupe })
+      .sections.flatMap((section) => section.facts.map((item) => item.id))
+      .sort();
+
+  it("is on unless set to 0", () => {
+    expect(mechanicalFactDedupeEnabled({})).toBe(true);
+    expect(mechanicalFactDedupeEnabled({ READER_FACT_DEDUPE_MECHANICAL: "1" })).toBe(true);
+    expect(mechanicalFactDedupeEnabled({ READER_FACT_DEDUPE_MECHANICAL: "0" })).toBe(false);
+  });
+
+  it("keeps unrelated sentences that share common words in different paragraphs or chapters", () => {
+    const page = lampPage([
+      evidenced("1", "Oren Vale had just turned around on the quay.", "p1", 0, 40),
+      evidenced("2", "Oren Vale had just turned nineteen.", "p7", 0, 30),
+      evidenced("3", "Oren Vale lit the harbor lamp in the middle of the night.", "p2", 0, 50),
+      evidenced("4", "Oren Vale arrived in the middle of the night.", "p9", 5, 45, 2),
+    ]);
+
+    expect(recorded(page)).toEqual(["1", "2", "3", "4"]);
+    // The former filter hid the age and the arrival behind the earlier sentences.
+    expect(recorded(page, false)).toEqual(["1", "3"]);
+  });
+
+  it("keeps different facts from different spans of one paragraph", () => {
+    const page = lampPage([
+      evidenced("1", "The first step of the tide rite is chanting the Copper Verse.", "p1", 0, 40),
+      evidenced("2", "The second step of the tide rite is chanting the Orchard Verse.", "p1", 41, 80),
+    ]);
+
+    expect(recorded(page)).toEqual(["1", "2"]);
+    // The first step is the lead; a section does not repeat it.
+    expect(sectioned(page)).toEqual(["2"]);
+    expect(recorded(page, false)).toEqual(["1"]);
+    expect(sectioned(page, false)).toEqual([]);
+  });
+
+  it("collapses equal normalized wording wherever it is cited", () => {
+    const page = lampPage([
+      evidenced("1", "The harbor lamp is made of copper.", "p1", 0, 30),
+      evidenced("2", "the Harbor Lamp is made of copper", "p8", 0, 30, 2),
+      fact("3", "The harbor lamp is made of copper."),
+    ]);
+
+    expect(recorded(page)).toEqual(["1"]);
+  });
+
+  it("collapses a rewording of the same or an overlapping evidence span", () => {
+    const page = lampPage([
+      evidenced("1", "The harbor lamp hangs above the quay door.", "p1", 10, 50),
+      evidenced("2", "The harbor lamp was hanging above the quay door.", "p1", 10, 50),
+      evidenced("3", "Above the quay door hangs the harbor lamp.", "p1", 30, 70),
+    ]);
+
+    expect(recorded(page)).toEqual(["1"]);
+    expect(sectioned(page)).toEqual([]);
+  });
+
+  it("keeps different facts drawn from one evidence span", () => {
+    const page = lampPage([
+      evidenced("1", "The harbor lamp hangs above the quay door.", "p1", 10, 50),
+      evidenced("2", "The harbor lamp has a cracked glass window.", "p1", 10, 50),
+    ]);
+
+    expect(recorded(page)).toEqual(["1", "2"]);
+  });
+
+  it("compares a fact without a recorded span by wording only", () => {
+    const page = lampPage([
+      fact("1", "The harbor lamp hangs above the quay door."),
+      fact("2", "The harbor lamp was hanging above the quay door."),
+    ]);
+
+    expect(recorded(page)).toEqual(["1", "2"]);
+    expect(recorded(page, false)).toEqual(["1"]);
+  });
+
+  it("applies the same rule to Context rows", () => {
+    const mention = (
+      id: string,
+      text: string,
+      evidenceBlockId: string,
+    ): ReaderContextualMention => ({
+      ...evidenced(id, text, evidenceBlockId, 0, 40),
+      kind: "observation",
+      sourceClaimKind: "observation",
+      sourceTopic: topic("oren", "Oren Vale"),
+    });
+    const page = lampPage([]);
+    page.contextualMentions = [
+      mention("1", "The Copper Verse is one of the four verses of the tide rite.", "p1"),
+      mention("2", "The Orchard Verse is one of the four verses of the tide rite.", "p2"),
+      mention("3", "The Copper Verse is one of four verses of the tide rite.", "p1"),
+    ];
+    const context = (mechanicalFactDedupe: boolean) =>
+      buildReaderArticle(page, { mechanicalFactDedupe })
+        .sections.find((section) => section.title === "Context")
+        ?.facts.map((item) => item.id)
+        .sort();
+
+    expect(context(true)).toEqual(["1", "2"]);
+    expect(context(false)).toEqual(["1"]);
   });
 });
 
