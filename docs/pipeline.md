@@ -2567,6 +2567,26 @@ Use typed read-only commands:
 combined visible edge count, graph edges, parity, and the latest chapter
 assignment decisions. The experimental semantic review is a diagnostic probe,
 never publication or completeness authority.
+Under the batched identity arm (`IDENTITY_BATCHED_WINDOWS`) the resolver rows
+are placeholders: every referent reads `unresolved / resolver_unavailable`
+with no model tool calls, so the legacy counts of `audit:resolutions` say
+nothing about identity. Each such chapter therefore also carries
+`batchedIdentity`, read from the stored window trace: per referent its window,
+window and review handles, designation text, the model-written meaning, the
+decision (`same` with its target and entity, `new`, `unresolved`), every
+comparison row with its target and verdict (window rows and heading-collision
+rows are marked apart), and the retrieved prior cards it was shown but wrote no
+row for. Its summary counts three mechanical routing flags, which `--suspects`
+uses to select referents: decided `new` with zero comparison rows; decided
+`new` with a meaning that contains a page heading from before the chapter as an
+exact, case-sensitive substring; and a `different` row against an entity the
+referent was joined to. `referentsWithoutWindowComparison` counts zero-row
+window answers under any decision. These are equality and counting only: they
+route a look and are not identity verdicts. `coverage` states when page
+headings or the prior-handle-to-entity binding could not be established rather
+than reporting zero. Earlier referents the window saw in the chapter prefix are
+not stored per referent, so "shown but not compared" lists prior cards only.
+
 For `--entity <slug> --details`, the report also includes the chapter-gated
 reader summary/status/history, observations and structured facts with their
 claim IDs, exact quotes and paragraph locations, and chapter updates with

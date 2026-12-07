@@ -371,6 +371,7 @@ export async function inspectCorpusDatabase(
         auditEntityResolution(config, {
           chapter: scope.chapter,
           includeDetails: true,
+          batchedIdentity: false,
         }),
         db
           .select({

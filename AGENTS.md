@@ -92,7 +92,10 @@ Prefer the typed, read-only `pnpm audit:*` commands over ad hoc database SQL.
 Use `pnpm audit:resolutions -- --chapter N --suspects --tools` for resolver
 decisions, candidate sets, and complete historian tool arguments/results, and
 `pnpm audit:db -- --chapter N --entity <slug> --details` for the corresponding
-reader projection. With `--details`, the chapter report also includes the
+reader projection. Under the batched identity arm the resolver rows are
+placeholders; read that command's per-chapter `batchedIdentity` instead
+(per-referent window, meaning, decision, comparison rows, uncompared prior
+cards, and three mechanical routing flags that judge nothing). With `--details`, the chapter report also includes the
 latest stored private chapter referent assignments and complete tool trace.
 Selected-entity details also expose the original stored identity's occurrence
 and nonidentity history, separately from the reader's canonical page ID.
