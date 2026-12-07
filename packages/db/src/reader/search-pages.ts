@@ -23,15 +23,39 @@ export interface ReaderSearchPage {
   evidence: string | null;
 }
 
-export function readerSearchPage(page: ReaderEntityPage): ReaderSearchPage {
+/**
+ * `READER_SEARCH_CONNECTION_LINE` (default on): a page's structured
+ * connections are among its evidence lines. A page whose only record is a
+ * structured detail another topic owns (an incoming connection) otherwise
+ * has no line, and search drops a page with neither a summary nor a line,
+ * although the index lists it and its article shows that connection (as its
+ * lead under `READER_CONNECTION_RECORD`). `0` restores the former lines.
+ */
+export function readerSearchConnectionLineEnabled(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+) {
+  return env.READER_SEARCH_CONNECTION_LINE !== "0";
+}
+
+export function readerSearchPage(
+  page: ReaderEntityPage,
+  options: { connectionLine?: boolean } = {},
+): ReaderSearchPage {
+  const connectionLine =
+    options.connectionLine ?? readerSearchConnectionLineEnabled();
   return {
     topic: page.topic,
     summary: page.summary,
     names: [page.topic.name, ...page.aliases.map((alias) => alias.name)],
+    // Own facts, then typed connections, then Context, each first in the
+    // order the article lists it: only rows the page itself shows at this
+    // chapter. Typed connections precede Context as in the article's lead
+    // under READER_CONNECTION_RECORD.
     evidence:
       page.observations[0]?.text ??
       page.structuredDetails[0]?.text ??
       page.relationships[0]?.text ??
+      (connectionLine ? page.structuredConnections[0]?.text : undefined) ??
       page.contextualMentions[0]?.text ??
       null,
   };
@@ -88,8 +112,9 @@ function uuidArray(values: readonly string[]) {
  * presentation come from `getEntityPage`'s own head steps (`page-heads.ts`),
  * called with every slug. The latest snapshot and the aliases repeat the
  * statements `getEntityPage` reads them with, batched over the pages. A page
- * without a summary (its search line is its first fact, relation or mention)
- * or whose latest snapshots tie on the ORDER BY is read with `loadPage`,
+ * without a summary (its search line is its first fact, relation,
+ * connection or mention: `readerSearchPage`) or whose latest snapshots tie
+ * on the ORDER BY is read with `loadPage`,
  * which is `getEntityPage`. (Run f, Chapter 8: every page with an own fact
  * has a summary, and the 226 of 418 pages read through `loadPage` have only
  * relations, mentions or nothing.) A change to how `getEntityPage` reads any

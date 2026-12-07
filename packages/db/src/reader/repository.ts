@@ -1945,13 +1945,231 @@ async function prefixedReaderSemanticLane(
   );
 }
 
-export async function searchReaderKnowledge(
+/**
+ * `READER_SEARCH_ENTITY_CANDIDATES` (default on): each search lane returns
+ * entities, not documents. A lane keeps every entity's best document in its
+ * own total order and cuts at the candidate limit, so one entity with
+ * hundreds of matching documents cannot fill the limit and push a namesake's
+ * only document out (run g, Chapter 6: 614 documents matched one heading,
+ * the top 60 were one entity's and the other's ranked 295th). The fusion
+ * then adds at most one rank per lane per entity. `0` restores the
+ * document-capped lanes, whose fusion summed every document an entity had
+ * within the cut.
+ */
+export function readerSearchEntityCandidatesEnabled(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+) {
+  return env.READER_SEARCH_ENTITY_CANDIDATES !== "0";
+}
+
+/** The prefix `prefixedReaderSemanticEntityLane` ranks, in documents per entity sought. */
+const SEMANTIC_ENTITY_PREFIX_FACTOR = 16;
+
+/**
+ * The semantic lane, one row per entity: each entity's first document in
+ * `searchReaderSemanticLane`'s total order (distance, earliest visible
+ * chapter, id) among the documents it would keep, then the first `limit`
+ * entities by that document in the same order. A document without an entity
+ * is left out; the fusion has no use for it.
+ *
+ * The statement below computes it from every eligible document: the claim
+ * test runs on each of them, then `distinct on` keeps each entity's first.
+ * The body is joined back by id afterwards, on the same row and chapter
+ * bound as the ranked scan, so the join cannot drop an entity.
+ * `READER_SEMANTIC_PREFIX` (default on) first tries
+ * `prefixedReaderSemanticEntityLane`, which returns the same rows or proves
+ * that it cannot; `0` runs only the statement below.
+ */
+export async function searchReaderSemanticEntityLane(
   db: Database,
   scope: ReaderScope,
-  rawInput: SearchInput,
-): Promise<ReaderSearchResult[]> {
-  const input = searchInputSchema.parse(rawInput);
-  const candidateLimit = Math.min(input.limit * 4, 200);
+  embedding: readonly number[],
+  limit: number,
+): Promise<ReaderSemanticLaneRow[]> {
+  if (process.env.READER_SEMANTIC_PREFIX !== "0") {
+    const prefixed = await prefixedReaderSemanticEntityLane(
+      db,
+      scope,
+      embedding,
+      limit,
+    );
+    if (prefixed) return prefixed;
+  }
+  const rows = await db.execute<ReaderSemanticLaneRow>(sql`
+    with ranked as materialized (
+      select
+        ${searchDocuments.id} as id,
+        ${searchDocuments.entityId} as entity_id,
+        ${searchDocuments.visibleFromChapter} as visible_from_chapter,
+        ${searchDocuments.sourceClaimKind} as source_claim_kind,
+        ${searchDocuments.sourceClaimId} as source_claim_id,
+        ${searchDocuments.embedding} <=> ${JSON.stringify(embedding)}::vector as distance
+      from ${searchDocuments}
+      where
+        ${searchDocuments.bookId} = ${scope.bookId}
+        and ${searchDocuments.publicationState} = ${PUBLISHED}
+        and ${searchDocuments.visibleFromChapter} <= ${scope.chapter}
+        and ${searchDocuments.embedding} is not null
+        and ${searchDocuments.documentKind} <> 'entity_name'
+        and ${searchDocuments.entityId} is not null
+    ),
+    best as (
+      select distinct on (ranked.entity_id)
+        ranked.id,
+        ranked.entity_id,
+        ranked.visible_from_chapter,
+        ranked.distance
+      from ranked
+      where ${activeClaimSql(
+        sql`ranked.source_claim_kind`,
+        sql`ranked.source_claim_id`,
+      )}
+      order by ranked.entity_id, ranked.distance asc, ranked.visible_from_chapter asc, ranked.id asc
+    )
+    select
+      best.id,
+      best.entity_id as "entityId",
+      document.body,
+      best.visible_from_chapter as chapter,
+      best.distance
+    from best
+    inner join ${searchDocuments} document
+      on document.id = best.id
+      and document.visible_from_chapter <= ${scope.chapter}
+    order by best.distance asc, best.visible_from_chapter asc, best.id asc
+    limit ${limit}
+  `);
+  return Array.from(rows);
+}
+
+/**
+ * The statement above, from a bounded prefix. Returns its rows, or null when
+ * it cannot prove that it has them. The argument is
+ * `prefixedReaderSemanticLane`'s, carried from documents to entities.
+ *
+ * Let E be the eligible documents with an entity, in the total order T, F
+ * the claim test, and A = E ∩ F in T. The answer takes, for each entity, its
+ * first document in A, and returns the first `limit` of those documents in
+ * T. P is the first M = 16 × `limit` documents of E in T (the same bounded
+ * top-N sort, on `cosine_distance`), and S = P ∩ F is a prefix of A. So an
+ * entity's first document in S is its first in A, and the entities that
+ * have one in S, ordered by it, are a prefix of the answer's order: an
+ * entity whose first document in A precedes a member of S is in S. Hence:
+ * - when S holds at least `limit` entities, its first `limit` are the
+ *   answer;
+ * - when P holds fewer than M documents, P is all of E, S is A, and its
+ *   first `limit` entities are the answer however many there are.
+ * Otherwise this returns null and the caller runs the statement above. One
+ * entity's many documents are what make this fall back: the nearest M
+ * documents then hold fewer than `limit` entities. On run g, Chapter 8,
+ * reaching 60 entities took 348 documents at the median of 150 stored
+ * embeddings used as queries, 609 at p90 and 675 at most, so M is 16 ×
+ * `limit` (960 for 60) rather than the document lane's 2 × `limit`. M
+ * changes only how often this falls back, never a row.
+ */
+async function prefixedReaderSemanticEntityLane(
+  db: Database,
+  scope: ReaderScope,
+  embedding: readonly number[],
+  limit: number,
+): Promise<ReaderSemanticLaneRow[] | null> {
+  const prefixLimit = limit * SEMANTIC_ENTITY_PREFIX_FACTOR;
+  const rows = await db.execute<{
+    id: string | null;
+    entityId: string | null;
+    body: string | null;
+    chapter: number | null;
+    distance: number | null;
+    complete: boolean;
+  }>(sql`
+    with scored as (
+      select
+        ${searchDocuments.id} as id,
+        ${searchDocuments.entityId} as entity_id,
+        ${searchDocuments.visibleFromChapter} as visible_from_chapter,
+        ${searchDocuments.sourceClaimKind} as source_claim_kind,
+        ${searchDocuments.sourceClaimId} as source_claim_id,
+        cosine_distance(${searchDocuments.embedding}, ${JSON.stringify(embedding)}::vector) as distance
+      from ${searchDocuments}
+      where
+        ${searchDocuments.bookId} = ${scope.bookId}
+        and ${searchDocuments.publicationState} = ${PUBLISHED}
+        and ${searchDocuments.visibleFromChapter} <= ${scope.chapter}
+        and ${searchDocuments.embedding} is not null
+        and ${searchDocuments.documentKind} <> 'entity_name'
+        and ${searchDocuments.entityId} is not null
+      order by distance asc, visible_from_chapter asc, id asc
+      limit ${prefixLimit}
+    ),
+    best as (
+      select distinct on (scored.entity_id)
+        scored.id,
+        scored.entity_id,
+        scored.visible_from_chapter,
+        scored.distance
+      from scored
+      where ${activeClaimSql(
+        sql`scored.source_claim_kind`,
+        sql`scored.source_claim_id`,
+      )}
+      order by scored.entity_id, scored.distance asc, scored.visible_from_chapter asc, scored.id asc
+    ),
+    kept as (
+      select
+        best.id,
+        best.entity_id,
+        document.body,
+        best.visible_from_chapter,
+        best.distance
+      from best
+      inner join ${searchDocuments} document
+        on document.id = best.id
+        and document.visible_from_chapter <= ${scope.chapter}
+      order by best.distance asc, best.visible_from_chapter asc, best.id asc
+      limit ${limit}
+    ),
+    certificate as (
+      select
+        (select count(*) from kept) = ${limit}
+          or (select count(*) from scored) < ${prefixLimit} as complete
+    )
+    select
+      kept.id,
+      kept.entity_id as "entityId",
+      kept.body,
+      kept.visible_from_chapter as chapter,
+      kept.distance,
+      certificate.complete
+    from certificate
+    left join kept on true
+    order by kept.distance asc, kept.visible_from_chapter asc, kept.id asc
+  `);
+  const result = Array.from(rows);
+  if (result[0]?.complete !== true) return null;
+  return result.flatMap(({ id, entityId, body, chapter, distance }) =>
+    id === null
+      ? []
+      : [{ id, entityId, body: body!, chapter: chapter!, distance: distance! }],
+  );
+}
+
+/**
+ * The full-text lane of reader search (and the ask agent's search tool). With
+ * `entityCandidates`, each entity's best matching document in the document
+ * lane's order (text rank, then latest visible chapter, then id), then the
+ * first `limit` entities by that document in the same order; a document
+ * without an entity is left out. Otherwise the first `limit` documents, the
+ * former statement unchanged. Both test every matching document's claim, as
+ * the document lane always did, before ordering, and both orders are total
+ * (the id is the key).
+ */
+export function searchReaderFullTextLane(
+  db: Database,
+  scope: ReaderScope,
+  query: string,
+  limit: number,
+  entityCandidates: boolean,
+) {
   const eligible = and(
     eq(searchDocuments.bookId, scope.bookId),
     eq(searchDocuments.publicationState, PUBLISHED),
@@ -1961,27 +2179,78 @@ export async function searchReaderKnowledge(
       searchDocuments.sourceClaimId,
     ),
   );
-
-  const textQuery = sql`websearch_to_tsquery('english', ${input.query})`;
-  const fullTextPromise = db
-    .select({
+  const textQuery = sql`websearch_to_tsquery('english', ${query})`;
+  const score = sql<number>`ts_rank_cd(${searchDocuments.fts}, ${textQuery})`;
+  const matching = and(eligible, sql`${searchDocuments.fts} @@ ${textQuery}`);
+  if (!entityCandidates) {
+    return db
+      .select({
+        id: searchDocuments.id,
+        entityId: searchDocuments.entityId,
+        body: searchDocuments.body,
+        chapter: searchDocuments.visibleFromChapter,
+        score,
+      })
+      .from(searchDocuments)
+      .where(matching)
+      .orderBy(
+        desc(score),
+        desc(searchDocuments.visibleFromChapter),
+        asc(searchDocuments.id),
+      )
+      .limit(limit);
+  }
+  const best = db
+    .selectDistinctOn([searchDocuments.entityId], {
       id: searchDocuments.id,
       entityId: searchDocuments.entityId,
       body: searchDocuments.body,
       chapter: searchDocuments.visibleFromChapter,
-      score: sql<number>`ts_rank_cd(${searchDocuments.fts}, ${textQuery})`,
+      score: score.as("score"),
     })
     .from(searchDocuments)
-    .where(and(eligible, sql`${searchDocuments.fts} @@ ${textQuery}`))
+    .where(and(matching, isNotNull(searchDocuments.entityId)))
     .orderBy(
-      desc(sql`ts_rank_cd(${searchDocuments.fts}, ${textQuery})`),
+      asc(searchDocuments.entityId),
+      desc(score),
       desc(searchDocuments.visibleFromChapter),
       asc(searchDocuments.id),
     )
-    .limit(candidateLimit);
+    .as("best");
+  return db
+    .select()
+    .from(best)
+    .orderBy(desc(best.score), desc(best.chapter), asc(best.id))
+    .limit(limit);
+}
+
+export async function searchReaderKnowledge(
+  db: Database,
+  scope: ReaderScope,
+  rawInput: SearchInput,
+): Promise<ReaderSearchResult[]> {
+  const input = searchInputSchema.parse(rawInput);
+  // Entities with entity candidates (the default), else documents.
+  const candidateLimit = Math.min(input.limit * 4, 200);
+  const entityCandidates = readerSearchEntityCandidatesEnabled();
+
+  const fullTextPromise = searchReaderFullTextLane(
+    db,
+    scope,
+    input.query,
+    candidateLimit,
+    entityCandidates,
+  );
 
   const semanticPromise = input.embedding
-    ? searchReaderSemanticLane(db, scope, input.embedding, candidateLimit)
+    ? entityCandidates
+      ? searchReaderSemanticEntityLane(
+          db,
+          scope,
+          input.embedding,
+          candidateLimit,
+        )
+      : searchReaderSemanticLane(db, scope, input.embedding, candidateLimit)
     : Promise.resolve([]);
 
   const [fullTextRows, semanticRows] = await Promise.all([
