@@ -3308,3 +3308,45 @@ adoption candidate.
 - **Next step:** a no-GPU diagnosis of the echo, the missed target, and a
   Chapter 6 parse failure. It ends with a preregistered proposal for a revised
   arm text. The branch is kept unmerged as the record of this arm.
+
+## December 7: what component review rejects (no-GPU studies, runs f and g, Chapters 1–8)
+
+Three independent read-only studies agree on this.
+
+- **Most rejections are misfilings, not falsehoods.**
+  - A blind labelling of 150 sampled rejects against the source found 57%
+    (Wilson 95% 49–64) are true facts filed under the wrong subject.
+    Typically a person's action is filed on the item, place or term it
+    touches.
+  - Only 3% state something the source does not establish.
+  - Another 34% looked correctly filed and were rejected for a defect the
+    size of a relabel, such as certainty status or a fragment quote. That
+    figure is soft: one labeller, one pass.
+- **Review cannot move a claim.** Its outcomes are accept, reject and defer.
+  - Of the misfiled facts, 45% are also published under the true subject.
+  - 36% appear nowhere in the run. That is about 21% of rejects, or roughly
+    7% of all candidates. Most are minor scene beats.
+- **A refile limited to cards in the same component would rarely help.** It
+  has a valid target in 6% of cases. The chapter registry holds the true
+  subject in about 86%.
+- **No stratum can skip review.** Among 94,738 mechanical strata, none has a
+  non-accept rate at or under 5% in both runs.
+  - Extraction confidence is 1.0 on every candidate.
+  - `context` candidates are rejected as often as the rest.
+- **Review is not stable on identical input.** On candidates matched between
+  the runs, 10% of decisions differ.
+- **Exact-wording variants.** About a third of non-accepts sit in groups of
+  the same wording inside one component.
+- **Control.** Of 40 accepted candidates, the labeller would have rejected 7.
+- **Consequences.**
+  - Stop testing cheaper shapes of the current review contract.
+  - Next arms: a registry-wide refile outcome, and subject binding at
+    extraction. Judge both against source-written labels, not recorded
+    decisions.
+
+The reader audit of run g found the matching symptom on pages (person
+actions on item pages, speech content on the speaker). It also found the
+main cause of duplicate pages: the identity window offers comparison
+candidates by shared wording only, and never by the meaning the model wrote
+for the referent. Between 6 and 38 referents per chapter were decided with
+no comparison row.
