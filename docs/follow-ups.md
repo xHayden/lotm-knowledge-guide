@@ -96,6 +96,33 @@ family", and "George III" beside "King George III".
 `contextMentionPredicate` inputs already allow this), or a replayed extraction
 change proposes member edges for list mentions with its controls unchanged.
 
+## inkling re-answers the relationships demonstration (found December 7)
+
+- **The defect.** The `relationships_details` request is laid out as:
+  system, a demonstration user turn, a demonstration assistant turn, then
+  the real packet. inkling sometimes re-answers the demonstration instead
+  of the packet. It emits the demonstration's rows, with the demo's
+  `demo-*` block ids, bound onto real chapter objects.
+- **Why it costs recall.**
+  - Production evidence validation drops every such row, because the block
+    is not in the chunk (`extract.ts` `filterDeterministicallySupported`).
+    So nothing false is published.
+  - But the whole chunk's relationships and details are lost, and an
+    identical retry would answer identically.
+- **Measured.**
+  - inkling: 5 full echoes in 54 `relationships_details` responses across
+    runs f and g. For example, run f Chapter 4 lost blocks 1–79. Archive-wide,
+    15 of 112 inkling responses cite demo blocks.
+  - Other models: 0 for Luna, gemma4 26B and gemma4 31B.
+  - The observations phase: 0 for inkling.
+- **Bearing on the default-model decision.** Run h (inkling) will carry this
+  loss.
+- **Next.** The experiment is a default-off arm that places the
+  demonstration as a labelled example in the system prompt. It replays the
+  recorded echo requests, with non-echo controls.
+- *Done when:* an arm passes its replay and the joint gate, or the default
+  model is one that does not echo.
+
 ## Reader readiness crawl findings (run g, December 7)
 
 A read-only crawl of the reader on a clone of run g, Chapters 1–8, made
