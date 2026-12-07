@@ -128,6 +128,32 @@ and reads articles only for candidates that can still enter the result list,
 with a differential test against reading every candidate. Alternatively, a
 measured decision accepts the cost.
 
+## Window candidates are selected by wording only (found December 7)
+
+- **The gap.** The batched identity window offers a referent only
+  candidates that share its wording. The meaning the model writes for the
+  referent is never used to select candidates. In run g, between 6 and 38
+  referents per chapter were decided with no comparison row, and several
+  duplicate pages trace to pairs that were never offered.
+- **Sized against the corrected reference, runs g / f, Chapters 1–8:**
+  - never offered: 5 / 10;
+  - offered and judged different, uncertain or left without a row: 9 / 13.
+
+  The reference aligns only 43% of referents, so both counts are a floor.
+  The judgment gap is the larger one where the reference can see.
+- **Screened rule.** The best lexical rule re-asks a new component about
+  in-chapter handles whose exact name occurs in its meaning.
+  - It reaches 2 of 5 (g) and 4 of 10 (f) never-offered cases.
+  - It adds about 8% more comparison rows.
+  - Only 4–9% of the labelled pairs it adds are the same entity. The removed
+    meaning-reference router selected at about 22% and still failed on false
+    merges.
+- **Not built.** A preregistered "second look" arm is specified in the
+  private screen report (`meaning-routing`).
+- *Revisit when* run h's audit (the batched view of `audit:resolutions`)
+  shows how the zero-row count grows over 20 chapters, or when a
+  meaning-embedding test (about 900 embedding calls) can be run.
+
 ## inkling re-answers the relationships demonstration (found December 7)
 
 - **The defect.** The `relationships_details` request is laid out as:
