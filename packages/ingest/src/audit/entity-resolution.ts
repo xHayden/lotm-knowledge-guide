@@ -2,8 +2,11 @@ import {
   books,
   createDatabase,
   entityResolutionDecisions,
+  extractionWorkItems,
+  getAllReaderTopics,
   historianToolInvocations,
   ingestionRuns,
+  resolveReaderScope,
 } from "@lotm/db";
 import {
   and,
@@ -15,6 +18,10 @@ import {
 } from "drizzle-orm";
 import { z } from "zod";
 import type { IngestionConfig } from "../config";
+import {
+  isBatchedIdentityReview,
+  summarizeBatchedIdentityAudit,
+} from "./entity-resolution-batched";
 
 const candidateCardSchema = z.object({
   candidateHandle: z.string(),
@@ -408,6 +415,8 @@ export async function auditEntityResolution(
     includeDetails?: boolean;
     detailMode?: ResolutionAuditDetailMode;
     includeToolPayloads?: boolean;
+    /** `false` skips the batched identity view (callers that read only `details`). */
+    batchedIdentity?: boolean;
   } = {},
 ) {
   if (
@@ -515,17 +524,97 @@ export async function auditEntityResolution(
                 runIds,
               ),
             );
-    return summarizeEntityResolutionAudit(
+    const detailMode =
+      options.detailMode ??
+      (options.includeDetails ? "all" : "noteworthy");
+    const summary = summarizeEntityResolutionAudit(
       rows,
       tools,
       {
-        detailMode:
-          options.detailMode ??
-          (options.includeDetails ? "all" : "noteworthy"),
+        detailMode,
         includeToolPayloads:
           options.includeToolPayloads ?? false,
       },
     );
+    // Batched identity arm (IDENTITY_BATCHED_WINDOWS): the resolver rows above
+    // are all unresolved placeholders; the decisions live in the
+    // semantic-validation work item's identity review trace.
+    const reviewRows =
+      runIds.length === 0 || options.batchedIdentity === false
+        ? []
+        : await db
+            .select({
+              runId: extractionWorkItems.ingestionRunId,
+              chapter: extractionWorkItems.chapter,
+              auditPayload: extractionWorkItems.auditPayload,
+            })
+            .from(extractionWorkItems)
+            .where(
+              and(
+                eq(extractionWorkItems.bookId, book.id),
+                inArray(extractionWorkItems.ingestionRunId, runIds),
+                eq(
+                  extractionWorkItems.protocol,
+                  "semantic_validation",
+                ),
+              ),
+            );
+    const lookupResults = new Map(
+      tools.map((tool) => [tool.id, tool.result] as const),
+    );
+    const chapters = [];
+    for (const chapter of summary.chapters) {
+      const reviewRow = reviewRows.find(
+        (row) =>
+          row.runId === chapter.runId &&
+          row.chapter === chapter.chapter,
+      );
+      const identityReview =
+        reviewRow?.auditPayload &&
+        typeof reviewRow.auditPayload === "object"
+          ? (reviewRow.auditPayload as Record<string, unknown>)
+              .identityReview
+          : undefined;
+      if (
+        options.batchedIdentity === false ||
+        !isBatchedIdentityReview(identityReview)
+      ) {
+        chapters.push(chapter);
+        continue;
+      }
+      // Headings the reader showed before this chapter. Chapter 1 has none.
+      const scope =
+        chapter.chapter > 1
+          ? await resolveReaderScope(
+              db,
+              config.BOOK_SLUG,
+              chapter.chapter - 1,
+            )
+          : null;
+      const pageHeadings =
+        chapter.chapter === 1
+          ? []
+          : scope && scope.chapter === chapter.chapter - 1
+            ? (await getAllReaderTopics(db, scope)).map((topic) => ({
+                entityId: topic.entityId,
+                name: topic.name,
+              }))
+            : null;
+      chapters.push({
+        ...chapter,
+        batchedIdentity: summarizeBatchedIdentityAudit({
+          chapter: chapter.chapter,
+          identityReview,
+          resolutionRows: rows.filter(
+            (row) => row.chapter === chapter.chapter,
+          ),
+          lookupResults,
+          pageHeadings,
+          detailMode,
+        }),
+      });
+    }
+    return { ...summary, chapters };
   } finally {
     await connection.end();
   }
