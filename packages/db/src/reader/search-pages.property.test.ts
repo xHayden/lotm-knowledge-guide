@@ -15,11 +15,13 @@ import runtimeDefaults from "../../../../config/runtime-defaults.json" with {
 };
 import { createDatabase } from "../client";
 import { checkedLocalTestDatabaseUrl } from "../test-support/live-database";
+import type { ReaderEntityPage } from "./contracts";
 import { getAllReaderTopics, getEntityPage, resolveReaderScope } from "./repository";
 import {
   firstPerPage,
   loadReaderSearchPages,
   pickReaderSourceName,
+  readerSearchConnectionLineEnabled,
   readerSearchPage,
   tiedFirstRow,
   type RankedRow,
@@ -100,6 +102,81 @@ describe("firstPerPage", () => {
       runs,
     );
   }, 60_000);
+});
+
+describe("readerSearchPage's evidence line", () => {
+  // The rows the line reads, each a list the article shows; texts are unique.
+  const SECTIONS = [
+    "observations",
+    "structuredDetails",
+    "relationships",
+    "structuredConnections",
+    "contextualMentions",
+  ] as const;
+  type Section = (typeof SECTIONS)[number];
+  const pageArbitrary = fc
+    .record({
+      summary: fc.option(fc.constant("An invented summary."), { nil: null }),
+      counts: fc.tuple(...SECTIONS.map(() => fc.integer({ min: 0, max: 2 }))),
+    })
+    .map(({ summary, counts }) => {
+      const rows = Object.fromEntries(
+        SECTIONS.map((section, index) => [
+          section,
+          Array.from({ length: counts[index]! }, (_, row) => ({
+            id: `${section}-${row}`,
+            text: `Invented ${section} line ${row}.`,
+          })),
+        ]),
+      ) as Record<Section, Array<{ id: string; text: string }>>;
+      const page = {
+        topic: { entityId: "entity-1", slug: "copper-quill", name: "Copper Quill", firstKnownChapter: 1 },
+        summary,
+        aliases: [],
+        ...rows,
+      } as unknown as ReaderEntityPage;
+      return { page, rows };
+    });
+
+  it("is the first shown row of facts, typed connections, then Context, and never another text", () => {
+    fc.assert(
+      fc.property(pageArbitrary, ({ page, rows }) => {
+        const shown = SECTIONS.flatMap((section) => rows[section].map((row) => row.text));
+        const line = readerSearchPage(page, { connectionLine: true }).evidence;
+        expect(line).toBe(shown[0] ?? null);
+        // A page that lists any of these rows always has a line.
+        expect(line === null).toBe(shown.length === 0);
+        // The former line skipped structured connections only.
+        const former = SECTIONS.filter((section) => section !== "structuredConnections")
+          .flatMap((section) => rows[section].map((row) => row.text));
+        expect(readerSearchPage(page, { connectionLine: false }).evidence).toBe(former[0] ?? null);
+      }),
+      runs,
+    );
+  });
+
+  it("gives a page known only through a connection its connection as its line", () => {
+    const page = {
+      topic: { entityId: "entity-1", slug: "copper-quill", name: "Copper Quill", firstKnownChapter: 2 },
+      summary: null,
+      aliases: [],
+      observations: [],
+      structuredDetails: [],
+      relationships: [],
+      structuredConnections: [{ id: "detail-1", text: "Oren Vale studied there for two winters." }],
+      contextualMentions: [],
+    } as unknown as ReaderEntityPage;
+    expect(readerSearchPage(page, { connectionLine: true }).evidence).toBe(
+      "Oren Vale studied there for two winters.",
+    );
+    expect(readerSearchPage(page, { connectionLine: false }).evidence).toBeNull();
+  });
+
+  it("reads READER_SEARCH_CONNECTION_LINE: on unless 0", () => {
+    expect(readerSearchConnectionLineEnabled({})).toBe(true);
+    expect(readerSearchConnectionLineEnabled({ READER_SEARCH_CONNECTION_LINE: "1" })).toBe(true);
+    expect(readerSearchConnectionLineEnabled({ READER_SEARCH_CONNECTION_LINE: "0" })).toBe(false);
+  });
 });
 
 // Opt-in only: point READER_SEARCH_CORPUS_DATABASE_URL at a scratch clone of a

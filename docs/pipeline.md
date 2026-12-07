@@ -1411,12 +1411,29 @@ All other aliases, titles/personas, translations, and provisional headings
 remain searchable.
 
 Reader search, and the ask agent's search tool, fuse a full-text lane and a
-semantic lane (`searchReaderSemanticLane`). Both are exact scans over
-chapter-gated documents in a total order: text rank then latest chapter, or
-cosine distance then earliest chapter, and finally document id. Tied
-embeddings therefore never leave the 200-row cut to heap order. The
-historian's vector probe uses the same tiebreak, and there is no vector index
-(see [Stage 3](#3-per-referent-identity-proposal)).
+semantic lane (`searchReaderFullTextLane`, and `searchReaderSemanticEntityLane`
+or `searchReaderSemanticLane`). Both are exact scans over chapter-gated
+documents in a total order: text rank then latest chapter, or cosine distance
+then earliest chapter, and finally document id. Tied embeddings therefore
+never leave a lane's cut to heap order. The historian's vector probe uses the
+same tiebreak, and there is no vector index (see
+[Stage 3](#3-per-referent-identity-proposal)).
+
+Each lane's cut is the candidate limit: four times the result limit, at most
+200 (60 for the search page, 32 for the ask agent's `search_guide`). With
+default-on `READER_SEARCH_ENTITY_CANDIDATES` the cut counts entities: the
+statement keeps each entity's first document in the lane's order, then the
+first 60 (or 32) entities by that document, so the database returns a bounded
+list however many documents match. The fusion then adds at most one rank per
+lane to an entity. Before December 7 the cut counted documents, and an entity
+with many matching documents filled it: on run g, at Chapter 6, 614
+documents matched one heading, all of the first 60 belonged to one entity,
+and its namesake's only document ranked 295th, so search showed one page. The
+fusion also summed every document an entity had within the cut, which could
+outweigh a partial name match. A document without an entity is no longer
+returned; the fusion always skipped it. This changes what the ask agent's
+`search_guide` returns. `0` restores the document cut, its statement byte for
+byte, and the summed fusion.
 
 The semantic lane's exact statement sorts every eligible document. Default-on
 `READER_SEMANTIC_PREFIX` first keeps the nearest twice-the-limit documents in
@@ -1428,7 +1445,14 @@ Otherwise the exact statement runs. The proof is the comment on
 `cosine_distance`, the function behind `<=>`, so no vector index can supply
 its order: an approximate index scan would return a short prefix that the
 certificate would accept. `0` runs only the exact statement, which is
-unchanged.
+unchanged. The entity lane does the same with entities: its prefix is 16
+times the limit, and it is proved when the active documents in it hold
+`limit` entities or the prefix is every eligible document
+(`prefixedReaderSemanticEntityLane`). One entity's documents can fill a
+smaller prefix: on run g at Chapter 8, with 150 stored embeddings as queries,
+reaching 60 entities took 348 nearest documents at the median, 609 at p90 and
+675 at most. Its exact statement tests the claim status of every eligible
+document before it keeps each entity's first.
 
 The two edge stores are relationship observations and structured details with
 a related endpoint. `getVisibleReaderEdgeLedger` combines them for the full
@@ -1452,8 +1476,17 @@ digest. The Context check uses the same `contextMentionPredicate` as
 fixed seven statements however many pages it checks: one per content source
 and the alias read, then one batched Context check for the pages still empty.
 Search skips it, because search drops only `suppress`. A page with no content
-is classified `hide`: it stays searchable and linkable, and it is listed again
-at the first boundary where it has anything to show. The count only lowers
+is classified `hide`: it stays linkable, and it is listed again at the first
+boundary where it has anything to show. Search shows a page only with a result
+line: its summary, else the first row it lists among its own facts, then its
+typed connections, then Context (`readerSearchPage`). With default-on
+`READER_SEARCH_CONNECTION_LINE`, its structured connections are among those
+rows. Before December 7 they were not, so a listed page whose only record was
+a structured detail another topic owns had no line and was missing from search:
+on run g, searching one listed page's exact heading (a university department)
+returned only the page that owns the detail, at Chapters 3–8. `0` restores the
+former lines. A page whose only content is a linked image still has no line
+(a snapshot always has a summary). The count only lowers
 `article` to `hide`; it never returns a suppressed page to search, and it
 judges nothing about the entity, which keeps its names, occurrences and claims.
 Run f, Chapter 8: 13 of 189 index articles (Rome, Elvish, Jotun1) had no
@@ -1476,8 +1509,8 @@ December 2026; every rendered byte was unchanged on run f, Chapters 4 and 8):
 - **Search result lines.** Search reads each candidate's heading, names and
   summary in a fixed number of statements (`loadReaderSearchPages`). It
   calls `getEntityPage` only for a page with no summary, whose line comes
-  from a fact, relation or Context row, or whose two latest snapshots tie
-  on their order key.
+  from a fact, typed connection or Context row, or whose two latest
+  snapshots tie on their order key.
 - **Exact semantic lane.** The semantic lane still ranks by exact distance.
   The approximate HNSW index was dropped on December 6. The exact statement's
   materialized scan, and the prefix's function-form distance

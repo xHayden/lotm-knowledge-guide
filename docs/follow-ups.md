@@ -48,6 +48,11 @@ embedder and ran them through the reader's search path. The verdict was
 
 With 3 names, only near-complete separation was detectable.
 
+That measurement predates the entity cut (`READER_SEARCH_ENTITY_CANDIDATES`,
+December 7). Each lane now offers an entity once, at its nearest document,
+instead of up to 60 documents of one entity, so the search path it measured
+has changed. A re-run must use the current lanes and record the flag.
+
 *Done when:* the same preregistered test, re-run at a later boundary where
 many more future aliases exist (the private fixture
 `semantic-lane-bias-20261206` is reusable), still shows no bias. Otherwise,
