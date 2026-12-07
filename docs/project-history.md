@@ -3350,3 +3350,34 @@ main cause of duplicate pages: the identity window offers comparison
 candidates by shared wording only, and never by the meaning the model wrote
 for the referent. Between 6 and 38 referents per chapter were decided with
 no comparison row.
+
+## December 7: naming continuation is as fast as predicted and fails on heading churn (not adopted)
+
+`IDENTITY_NAMING_CONTINUATION=1` (branch `exp/naming-continuation`, `d96c7cb`)
+sends the heading request as a continuation of the admission conversation, so
+the runtime reuses the admission prefix. One run of the preregistered replay
+on run f's dev chapters 3, 4, 6 and 8 (309 admission/heading pairs, inkling,
+AC power) rejects it. One run may reject under the rule.
+
+- **Speed held exactly.** Every continued heading reused the predicted number
+  of cached tokens (309 of 309). Naming model time fell from 117.6 to 77.2
+  minutes (−34%; predicted −35%). Heading prefill fell from 3,292 s to 862 s.
+- **The baseline reproduced the record** on all 309 pairs, admissions
+  included, so the changes below are the arm's and not runtime noise.
+- **Headings changed on 35 of 309 pairs (11.3%; limit 3%).**
+  - 14: an existing page's new heading was withdrawn (the prior heading is
+    kept instead).
+  - 13: same text, different heading kind (12 from provisional to name).
+  - 8: different text. At least one is a regression under the rule: a named
+    person became headed by a form of address.
+- **Reading.** Prefix reuse is not free here: with the admission exchange in
+  view the model answers the heading question differently. This is the fourth
+  December arm where removing repeated prompt text moved about a tenth of
+  decisions (single-call review, the card strip, the chapter prefix).
+- **Not pursued further.** Folding naming into the identity window
+  (`IDENTITY_WINDOW_NAMING`, queued) would replace both naming calls and is
+  worth about three times as much. If that arm fails, the 14 withdrawn
+  headings are worth a source-labelled look before retrying this one: keeping
+  a prior heading may be the better answer.
+
+Private results: `.data/replay-fixtures/naming-continuation-20261206/results/live-2026-12-07T0130/`.
