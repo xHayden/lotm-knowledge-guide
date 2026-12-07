@@ -3581,3 +3581,44 @@ before the first rater's were opened).
   of the definitions, not accuracy.
 
 Private: `.data/analysis-tools-20261207/claim-granularity-r2/`.
+
+## December 7: the article duplicate filter collapses only on shared evidence or equal wording (merged)
+
+`READER_FACT_DEDUPE_MECHANICAL` (default on; `0` restores the former filter).
+The article's token-overlap rule dropped a fact against any kept fact sharing
+72% of its words, wherever it came from. All 75 cross-paragraph drops in run
+g at Chapter 8 were read: 50 are different facts (67%, Wilson 55–76), 18 true
+duplicates, 7 lost an added detail. The rule now applies only when the two
+facts' evidence spans overlap in one source block, or their normalized
+wording is equal.
+
+- Run g: kept own facts 1,016 to 1,076; 49 of the 75 return. Run f: 956 to
+  998. Spoiler gating is unchanged (identical eligible id sets).
+- Visible change is small (26 and 32 pages), because large pages render
+  stored chapter updates, not this record.
+- Left as follow-ups: the summary-lead rule and the ingestion-side 72% rule
+  in snapshot building, which is model-facing and needs a replay.
+
+## December 7: ways to remove restatement before review (no-GPU simulation)
+
+- **The restated sentence is redundant; its typed twin is not.** Removing the
+  457 published restatements in run g loses under 1% of real knowledge by
+  blind label, but 91 of 222 connected page pairs and 146 of 300 graph edges,
+  because the typed detail or relationship carries the endpoint. If the
+  surviving claim carries the typed fields, nothing is lost.
+- **Best engineering design (not built):** the second pass refers to a
+  first-pass observation by id and adds only typed fields, so the twin is one
+  candidate; review gains an "accept without typed fields" outcome. About
+  60–100 book GPU-hours.
+- **Second (not built):** candidates with the same owner and identical
+  wording shown to review as one item with its forms. About 40–70 hours.
+- **Mechanical collapse stays rejected:** every keep-policy loses 16–107
+  accepted claims per eight chapters.
+- **Gleaning is not free to drop.** All 109 gleaning-only published claims
+  were read: about 9% are new durable facts, including run g's only confirmed
+  Chapter 7 persona identity edge. Dropping it saves about 110 hours and is
+  an owner decision.
+- Together the two engineering designs are 6–8% of the book. They wait
+  behind the queued batteries.
+
+Private: `.data/analysis-tools-20261207/restatement-designs/REPORT.md`.
