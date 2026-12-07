@@ -3462,3 +3462,39 @@ frozen by hash before any disposition or the first rater's labels were opened.
     earlier entry implied.
 
 Private report and key: `.data/analysis-tools-20261207/reject-labels-r2/`.
+
+## December 7: why extraction files a person's act on the object it touches (no-GPU diagnosis)
+
+Every reviewed candidate in runs f and g (Chapters 1–8) was joined to the
+response item that produced it, and the labelled wrong-subject rejects were
+classified. Figures use the first rater's labels; the second rater disputes
+the "object is a direct participant" rows (see the entry above).
+
+- **One wrong owner per fact, not one sentence per topic.** Same-wording
+  copies under a second owner are 3–7 candidates per chapter. Fixing the
+  binding will not shrink the candidate count.
+- **The wording is already about the true subject.** In 52 of 70 labelled
+  cases with a card for the true subject, the sentence leads with that
+  subject. The model writes "person did X to the thing" and then selects the
+  thing's ref.
+- **It is specific to observation-kind claims.** In the same requests, a
+  person-led sentence is filed on the person in 88–97% of structured details
+  and relationships, and in 47–50% of observations. The trigger is a
+  non-person card named in the quote (70–72% filed on it).
+- **The demonstrations teach it (inference, untested).** Every demonstration
+  in the four claim phases files every observation on an item; none shows an
+  observation owned by a person.
+- **The per-topic "enumerate" sentence is a contributor, not the cause.** The
+  December 5 arm outputs show removing it barely changed the shape; an
+  ownership sentence cut it 64–75% but lost topic facts, because it had no
+  converse clause and no demonstration.
+- **Lost at extraction:** 44 of 85 labelled cases have no copy under the true
+  subject anywhere in the extraction output; 15 have no card at all.
+- **Side finding:** 50–62% of claim-recall and gleaning output repeats an
+  existing claim's wording verbatim, 24–30% of claim-extraction decode time.
+- **Next:** branch `exp/observation-owner` adds one owner sentence stating
+  both directions plus a demonstration pair, behind a flag, with a replay on
+  dev chapters scored against rows both raters agree on, a neutral-edit
+  placebo arm, and a second stage joint with claim recall and review.
+
+Private report: `.data/analysis-tools-20261207/subject-binding/REPORT.md`.
