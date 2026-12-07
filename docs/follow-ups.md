@@ -1052,6 +1052,25 @@ result in the model-default decision.
   model's own earlier `same` rows could save up to about 22 book GPU-hours. A
   preregistered rule is in the private E1 report. Low priority.
 
+- **Packing small component reviews (C4, December 6, deferred).** This
+  packs up to 4 components of at most 3 candidates each into one review
+  request. A no-GPU screen of run f gives:
+  - **Stock runtime:** about 73 book GPU-hours (59–85).
+  - **With message-boundary restore points:** about 30 GPU-hours, which is
+    below the 40-hour bar.
+
+  Most of the saving works around the 2,048-token restore rule. Prefix
+  reordering alone reaches about 14 GPU-hours at most.
+
+  **Why it is deferred:**
+  - 60% of components would move to the keyed contract.
+  - At k = 4, 113 of 116 packs mix subjects. That is the cross-subject
+    shape on which the card strip failed its ownership parity.
+
+  *Revisit when* the runtime stays on stock and naming-into-window has
+  landed. Gate it with the strip arm's parity limits plus a cross-member
+  ownership set.
+
 - **Targeted gleaning's fixed per-request cost (G1, December 6).** A gap
   router does not work (see the project history). Three levers remain, each
   model-facing and needing the replay protocol:
