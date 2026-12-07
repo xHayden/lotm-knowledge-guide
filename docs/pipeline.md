@@ -1425,15 +1425,21 @@ default-on `READER_SEARCH_ENTITY_CANDIDATES` the cut counts entities: the
 statement keeps each entity's first document in the lane's order, then the
 first 60 (or 32) entities by that document, so the database returns a bounded
 list however many documents match. The fusion then adds at most one rank per
-lane to an entity. Before December 7 the cut counted documents, and an entity
-with many matching documents filled it: on run g, at Chapter 6, 614
+lane to an entity. Until December 6, 2026 the cut counted documents, and an
+entity with many matching documents filled it: on run g, at Chapter 6, 614
 documents matched one heading, all of the first 60 belonged to one entity,
 and its namesake's only document ranked 295th, so search showed one page. The
 fusion also summed every document an entity had within the cut, which could
 outweigh a partial name match. A document without an entity is no longer
 returned; the fusion always skipped it. This changes what the ask agent's
 `search_guide` returns. `0` restores the document cut, its statement byte for
-byte, and the summed fusion.
+byte, and the summed fusion. A read-only crawl of a run-g clone with both
+search flags on returned every listed page for its own heading (745 of 745,
+formerly 738). With both flags at `0`, all 745 result lists matched the
+former crawl. That crawl is lexical only. A semantic search now reads up to
+60 articles (32 for the ask agent), where the document cut reached a median
+of 14 entities (8). The cost is measured under
+[Reader ranking and index visibility](./follow-ups.md#reader-ranking-and-index-visibility).
 
 The semantic lane's exact statement sorts every eligible document. Default-on
 `READER_SEMANTIC_PREFIX` first keeps the nearest twice-the-limit documents in
@@ -1481,11 +1487,12 @@ boundary where it has anything to show. Search shows a page only with a result
 line: its summary, else the first row it lists among its own facts, then its
 typed connections, then Context (`readerSearchPage`). With default-on
 `READER_SEARCH_CONNECTION_LINE`, its structured connections are among those
-rows. Before December 7 they were not, so a listed page whose only record was
-a structured detail another topic owns had no line and was missing from search:
-on run g, searching one listed page's exact heading (a university department)
-returned only the page that owns the detail, at Chapters 3–8. `0` restores the
-former lines. A page whose only content is a linked image still has no line
+rows. Until December 6, 2026 they were not, so a listed page whose only
+record was a structured detail another topic owns had no line and was missing
+from search: on run g, searching one listed page's exact heading (a
+university department) returned only the page that owns the detail, at
+Chapters 3–8. `0` restores the former lines. A page whose only content is a
+linked image still has no line
 (a snapshot always has a summary). The count only lowers
 `article` to `hide`; it never returns a suppressed page to search, and it
 judges nothing about the entity, which keeps its names, occurrences and claims.

@@ -49,9 +49,9 @@ embedder and ran them through the reader's search path. The verdict was
 With 3 names, only near-complete separation was detectable.
 
 That measurement predates the entity cut (`READER_SEARCH_ENTITY_CANDIDATES`,
-December 7). Each lane now offers an entity once, at its nearest document,
-instead of up to 60 documents of one entity, so the search path it measured
-has changed. A re-run must use the current lanes and record the flag.
+December 6, 2026). Each lane now offers an entity once, at its nearest
+document, instead of up to 60 documents of one entity, so the search path it
+measured has changed. A re-run must use the current lanes and record the flag.
 
 *Done when:* the same preregistered test, re-run at a later boundary where
 many more future aliases exist (the private fixture
@@ -100,6 +100,33 @@ family", and "George III" beside "King George III".
 *Done when:* Context binds by reviewed occurrence instead of a name match (the
 `contextMentionPredicate` inputs already allow this), or a replayed extraction
 change proposes member edges for list mentions with its controls unchanged.
+
+**A semantic search reads every candidate's article.** Since the entity cut
+(`READER_SEARCH_ENTITY_CANDIDATES`, December 6, 2026), the semantic lane offers
+the whole candidate limit of distinct entities. Search reads each fused
+candidate's page before the name-match boost and the final cut, and a page
+without a summary is read through `getEntityPage`.
+
+Measured on a run-g clone at Chapters 4 and 8, using 50 stored embeddings as
+queries with a query text that matches nothing lexically, each run twice, over
+4 connections as in the app:
+
+| Measurement | Document cut | Entity cut |
+| --- | --- | --- |
+| Lane statement, p50 (limit 60) | 6.3 ms | 7.9 ms |
+| Whole search, p50 / p90, limit 15 | 45 / 89 ms | 120 / 226 ms |
+| Whole search, p50 / p90, ask limit 8 | 31 / 68 ms | 97 / 128 ms |
+| Entities offered by the lane, median, limit 15 | 14 | 60 |
+| Entities offered by the lane, median, limit 8 | 8 | 32 |
+
+The reader crawl measures only the lexical lane, which seldom reaches that many
+entities. The boost (up to 2) outweighs any fused score (about 0.04), so a
+candidate can be skipped only once its names are known.
+
+*Done when:* search computes every candidate's names in its batched statements
+and reads articles only for candidates that can still enter the result list,
+with a differential test against reading every candidate. Alternatively, a
+measured decision accepts the cost.
 
 ## Ask agent and stored chats
 
