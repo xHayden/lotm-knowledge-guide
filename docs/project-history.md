@@ -3498,3 +3498,67 @@ the "object is a direct participant" rows (see the entry above).
   placebo arm, and a second stage joint with claim recall and review.
 
 Private report: `.data/analysis-tools-20261207/subject-binding/REPORT.md`.
+
+## December 7: why an offered identity candidate is not joined (no-GPU case study)
+
+Every window request and answer of runs f and g was read for the misses the
+routing screen listed. Cause assignment is one reader's judgment.
+
+- **About a third of the "offered, not joined" misses are refusals worth
+  keeping** (2 of 9 in g, 5 of 13 in f): a chant phrase held apart from its
+  deity, and the protagonist's two priors. The reference is inconsistent
+  there.
+- **Largest real cause: an `uncertain` row that nothing follows up** (3 of 9,
+  4 of 13). No stage reads an `uncertain` verdict, and none of the 7
+  reference-true rows was joined by Chapter 8.
+- **Second cause: the model's own meaning describes the wording** ("X, the
+  designation Y gives himself") and then treats X as distinct from Y. That
+  covers most "never offered" misses too: the target was in the chapter and
+  named in the model's own meaning (3 of 5 in g, 6 of 10 in f).
+- **The model compares what it is listed and almost nothing else:** under 1%
+  of comparison rows cite a handle not listed for that referent.
+- **Position matters:** a true prior listed first is joined 95% of the time;
+  listed second to eighth, 10 of 13 (g) and 7 of 16 (f).
+- **Correction to the reader audit:** the "Father" prior was shown to the
+  later mention, third in its list; that case is a judgment miss, not a
+  routing miss.
+- **Arms.**
+  - Built and queued: `IDENTITY_UNCERTAIN_PAIR_REVIEW` (branch
+    `exp/uncertain-pair-review`) re-asks open `uncertain` rows through the
+    existing pair request, without showing the earlier verdict. About 20
+    GPU-minutes to test; it can recover at most 3–4 misses per run, and four
+    of five asks are true negatives, so false merges are the risk.
+  - Specified, not built: a meaning that describes the bearer. It belongs to
+    a family of window wording arms that has failed four times, and its
+    author read the unseen chapters' cases, so it waits for the placebo floor.
+
+## December 7: how much of the claim store is restatement or scene beats (no-GPU study)
+
+One reader labelled 613 published claims on six run-g pages blind, plus 80
+elsewhere. A second rater is running.
+
+- **Half of what extraction emits is never published; a third of what is
+  published restates another claim on the same page** (31%, 27–34). On the
+  six pages there are 7.5 published claims per distinct fact.
+- **About 41% of published claims are momentary scene beats** (35–48), mostly
+  on person pages. Durable facts are about a quarter of the large pages.
+- **Restatement is born in the later passes.** 64% of claim-recall and
+  gleaning candidates that reach review restate an earlier one, and 48% of
+  the relationships/details pass's do. That pass is told not to omit a
+  relationship because an observation can express it. Claim recall still
+  supplies 22% of durable facts, so it cannot be switched off.
+- **Gleaning** costs 17% of claim-extraction time for 57 published claims in
+  g; none of 28 sampled was a new durable fact.
+- **Saving.** Removing restatement with no loss of knowledge: 25–35% fewer
+  reviewed candidates, about 13–19% of book GPU-hours. Also moving beats out
+  of the claim store: about 28–40%, and that is an owner decision.
+- **Six pages hold 53% of all facts and show 8% of them above the fold.** No
+  surface reads the tail of a large page except search.
+- **Reader defect.** The article's duplicate filter drops 26–30% of stored
+  facts. 17–18% of those drops are against a claim in a different paragraph
+  or chapter on shared words alone, and 4% of distinct durable facts lose
+  every wording that way. A fix is in progress
+  (`fix/reader-duplicate-filter`).
+
+Private reports: `.data/analysis-tools-20261207/identity-judgment-gap/` and
+`.data/analysis-tools-20261207/claim-granularity/`.
