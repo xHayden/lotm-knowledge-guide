@@ -3562,3 +3562,22 @@ elsewhere. A second rater is running.
 
 Private reports: `.data/analysis-tools-20261207/identity-judgment-gap/` and
 `.data/analysis-tools-20261207/claim-granularity/`.
+
+## December 7: second blind rater confirms the claim-granularity shares
+
+A second agent labelled the same 613 claims blind (labels frozen by hash
+before the first rater's were opened).
+
+- **Agreement is good:** Cohen's kappa 0.76 on all classes, 0.78 on beat or
+  not, 0.90 on restatement of any kind.
+- **Restatement:** 32% (first rater 31%); both raters agree on 29%.
+- **Beat-class on the six pages:** 61% (first rater 53%); both agree on 51%.
+  The gap is one question: whether a restated sensation or errand is a fact
+  with repeats or a beat with repeats. Both call those rows redundant.
+- **Redundant or momentary under both raters:** 70% of the six pages' claims.
+- **Distinct facts:** 64 units (first rater 82); the difference is whether an
+  enumeration is one unit or several.
+- Both raters are models reading the same sheet, so this measures stability
+  of the definitions, not accuracy.
+
+Private: `.data/analysis-tools-20261207/claim-granularity-r2/`.
