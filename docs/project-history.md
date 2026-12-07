@@ -3523,7 +3523,7 @@ routing screen listed. Cause assignment is one reader's judgment.
   later mention, third in its list; that case is a judgment miss, not a
   routing miss.
 - **Arms.**
-  - Built and queued: `IDENTITY_UNCERTAIN_PAIR_REVIEW` (branch
+  - Being built: `IDENTITY_UNCERTAIN_PAIR_REVIEW` (branch
     `exp/uncertain-pair-review`) re-asks open `uncertain` rows through the
     existing pair request, without showing the earlier verdict. About 20
     GPU-minutes to test; it can recover at most 3–4 misses per run, and four
