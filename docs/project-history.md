@@ -3316,6 +3316,8 @@ Three independent read-only studies agree on this.
 - **Most rejections are misfilings, not falsehoods.**
   - A blind labelling of 150 sampled rejects against the source found 57%
     (Wilson 95% 49–64) are true facts filed under the wrong subject.
+    **Corrected below:** a second blind rater puts this at 25%; the two
+    differ on one definition.
     Typically a person's action is filed on the item, place or term it
     touches.
   - Only 3% state something the source does not establish.
@@ -3423,3 +3425,40 @@ calls from the decision trail. Flags are one reader's judgment.
   pages, 16 controls, a neutral-edit placebo arm, two blind graders.
 
 Private report: `.data/analysis-tools-20261207/lead-quality/REPORT.md`.
+
+## December 7: a second blind rater does not reproduce the 57% misfiling share
+
+A second agent labelled the same 150 rejects and 40 accepts blind, plus a new
+sample from dev chapters 3, 4, 6 and 8 (120 rejects, 60 accepts). Labels were
+frozen by hash before any disposition or the first rater's labels were opened.
+
+- **Wrong-subject share on the same 150 rejects: 25%** (37 of 150; Wilson
+  19–32), against the first rater's 57%. The new sample gives 20% (14–28).
+- **The gap is one definitional question, not noise.** All 37 are also
+  wrong-subject for the first rater, with the same true subject in 36. The
+  disputed rows are true sentences about an agent filed on the object the
+  action involves: a thing used, worn, handled or spoken about. The first
+  rater calls that a misfiling; the second does not when the object is a
+  direct participant. Counting those rows gives 46% in both samples.
+- **Agreement:** five-way Cohen's kappa 0.47; wrong-subject yes/no 0.44,
+  rising to 0.81 when the participant rows count as wrong-subject.
+- **The reviewer sides with the first rater:** its rationale is a subject
+  objection for 48 of the 64 participant rows it rejected.
+- **This is a page-design policy the source cannot settle:** does a fact
+  about what someone did with an object belong on the object's page as well
+  as the person's? It is an owner decision.
+- **What holds under both raters:**
+  - Unsupported claims are rare among rejects (3–4%).
+  - About a third of strictly misfiled rejects are published nowhere in the
+    run (22 of 61). 16 of those 22 have no card for the true subject, so a
+    refile outcome could recover at most the other 6.
+  - Review is inconsistent on twins: in 10 cases a rejected candidate's
+    content is published under the same card from another extraction pass.
+  - Accepts are mostly right: 91 of 100 correct as filed.
+- **Consequences.**
+  - The refile battery is scored on consensus rows only (37, of which 24 are
+    on dev chapters). Participant rows are reported, not scored.
+  - The expected recall gain from a refile outcome is smaller than the
+    earlier entry implied.
+
+Private report and key: `.data/analysis-tools-20261207/reject-labels-r2/`.
