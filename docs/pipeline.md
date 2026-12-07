@@ -2207,9 +2207,10 @@ compilers cannot both publish one chapter. Keep-alive cannot prevent the drop
 itself: a hibernating host sends nothing.
 
 A database outage stops the run with an error, at one of the boundaries in
-the table above, and never leaves it waiting. Every pipeline connection comes
-from `createDatabase` (`packages/db/src/client.ts`), which bounds the three
-waits that postgres.js 3.4.9 leaves open:
+the table above, instead of leaving it waiting, with one exception (a
+connection the forwarder alone has lost, below). Every pipeline connection
+comes from `createDatabase` (`packages/db/src/client.ts`), which bounds the
+three waits that postgres.js 3.4.9 leaves open:
 
 - **Connecting.** A refused connection fails at once. One that is accepted
   and never answered fails at `connect_timeout` (30 s). One that is accepted
@@ -2229,7 +2230,9 @@ waits that postgres.js 3.4.9 leaves open:
   byte received. A long statement or a lock wait on an endpoint that still
   answers goes on. So does the writer lock's idle session, which costs one
   such check a minute.
-- **`end()`.** It waits at most 30 seconds, then closes what is left. Without
+- **`end()`.** It waits at most 30 seconds, then destroys every connection
+  still open. postgres.js's timed-out `end()` only half-closes them, and one
+  whose peer never closes its side kept a finished process alive. Without
   this bound, postgres.js's `end()` never settled once a connection had
   closed under a query. Every stage ends its pool in `finally`, so a database
   restart during any query left the process running forever on the writer
@@ -2243,17 +2246,20 @@ Relaunch when the database answers.
 
 A transaction whose connection the server or forwarder closes mid-flight (a
 container stop, kill or restart) stops the same way: it rejects with
-`CONNECTION_CLOSED`, and the server has already rolled it back. postgres.js
-3.4.9 is patched for this (`patches/postgres@3.4.9.patch`; upstream fixed it
-only in 4.x): once the connection has closed, the transaction sends nothing
+`CONNECTION_CLOSED`. The server rolls back what was not committed, but a
+transaction whose connection closes after its `COMMIT` was sent may have
+committed, and the error cannot tell which (see the run-row rule below).
+postgres.js 3.4.9 is patched for this (`patches/postgres@3.4.9.patch`;
+upstream fixed it only in 4.x): once the connection has closed, the transaction sends nothing
 more, its rollback included. Unpatched, the rollback was written to the
 closed socket and threw from a timer, ending the process before the chapter
 recorded its failure. And a statement the callback sent after the pool had
 reconnected that connection ran outside the transaction and was committed.
 
 A connection the forwarder alone has lost, while the endpoint still answers,
-is not detected. This was not observed: OrbStack closed the client's side on
-every stop, kill and restart.
+is not detected, and a query on it waits until that connection closes. This
+is the one unbounded wait. It was not observed: OrbStack closed the client's
+side on every stop, kill and restart.
 
 PID files are operator state;
 database cursors and run rows are durable truth. A publication transaction can

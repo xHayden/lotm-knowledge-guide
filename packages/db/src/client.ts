@@ -34,12 +34,18 @@ function connect(endpoint: Endpoint) {
 function endpointAnswers(endpoint: Endpoint, timeoutMs: number) {
   return new Promise<boolean>((resolve) => {
     const socket = connect(endpoint);
+    let settled = false;
     const settle = (answered: boolean) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       socket.destroy();
       resolve(answered);
     };
-    const timer = setTimeout(() => settle(false), timeoutMs);
+    // Node runs an overdue timer before it reads sockets. If this process was
+    // stalled past the timeout, the answer may already have arrived, so the
+    // verdict waits one turn of the event loop for it to be read.
+    const timer = setTimeout(() => setImmediate(() => settle(false)).unref(), timeoutMs);
     timer.unref();
     socket.unref();
     socket.on("error", () => settle(false));
@@ -67,7 +73,12 @@ function endpointAnswers(endpoint: Endpoint, timeoutMs: number) {
  * long statement or waiting for a lock, so it is not ended for that alone:
  * the pool opens a new connection to the endpoint, and only if that gets no
  * answer within the connect timeout are the silent connections ended, failing
- * their queries with `DATABASE_ENDPOINT_UNRESPONSIVE`.
+ * their queries with `DATABASE_ENDPOINT_UNRESPONSIVE`. A connection the
+ * forwarder alone has lost, while the endpoint still answers, is not detected.
+ *
+ * `destroyAll` destroys every socket still open. postgres.js's timed-out
+ * `end()` only half-closes its sockets, and one whose peer never closes keeps
+ * the process alive.
  */
 function poolSockets(connectTimeoutMs: number, silenceMs: number) {
   let unansweredSince: number | null = null;
@@ -102,7 +113,14 @@ function poolSockets(connectTimeoutMs: number, silenceMs: number) {
     }
   }
 
-  return (endpoint: Endpoint) => {
+  function destroyAll() {
+    for (const socket of live.keys()) socket.destroy();
+    live.clear();
+    clearInterval(watcher);
+    watcher = undefined;
+  }
+
+  function create(endpoint: Endpoint) {
     if (latest && latest.bytesRead > 0) unansweredSince = null;
     const socket = connect(endpoint);
     latest = socket;
@@ -120,18 +138,23 @@ function poolSockets(connectTimeoutMs: number, silenceMs: number) {
     live.set(socket, -1);
     watcher ??= setInterval(() => void check(endpoint), silenceMs).unref();
     return socket;
-  };
+  }
+
+  return { create, destroyAll };
 }
 
 /**
  * A postgres.js pool and its Drizzle client.
  *
- * Every wait on the database is bounded, so an outage fails the operation
- * instead of stalling it: connecting and a query whose endpoint stopped
- * answering (see `poolSockets`), and `end()`. postgres.js 3.4.9's own `end()`
- * never settles once a connection has closed under a query, so this pool's
- * `end()` waits at most 30 seconds unless given a timeout, then closes what
- * is left.
+ * An outage fails the operation instead of stalling it. Connecting, a query
+ * whose endpoint stopped answering (see `poolSockets`) and `end()` are
+ * bounded. postgres.js 3.4.9's own `end()` never settles once a connection
+ * has closed under a query, so this pool's `end()` waits at most 30 seconds
+ * unless given a timeout, then destroys every connection still open.
+ *
+ * One wait is not bounded: a query on a connection the forwarder alone has
+ * lost, while the endpoint still answers, waits until that connection closes.
+ * Neither keep-alive nor the endpoint check can see it.
  */
 export function createDatabase(
   databaseUrl = process.env.DATABASE_URL,
@@ -144,9 +167,15 @@ export function createDatabase(
     connectTimeoutSeconds?: number;
     /** How long a connection may receive nothing before the pool checks the endpoint. */
     silenceCheckSeconds?: number;
+    /** The sessions' `application_name`; postgres.js's default (`PGAPPNAME`) otherwise. */
+    applicationName?: string;
   } = {},
 ) {
   const connectTimeoutSeconds = options.connectTimeoutSeconds ?? CONNECT_TIMEOUT_SECONDS;
+  const sockets = poolSockets(
+    connectTimeoutSeconds * 1000,
+    (options.silenceCheckSeconds ?? SILENCE_CHECK_SECONDS) * 1000,
+  );
   const settings = {
     prepare: false,
     max: options.maxConnections ?? 10,
@@ -157,15 +186,18 @@ export function createDatabase(
         : options.maxLifetimeSeconds,
     connect_timeout: connectTimeoutSeconds,
     onclose: options.onClose,
+    ...(options.applicationName === undefined
+      ? {}
+      : { connection: { application_name: options.applicationName } }),
     // In postgres.js's README, though not in its types.
-    socket: poolSockets(
-      connectTimeoutSeconds * 1000,
-      (options.silenceCheckSeconds ?? SILENCE_CHECK_SECONDS) * 1000,
-    ),
+    socket: sockets.create,
   };
   const connection = postgres(databaseUrl ?? runtimeDefaults.databaseUrl, settings);
   const end = connection.end;
-  connection.end = ({ timeout = END_TIMEOUT_SECONDS } = {}) => end({ timeout });
+  connection.end = async ({ timeout = END_TIMEOUT_SECONDS } = {}) => {
+    await end({ timeout });
+    sockets.destroyAll();
+  };
 
   return {
     connection,

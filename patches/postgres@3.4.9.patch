@@ -15,12 +15,12 @@ index f09c61c7e998f411560b95c9a8e1ed6a97972c11..b52e8b0a112f1400041acb300811f135
 -        new Promise((_, reject) => connection.onclose = reject)
 +        new Promise((_, reject) => connection.onclose = error => {
 +          // Local patch (porsager/postgres#1248; fixed upstream only in 4.x).
-+          // Once the connection has closed, the server has rolled the
-+          // transaction back, so nothing more from it may reach the
-+          // connection: the scope's rollback, written to the closed socket,
-+          // threw from a timer and ended the process, and a statement sent
-+          // after a reconnect would run outside the transaction. They are
-+          // rejected with the close error instead.
++          // Once the connection has closed, nothing more from this transaction
++          // may reach it: the scope's rollback, written to the closed socket,
++          // threw from a timer and ended the process, and a statement sent after
++          // a reconnect would run outside the transaction. Both are rejected with
++          // the close error. The server rolls back what was not committed, but a
++          // COMMIT already sent may have committed: the error cannot tell.
 +          lost = error
 +          while (queries.length)
 +            queries.shift().reject(error)
@@ -55,12 +55,12 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..18a0a51c92ddd65a23045c0cb0645189
 -        new Promise((_, reject) => connection.onclose = reject)
 +        new Promise((_, reject) => connection.onclose = error => {
 +          // Local patch (porsager/postgres#1248; fixed upstream only in 4.x).
-+          // Once the connection has closed, the server has rolled the
-+          // transaction back, so nothing more from it may reach the
-+          // connection: the scope's rollback, written to the closed socket,
-+          // threw from a timer and ended the process, and a statement sent
-+          // after a reconnect would run outside the transaction. They are
-+          // rejected with the close error instead.
++          // Once the connection has closed, nothing more from this transaction
++          // may reach it: the scope's rollback, written to the closed socket,
++          // threw from a timer and ended the process, and a statement sent after
++          // a reconnect would run outside the transaction. Both are rejected with
++          // the close error. The server rolls back what was not committed, but a
++          // COMMIT already sent may have committed: the error cannot tell.
 +          lost = error
 +          while (queries.length)
 +            queries.shift().reject(error)

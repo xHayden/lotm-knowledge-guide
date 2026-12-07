@@ -22,11 +22,16 @@
  *   connection, the callback's next statement ran on the new session outside
  *   the transaction and was committed.
  *
+ * Two cases from the December 6 review: a transaction whose COMMIT reply is
+ * lost was committed although the client sees `CONNECTION_CLOSED` (the
+ * documented contract), and a process stalled past the endpoint check's
+ * timeout once took an answer that had already arrived for silence.
+ *
  * Opt-in: set DATABASE_CLIENT_TEST_DATABASE to a scratch database on the
  * local endpoint. The shared guard (`./test-support/live-database`) refuses
  * `postgres`, run databases and any database that holds knowledge. The suite
  * creates and drops one table, `public.lotm_client_bounds_rows`, and ends
- * only its own sessions in that database. It takes about 55 seconds, most of
+ * only its own sessions in that database. It takes about 60 seconds, most of
  * it the 30-second bound on `end()`.
  */
 import net from "node:net";
@@ -44,10 +49,14 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type Pair = { client: net.Socket; server: net.Socket; holed: boolean };
 type Mode = "pass" | "close_unanswered" | "black_hole";
 
-/** Forwards to the database; can close new connections unanswered or stop forwarding. */
+/**
+ * Forwards to the database; can close new connections unanswered, stop
+ * forwarding, or lose the reply to one statement.
+ */
 async function startProxy(target: URL) {
   const pairs: Pair[] = [];
   let mode: Mode = "pass";
+  let cutAfter: string | undefined;
   const server = net.createServer((client) => {
     client.on("error", () => {});
     if (mode === "close_unanswered") {
@@ -63,7 +72,16 @@ async function startProxy(target: URL) {
     upstream.on("error", () => {});
     const pair = { client, server: upstream, holed: false };
     pairs.push(pair);
-    client.on("data", (data) => { if (!pair.holed) upstream.write(data); });
+    client.on("data", (data) => {
+      if (pair.holed) return;
+      upstream.write(data);
+      if (cutAfter !== undefined && data.includes(cutAfter)) {
+        // The statement reaches the server, its reply never comes back, and
+        // the client's side is closed: a forwarder that loses the connection.
+        pair.holed = true;
+        setTimeout(() => client.end(), 300);
+      }
+    });
     upstream.on("data", (data) => { if (!pair.holed) client.write(data); });
     client.on("end", () => upstream.end());
     upstream.on("end", () => client.end());
@@ -79,6 +97,10 @@ async function startProxy(target: URL) {
     setMode(next: Mode) {
       mode = next;
       if (next === "black_hole") for (const pair of pairs) pair.holed = true;
+    },
+    /** Loses the reply to the next statement whose bytes contain `marker`, then closes the client's side. */
+    cutReplyAfter(marker: string) {
+      cutAfter = marker;
     },
     /** Closes both sides of every open connection, as a restarting server does. */
     closeAll() {
@@ -289,6 +311,60 @@ describe.skipIf(!scratch)("database pool bounds on a live endpoint", () => {
       expect(escaped).toEqual([]);
       expect(await committedRows(tag)).toBe(0);
     });
+  }, 15_000);
+
+  // The server may commit a transaction whose connection closes after its
+  // COMMIT was sent; the client still sees CONNECTION_CLOSED, as for one the
+  // server rolled back. Observed 3 of 3 in the review. The error cannot tell
+  // the two apart, so run rows, not this error, are the durable truth.
+  it("reports CONNECTION_CLOSED for a transaction the server committed when its COMMIT reply is lost", async () => {
+    proxy = await startProxy(target);
+    const { db, connection } = pool();
+    await connection`select 1`;
+    const tag = `lost-reply-${process.pid}-${Date.now()}`;
+    proxy.cutReplyAfter("commit");
+    const transaction = await timed(db.transaction(async (tx) => {
+      await tx.execute(`insert into public.lotm_client_bounds_rows values ('${tag}')`);
+    }));
+    expect(transaction.error?.code).toBe("CONNECTION_CLOSED");
+    expect(await committedRows(tag)).toBe(1);
+  }, 15_000);
+
+  // Node runs an overdue timer before it reads sockets. A process stalled
+  // past the check's timeout took an answer that had already arrived for
+  // silence and ended a healthy long statement (3 of 3 in the review).
+  it("reads an endpoint answer that arrived while the process was stalled past the check's timeout", async () => {
+    // Direct, not through the proxy: the proxy runs in this process, which stalls.
+    const { connection } = createDatabase(target.toString(), {
+      maxConnections: 1,
+      connectTimeoutSeconds: 1,
+      silenceCheckSeconds: 1,
+    });
+    pools.push(connection);
+    await connection`select 1`;
+    const netModule = net as unknown as { connect: (...args: unknown[]) => net.Socket };
+    const realConnect = netModule.connect;
+    let stalls = 0;
+    // The pool's own connection is open, so the next socket is the check's.
+    netModule.connect = (...args: unknown[]) => {
+      const socket = realConnect(...args);
+      if (stalls === 0) {
+        stalls += 1;
+        // Queued after the check's own handler, which sends its request.
+        process.nextTick(() => socket.once("connect", () => {
+          const until = Date.now() + 1_500;
+          while (Date.now() < until) { /* the process is stalled */ }
+        }));
+      }
+      return socket;
+    };
+    try {
+      const statement = await timed(connection`select pg_sleep(4) as slept`);
+      expect(statement.error).toBeUndefined();
+    } finally {
+      netModule.connect = realConnect;
+    }
+    expect(stalls).toBe(1);
   }, 15_000);
 
   it("keeps a long statement while the endpoint answers (control)", async () => {
