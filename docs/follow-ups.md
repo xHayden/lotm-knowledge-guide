@@ -96,6 +96,34 @@ family", and "George III" beside "King George III".
 `contextMentionPredicate` inputs already allow this), or a replayed extraction
 change proposes member edges for list mentions with its controls unchanged.
 
+## Reader readiness crawl findings (run g, December 7)
+
+A read-only crawl of the reader on a clone of run g, Chapters 1–8, made
+5,375 requests. It found no errors and no broken links. All 1,768 requests
+for pages not yet visible returned 404, and the crawl found no
+chapter-gating leaks. It did find three issues:
+
+- **Search defects.**
+  - A page known only through its connections drops out of search.
+  - One entity's documents can crowd a namesake out of the 60-document
+    candidate cap.
+
+  Both are being fixed on `fix/reader-search-pages`.
+- **Closed-loop runs have no stored digests.** These runs use
+  `READER_BOUNDARY_CONTENT=0`. With the reader's defaults, a visual pass
+  then starts a lazy local 31B digest generation on each first article view.
+  That loads the GPU and writes digest rows into the run database.
+  - Serve such a pass with `READER_ENTITY_DIGEST=0`, or backfill digests
+    first as a queued job.
+  - *Done when:* the visual-pass launch recipe sets this explicitly.
+- **The index grows faster than entity pages.**
+  - From Chapter 1 to 8, the index's server time grew 5.8–7.4× (17 → 167
+    listed pages).
+  - Entity pages grew 1.4–2.0×; the slowest takes about 42 ms.
+  - Render-on-publish does not target the index.
+  - *Re-measure on run h's 20 chapters.* The crawl is chained after run h's
+    scoring.
+
 ## Ask agent and stored chats
 
 **Digest status never reaches the agent.** `read_article` re-derives "where is
