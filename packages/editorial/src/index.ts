@@ -300,6 +300,19 @@ function factTokens(text: string): ReadonlySet<string> {
   );
 }
 
+/**
+ * A fact's wording with case, compatibility forms, punctuation and spacing
+ * removed: its letters and digits in order. Two facts with equal normalized
+ * wording are the same sentence.
+ */
+export function normalizedFactWording(text: string) {
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{Letter}\p{Number}]+/gu, " ")
+    .trim();
+}
+
 /** The token set `substantiallyDuplicatesFact` compares for a text. */
 export type FactTokens = (text: string) => ReadonlySet<string>;
 

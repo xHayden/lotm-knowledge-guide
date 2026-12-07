@@ -39,6 +39,13 @@ export interface ReaderObservation {
   quote: string | null;
   /** One-based paragraph position within the immutable chapter document. */
   sourceParagraph: number | null;
+  /**
+   * The claim's evidence span: its source block and code-point range in that
+   * block. Read for own facts and Context rows; other claims leave it unset.
+   */
+  evidenceBlockId?: string;
+  evidenceStart?: number;
+  evidenceEnd?: number;
   importance: Importance;
   status: EpistemicStatus;
 }
