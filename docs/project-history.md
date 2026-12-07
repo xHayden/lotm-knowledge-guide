@@ -3284,3 +3284,27 @@ model calls. Figures are given as f / g.
     do grow, by about +0.5 to +1.0 claims per chapter.
   - Adopting C3 would reverse the design brief's rule that opening a page
     never invokes a model.
+
+## December 7: page-join predicates fail the run-f dev battery (not adopted)
+
+`CLAIM_PAGE_JOIN_PREDICATES=1` (branch `exp/page-claims-2`) teaches
+extraction two predicates for the owner's page policy:
+`holds_persona` and `transmigrated_into_body_of`. It was replayed on run f's
+dev chapters, 3 runs per arm, under the preregistered rule. It is **not** an
+adoption candidate.
+
+- **Target missed.** No Chapter 4 request emitted the protagonist-to-body row
+  in any run.
+- **A control was hit, but by an echo of the demonstration.** The model copied
+  the invented demonstration's rows into its answer, including the demo's own
+  block ids, with references pointing at real chapter objects. Echoes are 12
+  of the 21 page-join rows seen. Whether production's evidence validation
+  would drop them is being traced.
+- **Passed:** the Chapter 6 persona hold (3 of 3). The reviewer stage also
+  passed: page-join controls were rejected under the arm, and holds were
+  accepted.
+- **Run g batteries withdrawn.** The rule needs both runs to pass, so their
+  outcome could not change the verdict. That saves about 4.8 GPU-hours.
+- **Next step:** a no-GPU diagnosis of the echo, the missed target, and a
+  Chapter 6 parse failure. It ends with a preregistered proposal for a revised
+  arm text. The branch is kept unmerged as the record of this arm.
