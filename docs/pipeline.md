@@ -2151,24 +2151,30 @@ degrades gracefully to what its log contains.
 | After reader activation | `C=N`, `R=N` | Start N+1 |
 
 The writer lock prevents overlapping compilers. It is a session-level advisory
-lock on one dedicated connection (`compiler-lock.ts`). If that session drops
-during a run, the compiler:
+lock on one dedicated connection (`compiler-lock.ts`), so it needs a direct
+session, not a transaction-mode pooler. Every session one compiler opens for
+the lock carries one `application_name`, `lotm-writer-lock:<OS pid>:<random>`,
+unique to that compiler (each lock call draws its own). The compiler tells
+its own holders from another writer's by that name in `pg_stat_activity`,
+never by server process id: a server restart reuses those. If that session
+drops during a run, the compiler:
 
 1. Logs `{"stage":"compiler_lock","state":"session_lost"}` and sends nothing
    more to the dropped connection.
 2. Tries the lock again at once on a new connection, with a try-lock that
    never waits. If it gets it, it logs `"state":"relocked"` and goes on.
-3. If another session holds it, writes a `"state":"relock_failed"` line
-   (`"reason":"held_by_another_session"` and the holder's `pid`) and
-   `COMPILER_WRITER_LOCK_LOST` on stderr, and exits 1 at once, sending
-   nothing more to the database. Only ending the process also stops work
-   already under way, and a run may stop at any point: each is a restart
-   boundary in the table above, as for a kill.
+3. If a session without this compiler's name holds it, writes a
+   `"state":"relock_failed"` line (`"reason":"held_by_another_session"` and
+   the holder's `pid`) and `COMPILER_WRITER_LOCK_LOST` on stderr, and exits 1
+   at once, sending nothing more to the database. Only ending the process
+   also stops work already under way, and a run may stop at any point: each
+   is a restart boundary in the table above, as for a kill.
 4. Otherwise it keeps trying, with no deadline, while the lock is held only
-   by the lost session (`held_by_lost_session`: the server has not ended it
-   yet, and no one else can take it) or the database cannot be reached
-   (`database_unreachable`: the rest of the run fails on its own if that
-   lasts). Waits double from half a second to 30 seconds. It logs
+   by this compiler's own sessions (`held_by_lost_session`: the lost one, or
+   an attempt it abandoned after the server granted it the lock, that the
+   server has not ended yet; no one else can take it) or the database cannot
+   be reached (`database_unreachable`: the rest of the run fails on its own
+   if that lasts). Waits double from half a second to 30 seconds. It logs
    `"state":"relock_waiting"` with the reason when the reason changes and at
    least every 5 minutes, not on every attempt. Step 3 applies to every
    attempt. An attempt still unsettled after 10 seconds is abandoned and
@@ -2177,7 +2183,11 @@ during a run, the compiler:
    below).
 
 Trying stops when the command's work finishes, after at most the attempt
-under way; a loss after that is only logged. A waiting `pnpm ingest:images` is granted the lock as soon as the
+under way; a loss after that is only logged. The final unlock has the same
+10-second limit. If it fails, a `"state":"unlock_failed"` line records the
+error, the command's own result or error stands, and every lock connection
+is still ended: a session that hangs cannot keep a finished command running.
+A waiting `pnpm ingest:images` is granted the lock as soon as the
 server releases it, so a drop while one waits stops the run and lets the
 images command go ahead.
 

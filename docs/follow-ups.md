@@ -840,8 +840,8 @@ result in the model-default decision.
   again at once on a new connection, with a try-lock that never waits. If
   another session holds it, the process exits 1 with
   `COMPILER_WRITER_LOCK_LOST` before it sends anything more. While only the
-  lost session holds it, or the database cannot be reached, it keeps trying
-  with no deadline. See the [pipeline map](./pipeline.md#restart-boundaries)
+  compiler's own sessions hold it, or the database cannot be reached, it
+  keeps trying with no deadline. See the [pipeline map](./pipeline.md#restart-boundaries)
   for the backoff, the log lines, the server's keep-alive settings and the
   remaining window.
   - **Why the process ends.** Throwing would leave the task's in-flight work
@@ -879,6 +879,27 @@ result in the model-default decision.
     fake-timer cases see an exit, a hang or a late finish. The live
     unreachable and silent-close cases and the two unit re-lock cases fail
     only on log lines or fields it did not write.
+  - **Review fixes (December 6, `fix/writer-lock-identity`).** The first
+    version told the lost session from another writer by server process id.
+    An attempt abandoned at its 10-second limit after the server had granted
+    it the lock then read as another writer, and stopped a lone compiler. And
+    another writer given the lost session's process id (reused after a server
+    restart) read as the lost session, so the compiler waited instead of
+    stopping. Every lock session now carries an `application_name` unique to
+    its compiler, and holders are told apart by it in `pg_stat_activity`.
+    The final unlock had no bound, so a hung lock session kept a finished
+    command waiting forever. It now has the attempt's 10-second limit; its
+    failure is logged as `unlock_failed`, the task's own result or error
+    stands (an unlock failure used to replace it), and every pool is still
+    ended. Two new live cases (an attempt stalled after its try-lock; a lock
+    session whose close is never relayed) fail on the previous code, by exit
+    1 and by the 120-second timeout. Five new unit cases cover both identity
+    errors, the unlock's bound and result, and a holder that ends between
+    the two reads.
+  - **Not covered.** If the final `end()` runs while a lock connection waits
+    for its reconnect timer, postgres.js 3.4.9 can still reconnect it, and a
+    database that answers on exactly that attempt leaves an idle connection
+    that keeps the process alive (reasoned, not observed; left as is).
 
 - **The opt-in identity-context SQL suite used a stale scratch database
   (closed December 6, `agent/writer-lock`).** `identity-context-data.test.ts`
