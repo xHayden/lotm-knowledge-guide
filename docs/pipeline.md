@@ -2151,24 +2151,30 @@ degrades gracefully to what its log contains.
 | After reader activation | `C=N`, `R=N` | Start N+1 |
 
 The writer lock prevents overlapping compilers. It is a session-level advisory
-lock on one dedicated connection (`compiler-lock.ts`). If that session drops
-during a run, the compiler:
+lock on one dedicated connection (`compiler-lock.ts`), so it needs a direct
+session, not a transaction-mode pooler. Every session one compiler opens for
+the lock carries one `application_name`, `lotm-writer-lock:<OS pid>:<random>`,
+unique to that compiler (each lock call draws its own). The compiler tells
+its own holders from another writer's by that name in `pg_stat_activity`,
+never by server process id: a server restart reuses those. If that session
+drops during a run, the compiler:
 
 1. Logs `{"stage":"compiler_lock","state":"session_lost"}` and sends nothing
    more to the dropped connection.
 2. Tries the lock again at once on a new connection, with a try-lock that
    never waits. If it gets it, it logs `"state":"relocked"` and goes on.
-3. If another session holds it, writes a `"state":"relock_failed"` line
-   (`"reason":"held_by_another_session"` and the holder's `pid`) and
-   `COMPILER_WRITER_LOCK_LOST` on stderr, and exits 1 at once, sending
-   nothing more to the database. Only ending the process also stops work
-   already under way, and a run may stop at any point: each is a restart
-   boundary in the table above, as for a kill.
+3. If a session without this compiler's name holds it, writes a
+   `"state":"relock_failed"` line (`"reason":"held_by_another_session"` and
+   the holder's `pid`) and `COMPILER_WRITER_LOCK_LOST` on stderr, and exits 1
+   at once, sending nothing more to the database. Only ending the process
+   also stops work already under way, and a run may stop at any point: each
+   is a restart boundary in the table above, as for a kill.
 4. Otherwise it keeps trying, with no deadline, while the lock is held only
-   by the lost session (`held_by_lost_session`: the server has not ended it
-   yet, and no one else can take it) or the database cannot be reached
-   (`database_unreachable`: the rest of the run fails on its own if that
-   lasts). Waits double from half a second to 30 seconds. It logs
+   by this compiler's own sessions (`held_by_lost_session`: the lost one, or
+   an attempt it abandoned after the server granted it the lock, that the
+   server has not ended yet; no one else can take it) or the database cannot
+   be reached (`database_unreachable`: the rest of the run fails on its own
+   if that lasts). Waits double from half a second to 30 seconds. It logs
    `"state":"relock_waiting"` with the reason when the reason changes and at
    least every 5 minutes, not on every attempt. Step 3 applies to every
    attempt. An attempt still unsettled after 10 seconds is abandoned and
@@ -2177,7 +2183,11 @@ during a run, the compiler:
    below).
 
 Trying stops when the command's work finishes, after at most the attempt
-under way; a loss after that is only logged. A waiting `pnpm ingest:images` is granted the lock as soon as the
+under way; a loss after that is only logged. The final unlock has the same
+10-second limit. If it fails, a `"state":"unlock_failed"` line records the
+error, the command's own result or error stands, and every lock connection
+is still ended: a session that hangs cannot keep a finished command running.
+A waiting `pnpm ingest:images` is granted the lock as soon as the
 server releases it, so a drop while one waits stops the run and lets the
 images command go ahead.
 
@@ -2207,9 +2217,10 @@ compilers cannot both publish one chapter. Keep-alive cannot prevent the drop
 itself: a hibernating host sends nothing.
 
 A database outage stops the run with an error, at one of the boundaries in
-the table above, and never leaves it waiting. Every pipeline connection comes
-from `createDatabase` (`packages/db/src/client.ts`), which bounds the three
-waits that postgres.js 3.4.9 leaves open:
+the table above, instead of leaving it waiting, with one exception (a
+connection the forwarder alone has lost, below). Every pipeline connection
+comes from `createDatabase` (`packages/db/src/client.ts`), which bounds the
+three waits that postgres.js 3.4.9 leaves open:
 
 - **Connecting.** A refused connection fails at once. One that is accepted
   and never answered fails at `connect_timeout` (30 s). One that is accepted
@@ -2229,7 +2240,9 @@ waits that postgres.js 3.4.9 leaves open:
   byte received. A long statement or a lock wait on an endpoint that still
   answers goes on. So does the writer lock's idle session, which costs one
   such check a minute.
-- **`end()`.** It waits at most 30 seconds, then closes what is left. Without
+- **`end()`.** It waits at most 30 seconds, then destroys every connection
+  still open. postgres.js's timed-out `end()` only half-closes them, and one
+  whose peer never closes its side kept a finished process alive. Without
   this bound, postgres.js's `end()` never settled once a connection had
   closed under a query. Every stage ends its pool in `finally`, so a database
   restart during any query left the process running forever on the writer
@@ -2243,17 +2256,20 @@ Relaunch when the database answers.
 
 A transaction whose connection the server or forwarder closes mid-flight (a
 container stop, kill or restart) stops the same way: it rejects with
-`CONNECTION_CLOSED`, and the server has already rolled it back. postgres.js
-3.4.9 is patched for this (`patches/postgres@3.4.9.patch`; upstream fixed it
-only in 4.x): once the connection has closed, the transaction sends nothing
+`CONNECTION_CLOSED`. The server rolls back what was not committed, but a
+transaction whose connection closes after its `COMMIT` was sent may have
+committed, and the error cannot tell which (see the run-row rule below).
+postgres.js 3.4.9 is patched for this (`patches/postgres@3.4.9.patch`;
+upstream fixed it only in 4.x): once the connection has closed, the transaction sends nothing
 more, its rollback included. Unpatched, the rollback was written to the
 closed socket and threw from a timer, ending the process before the chapter
 recorded its failure. And a statement the callback sent after the pool had
 reconnected that connection ran outside the transaction and was committed.
 
 A connection the forwarder alone has lost, while the endpoint still answers,
-is not detected. This was not observed: OrbStack closed the client's side on
-every stop, kill and restart.
+is not detected, and a query on it waits until that connection closes. This
+is the one unbounded wait. It was not observed: OrbStack closed the client's
+side on every stop, kill and restart.
 
 PID files are operator state;
 database cursors and run rows are durable truth. A publication transaction can

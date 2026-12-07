@@ -368,7 +368,8 @@ compiler-lock live suite (December 6), but it is not a drop-in:
 Two 3.4.9 defects remain, both contained: a reserved connection (`reserve()`)
 still writes to a closed socket if its caller sends after the close (only the
 writer lock reserves one, and it sends nothing more to a lost session), and
-`end()` still never settles after a close (`createDatabase` bounds it).
+`end()` still never settles after a close (`createDatabase` bounds it, then
+destroys the connections it leaves half-closed).
 
 *Done when:* the pipeline runs on postgres.js 4.x with `poolSockets` reworked
 or replaced by 4.x's own bounds, both live proxy suites pass, and the patch
@@ -724,7 +725,10 @@ result in the model-default decision.
   - **Fix.** A pnpm patch, `patches/postgres@3.4.9.patch` (ESM and CommonJS
     builds alike). Once a transaction's connection closes, every statement
     from that transaction, the rollback included, is rejected with the close
-    error and none is sent. The server has already rolled it back. Upstream
+    error and none is sent. The server rolls back what was not committed,
+    but a transaction whose connection closes after its `COMMIT` was sent
+    may have committed, and the error cannot tell which (an earlier version of
+    this entry said the server had always rolled it back). Upstream
     fixed this only in 4.x (#1248; its 3.x guard PRs were closed unmerged).
     See the open entry on postgres.js 4.x for what an upgrade costs.
   - **Why not guard `nextWrite`** (upstream PR #1168). The skipped rollback
@@ -788,7 +792,9 @@ result in the model-default decision.
     - Closed-unanswered connections fail at 30.0 s (`DATABASE_CONNECT_UNANSWERED`).
     - A black-holed query fails at 150 s (`DATABASE_ENDPOINT_UNRESPONSIVE`),
       and so does a query on a paused container.
-    - A black-holed transaction is rejected and commits nothing.
+    - A transaction black-holed before its `COMMIT` is sent is rejected and
+      commits nothing. One whose `COMMIT` was already sent may have
+      committed; the error cannot tell which.
     - `end()` settles in 30 s.
     - An idle pooled connection that is cut recovers on its next query, as
       before.
@@ -811,7 +817,20 @@ result in the model-default decision.
     After it, the process exits 1: at 32 s for the drop, 43 s for the
     closed-unanswered connections, and 182 s for the black hole.
   - **Not covered.** A connection the forwarder alone has lost, while the
-    endpoint still answers, is not detected; it was not observed.
+    endpoint still answers, is not detected; it was not observed. A query on
+    it waits until that connection closes: the one unbounded wait.
+  - **Review fixes (December 6, `fix/writer-lock-identity`).** `end()` now
+    destroys every connection still open once its timeout passes:
+    postgres.js only half-closes them, and one whose peer never closed kept a
+    finished process alive (`client.test.ts`). The endpoint check now waits
+    one turn of the event loop before it reports no answer, because Node runs
+    an overdue timer before it reads sockets: a process stalled past the
+    check's timeout ended a healthy statement with
+    `DATABASE_ENDPOINT_UNRESPONSIVE` (live case in `client.db.test.ts`;
+    fails on the previous code). A stall that begins before the check's
+    request is sent can still fail it. Another live case pins the contract
+    above: a lost `COMMIT` reply is reported as `CONNECTION_CLOSED` although
+    the row committed.
 
 - **The writer lock was not taken again after its session dropped (closed
   December 6, `agent/writer-lock`).** Run g's lock session very likely dropped
@@ -821,8 +840,8 @@ result in the model-default decision.
   again at once on a new connection, with a try-lock that never waits. If
   another session holds it, the process exits 1 with
   `COMPILER_WRITER_LOCK_LOST` before it sends anything more. While only the
-  lost session holds it, or the database cannot be reached, it keeps trying
-  with no deadline. See the [pipeline map](./pipeline.md#restart-boundaries)
+  compiler's own sessions hold it, or the database cannot be reached, it
+  keeps trying with no deadline. See the [pipeline map](./pipeline.md#restart-boundaries)
   for the backoff, the log lines, the server's keep-alive settings and the
   remaining window.
   - **Why the process ends.** Throwing would leave the task's in-flight work
@@ -860,6 +879,27 @@ result in the model-default decision.
     fake-timer cases see an exit, a hang or a late finish. The live
     unreachable and silent-close cases and the two unit re-lock cases fail
     only on log lines or fields it did not write.
+  - **Review fixes (December 6, `fix/writer-lock-identity`).** The first
+    version told the lost session from another writer by server process id.
+    An attempt abandoned at its 10-second limit after the server had granted
+    it the lock then read as another writer, and stopped a lone compiler. And
+    another writer given the lost session's process id (reused after a server
+    restart) read as the lost session, so the compiler waited instead of
+    stopping. Every lock session now carries an `application_name` unique to
+    its compiler, and holders are told apart by it in `pg_stat_activity`.
+    The final unlock had no bound, so a hung lock session kept a finished
+    command waiting forever. It now has the attempt's 10-second limit; its
+    failure is logged as `unlock_failed`, the task's own result or error
+    stands (an unlock failure used to replace it), and every pool is still
+    ended. Two new live cases (an attempt stalled after its try-lock; a lock
+    session whose close is never relayed) fail on the previous code, by exit
+    1 and by the 120-second timeout. Five new unit cases cover both identity
+    errors, the unlock's bound and result, and a holder that ends between
+    the two reads.
+  - **Not covered.** If the final `end()` runs while a lock connection waits
+    for its reconnect timer, postgres.js 3.4.9 can still reconnect it, and a
+    database that answers on exactly that attempt leaves an idle connection
+    that keeps the process alive (reasoned, not observed; left as is).
 
 - **The opt-in identity-context SQL suite used a stale scratch database
   (closed December 6, `agent/writer-lock`).** `identity-context-data.test.ts`
