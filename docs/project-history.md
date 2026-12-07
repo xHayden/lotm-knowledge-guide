@@ -3381,3 +3381,45 @@ AC power) rejects it. One run may reject under the rule.
   a prior heading may be the better answer.
 
 Private results: `.data/replay-fixtures/naming-continuation-20261206/results/live-2026-12-07T0130/`.
+
+## December 7: why page leads are weak (no-GPU diagnosis, runs f and g at Chapter 8)
+
+One grader read every stored lead on listed pages against a rubric written
+first (98 in g, 96 in f) and joined each to its planner, writer and verifier
+calls from the decision trail. Flags are one reader's judgment.
+
+- **About 42% of leads are weak or misleading** (g 41 of 98, f 41 of 96;
+  Wilson 33–53%). 8–10% are misleading: wrong referent, or more than the
+  cited claims say. Defects are spread evenly over page kinds and sizes.
+- **Causes, all upstream of the verifier:**
+  - *Chapter narration.* The writer packet carries chapter numbers in four
+    places. Leads whose claims span several chapters cite a chapter number
+    18% of the time in g, against 4% otherwise.
+  - *Required context.* The writer is told to name a "required context"
+    subject and adds a connection no claim states (45–62% of such attempts).
+    The verifier rejects 37–48% of them, against 6% otherwise.
+  - *Fallback text.* After a rejection, code publishes the claims joined end
+    to end. Those leads are weak or misleading 67–75% of the time.
+  - *Forced orientation.* The first sentence must say what the subject is
+    even when no claim does, so the writer uses the kind label or name
+    metadata. The kind is unknown or wrong on about a fifth of listed pages.
+  - *Code overrides the planner.* A regex treats any claim starting with the
+    name and "is" as a definition and puts it first; a word list decides
+    which claims are momentary. In 42–46% of multi-claim attempts the
+    writer's first unit mixes in a claim the planner ranked momentary or did
+    not pick. This is language judgment made by code.
+  - *Same-name rows.* A row from another page with an equal heading is
+    treated as the page's own.
+- **Not causes:** the 120-claim cap (only the protagonist reaches it) and the
+  previous summary.
+- **Cost finding:** 41–45% of planner calls rank a single claim (9–11% of
+  editorial GPU time).
+- **Not fixable in editorial:** pages with no defining fact at all (18 of 20
+  "no definition" leads) and claims already wrong at extraction.
+- **Next:** branch `exp/editorial-leads` builds the changes behind flags
+  (skip the one-claim planner; drop required context; a slim writer packet
+  with no chapter numbers; the planner's ranking stands; no unstated
+  category; say a repeated fact once) with a preregistered replay: 24 failure
+  pages, 16 controls, a neutral-edit placebo arm, two blind graders.
+
+Private report: `.data/analysis-tools-20261207/lead-quality/REPORT.md`.
